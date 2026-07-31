@@ -2,6 +2,11 @@
 docs/contracts/examples/**/*.jsonl text eol=lf
 docs/contracts/examples/**/*.json text eol=lf
 
+# Distribution checksums cover these repository-owned license bytes.
+Packages/com.rice.unity-resdb/Tools~/resdb-mcp/licenses/Microsoft.Data.Sqlite-LICENSE.txt text eol=lf
+Packages/com.rice.unity-resdb/Tools~/resdb-mcp/licenses/ModelContextProtocol-LICENSE.txt text eol=lf
+Packages/com.rice.unity-resdb/Tools~/unity-yaml-provider-poc/licenses/YamlDotNet-LICENSE.txt text eol=lf
+
 # Unity writes empty YAML scalar values with a trailing space.
 *.meta whitespace=-blank-at-eol
 *.mat whitespace=-blank-at-eol
