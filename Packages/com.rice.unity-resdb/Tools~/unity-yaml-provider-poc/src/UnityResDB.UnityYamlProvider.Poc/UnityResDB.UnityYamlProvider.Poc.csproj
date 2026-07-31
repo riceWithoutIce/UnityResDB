@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <OutputType Condition="'$(ResDBProductionRuntime)' == 'true'">Library</OutputType>
+    <AssemblyName>UnityResDB.UnityYamlProvider.Poc</AssemblyName>
+    <RootNamespace>Rice.UnityResDB.UnityYamlProvider</RootNamespace>
+    <SelfContained>false</SelfContained>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <NuGetLockFilePath Condition="'$(FACT_AGGREGATOR_PROVIDER_LOCK_FILE)' != ''">$(FACT_AGGREGATOR_PROVIDER_LOCK_FILE)</NuGetLockFilePath>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="YamlDotNet" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\..\stable-reader-poc\src\UnityResDB.StableReader.Poc\UnityResDB.StableReader.Poc.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="UnityResDB.FactAggregator.Poc" />
+    <InternalsVisibleTo Include="UnityResDB.ProjectService.Poc" />
+  </ItemGroup>
+</Project>

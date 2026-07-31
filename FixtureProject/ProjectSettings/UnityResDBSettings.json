@@ -1,0 +1,19 @@
+{
+  "settings_schema_version": 2,
+  "project_id": "34f0f6af-c35a-4cc9-ab6d-58b8f7a3fc7c",
+  "coverage": {
+    "policy": "unity_non_code_refs_v1",
+    "roots": [
+      "Assets"
+    ],
+    "excludes": [],
+    "included_main_types": [],
+    "excluded_main_types": [],
+    "included_text_extensions": [],
+    "additional_excluded_extensions": [],
+    "reference_target_main_types": [
+      "UnityEditor.CoreModule:UnityEditor.MonoScript",
+      "UnityEngine.CoreModule:UnityEngine.Shader"
+    ]
+  }
+}

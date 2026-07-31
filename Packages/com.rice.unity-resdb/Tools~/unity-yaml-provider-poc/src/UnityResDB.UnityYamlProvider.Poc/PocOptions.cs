@@ -1,0 +1,129 @@
+using System.Text.RegularExpressions;
+
+namespace Rice.UnityResDB.UnityYamlProvider;
+
+internal sealed record PocOptions(string ProjectRoot, string RunId)
+{
+    private static readonly Regex RunIdPattern = new(
+        "^[0-9]{8}T[0-9]{9}Z$",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
+    public static PocOptions Parse(string[] args)
+    {
+        var values = new Dictionary<string, string>(StringComparer.Ordinal);
+        for (var index = 0; index < args.Length; index += 2)
+        {
+            if (index + 1 >= args.Length ||
+                !args[index].StartsWith("--", StringComparison.Ordinal))
+            {
+                throw new ArgumentException("Arguments must use --name value pairs.");
+            }
+
+            if (!values.TryAdd(args[index], args[index + 1]))
+            {
+                throw new ArgumentException($"Duplicate argument: {args[index]}");
+            }
+        }
+
+        var allowed = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "--project-root",
+            "--run-id"
+        };
+        var unknown = values.Keys.Where(value => !allowed.Contains(value)).ToArray();
+        if (unknown.Length != 0)
+        {
+            throw new ArgumentException("Unknown arguments: " + string.Join(", ", unknown));
+        }
+
+        var projectRoot = Path.GetFullPath(Required(values, "--project-root"))
+            .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        foreach (var directory in new[] { "Assets", "Packages", "ProjectSettings" })
+        {
+            if (!Directory.Exists(Path.Combine(projectRoot, directory)))
+            {
+                throw new ArgumentException(
+                    $"ProjectRoot is not a Unity project. Missing: {directory}");
+            }
+        }
+
+        var runId = Required(values, "--run-id");
+        if (!RunIdPattern.IsMatch(runId))
+        {
+            throw new ArgumentException("RunId must use yyyyMMddTHHmmssfffZ.");
+        }
+
+        return new PocOptions(projectRoot, runId);
+    }
+
+    public string CreateReportRunRoot()
+    {
+        var generatedRoot = Path.GetFullPath(Path.Combine(ProjectRoot, "Library", "ResDB"));
+        var reportsRoot = Path.GetFullPath(
+            Path.Combine(generatedRoot, "reports", "unity-yaml-provider-v1"));
+        var reportRunRoot = Path.GetFullPath(Path.Combine(reportsRoot, "runs", RunId));
+        if (!reportRunRoot.StartsWith(
+            reportsRoot.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar,
+            StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidOperationException("Report path escaped the Provider POC root.");
+        }
+
+        AssertNoReparsePoint(generatedRoot, reportRunRoot);
+        Directory.CreateDirectory(reportRunRoot);
+        AssertNoReparsePoint(generatedRoot, reportRunRoot);
+        return reportRunRoot;
+    }
+
+    public string CreateCorpusRunRoot()
+    {
+        var generatedRoot = Path.GetFullPath(Path.Combine(ProjectRoot, "Library", "ResDB"));
+        var corpusRoot = Path.GetFullPath(
+            Path.Combine(generatedRoot, "poc", "unity-yaml-provider-v1", "corpus"));
+        var corpusRunRoot = Path.GetFullPath(Path.Combine(corpusRoot, "runs", RunId));
+        if (!corpusRunRoot.StartsWith(
+            corpusRoot.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar,
+            StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidOperationException("Corpus path escaped the Provider POC root.");
+        }
+
+        AssertNoReparsePoint(generatedRoot, corpusRunRoot);
+        Directory.CreateDirectory(corpusRunRoot);
+        AssertNoReparsePoint(generatedRoot, corpusRunRoot);
+        return corpusRunRoot;
+    }
+
+    private static string Required(IReadOnlyDictionary<string, string> values, string name)
+    {
+        if (!values.TryGetValue(name, out var value) || string.IsNullOrWhiteSpace(value))
+        {
+            throw new ArgumentException($"Required argument is missing: {name}");
+        }
+
+        return value;
+    }
+
+    private static void AssertNoReparsePoint(string generatedRoot, string target)
+    {
+        var relative = Path.GetRelativePath(generatedRoot, target);
+        if (relative.StartsWith("..", StringComparison.Ordinal) || Path.IsPathRooted(relative))
+        {
+            throw new InvalidOperationException("Provider POC output escaped Library/ResDB.");
+        }
+
+        var current = generatedRoot;
+        foreach (var segment in relative.Split(
+            new[] { Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar },
+            StringSplitOptions.RemoveEmptyEntries))
+        {
+            current = Path.Combine(current, segment);
+            if ((Directory.Exists(current) || File.Exists(current)) &&
+                (File.GetAttributes(current) & FileAttributes.ReparsePoint) != 0)
+            {
+                throw new InvalidOperationException(
+                    $"Provider POC output crosses a reparse point: {current}");
+            }
+        }
+    }
+}

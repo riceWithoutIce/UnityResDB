@@ -1,0 +1,1305 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:unity-resdb:schema:protocol:2",
+  "title": "UnityResDB protocol documents and records",
+  "description": "Schema for protocol versions 1 and 2 snapshots plus version 1 delta, state, and freshness documents. Cross-record graph and hash-chain invariants require semantic validation in addition to this schema.",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/asset"
+    },
+    {
+      "$ref": "#/$defs/dependency_edge"
+    },
+    {
+      "$ref": "#/$defs/put_asset"
+    },
+    {
+      "$ref": "#/$defs/delete_asset"
+    },
+    {
+      "$ref": "#/$defs/snapshot_manifest"
+    },
+    {
+      "$ref": "#/$defs/delta_manifest"
+    },
+    {
+      "$ref": "#/$defs/producer_state"
+    },
+    {
+      "$ref": "#/$defs/consumer_state"
+    },
+    {
+      "$ref": "#/$defs/index_state"
+    },
+    {
+      "$ref": "#/$defs/freshness_scenarios"
+    }
+  ],
+  "$defs": {
+    "asset_guid": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{32}$"
+    },
+    "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "uuid_v4": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+    },
+    "asset_path": {
+      "type": "string",
+      "minLength": 6,
+      "pattern": "^(?:Assets(?:/(?!\\.{1,2}(?:/|$))[^/\\\\\\u0000-\\u001f\\u0022:*?<>|\\[\\]{}]+)*|Packages/[a-z0-9][a-z0-9._-]*(?:/(?!\\.{1,2}(?:/|$))[^/\\\\\\u0000-\\u001f\\u0022:*?<>|\\[\\]{}]+)*)$"
+    },
+    "normalized_asset_path": {
+      "type": "string",
+      "minLength": 6,
+      "pattern": "^(?:assets(?:/[^/\\\\\\u0000-\\u001f]+)*|packages/[a-z0-9][a-z0-9._-]*(?:/[^/\\\\\\u0000-\\u001f]+)*)$"
+    },
+    "extension": {
+      "type": "string",
+      "pattern": "^(?:|\\.[a-z0-9][a-z0-9._+-]*)$"
+    },
+    "configured_extension": {
+      "type": "string",
+      "pattern": "^\\.[a-z0-9][a-z0-9._+-]*$"
+    },
+    "type_id": {
+      "type": "string",
+      "pattern": "^[^:\\s]+:[^:\\s]+$"
+    },
+    "version": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "nullable_error": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        }
+      ]
+    },
+    "coverage": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/coverage_v1"
+        },
+        {
+          "$ref": "#/$defs/coverage_v2"
+        }
+      ]
+    },
+    "coverage_v1": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "settings_schema_version",
+        "policy",
+        "roots",
+        "excludes",
+        "included_main_types",
+        "excluded_main_types",
+        "included_text_extensions",
+        "additional_excluded_extensions",
+        "asset_identity",
+        "dependency_extraction",
+        "dependency_scope",
+        "dependency_targets",
+        "sub_assets",
+        "dynamic_references"
+      ],
+      "properties": {
+        "settings_schema_version": {
+          "const": 1
+        },
+        "policy": {
+          "const": "unity_non_code_v1"
+        },
+        "roots": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/asset_path"
+          }
+        },
+        "excludes": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/asset_path"
+          }
+        },
+        "included_main_types": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/type_id"
+          }
+        },
+        "excluded_main_types": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/type_id"
+          }
+        },
+        "included_text_extensions": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/configured_extension"
+          }
+        },
+        "additional_excluded_extensions": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/configured_extension"
+          }
+        },
+        "asset_identity": {
+          "const": "main_asset_guid"
+        },
+        "dependency_extraction": {
+          "const": "asset_database_get_dependencies_recursive_false"
+        },
+        "dependency_scope": {
+          "const": "direct"
+        },
+        "dependency_targets": {
+          "const": "in_scope_targets_only"
+        },
+        "sub_assets": {
+          "const": "excluded"
+        },
+        "dynamic_references": {
+          "const": "excluded"
+        }
+      }
+    },
+    "coverage_v2": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "settings_schema_version",
+        "policy",
+        "roots",
+        "excludes",
+        "included_main_types",
+        "excluded_main_types",
+        "included_text_extensions",
+        "additional_excluded_extensions",
+        "reference_target_main_types",
+        "asset_identity",
+        "asset_name",
+        "asset_labels",
+        "dependency_extraction",
+        "dependency_scope",
+        "dependency_targets",
+        "reference_target_metadata",
+        "reference_target_outgoing_dependencies",
+        "sub_assets",
+        "dynamic_references"
+      ],
+      "properties": {
+        "settings_schema_version": {
+          "const": 2
+        },
+        "policy": {
+          "const": "unity_non_code_refs_v1"
+        },
+        "roots": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/asset_path"
+          }
+        },
+        "excludes": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/asset_path"
+          }
+        },
+        "included_main_types": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/type_id"
+          }
+        },
+        "excluded_main_types": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/type_id"
+          }
+        },
+        "included_text_extensions": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/configured_extension"
+          }
+        },
+        "additional_excluded_extensions": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/configured_extension"
+          }
+        },
+        "reference_target_main_types": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "UnityEditor.CoreModule:UnityEditor.MonoScript",
+              "UnityEngine.CoreModule:UnityEngine.Shader"
+            ]
+          }
+        },
+        "asset_identity": {
+          "const": "main_asset_guid"
+        },
+        "asset_name": {
+          "const": "path_derived"
+        },
+        "asset_labels": {
+          "const": "excluded"
+        },
+        "dependency_extraction": {
+          "const": "asset_database_get_dependencies_recursive_false"
+        },
+        "dependency_scope": {
+          "const": "direct"
+        },
+        "dependency_targets": {
+          "const": "in_scope_resources_plus_reference_targets"
+        },
+        "reference_target_metadata": {
+          "const": "identity_only"
+        },
+        "reference_target_outgoing_dependencies": {
+          "const": "excluded"
+        },
+        "sub_assets": {
+          "const": "excluded"
+        },
+        "dynamic_references": {
+          "const": "excluded"
+        }
+      }
+    },
+    "asset": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/asset_v1"
+        },
+        {
+          "$ref": "#/$defs/asset_v2"
+        }
+      ]
+    },
+    "asset_v1": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "record_type",
+        "guid",
+        "path",
+        "normalized_path",
+        "name",
+        "extension",
+        "main_type",
+        "importer_type",
+        "labels",
+        "state"
+      ],
+      "properties": {
+        "record_type": {
+          "const": "asset"
+        },
+        "guid": {
+          "$ref": "#/$defs/asset_guid"
+        },
+        "path": {
+          "$ref": "#/$defs/asset_path"
+        },
+        "normalized_path": {
+          "$ref": "#/$defs/normalized_asset_path"
+        },
+        "name": {
+          "type": "string"
+        },
+        "extension": {
+          "$ref": "#/$defs/extension"
+        },
+        "main_type": {
+          "$ref": "#/$defs/type_id"
+        },
+        "importer_type": {
+          "$ref": "#/$defs/type_id"
+        },
+        "labels": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "state": {
+          "const": "present"
+        }
+      }
+    },
+    "asset_v2": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "record_type",
+        "guid",
+        "path",
+        "normalized_path",
+        "name",
+        "extension",
+        "main_type",
+        "importer_type",
+        "labels",
+        "node_role",
+        "state"
+      ],
+      "properties": {
+        "record_type": {
+          "const": "asset"
+        },
+        "guid": {
+          "$ref": "#/$defs/asset_guid"
+        },
+        "path": {
+          "$ref": "#/$defs/asset_path"
+        },
+        "normalized_path": {
+          "$ref": "#/$defs/normalized_asset_path"
+        },
+        "name": {
+          "type": "string"
+        },
+        "extension": {
+          "$ref": "#/$defs/extension"
+        },
+        "main_type": {
+          "$ref": "#/$defs/type_id"
+        },
+        "importer_type": {
+          "$ref": "#/$defs/type_id"
+        },
+        "labels": {
+          "type": "array",
+          "maxItems": 0,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "node_role": {
+          "enum": [
+            "resource",
+            "reference_target"
+          ]
+        },
+        "state": {
+          "const": "present"
+        }
+      }
+    },
+    "dependency_edge": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "record_type",
+        "source_guid",
+        "target_guid",
+        "relation_kind"
+      ],
+      "properties": {
+        "record_type": {
+          "const": "dependency_edge"
+        },
+        "source_guid": {
+          "$ref": "#/$defs/asset_guid"
+        },
+        "target_guid": {
+          "$ref": "#/$defs/asset_guid"
+        },
+        "relation_kind": {
+          "const": "asset_database_direct"
+        }
+      }
+    },
+    "put_asset": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "record_type",
+        "previous_path",
+        "asset",
+        "direct_dependency_guids"
+      ],
+      "properties": {
+        "record_type": {
+          "const": "put_asset"
+        },
+        "previous_path": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/asset_path"
+            }
+          ]
+        },
+        "asset": {
+          "$ref": "#/$defs/asset_v1"
+        },
+        "direct_dependency_guids": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/asset_guid"
+          }
+        }
+      }
+    },
+    "delete_asset": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "record_type",
+        "guid",
+        "previous_path",
+        "reason"
+      ],
+      "properties": {
+        "record_type": {
+          "const": "delete_asset"
+        },
+        "guid": {
+          "$ref": "#/$defs/asset_guid"
+        },
+        "previous_path": {
+          "$ref": "#/$defs/asset_path"
+        },
+        "reason": {
+          "enum": [
+            "deleted",
+            "out_of_scope",
+            "guid_replaced"
+          ]
+        }
+      }
+    },
+    "payload_descriptor": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "file",
+        "record_count",
+        "byte_count",
+        "sha256"
+      ],
+      "properties": {
+        "file": {
+          "type": "string"
+        },
+        "record_count": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "byte_count": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "sha256": {
+          "$ref": "#/$defs/sha256"
+        }
+      }
+    },
+    "assets_descriptor": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/payload_descriptor"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "file": {
+              "const": "assets.jsonl"
+            }
+          }
+        }
+      ]
+    },
+    "edges_descriptor": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/payload_descriptor"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "file": {
+              "const": "edges.jsonl"
+            }
+          }
+        }
+      ]
+    },
+    "operations_descriptor": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/payload_descriptor"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "file": {
+              "const": "operations.jsonl"
+            }
+          }
+        }
+      ]
+    },
+    "manifest_identity": {
+      "type": "object",
+      "required": [
+        "protocol_schema_version",
+        "producer_version",
+        "project_id",
+        "instance_id",
+        "settings_hash",
+        "coverage",
+        "generation",
+        "created_utc"
+      ],
+      "properties": {
+        "protocol_schema_version": {
+          "enum": [
+            1,
+            2
+          ]
+        },
+        "producer_version": {
+          "$ref": "#/$defs/version"
+        },
+        "project_id": {
+          "$ref": "#/$defs/uuid_v4"
+        },
+        "instance_id": {
+          "$ref": "#/$defs/sha256"
+        },
+        "settings_hash": {
+          "$ref": "#/$defs/sha256"
+        },
+        "coverage": {
+          "$ref": "#/$defs/coverage"
+        },
+        "generation": {
+          "$ref": "#/$defs/uuid_v4"
+        },
+        "created_utc": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^[0-9]{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01])T(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]Z$"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "protocol_schema_version": {
+                "const": 1
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "coverage": {
+                "$ref": "#/$defs/coverage_v1"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "protocol_schema_version": {
+                "const": 2
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "coverage": {
+                "$ref": "#/$defs/coverage_v2"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "snapshot_manifest": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/manifest_identity"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "manifest_type",
+            "protocol_schema_version",
+            "producer_version",
+            "project_id",
+            "instance_id",
+            "settings_hash",
+            "coverage",
+            "generation",
+            "created_utc",
+            "snapshot_kind",
+            "sequence",
+            "assets",
+            "dependency_edges"
+          ],
+          "properties": {
+            "manifest_type": {
+              "const": "snapshot"
+            },
+            "protocol_schema_version": {},
+            "producer_version": {},
+            "project_id": {},
+            "instance_id": {},
+            "settings_hash": {},
+            "coverage": {},
+            "generation": {},
+            "created_utc": {},
+            "snapshot_kind": {
+              "const": "complete"
+            },
+            "sequence": {
+              "const": 0
+            },
+            "assets": {
+              "$ref": "#/$defs/assets_descriptor"
+            },
+            "dependency_edges": {
+              "$ref": "#/$defs/edges_descriptor"
+            }
+          }
+        }
+      ]
+    },
+    "delta_manifest": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/manifest_identity"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "manifest_type",
+            "protocol_schema_version",
+            "producer_version",
+            "project_id",
+            "instance_id",
+            "settings_hash",
+            "coverage",
+            "generation",
+            "created_utc",
+            "delta_kind",
+            "from_sequence",
+            "to_sequence",
+            "previous_manifest_sha256",
+            "operations"
+          ],
+          "properties": {
+            "manifest_type": {
+              "const": "delta"
+            },
+            "protocol_schema_version": {
+              "const": 1
+            },
+            "producer_version": {},
+            "project_id": {},
+            "instance_id": {},
+            "settings_hash": {},
+            "coverage": {},
+            "generation": {},
+            "created_utc": {},
+            "delta_kind": {
+              "const": "declarative_final_state"
+            },
+            "from_sequence": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "to_sequence": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            "previous_manifest_sha256": {
+              "$ref": "#/$defs/sha256"
+            },
+            "operations": {
+              "$ref": "#/$defs/operations_descriptor"
+            }
+          }
+        }
+      ]
+    },
+    "producer_phase": {
+      "enum": [
+        "building",
+        "reconciling",
+        "ready",
+        "resource_limit",
+        "failed"
+      ]
+    },
+    "observed_producer_phase": {
+      "enum": [
+        "unavailable",
+        "building",
+        "reconciling",
+        "ready",
+        "resource_limit",
+        "failed"
+      ]
+    },
+    "consumer_phase": {
+      "enum": [
+        "unavailable",
+        "building",
+        "applying",
+        "ready",
+        "failed"
+      ]
+    },
+    "producer_active": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "generation",
+        "settings_hash",
+        "snapshot_manifest_sha256",
+        "produced_sequence",
+        "head_manifest_sha256"
+      ],
+      "properties": {
+        "generation": {
+          "$ref": "#/$defs/uuid_v4"
+        },
+        "settings_hash": {
+          "$ref": "#/$defs/sha256"
+        },
+        "snapshot_manifest_sha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "produced_sequence": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "head_manifest_sha256": {
+          "$ref": "#/$defs/sha256"
+        }
+      }
+    },
+    "consumer_active": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "generation",
+        "settings_hash",
+        "snapshot_manifest_sha256",
+        "applied_sequence",
+        "applied_head_manifest_sha256"
+      ],
+      "properties": {
+        "generation": {
+          "$ref": "#/$defs/uuid_v4"
+        },
+        "settings_hash": {
+          "$ref": "#/$defs/sha256"
+        },
+        "snapshot_manifest_sha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "applied_sequence": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "applied_head_manifest_sha256": {
+          "$ref": "#/$defs/sha256"
+        }
+      }
+    },
+    "producer_state": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "state_type",
+        "protocol_schema_version",
+        "producer_version",
+        "project_id",
+        "instance_id",
+        "settings_hash",
+        "phase",
+        "dirty",
+        "pending_count",
+        "active",
+        "staging_generation",
+        "last_error"
+      ],
+      "properties": {
+        "state_type": {
+          "const": "producer"
+        },
+        "protocol_schema_version": {
+          "enum": [
+            1,
+            2
+          ]
+        },
+        "producer_version": {
+          "$ref": "#/$defs/version"
+        },
+        "project_id": {
+          "$ref": "#/$defs/uuid_v4"
+        },
+        "instance_id": {
+          "$ref": "#/$defs/sha256"
+        },
+        "settings_hash": {
+          "$ref": "#/$defs/sha256"
+        },
+        "phase": {
+          "$ref": "#/$defs/producer_phase"
+        },
+        "dirty": {
+          "type": "boolean"
+        },
+        "pending_count": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "active": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/producer_active"
+            }
+          ]
+        },
+        "staging_generation": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/uuid_v4"
+            }
+          ]
+        },
+        "last_error": {
+          "$ref": "#/$defs/nullable_error"
+        }
+      }
+    },
+    "consumer_state": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "state_type",
+        "protocol_schema_version",
+        "consumer_version",
+        "project_id",
+        "instance_id",
+        "phase",
+        "active",
+        "last_error"
+      ],
+      "properties": {
+        "state_type": {
+          "const": "consumer"
+        },
+        "protocol_schema_version": {
+          "const": 1
+        },
+        "consumer_version": {
+          "$ref": "#/$defs/version"
+        },
+        "project_id": {
+          "$ref": "#/$defs/uuid_v4"
+        },
+        "instance_id": {
+          "$ref": "#/$defs/sha256"
+        },
+        "phase": {
+          "$ref": "#/$defs/consumer_phase"
+        },
+        "active": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/consumer_active"
+            }
+          ]
+        },
+        "last_error": {
+          "$ref": "#/$defs/nullable_error"
+        }
+      }
+    },
+    "freshness": {
+      "enum": [
+        "invalid",
+        "offline_snapshot",
+        "building",
+        "unavailable",
+        "lagging",
+        "fresh"
+      ]
+    },
+    "invalid_reason": {
+      "enum": [
+        "protocol_schema_mismatch",
+        "project_id_mismatch",
+        "instance_id_mismatch",
+        "coverage_hash_mismatch",
+        "coverage_mismatch",
+        "checksum_mismatch",
+        "manifest_chain_invalid",
+        "sequence_invalid",
+        "graph_invalid",
+        "state_invalid",
+        "consumer_ahead",
+        "head_manifest_mismatch"
+      ]
+    },
+    "freshness_reason": {
+      "enum": [
+        "protocol_schema_mismatch",
+        "project_id_mismatch",
+        "instance_id_mismatch",
+        "coverage_hash_mismatch",
+        "coverage_mismatch",
+        "checksum_mismatch",
+        "manifest_chain_invalid",
+        "sequence_invalid",
+        "graph_invalid",
+        "state_invalid",
+        "consumer_ahead",
+        "head_manifest_mismatch",
+        "producer_offline",
+        "producer_availability_unknown",
+        "producer_building",
+        "producer_reconciling",
+        "consumer_building",
+        "no_complete_index",
+        "producer_state_changed",
+        "generation_mismatch",
+        "settings_mismatch",
+        "producer_dirty",
+        "pending_changes",
+        "consumer_applying",
+        "producer_failed",
+        "consumer_failed",
+        "sequence_lag"
+      ]
+    },
+    "nullable_generation": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/$defs/uuid_v4"
+        }
+      ]
+    },
+    "nullable_sequence": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      ]
+    },
+    "nullable_sha256": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/$defs/sha256"
+        }
+      ]
+    },
+    "freshness_input": {
+      "type": "object",
+      "required": [
+        "producer_availability",
+        "producer_phase",
+        "consumer_phase",
+        "has_complete_index",
+        "producer_generation",
+        "consumer_generation",
+        "producer_settings_hash",
+        "consumer_settings_hash",
+        "produced_sequence",
+        "applied_sequence",
+        "producer_head_manifest_sha256",
+        "consumer_head_manifest_sha256",
+        "dirty",
+        "pending_count",
+        "producer_state_stable",
+        "invalid_reasons"
+      ],
+      "properties": {
+        "producer_availability": {
+          "enum": [
+            "online",
+            "offline",
+            "unknown"
+          ]
+        },
+        "producer_phase": {
+          "$ref": "#/$defs/observed_producer_phase"
+        },
+        "consumer_phase": {
+          "$ref": "#/$defs/consumer_phase"
+        },
+        "has_complete_index": {
+          "type": "boolean"
+        },
+        "producer_generation": {
+          "$ref": "#/$defs/nullable_generation"
+        },
+        "consumer_generation": {
+          "$ref": "#/$defs/nullable_generation"
+        },
+        "producer_settings_hash": {
+          "$ref": "#/$defs/sha256"
+        },
+        "consumer_settings_hash": {
+          "$ref": "#/$defs/nullable_sha256"
+        },
+        "produced_sequence": {
+          "$ref": "#/$defs/nullable_sequence"
+        },
+        "applied_sequence": {
+          "$ref": "#/$defs/nullable_sequence"
+        },
+        "producer_head_manifest_sha256": {
+          "$ref": "#/$defs/nullable_sha256"
+        },
+        "consumer_head_manifest_sha256": {
+          "$ref": "#/$defs/nullable_sha256"
+        },
+        "dirty": {
+          "type": "boolean"
+        },
+        "pending_count": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "producer_state_stable": {
+          "type": "boolean"
+        },
+        "invalid_reasons": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/invalid_reason"
+          }
+        }
+      }
+    },
+    "index_state": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/freshness_input"
+        },
+        {
+          "type": "object",
+          "unevaluatedProperties": false,
+          "required": [
+            "state_type",
+            "protocol_schema_version",
+            "producer_version",
+            "consumer_version",
+            "project_id",
+            "instance_id",
+            "producer_availability",
+            "producer_phase",
+            "consumer_phase",
+            "has_complete_index",
+            "producer_generation",
+            "consumer_generation",
+            "producer_settings_hash",
+            "consumer_settings_hash",
+            "produced_sequence",
+            "applied_sequence",
+            "producer_head_manifest_sha256",
+            "consumer_head_manifest_sha256",
+            "dirty",
+            "pending_count",
+            "producer_state_stable",
+            "invalid_reasons",
+            "freshness",
+            "freshness_reasons",
+            "last_error"
+          ],
+          "properties": {
+            "state_type": {
+              "const": "index"
+            },
+            "protocol_schema_version": {
+              "const": 1
+            },
+            "producer_version": {
+              "$ref": "#/$defs/version"
+            },
+            "consumer_version": {
+              "$ref": "#/$defs/version"
+            },
+            "project_id": {
+              "$ref": "#/$defs/uuid_v4"
+            },
+            "instance_id": {
+              "$ref": "#/$defs/sha256"
+            },
+            "producer_availability": {},
+            "producer_phase": {},
+            "consumer_phase": {},
+            "has_complete_index": {},
+            "producer_generation": {},
+            "consumer_generation": {},
+            "producer_settings_hash": {},
+            "consumer_settings_hash": {},
+            "produced_sequence": {},
+            "applied_sequence": {},
+            "producer_head_manifest_sha256": {},
+            "consumer_head_manifest_sha256": {},
+            "dirty": {},
+            "pending_count": {},
+            "producer_state_stable": {},
+            "invalid_reasons": {},
+            "freshness": {
+              "$ref": "#/$defs/freshness"
+            },
+            "freshness_reasons": {
+              "type": "array",
+              "uniqueItems": true,
+              "items": {
+                "$ref": "#/$defs/freshness_reason"
+              }
+            },
+            "last_error": {
+              "$ref": "#/$defs/nullable_error"
+            }
+          }
+        }
+      ]
+    },
+    "freshness_scenario": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "input",
+        "expected_freshness",
+        "expected_reasons"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "input": {
+          "type": "object",
+          "allOf": [
+            {
+              "$ref": "#/$defs/freshness_input"
+            }
+          ],
+          "unevaluatedProperties": false
+        },
+        "expected_freshness": {
+          "$ref": "#/$defs/freshness"
+        },
+        "expected_reasons": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/freshness_reason"
+          }
+        }
+      }
+    },
+    "freshness_scenarios": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "document_type",
+        "protocol_schema_version",
+        "scenarios"
+      ],
+      "properties": {
+        "document_type": {
+          "const": "freshness_scenarios"
+        },
+        "protocol_schema_version": {
+          "const": 1
+        },
+        "scenarios": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/freshness_scenario"
+          }
+        }
+      }
+    }
+  }
+}

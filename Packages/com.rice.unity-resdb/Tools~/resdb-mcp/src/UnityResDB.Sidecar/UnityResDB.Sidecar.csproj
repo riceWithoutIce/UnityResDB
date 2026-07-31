@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>UnityResDB.Sidecar</AssemblyName>
+    <RootNamespace>Rice.UnityResDB.Sidecar</RootNamespace>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <RuntimeFrameworkVersion>10.0.8</RuntimeFrameworkVersion>
+    <SelfContained>false</SelfContained>
+    <PublishSingleFile>false</PublishSingleFile>
+    <PublishTrimmed>false</PublishTrimmed>
+    <PublishAot>false</PublishAot>
+    <PublishReadyToRun>false</PublishReadyToRun>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Data.Sqlite" />
+    <PackageReference Include="Microsoft.Extensions.Hosting" />
+    <PackageReference Include="ModelContextProtocol" />
+    <PackageReference Include="SQLitePCLRaw.bundle_e_sqlite3" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Include="..\..\..\..\Editor\Core\UnityResDBJson.cs" Link="Shared\UnityResDBJson.cs" />
+    <Compile Include="..\..\..\..\Editor\Core\UnityResDBProtocol.cs" Link="Shared\UnityResDBProtocol.cs" />
+    <Compile Include="..\..\..\..\Editor\Export\UnityResDBAtomicFile.cs" Link="Shared\UnityResDBAtomicFile.cs" />
+    <Compile Include="..\..\..\..\Editor\Control\UnityResDBExternalControlProtocol.cs" Link="Shared\UnityResDBExternalControlProtocol.cs" />
+    <Compile Include="..\..\..\query-transport\ExternalQueryWireProtocol.cs" Link="Shared\ExternalQueryWireProtocol.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\..\project-service-poc\src\UnityResDB.ProjectService.Poc\UnityResDB.ProjectService.Poc.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="..\..\licenses\**\*" CopyToOutputDirectory="PreserveNewest" TargetPath="licenses\%(RecursiveDir)%(Filename)%(Extension)" />
+  </ItemGroup>
+</Project>

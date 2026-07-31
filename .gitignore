@@ -1,0 +1,7 @@
+# Repository-local generated data. Unity-specific rules live in the Unity host
+# project's own .gitignore so they cannot hide Package, sidecar, shader, code,
+# or resource source directories with names such as Library or Build.
+/AIWork/
+
+# Codex-owned disposable test clones, probe output, and validation artifacts.
+/.codex-artifacts/

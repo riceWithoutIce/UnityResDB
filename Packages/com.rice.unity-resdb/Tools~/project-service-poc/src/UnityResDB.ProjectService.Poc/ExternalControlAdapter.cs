@@ -1,0 +1,723 @@
+using System.ComponentModel;
+using System.Diagnostics;
+
+namespace Rice.UnityResDB.ProjectService;
+
+internal sealed class ExternalControlStore
+{
+    private readonly ProjectServicePaths projectPaths;
+
+    public ExternalControlStore(
+        ProjectServicePaths projectPaths,
+        string? controlRootOverride = null)
+    {
+        this.projectPaths = projectPaths ?? throw new ArgumentNullException(nameof(projectPaths));
+        Paths = new ExternalControlPaths(projectPaths, controlRootOverride);
+    }
+
+    public ExternalControlPaths Paths { get; }
+
+    public ExternalProjectConfiguration ReadConfiguration()
+    {
+        return ExternalControlProtocol.ReadCanonical<ExternalProjectConfiguration>(
+            Paths,
+            Paths.ConfigurationPath,
+            "external project configuration",
+            value => value.Validate(projectPaths.ProjectRoot));
+    }
+
+    public ExternalEditorSession? ReadEditorSession(
+        ExternalProjectConfiguration configuration)
+    {
+        if (!File.Exists(Paths.EditorSessionPath))
+        {
+            return null;
+        }
+
+        return ExternalControlProtocol.ReadCanonical<ExternalEditorSession>(
+            Paths,
+            Paths.EditorSessionPath,
+            "external Editor session",
+            value => value.Validate(configuration));
+    }
+
+    public ExternalEditorCommand? PeekCommand(
+        ExternalCommandSlot slot,
+        ExternalProjectConfiguration configuration)
+    {
+        var claimPath = Paths.GetClaimPath(slot);
+        if (File.Exists(claimPath))
+        {
+            var claim = ReadCommand(slot, claimPath, "external command claim", configuration);
+            var ack = ReadAck(slot, configuration);
+            if (ack != null && ack.CommandId == claim.CommandId)
+            {
+                DeleteClaim(claimPath);
+            }
+            else
+            {
+                return claim;
+            }
+        }
+
+        var requestPath = Paths.GetRequestPath(slot);
+        return File.Exists(requestPath)
+            ? ReadCommand(slot, requestPath, "external Editor command", configuration)
+            : null;
+    }
+
+    public ExternalEditorCommand? TryClaim(
+        ExternalCommandSlot slot,
+        ExternalProjectConfiguration configuration)
+    {
+        var existing = PeekCommand(slot, configuration);
+        if (existing == null)
+        {
+            return null;
+        }
+
+        var claimPath = Paths.GetClaimPath(slot);
+        if (File.Exists(claimPath))
+        {
+            return existing;
+        }
+
+        if (existing.Slot != slot)
+        {
+            throw new ProjectServiceContractException(
+                "external_command_slot_mismatch",
+                "External Editor command is stored in the wrong fixed slot.");
+        }
+
+        var requestPath = Paths.GetRequestPath(slot);
+        var claimsRoot = Paths.RequireOwned(Paths.ClaimsRoot, "external claims root");
+        Directory.CreateDirectory(claimsRoot);
+        Paths.RequireOwned(claimsRoot, "external claims root");
+        try
+        {
+            File.Move(requestPath, claimPath);
+        }
+        catch (IOException) when (File.Exists(claimPath))
+        {
+            return ReadCommand(slot, claimPath, "external command claim", configuration);
+        }
+        catch (FileNotFoundException)
+        {
+            return null;
+        }
+
+        return ReadCommand(slot, claimPath, "external command claim", configuration);
+    }
+
+    public void CompleteClaim(
+        ExternalEditorCommand command,
+        ExternalProjectConfiguration configuration,
+        string disposition,
+        DateTimeOffset completedUtc,
+        string errorCode = "",
+        string errorMessage = "")
+    {
+        ArgumentNullException.ThrowIfNull(command);
+        command.Validate(configuration);
+        var claimPath = Paths.GetClaimPath(command.Slot);
+        if (!File.Exists(claimPath))
+        {
+            throw new ProjectServiceContractException(
+                "external_command_claim_missing",
+                "The external command claim disappeared before acknowledgement.");
+        }
+
+        var persisted = ReadCommand(
+            command.Slot,
+            claimPath,
+            "external command claim",
+            configuration);
+        if (persisted.CommandId != command.CommandId)
+        {
+            throw new ProjectServiceContractException(
+                "external_command_claim_drift",
+                "The external command claim identity changed.");
+        }
+
+        var ack = new ExternalCommandAck(
+            ExternalControlProtocol.AckSchema,
+            command.Command,
+            command.CommandId,
+            ExternalControlProtocol.FormatUtc(completedUtc),
+            configuration.ConfigurationHash,
+            disposition,
+            errorCode,
+            errorMessage,
+            configuration.InstanceId,
+            configuration.PackageVersion,
+            configuration.ProjectId);
+        ack.Validate(configuration);
+        ExternalControlProtocol.WriteCanonical(
+            Paths,
+            Paths.GetAckPath(command.Slot),
+            ack,
+            replace: true);
+        DeleteClaim(claimPath);
+    }
+
+    public ExternalCommandAck? ReadAck(
+        ExternalCommandSlot slot,
+        ExternalProjectConfiguration configuration)
+    {
+        var path = Paths.GetAckPath(slot);
+        if (!File.Exists(path))
+        {
+            return null;
+        }
+
+        var ack = ExternalControlProtocol.ReadCanonical<ExternalCommandAck>(
+            Paths,
+            path,
+            "external command acknowledgement",
+            value => value.Validate(configuration));
+        if (ExternalControlProtocol.GetSlot(ack.Command) != slot)
+        {
+            throw new ProjectServiceContractException(
+                "external_ack_slot_mismatch",
+                "External command acknowledgement is stored in the wrong fixed slot.");
+        }
+
+        return ack;
+    }
+
+    public void WriteStatus(
+        ExternalServiceStatus status,
+        ExternalProjectConfiguration configuration)
+    {
+        ArgumentNullException.ThrowIfNull(status);
+        status.Validate(configuration);
+        ExternalControlProtocol.WriteCanonical(
+            Paths,
+            Paths.ServiceStatusPath,
+            status,
+            replace: true);
+    }
+
+    public ExternalServiceStatus? ReadStatus(
+        ExternalProjectConfiguration configuration)
+    {
+        if (!File.Exists(Paths.ServiceStatusPath))
+        {
+            return null;
+        }
+
+        return ExternalControlProtocol.ReadCanonical<ExternalServiceStatus>(
+            Paths,
+            Paths.ServiceStatusPath,
+            "external Project Service status",
+            value => value.Validate(configuration));
+    }
+
+    private ExternalEditorCommand ReadCommand(
+        ExternalCommandSlot slot,
+        string path,
+        string description,
+        ExternalProjectConfiguration configuration)
+    {
+        var command = ExternalControlProtocol.ReadCanonical<ExternalEditorCommand>(
+            Paths,
+            path,
+            description,
+            value => value.Validate(configuration));
+        if (command.Slot != slot)
+        {
+            throw new ProjectServiceContractException(
+                "external_command_slot_mismatch",
+                "External Editor command is stored in the wrong fixed slot.");
+        }
+
+        return command;
+    }
+
+    private void DeleteClaim(string claimPath)
+    {
+        var fullPath = Paths.RequireOwned(claimPath, "external command claim");
+        if (File.Exists(fullPath))
+        {
+            File.Delete(fullPath);
+        }
+    }
+}
+
+internal interface IExternalControlClock
+{
+    DateTimeOffset UtcNow { get; }
+}
+
+internal sealed class SystemExternalControlClock : IExternalControlClock
+{
+    public DateTimeOffset UtcNow => DateTimeOffset.UtcNow;
+}
+
+internal interface IExternalEditorProcessProbe
+{
+    bool Matches(long processId, long processStartUnixMilliseconds);
+}
+
+internal sealed class SystemExternalEditorProcessProbe : IExternalEditorProcessProbe
+{
+    public bool Matches(long processId, long processStartUnixMilliseconds)
+    {
+        if (processId is < 1 or > int.MaxValue || processStartUnixMilliseconds < 1)
+        {
+            return false;
+        }
+
+        try
+        {
+            using var candidate = Process.GetProcessById(checked((int)processId));
+            return !candidate.HasExited &&
+                new DateTimeOffset(candidate.StartTime.ToUniversalTime())
+                    .ToUnixTimeMilliseconds() == processStartUnixMilliseconds;
+        }
+        catch (Exception exception) when (
+            exception is ArgumentException or InvalidOperationException or
+            NotSupportedException or Win32Exception)
+        {
+            return false;
+        }
+    }
+}
+
+internal sealed record ExternalControlAdapterSnapshot(
+    ProjectServiceSnapshot Service,
+    string? ActiveIndexCommandId,
+    string? ActiveGeneration,
+    bool EditorOpen,
+    bool EditorClosing,
+    string WorkerPhase,
+    string LastError);
+
+internal sealed class ExternalProjectServiceAdapter
+{
+    private readonly ExternalControlStore store;
+    private readonly ExternalProjectConfiguration configuration;
+    private readonly ProjectServiceCoordinator coordinator;
+    private readonly IExternalControlClock clock;
+    private readonly IExternalEditorProcessProbe editorProcessProbe;
+    private readonly Stopwatch elapsed = Stopwatch.StartNew();
+    private readonly Process process = Process.GetCurrentProcess();
+
+    private ExternalEditorCommand? activeIndexCommand;
+    private string? activeInternalJobId;
+    private string? activeGeneration;
+    private string? editorSessionId;
+    private string? editorSessionHash;
+    private long editorSessionSequence = -1;
+    private bool editorOpen;
+    private bool editorClosing;
+    private string workerPhase = "none";
+    private string lastError = "";
+    private long processedRecords;
+    private long totalRecords;
+    private long assetCount;
+    private long edgeCount;
+    private long databaseBytes;
+
+    public ExternalProjectServiceAdapter(
+        ExternalControlStore store,
+        string? activeGeneration = null,
+        IExternalControlClock? clock = null,
+        IExternalEditorProcessProbe? editorProcessProbe = null)
+    {
+        this.store = store ?? throw new ArgumentNullException(nameof(store));
+        configuration = store.ReadConfiguration();
+        this.activeGeneration = activeGeneration;
+        if (activeGeneration != null)
+        {
+            ExternalControlProtocol.RequireUuidV4(activeGeneration, nameof(activeGeneration));
+        }
+
+        coordinator = new ProjectServiceCoordinator(
+            initialized: true,
+            hasCompleteActiveIndex: activeGeneration != null);
+        this.clock = clock ?? new SystemExternalControlClock();
+        this.editorProcessProbe = editorProcessProbe ?? new SystemExternalEditorProcessProbe();
+    }
+
+    public ExternalProjectConfiguration Configuration => configuration;
+
+    public bool ProcessOnce()
+    {
+        lastError = "";
+        try
+        {
+            ObserveEditorSession();
+            ProcessCancel();
+            ProcessRunControl();
+            ProcessIndex();
+            PublishStatus(forceFailed: false);
+            return true;
+        }
+        catch (ProjectServiceContractException exception)
+        {
+            lastError = BoundStatusError(exception.Code + ": " + exception.Message);
+            workerPhase = "failed";
+            PublishStatus(forceFailed: true);
+            return false;
+        }
+    }
+
+    public void CompleteActiveIndex(
+        string disposition,
+        string? publishedGeneration,
+        long processed,
+        long total,
+        long assets,
+        long edges,
+        long databaseSize,
+        string errorCode = "",
+        string errorMessage = "")
+    {
+        if (activeIndexCommand == null && activeInternalJobId == null)
+        {
+            throw new InvalidOperationException("No active index job can complete.");
+        }
+
+        if (disposition is not ("published" or "failed" or "cancelled"))
+        {
+            throw new ArgumentOutOfRangeException(nameof(disposition));
+        }
+
+        var published = disposition == "published";
+        if (published)
+        {
+            ExternalControlProtocol.RequireUuidV4(
+                publishedGeneration,
+                nameof(publishedGeneration));
+        }
+        else if (publishedGeneration != null)
+        {
+            throw new ArgumentException(
+                "Failed or cancelled work cannot publish a generation.",
+                nameof(publishedGeneration));
+        }
+
+        foreach (var value in new[] { processed, total, assets, edges, databaseSize })
+        {
+            ExternalControlProtocol.RequireSafe(value, "index completion metric");
+        }
+
+        if (processed > total)
+        {
+            throw new ArgumentException("Processed records exceed total records.");
+        }
+
+        var completionUtc = clock.UtcNow;
+        if (activeIndexCommand != null)
+        {
+            var validationAck = new ExternalCommandAck(
+                ExternalControlProtocol.AckSchema,
+                activeIndexCommand.Command,
+                activeIndexCommand.CommandId,
+                ExternalControlProtocol.FormatUtc(completionUtc),
+                configuration.ConfigurationHash,
+                disposition,
+                errorCode,
+                errorMessage,
+                configuration.InstanceId,
+                configuration.PackageVersion,
+                configuration.ProjectId);
+            validationAck.Validate(configuration);
+            store.CompleteClaim(
+                activeIndexCommand,
+                configuration,
+                disposition,
+                completionUtc,
+                errorCode,
+                errorMessage);
+        }
+
+        coordinator.CompleteActiveJob(
+            success: published,
+            publishedCompleteActiveIndex: published);
+        if (published)
+        {
+            activeGeneration = publishedGeneration;
+        }
+
+        processedRecords = processed;
+        totalRecords = total;
+        assetCount = assets;
+        edgeCount = edges;
+        databaseBytes = databaseSize;
+        workerPhase = disposition switch
+        {
+            "published" => "complete",
+            "failed" => "failed",
+            _ => "cancelled"
+        };
+        if (disposition == "failed")
+        {
+            lastError = errorCode + ": " + errorMessage;
+        }
+        else
+        {
+            lastError = "";
+        }
+
+        activeIndexCommand = null;
+        activeInternalJobId = null;
+        PublishStatus(forceFailed: disposition == "failed");
+    }
+
+    public IndexRequestDisposition SignalAutomaticMaintenance()
+    {
+        var snapshot = coordinator.Snapshot();
+        if (!editorOpen || snapshot.Paused)
+        {
+            return IndexRequestDisposition.Rejected;
+        }
+
+        var disposition = coordinator.RequestIndex(
+            IndexJobKind.Incremental,
+            IndexRequestOrigin.AutomaticMaintenance);
+        if (disposition == IndexRequestDisposition.Started)
+        {
+            StartInternalJob();
+        }
+
+        PublishStatus(forceFailed: false);
+        return disposition;
+    }
+
+    public bool StartTailMaintenance()
+    {
+        if (!editorOpen || !coordinator.StartTailJob())
+        {
+            return false;
+        }
+
+        StartInternalJob();
+        PublishStatus(forceFailed: false);
+        return true;
+    }
+
+    public ExternalControlAdapterSnapshot Snapshot()
+    {
+        return new ExternalControlAdapterSnapshot(
+            coordinator.Snapshot(),
+            activeIndexCommand?.CommandId ?? activeInternalJobId,
+            activeGeneration,
+            editorOpen,
+            editorClosing,
+            workerPhase,
+            lastError);
+    }
+
+    private void ObserveEditorSession()
+    {
+        var session = store.ReadEditorSession(configuration);
+        if (session == null)
+        {
+            return;
+        }
+
+        var sessionHash = ExternalControlProtocol.ComputeSha256(session.ToCanonicalBytes());
+        if (session.SessionId == editorSessionId &&
+            (session.Sequence < editorSessionSequence ||
+             (session.Sequence == editorSessionSequence && sessionHash != editorSessionHash)))
+        {
+            throw new ProjectServiceContractException(
+                "external_editor_session_regressed",
+                "External Editor session sequence regressed.");
+        }
+
+        editorSessionId = session.SessionId;
+        editorSessionHash = sessionHash;
+        editorSessionSequence = session.Sequence;
+        if (session.State == "open" && editorProcessProbe.Matches(
+                session.EditorProcessId,
+                session.EditorProcessStartUnixMs))
+        {
+            editorOpen = true;
+            editorClosing = false;
+            coordinator.TryStart(ServiceStartOrigin.EditorOpened);
+        }
+        else
+        {
+            editorOpen = false;
+            editorClosing = true;
+            coordinator.EditorClosed();
+        }
+    }
+
+    private void ProcessCancel()
+    {
+        if (store.PeekCommand(ExternalCommandSlot.Cancel, configuration) == null)
+        {
+            return;
+        }
+
+        var cancel = store.TryClaim(ExternalCommandSlot.Cancel, configuration)
+            ?? throw new ProjectServiceContractException(
+                "external_cancel_claim_lost",
+                "Cancellation request disappeared during claim.");
+        if (coordinator.Snapshot().ActiveWorkers == 1)
+        {
+            coordinator.RequestCancellation();
+        }
+        else
+        {
+            var pendingIndex = store.TryClaim(ExternalCommandSlot.Index, configuration);
+            if (pendingIndex != null)
+            {
+                store.CompleteClaim(
+                    pendingIndex,
+                    configuration,
+                    "cancelled",
+                    clock.UtcNow);
+            }
+        }
+
+        store.CompleteClaim(cancel, configuration, "completed", clock.UtcNow);
+    }
+
+    private void ProcessRunControl()
+    {
+        if (store.PeekCommand(ExternalCommandSlot.RunControl, configuration) == null)
+        {
+            return;
+        }
+
+        var snapshot = coordinator.Snapshot();
+        if (snapshot.Phase == ServicePhase.Stopped && !editorClosing)
+        {
+            coordinator.TryStart(ServiceStartOrigin.UnityWindow);
+        }
+
+        var command = store.TryClaim(ExternalCommandSlot.RunControl, configuration)
+            ?? throw new ProjectServiceContractException(
+                "external_run_control_claim_lost",
+                "Run-control request disappeared during claim.");
+        coordinator.SetPaused(command.Command == "pause");
+        store.CompleteClaim(command, configuration, "completed", clock.UtcNow);
+    }
+
+    private void ProcessIndex()
+    {
+        if (activeIndexCommand != null || activeInternalJobId != null ||
+            store.PeekCommand(ExternalCommandSlot.Index, configuration) == null)
+        {
+            return;
+        }
+
+        var snapshot = coordinator.Snapshot();
+        if (snapshot.Phase == ServicePhase.Stopped && !editorClosing)
+        {
+            coordinator.TryStart(ServiceStartOrigin.UnityWindow);
+            snapshot = coordinator.Snapshot();
+        }
+
+        if (snapshot.Phase != ServicePhase.Idle || snapshot.Paused)
+        {
+            return;
+        }
+
+        var command = store.TryClaim(ExternalCommandSlot.Index, configuration)
+            ?? throw new ProjectServiceContractException(
+                "external_index_claim_lost",
+                "Index request disappeared during claim.");
+        var kind = command.Command switch
+        {
+            "full_index" => snapshot.HasCompleteActiveIndex
+                ? IndexJobKind.ManualFull
+                : IndexJobKind.FirstFull,
+            "incremental_index" => IndexJobKind.Incremental,
+            _ => throw new ProjectServiceContractException(
+                "external_command_unsupported",
+                "Unsupported external index command.")
+        };
+        var disposition = coordinator.RequestIndex(kind, IndexRequestOrigin.UnityWindow);
+        if (disposition == IndexRequestDisposition.Started)
+        {
+            activeIndexCommand = command;
+            workerPhase = "reconciling";
+            processedRecords = 0;
+            totalRecords = 0;
+            return;
+        }
+
+        store.CompleteClaim(
+            command,
+            configuration,
+            "rejected",
+            clock.UtcNow,
+            "index_not_admitted",
+            "The current Project Service state cannot admit this index command.");
+    }
+
+    private void PublishStatus(bool forceFailed)
+    {
+        var snapshot = coordinator.Snapshot();
+        process.Refresh();
+        var serviceState = forceFailed
+            ? "failed"
+            : snapshot.Phase switch
+            {
+                ServicePhase.Stopped => "stopped",
+                ServicePhase.Idle => "idle",
+                ServicePhase.Running => "running",
+                ServicePhase.Draining => "draining",
+                _ => throw new ArgumentOutOfRangeException()
+            };
+        var status = new ExternalServiceStatus(
+            activeGeneration ?? "",
+            assetCount,
+            configuration.ConfigurationHash,
+            checked((long)process.TotalProcessorTime.TotalMilliseconds),
+            databaseBytes,
+            snapshot.TailPending || snapshot.DirtyAfterDrain,
+            edgeCount,
+            elapsed.ElapsedMilliseconds,
+            snapshot.HasCompleteActiveIndex,
+            configuration.InstanceId,
+            lastError,
+            configuration.PackageVersion,
+            snapshot.Paused,
+            processedRecords,
+            configuration.ProjectId,
+            serviceState,
+            ExternalControlProtocol.StatusSchema,
+            totalRecords,
+            ExternalControlProtocol.FormatUtc(clock.UtcNow),
+            workerPhase,
+            process.WorkingSet64);
+        store.WriteStatus(status, configuration);
+    }
+
+    private void StartInternalJob()
+    {
+        if (activeIndexCommand != null || activeInternalJobId != null)
+        {
+            throw new InvalidOperationException("An index job already owns the adapter.");
+        }
+
+        activeInternalJobId = Guid.NewGuid().ToString("D");
+        workerPhase = "reconciling";
+        processedRecords = 0;
+        totalRecords = 0;
+    }
+
+    private static string BoundStatusError(string value)
+    {
+        var normalized = value.Normalize(System.Text.NormalizationForm.FormC);
+        if (normalized.Length <= 4096)
+        {
+            return normalized;
+        }
+
+        var length = 4096;
+        if (char.IsHighSurrogate(normalized[length - 1]))
+        {
+            length--;
+        }
+
+        return normalized[..length];
+    }
+}

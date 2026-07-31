@@ -1,0 +1,17 @@
+{
+  "name": "com.rice.unity-resdb",
+  "version": "0.3.0-preview.1",
+  "displayName": "Unity ResDB",
+  "description": "Project-isolated Unity resource facts for deterministic dependency and reverse-reference indexing.",
+  "unity": "2022.3",
+  "keywords": [
+    "unity-yaml",
+    "dependencies",
+    "editor",
+    "resource-index"
+  ],
+  "author": {
+    "name": "rice_without_ice"
+  },
+  "dependencies": {}
+}

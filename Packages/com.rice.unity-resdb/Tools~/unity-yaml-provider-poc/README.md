@@ -1,0 +1,110 @@
+# Unity ResDB Unity YAML Provider POC
+
+This test-only `.NET 10` external Worker POC implements Project #18 in
+independently reviewable slices. It freezes the Provider lifecycle,
+Evidence/Fact model, bounded FactBatch contract, and mandatory Unity YAML
+extension registry. YamlDotNet `18.1.0` is isolated behind a streamed Unity YAML
+envelope and a ResDB-owned structural event boundary.
+
+The Provider recognizes reviewed inline and block PPtr structures, normalizes
+Evidence, classifies relations, and leaves every valid nonzero GUID unresolved.
+Only the Aggregator may classify project, built-in, missing, excluded, or
+unavailable targets after it has the complete candidate identity/catalog view.
+Projects #19 and #20 receive test-only friend access; these POC types are not a
+public Package API.
+
+Golden fixtures cover all mandatory extensions, multi-document headers,
+anchors, `stripped` documents, supported Scalar styles, reference states,
+malformed input, cancellation, and reverse-query reconstruction. Failed or
+cancelled files cannot commit provisional FactBatch output. Reports include
+correctness, failure taxonomy, elapsed/CPU time, allocation, process memory,
+batch pressure, and anomaly data. Numeric budgets remain acceptance inputs.
+
+The POC does not start Unity, call AssetDatabase, write SQLite, publish a
+generation, inspect source content to choose a Provider, or modify source
+assets, `.meta`, Package or VCS files, user configuration, or Package versions.
+
+## Contract tests
+
+From the repository root:
+
+```powershell
+& 'Packages/com.rice.unity-resdb/Tools~/unity-yaml-provider-poc/scripts/Restore.ps1' `
+  -ProjectRoot '<output-unity-project>' `
+  -Initial
+& 'Packages/com.rice.unity-resdb/Tools~/unity-yaml-provider-poc/scripts/Run-Contract-Tests.ps1' `
+  -ProjectRoot '<output-unity-project>'
+```
+
+Generated state is limited to:
+
+```text
+<output-unity-project>/Library/ResDB/poc/unity-yaml-provider-v1/
+<output-unity-project>/Library/ResDB/reports/unity-yaml-provider-v1/runs/<run-id>/
+```
+
+Cleanup is explicit and ownership-checked:
+
+```powershell
+& 'Packages/com.rice.unity-resdb/Tools~/unity-yaml-provider-poc/scripts/Clean.ps1' `
+  -ProjectRoot '<output-unity-project>' `
+  -Confirm
+& 'Packages/com.rice.unity-resdb/Tools~/unity-yaml-provider-poc/scripts/Clean.ps1' `
+  -ProjectRoot '<output-unity-project>' `
+  -IncludeReports `
+  -Confirm
+```
+
+Contract-test evidence cannot approve production integration or lock numeric
+budgets.
+
+## Bounded representative-sample adjudication
+
+The real-sample mode consumes an independently verified parser-selection
+manifest and, when required, a separately captured comparison addendum. The
+addendum is evidence supplied for adjudication, never generated truth. Every
+eligible source and `.meta` pair is read through the stable-reader contract.
+Its identity and content seals must match before parsing and are revalidated
+before any provisional Fact is counted as committed.
+
+Create a comparison request below the selected output project's
+`Library/ResDB`, then capture the locked source/meta pairs:
+
+```powershell
+& 'Packages/com.rice.unity-resdb/Tools~/unity-yaml-provider-poc/scripts/Run-RealSample.ps1' `
+  -Mode CaptureComparisonAddendum `
+  -SourceProjectRoot '<read-only-source-unity-project>' `
+  -OutputProjectRoot '<output-unity-project>' `
+  -ComparisonRequestPath '<output-unity-project>/Library/ResDB/<request>.json'
+```
+
+Adjudicate only entries in the locked manifest and comparison addendum:
+
+```powershell
+& 'Packages/com.rice.unity-resdb/Tools~/unity-yaml-provider-poc/scripts/Run-RealSample.ps1' `
+  -Mode Adjudicate `
+  -SourceProjectRoot '<read-only-source-unity-project>' `
+  -OutputProjectRoot '<output-unity-project>' `
+  -RunId '<same-run-id>' `
+  -ManifestPath '<output-unity-project>/Library/ResDB/<manifest>.json' `
+  -VerificationPath '<output-unity-project>/Library/ResDB/<verification>.json' `
+  -ComparisonAddendumPath '<output-unity-project>/Library/ResDB/reports/unity-yaml-provider-v1/runs/<same-run-id>/comparison-addendum.json'
+```
+
+The launcher enforces independent source admission, per-file time, stage time,
+and Working Set guards. `LargeSourceMiB` selects the locked-text processing
+lane, not a larger resource budget. Both lanes use the same YamlDotNet Provider,
+Fact/Evidence contracts, and provisional commit boundary. The locked-text lane
+feeds hashing and Parser decoding from one strong-identity handle and validates
+the locked length, hash, and path identity at EOF.
+
+Every failed or timed-out attempt records its class, elapsed time, bytes read,
+diagnostics, provisional counts, and zero committed Facts. The production
+default requires a complete candidate and preserves the prior generation on
+any file failure. The Provider does not filter, split, rewrite, reimport, or
+otherwise modify large source assets; alternate coverage policy requires a
+separate generic, versioned design.
+
+Detailed paths, GUIDs, hashes, Evidence, machine identities, and performance
+measurements remain only in ignored `Library/ResDB` artifacts or external
+acceptance records. They are not copied into tracked summaries.

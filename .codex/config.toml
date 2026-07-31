@@ -1,0 +1,37 @@
+# Project-scoped MCP configuration for the UnityResDB FixtureProject.
+# Do not use MCP for Unity's "Configure Codex" action; it writes user-level config.
+[mcp_servers.unity_fixture]
+url = "http://127.0.0.1:8080/mcp"
+startup_timeout_sec = 60
+tool_timeout_sec = 180
+# Project owner explicitly approved menu execution for unattended package tests.
+enabled_tools = [
+  "set_active_instance",
+  "read_console",
+  "run_tests",
+  "get_test_job",
+  "execute_menu_item",
+]
+
+# Project-scoped read-only ResDB for the nested Unity FixtureProject.
+[mcp_servers.unity_resdb]
+command = "powershell.exe"
+args = [
+  "-NoProfile",
+  "-NonInteractive",
+  "-ExecutionPolicy",
+  "Bypass",
+  "-File",
+  'FixtureProject\Library\ResDB\runtime\Start-UnityResDBMcp.ps1',
+  "-ProjectRoot",
+  "FixtureProject",
+]
+startup_timeout_sec = 60
+tool_timeout_sec = 30
+enabled_tools = [
+  "resdb_status",
+  "res_search",
+  "res_get",
+  "res_dependencies",
+  "res_references",
+]

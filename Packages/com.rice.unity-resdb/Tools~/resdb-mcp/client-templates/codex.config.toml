@@ -1,0 +1,23 @@
+# Merge this project-scoped entry into <Unity project>/.codex/config.toml.
+# The AI workspace root must be the Unity project root.
+[mcp_servers.unity_resdb]
+command = "powershell.exe"
+args = [
+  "-NoProfile",
+  "-NonInteractive",
+  "-ExecutionPolicy",
+  "Bypass",
+  "-File",
+  'Library\ResDB\runtime\Start-UnityResDBMcp.ps1',
+  "-ProjectRoot",
+  ".",
+]
+startup_timeout_sec = 60
+tool_timeout_sec = 30
+enabled_tools = [
+  "resdb_status",
+  "res_search",
+  "res_get",
+  "res_dependencies",
+  "res_references",
+]

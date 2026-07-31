@@ -1,0 +1,20 @@
+# Protocol payload checksums cover exact bytes; fixtures must remain LF on every checkout.
+docs/contracts/examples/**/*.jsonl text eol=lf
+docs/contracts/examples/**/*.json text eol=lf
+
+# Unity writes empty YAML scalar values with a trailing space.
+*.meta whitespace=-blank-at-eol
+*.mat whitespace=-blank-at-eol
+*.prefab whitespace=-blank-at-eol
+*.unity whitespace=-blank-at-eol
+*.asset whitespace=-blank-at-eol
+Packages/com.rice.unity-resdb/Tools~/resdb-mcp/licenses/dotnet-runtime-THIRD-PARTY-NOTICES.txt whitespace=-blank-at-eol,-blank-at-eof
+
+# Unity-authored fixture serialization and GUID metadata must not change with
+# the checkout platform. The PNG is an opaque binary source asset.
+FixtureProject/Assets/ResDBFixtures.meta text eol=lf
+FixtureProject/Assets/ResDBFixtures/**/*.meta text eol=lf
+FixtureProject/Assets/ResDBFixtures/**/*.mat text eol=lf
+FixtureProject/Assets/ResDBFixtures/**/*.prefab text eol=lf
+FixtureProject/Assets/ResDBFixtures/**/*.unity text eol=lf
+FixtureProject/Assets/ResDBFixtures/**/*.png binary

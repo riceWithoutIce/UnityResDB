@@ -1,0 +1,32 @@
+[CmdletBinding()]
+param(
+    [switch] $Initial,
+    [string] $ProjectRoot
+)
+
+. (Join-Path $PSScriptRoot 'Provider.Common.ps1')
+if (-not [string]::IsNullOrWhiteSpace($ProjectRoot)) {
+    Set-ProviderProject -ProjectRoot $ProjectRoot
+}
+
+$state = Initialize-ProviderToolchain
+$lockArguments = if ($Initial) {
+    @('--force-evaluate', '-p:RestoreLockedMode=false')
+} else {
+    @('--locked-mode')
+}
+
+Invoke-ProviderDotNet -Arguments (@(
+    'restore',
+    $script:ProviderProject,
+    '--configfile', $script:ProviderNuGetConfig
+) + $lockArguments + @(
+    '-p:RestoreFallbackFolders=',
+    '-p:RestoreAdditionalProjectFallbackFolders=',
+    "-p:ProviderArtifactsRoot=$($state.Layout.ArtifactsRoot)"
+)) -ToolchainState $state
+
+$assetsPath = Join-Path $state.Layout.ArtifactsRoot (
+    'obj\UnityResDB.UnityYamlProvider.Poc\project.assets.json')
+Assert-ProviderRestoreIsolation -AssetsPath $assetsPath -ToolchainState $state
+Write-Host "Unity YAML Provider restore complete. Packages: $($state.Layout.PackagesRoot)"

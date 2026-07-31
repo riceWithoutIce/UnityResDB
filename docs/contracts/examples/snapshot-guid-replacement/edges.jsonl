@@ -1,0 +1,3 @@
+{"record_type":"dependency_edge","relation_kind":"asset_database_direct","source_guid":"22222222222222222222222222222222","target_guid":"11111111111111111111111111111111"}
+{"record_type":"dependency_edge","relation_kind":"asset_database_direct","source_guid":"33333333333333333333333333333333","target_guid":"22222222222222222222222222222222"}
+{"record_type":"dependency_edge","relation_kind":"asset_database_direct","source_guid":"44444444444444444444444444444444","target_guid":"33333333333333333333333333333333"}

@@ -1,0 +1,13 @@
+fileFormatVersion: 2
+guid: cb6edf97b44e40a1b24be8c0aee0d120
+labels:
+- fixture
+- reference-probe
+- shader
+ShaderImporter:
+  externalObjects: {}
+  defaultTextures: []
+  nonModifiableTextures: []
+  userData: 
+  assetBundleName: 
+  assetBundleVariant: 

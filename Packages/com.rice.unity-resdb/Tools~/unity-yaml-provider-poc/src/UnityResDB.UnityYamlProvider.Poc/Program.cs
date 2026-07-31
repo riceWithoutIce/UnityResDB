@@ -1,0 +1,79 @@
+namespace Rice.UnityResDB.UnityYamlProvider;
+
+internal static class Program
+{
+    private const string SuiteRevision = "unity-yaml-provider-contract-v1-slice-6";
+
+    public static int Main(string[] args)
+    {
+        try
+        {
+            if (args.Length > 0 && string.Equals(args[0], "--mode", StringComparison.Ordinal))
+            {
+                if (args.Length < 2)
+                {
+                    throw new ArgumentException("--mode requires a value.");
+                }
+
+                var modeArguments = args.Skip(2).ToArray();
+                return args[1] switch
+                {
+                    "comparison-addendum-create" =>
+                        new RealSampleAdjudicationRunner().CreateComparisonAddendum(
+                            ComparisonAddendumCreateOptions.Parse(modeArguments)),
+                    "real-sample-adjudicate" =>
+                        new RealSampleAdjudicationRunner().Adjudicate(
+                            RealSampleAdjudicationOptions.Parse(modeArguments)),
+                    _ => throw new ArgumentException($"Unknown mode: {args[1]}")
+                };
+            }
+
+            var options = PocOptions.Parse(args);
+            var startedUtc = DateTimeOffset.UtcNow;
+            var fixtures = ContractTestSuite.Run();
+            var passed = fixtures.Count(value => value.Passed);
+            var goldenDiscovery = GoldenDiscoverySuite.Run(options);
+            var decision = passed != fixtures.Count
+                ? "stop_contract_failure"
+                : goldenDiscovery.Passed
+                    ? "ready_for_factbatch_aggregator_integration"
+                    : "stop_golden_hard_gate_failure";
+            var report = new ContractReport(
+                "unity-resdb-unity-yaml-provider-contract-v1",
+                SuiteRevision,
+                options.RunId,
+                startedUtc,
+                DateTimeOffset.UtcNow,
+                Environment.GetEnvironmentVariable("UNITY_YAML_PROVIDER_RESDB_COMMIT") ?? "unknown",
+                Environment.GetEnvironmentVariable("UNITY_YAML_PROVIDER_SOURCE_STATE") ?? "unknown",
+                UnityYamlExtensionRegistry.RegistryVersion,
+                YamlDotNetUnitySyntaxParser.CandidateVersion,
+                UnityYamlExtensionRegistry.ReviewedUnityYamlExtensions,
+                decision,
+                fixtures,
+                goldenDiscovery,
+                "This slice validates Provider routing and lifecycle, the pinned YamlDotNet Unity syntax layer, structural PPtr normalization, unresolved target facts, six reviewed extension fixtures, Fact-derived reverse queries, and transactional rollback after provisional batches. Target state is intentionally deferred until the Aggregator sees the complete candidate identity/catalog view. Synthetic sources, identity metadata, the corpus manifest, and reports are generated only below the selected project's Library/ResDB. It does not scan Assets or Packages, call Unity or AssetDatabase, write SQLite, publish a generation, or modify source assets, metadata, Package manifests, VCS files, or user configuration.");
+            var reportRunRoot = options.CreateReportRunRoot();
+            ContractReportWriter.Write(reportRunRoot, report);
+
+            Console.WriteLine($"Provider contract fixtures: {passed}/{fixtures.Count}");
+            Console.WriteLine(
+                $"Golden discovery fixtures: " +
+                $"{goldenDiscovery.Fixtures.Count(value => value.Passed)}/" +
+                $"{goldenDiscovery.Fixtures.Count}");
+            Console.WriteLine(
+                $"Golden reverse queries: " +
+                $"{goldenDiscovery.ReverseQueries.Count(value => value.Passed)}/" +
+                $"{goldenDiscovery.ReverseQueries.Count}");
+            Console.WriteLine($"Decision: {decision}");
+            Console.WriteLine($"Report JSON: {Path.Combine(reportRunRoot, "report.json")}");
+            Console.WriteLine($"Report Markdown: {Path.Combine(reportRunRoot, "report.md")}");
+            return passed == fixtures.Count && goldenDiscovery.Passed ? 0 : 1;
+        }
+        catch (Exception exception)
+        {
+            Console.Error.WriteLine(exception.ToString());
+            return 2;
+        }
+    }
+}

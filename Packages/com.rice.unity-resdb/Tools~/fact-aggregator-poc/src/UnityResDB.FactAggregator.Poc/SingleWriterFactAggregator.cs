@@ -1,0 +1,621 @@
+using System.Diagnostics;
+using System.Threading.Channels;
+
+namespace Rice.UnityResDB.FactAggregator;
+
+internal sealed record AggregatorResourceMeasurement(
+    long ElapsedMicroseconds,
+    long CpuMicroseconds,
+    long ManagedAllocatedBytes,
+    long WorkingSetBeforeBytes,
+    long ProcessPeakWorkingSetBytes,
+    long WorkingSetAfterBytes,
+    long PrivateBytesBefore,
+    long ObservedPeakPrivateBytes,
+    long PrivateBytesAfter,
+    int Gen0Collections,
+    int Gen1Collections,
+    int Gen2Collections);
+
+internal sealed record AggregatorRunMetrics(
+    int ChannelCapacity,
+    int QueueHighWater,
+    long BackpressureWaitCount,
+    long PublishedMessageCount,
+    long ProcessedMessageCount,
+    long IdentityCount,
+    long TargetCatalogBatchCount,
+    long TargetCatalogEntryCount,
+    long SerializedTargetCatalogBytes,
+    int CandidateCatalogCompletionCount,
+    long StartedAttemptCount,
+    long CompletedAttemptCount,
+    long FailedAttemptCount,
+    long CancelledAttemptCount,
+    long FactBatchCount,
+    long FactCount,
+    long SerializedFactBytes,
+    int MaximumOpenAttempts,
+    int WriterLoopCount,
+    int WriterConnectionCount,
+    int BaselineReaderConnectionCount,
+    int MaximumConcurrentWriterOperations,
+    AggregatorResourceMeasurement Resources);
+
+internal sealed record AggregatorRunResult(
+    string DatabasePath,
+    StagingDatabaseSnapshot Database,
+    AggregatorRunMetrics Metrics);
+
+internal sealed class SingleWriterFactAggregator : IAsyncDisposable
+{
+    private readonly AggregatorLimits limits;
+    private readonly BoundedAggregatorQueue queue;
+    private readonly AggregatorDatabase database;
+    private readonly Dictionary<string, AttemptState> attempts = new(StringComparer.Ordinal);
+    private readonly Process process = Process.GetCurrentProcess();
+    private readonly ResourceSnapshot resourceBefore;
+    private readonly Stopwatch stopwatch = Stopwatch.StartNew();
+    private readonly Task<AggregatorRunResult> worker;
+    private long publishedMessageCount;
+    private long processedMessageCount;
+    private long identityCount;
+    private long targetCatalogBatchCount;
+    private long targetCatalogEntryCount;
+    private long serializedTargetCatalogBytes;
+    private long startedAttemptCount;
+    private long completedAttemptCount;
+    private long failedAttemptCount;
+    private long cancelledAttemptCount;
+    private long factBatchCount;
+    private long factCount;
+    private long serializedFactBytes;
+    private int maximumOpenAttempts;
+    private int nextTargetCatalogBatchSequence;
+    private int candidateCatalogCompletionCount;
+    private int activeWriterOperations;
+    private int maximumConcurrentWriterOperations;
+    private bool completionRequested;
+    private bool candidateCatalogCompleted;
+    private bool disposed;
+
+    public SingleWriterFactAggregator(
+        string databasePath,
+        AggregatorLimits limits,
+        BaselineGenerationInput? baseline = null)
+    {
+        this.limits = (limits ?? throw new ArgumentNullException(nameof(limits))).Validate();
+        resourceBefore = ResourceSnapshot.Capture(process);
+        queue = new BoundedAggregatorQueue(this.limits.ChannelCapacity);
+        database = new AggregatorDatabase(databasePath, baseline);
+        worker = Task.Run(RunWorkerAsync);
+    }
+
+    internal long CurrentBackpressureWaitCount => queue.BackpressureWaitCount;
+
+    public async ValueTask PublishAsync(
+        AggregatorMessage message,
+        CancellationToken cancellationToken = default)
+    {
+        ObjectDisposedException.ThrowIf(disposed, this);
+        ArgumentNullException.ThrowIfNull(message);
+        if (completionRequested)
+        {
+            throw new InvalidOperationException("Aggregator input is already complete.");
+        }
+
+        await queue.WriteAsync(message, cancellationToken).ConfigureAwait(false);
+        Interlocked.Increment(ref publishedMessageCount);
+    }
+
+    public async Task<AggregatorRunResult> CompleteAsync()
+    {
+        ObjectDisposedException.ThrowIf(disposed, this);
+        if (!completionRequested)
+        {
+            completionRequested = true;
+            queue.Complete();
+        }
+
+        return await worker.ConfigureAwait(false);
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (disposed)
+        {
+            return;
+        }
+
+        disposed = true;
+        if (!completionRequested)
+        {
+            completionRequested = true;
+            queue.Complete();
+        }
+
+        try
+        {
+            await worker.ConfigureAwait(false);
+        }
+        catch
+        {
+        }
+
+        database.Dispose();
+        process.Dispose();
+    }
+
+    private async Task<AggregatorRunResult> RunWorkerAsync()
+    {
+        try
+        {
+            while (await queue.ReadAsync().ConfigureAwait(false) is { } message)
+            {
+                if (limits.ArtificialMessageDelayMilliseconds != 0)
+                {
+                    await Task.Delay(limits.ArtificialMessageDelayMilliseconds)
+                        .ConfigureAwait(false);
+                }
+
+                ProcessMessage(message);
+                processedMessageCount++;
+            }
+
+            if (attempts.Count != 0)
+            {
+                throw new AggregatorContractException(
+                    "open_attempts_at_end",
+                    "Aggregator input completed with open file attempts.");
+            }
+
+            if (!candidateCatalogCompleted)
+            {
+                throw new AggregatorContractException(
+                    "candidate_catalog_not_completed",
+                    "A candidate cannot validate before its full identity/catalog view is sealed.");
+            }
+
+            var snapshot = InWriterOperation(database.ValidateAndSnapshot);
+            stopwatch.Stop();
+            var resources = MeasureResources();
+            return new AggregatorRunResult(
+                database.DatabasePath,
+                snapshot,
+                new AggregatorRunMetrics(
+                    limits.ChannelCapacity,
+                    queue.HighWater,
+                    queue.BackpressureWaitCount,
+                    publishedMessageCount,
+                    processedMessageCount,
+                    identityCount,
+                    targetCatalogBatchCount,
+                    targetCatalogEntryCount,
+                    serializedTargetCatalogBytes,
+                    candidateCatalogCompletionCount,
+                    startedAttemptCount,
+                    completedAttemptCount,
+                    failedAttemptCount,
+                    cancelledAttemptCount,
+                    factBatchCount,
+                    factCount,
+                    serializedFactBytes,
+                    maximumOpenAttempts,
+                    WriterLoopCount: 1,
+                    WriterConnectionCount: 1,
+                    database.BaselineReaderConnectionCount,
+                    maximumConcurrentWriterOperations,
+                    resources));
+        }
+        catch (Exception exception)
+        {
+            queue.Complete(exception);
+            throw;
+        }
+    }
+
+    private void ProcessMessage(AggregatorMessage message)
+    {
+        switch (message)
+        {
+            case AssetIdentityAccepted accepted:
+                RequireCandidateCatalogOpen();
+                InWriterOperation(() => database.AcceptIdentity(
+                    accepted.Identity ?? throw new AggregatorContractException(
+                        "missing_identity",
+                        "AssetIdentityAccepted requires an identity.")));
+                identityCount++;
+                return;
+            case TargetCatalogBatchAccepted catalog:
+                AcceptTargetCatalogBatch(catalog);
+                return;
+            case CandidateCatalogCompleted completed:
+                CompleteCandidateCatalog(completed);
+                return;
+            case ProviderFileStarted started:
+                StartAttempt(started);
+                return;
+            case FactBatchProduced batch:
+                WriteBatch(batch);
+                return;
+            case ProviderFileCompleted completed:
+                CompleteAttempt(completed);
+                return;
+            case ProviderFileFailed failed:
+                FailAttempt(failed);
+                return;
+            default:
+                throw new AggregatorContractException(
+                    "unknown_message",
+                    $"Unsupported Aggregator message: {message.GetType().Name}");
+        }
+    }
+
+    private void AcceptTargetCatalogBatch(TargetCatalogBatchAccepted message)
+    {
+        RequireCandidateCatalogOpen();
+        var batch = (message.Batch ?? throw new AggregatorContractException(
+            "missing_target_catalog_batch",
+            "TargetCatalogBatchAccepted requires a batch."))
+            .Validate(limits.TargetCatalogBatchLimits);
+        if (batch.Sequence != nextTargetCatalogBatchSequence)
+        {
+            throw new AggregatorContractException(
+                "target_catalog_sequence_mismatch",
+                "Target catalog batch sequences must be contiguous and zero-based.");
+        }
+
+        InWriterOperation(() => database.AcceptTargetCatalogBatch(batch));
+        nextTargetCatalogBatchSequence++;
+        targetCatalogBatchCount++;
+        targetCatalogEntryCount = checked(targetCatalogEntryCount + batch.Entries.Count);
+        serializedTargetCatalogBytes = checked(
+            serializedTargetCatalogBytes + batch.SerializedByteCount);
+    }
+
+    private void CompleteCandidateCatalog(CandidateCatalogCompleted message)
+    {
+        RequireCandidateCatalogOpen();
+        if (message.IdentityCount < 0 || message.TargetCatalogBatchCount < 0 ||
+            message.TargetCatalogEntryCount < 0 || message.SerializedTargetCatalogBytes < 0)
+        {
+            throw new AggregatorContractException(
+                "invalid_candidate_catalog_terminal",
+                "Candidate catalog terminal counts cannot be negative.");
+        }
+
+        if (message.IdentityCount != identityCount ||
+            message.TargetCatalogBatchCount != targetCatalogBatchCount ||
+            message.TargetCatalogEntryCount != targetCatalogEntryCount ||
+            message.SerializedTargetCatalogBytes != serializedTargetCatalogBytes)
+        {
+            throw new AggregatorContractException(
+                "candidate_catalog_count_mismatch",
+                "Candidate catalog terminal counts do not match accepted identities and batches.");
+        }
+
+        candidateCatalogCompleted = true;
+        candidateCatalogCompletionCount++;
+    }
+
+    private void RequireCandidateCatalogOpen()
+    {
+        if (candidateCatalogCompleted)
+        {
+            throw new AggregatorContractException(
+                "candidate_catalog_already_completed",
+                "No identity or catalog message may follow the candidate catalog terminal.");
+        }
+    }
+
+    private void StartAttempt(ProviderFileStarted message)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(message.AttemptId);
+        AggregatorValue.RequireLogicalPath(message.SourcePath, nameof(message.SourcePath));
+        AggregatorValue.RequireGuid(message.SourceGuid, nameof(message.SourceGuid));
+        ArgumentException.ThrowIfNullOrWhiteSpace(message.Provider);
+        ArgumentException.ThrowIfNullOrWhiteSpace(message.RegistryVersion);
+        if (attempts.Count == limits.MaximumOpenAttempts)
+        {
+            throw new AggregatorContractException(
+                "open_attempt_limit",
+                "Aggregator open-attempt limit was reached.");
+        }
+
+        if (attempts.ContainsKey(message.AttemptId))
+        {
+            throw new AggregatorContractException(
+                "duplicate_attempt",
+                "Aggregator attempt IDs must be unique within a staging run.");
+        }
+
+        InWriterOperation(() => database.StartAttempt(message));
+        attempts.Add(message.AttemptId, new AttemptState(message));
+        startedAttemptCount++;
+        maximumOpenAttempts = Math.Max(maximumOpenAttempts, attempts.Count);
+    }
+
+    private void WriteBatch(FactBatchProduced message)
+    {
+        var attempt = RequireAttempt(message.AttemptId, message.SourcePath);
+        var batch = (message.Batch ?? throw new AggregatorContractException(
+            "missing_fact_batch",
+            "FactBatchProduced requires a batch.")).Validate(limits.FactBatchLimits);
+        if (batch.Sequence != attempt.NextBatchSequence)
+        {
+            throw new AggregatorContractException(
+                "batch_sequence_mismatch",
+                "FactBatch sequences must be contiguous and zero-based per attempt.");
+        }
+
+        foreach (var fact in batch.Facts)
+        {
+            if (!string.Equals(fact.SourceGuid, attempt.Started.SourceGuid, StringComparison.Ordinal) ||
+                !string.Equals(
+                    fact.Evidence.SourcePath,
+                    attempt.Started.SourcePath,
+                    StringComparison.Ordinal) ||
+                !string.Equals(
+                    fact.Evidence.Provider,
+                    attempt.Started.Provider,
+                    StringComparison.Ordinal))
+            {
+                throw new AggregatorContractException(
+                    "fact_attempt_identity_mismatch",
+                    "A FactBatch cannot contain facts for another source or Provider.");
+            }
+        }
+
+        InWriterOperation(() => database.WriteBatch(attempt.Started, message));
+        attempt.NextBatchSequence++;
+        attempt.BatchCount++;
+        attempt.FactCount = checked(attempt.FactCount + batch.Facts.Count);
+        attempt.SerializedFactBytes = checked(
+            attempt.SerializedFactBytes + batch.SerializedByteCount);
+        factBatchCount++;
+        factCount = checked(factCount + batch.Facts.Count);
+        serializedFactBytes = checked(serializedFactBytes + batch.SerializedByteCount);
+    }
+
+    private void CompleteAttempt(ProviderFileCompleted message)
+    {
+        var attempt = RequireAttempt(message.AttemptId, message.SourcePath);
+        RequireTerminalCounts(
+            attempt,
+            message.BatchCount,
+            message.FactCount,
+            message.SerializedFactBytes);
+        InWriterOperation(() => database.CompleteAttempt(attempt.Started, message));
+        attempts.Remove(message.AttemptId);
+        completedAttemptCount++;
+    }
+
+    private void FailAttempt(ProviderFileFailed message)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(message.FailureCode);
+        ArgumentException.ThrowIfNullOrWhiteSpace(message.FailureMessage);
+        var attempt = RequireAttempt(message.AttemptId, message.SourcePath);
+        if (attempt.BatchCount != message.ProvisionalBatchCount ||
+            attempt.FactCount != message.ProvisionalFactCount)
+        {
+            throw new AggregatorContractException(
+                "failed_terminal_count_mismatch",
+                "FileFailed did not account for every provisional batch and fact.");
+        }
+
+        InWriterOperation(() => database.FailAttempt(attempt.Started, message));
+        attempts.Remove(message.AttemptId);
+        if (message.Cancelled)
+        {
+            cancelledAttemptCount++;
+        }
+        else
+        {
+            failedAttemptCount++;
+        }
+    }
+
+    private AttemptState RequireAttempt(string attemptId, string sourcePath)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(attemptId);
+        if (!attempts.TryGetValue(attemptId, out var attempt))
+        {
+            throw new AggregatorContractException(
+                "unknown_attempt",
+                "Aggregator message references an unknown or terminal attempt.");
+        }
+
+        if (!string.Equals(attempt.Started.SourcePath, sourcePath, StringComparison.Ordinal))
+        {
+            throw new AggregatorContractException(
+                "attempt_path_mismatch",
+                "Aggregator message source path differs from FileStarted.");
+        }
+
+        return attempt;
+    }
+
+    private static void RequireTerminalCounts(
+        AttemptState attempt,
+        int batchCount,
+        int factCount,
+        long serializedFactBytes)
+    {
+        if (attempt.BatchCount != batchCount || attempt.FactCount != factCount ||
+            attempt.SerializedFactBytes != serializedFactBytes)
+        {
+            throw new AggregatorContractException(
+                "completed_terminal_count_mismatch",
+                "FileCompleted did not account for every provisional batch and fact.");
+        }
+    }
+
+    private void InWriterOperation(Action action)
+    {
+        InWriterOperation(() =>
+        {
+            action();
+            return true;
+        });
+    }
+
+    private TResult InWriterOperation<TResult>(Func<TResult> action)
+    {
+        activeWriterOperations++;
+        maximumConcurrentWriterOperations = Math.Max(
+            maximumConcurrentWriterOperations,
+            activeWriterOperations);
+        try
+        {
+            return action();
+        }
+        finally
+        {
+            activeWriterOperations--;
+        }
+    }
+
+    private AggregatorResourceMeasurement MeasureResources()
+    {
+        var after = ResourceSnapshot.Capture(process);
+        return new AggregatorResourceMeasurement(
+            ToMicroseconds(stopwatch.ElapsedTicks),
+            Math.Max(0, checked((after.CpuTime - resourceBefore.CpuTime).Ticks / 10)),
+            Math.Max(0, after.ManagedAllocatedBytes - resourceBefore.ManagedAllocatedBytes),
+            resourceBefore.WorkingSetBytes,
+            Math.Max(
+                resourceBefore.ProcessPeakWorkingSetBytes,
+                after.ProcessPeakWorkingSetBytes),
+            after.WorkingSetBytes,
+            resourceBefore.PrivateBytes,
+            Math.Max(resourceBefore.PrivateBytes, after.PrivateBytes),
+            after.PrivateBytes,
+            after.Gen0Collections - resourceBefore.Gen0Collections,
+            after.Gen1Collections - resourceBefore.Gen1Collections,
+            after.Gen2Collections - resourceBefore.Gen2Collections);
+    }
+
+    private static long ToMicroseconds(long stopwatchTicks)
+    {
+        return checked(stopwatchTicks * 1_000_000L / Stopwatch.Frequency);
+    }
+
+    private sealed class AttemptState
+    {
+        public AttemptState(ProviderFileStarted started)
+        {
+            Started = started;
+        }
+
+        public ProviderFileStarted Started { get; }
+
+        public int NextBatchSequence { get; set; }
+
+        public int BatchCount { get; set; }
+
+        public int FactCount { get; set; }
+
+        public long SerializedFactBytes { get; set; }
+    }
+
+    private sealed record ResourceSnapshot(
+        TimeSpan CpuTime,
+        long ManagedAllocatedBytes,
+        long WorkingSetBytes,
+        long ProcessPeakWorkingSetBytes,
+        long PrivateBytes,
+        int Gen0Collections,
+        int Gen1Collections,
+        int Gen2Collections)
+    {
+        public static ResourceSnapshot Capture(Process process)
+        {
+            process.Refresh();
+            return new ResourceSnapshot(
+                process.TotalProcessorTime,
+                GC.GetTotalAllocatedBytes(precise: true),
+                process.WorkingSet64,
+                process.PeakWorkingSet64,
+                process.PrivateMemorySize64,
+                GC.CollectionCount(0),
+                GC.CollectionCount(1),
+                GC.CollectionCount(2));
+        }
+    }
+}
+
+internal sealed class BoundedAggregatorQueue
+{
+    private readonly object sync = new();
+    private readonly Channel<AggregatorMessage> channel;
+    private int occupancy;
+    private int highWater;
+    private long backpressureWaitCount;
+
+    public BoundedAggregatorQueue(int capacity)
+    {
+        channel = Channel.CreateBounded<AggregatorMessage>(new BoundedChannelOptions(capacity)
+        {
+            SingleReader = true,
+            SingleWriter = false,
+            AllowSynchronousContinuations = false,
+            FullMode = BoundedChannelFullMode.Wait
+        });
+    }
+
+    public int HighWater => Volatile.Read(ref highWater);
+
+    public long BackpressureWaitCount => Interlocked.Read(ref backpressureWaitCount);
+
+    public async ValueTask WriteAsync(
+        AggregatorMessage message,
+        CancellationToken cancellationToken)
+    {
+        var waited = false;
+        while (true)
+        {
+            lock (sync)
+            {
+                if (channel.Writer.TryWrite(message))
+                {
+                    occupancy++;
+                    highWater = Math.Max(highWater, occupancy);
+                    return;
+                }
+            }
+
+            if (!waited)
+            {
+                Interlocked.Increment(ref backpressureWaitCount);
+                waited = true;
+            }
+
+            if (!await channel.Writer.WaitToWriteAsync(cancellationToken).ConfigureAwait(false))
+            {
+                throw new ChannelClosedException();
+            }
+        }
+    }
+
+    public async ValueTask<AggregatorMessage?> ReadAsync()
+    {
+        while (await channel.Reader.WaitToReadAsync().ConfigureAwait(false))
+        {
+            lock (sync)
+            {
+                if (channel.Reader.TryRead(out var message))
+                {
+                    occupancy--;
+                    return message;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    public void Complete(Exception? exception = null)
+    {
+        channel.Writer.TryComplete(exception);
+    }
+}

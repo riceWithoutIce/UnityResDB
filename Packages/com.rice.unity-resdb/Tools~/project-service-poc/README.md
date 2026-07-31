@@ -1,0 +1,97 @@
+# Unity ResDB Project Service POC
+
+This test-only `.NET 10 win-x64` POC implements independently reviewable slices
+of Project #20. It freezes Project Service bootstrap, lifecycle, ownership, and
+Index Worker dispatch boundaries, then adds bounded Watcher dirty hints and
+quiet-window aggregation plus a dependency-free streamed Manifest Reconcile
+model. Its final Integration B slice launches one real external Worker process
+and connects the reviewed Stable Reader, Unity YAML Provider, single-writer
+Fact Aggregator, SQLite staging, and immutable generation publisher.
+Integration C-2 adds a test-only adapter for the Unity Window's three fixed
+command slots, canonical Editor session observation, recoverable claim/ack,
+manual lifecycle control, and bounded service status publication.
+Integration C-3 adds one project Query Manager with a bounded 32-call queue,
+one database worker and one validated read-only SQLite connection, plus a
+current-user named-pipe broker shared by lightweight Codex stdio bridges.
+Integration C-4 adds the production Sidecar host, external Manifest scan,
+verified Worker dispatch, hosted Query Manager/broker, Unity Editor supervisor,
+and project launcher selection while retaining the explicit first-full gate.
+The production host now owns the reviewed bounded root Watchers, performs one
+offline-interval full reconcile after each start, widens Watcher batches to a
+correctness-first full reconcile, and coalesces changes during a Worker into
+one bounded follow-up tail.
+
+The contract requires visible Unity Window authority for project initialization
+and the first full index. Editor-open automatic start is allowed only after a
+complete active index exists. MCP observations cannot start the service, submit
+index work, wait for a worker, or create a lease.
+
+One checkout owns one exclusive service lease. Its persisted owner descriptor
+binds project and instance identity to PID, process start time, a launch ID, and
+a monotonic heartbeat. PID reuse alone cannot prove ownership. A second owner
+fails closed while the lease is held; an active descriptor can be recovered as
+stale only after the operating-system lease is absent.
+
+The lifecycle kernel permits at most one active Index Worker. Changes arriving
+during a job collapse into one bounded tail marker regardless of event count.
+Editor close stops an idle service immediately; a busy service enters draining,
+rejects new jobs, completes or fails the current job, preserves tail dirtiness,
+and exits.
+
+On Windows, one fixed-buffer recursive `FileSystemWatcher` is created per
+non-overlapping configured root, never per directory or file. Callbacks only map
+paths and update a bounded in-memory accumulator. Source and `.meta` hints pair
+to one resource key; repeated create/change/delete/rename hints collapse into
+operation flags. Detailed-path capacity, event rate, overflow, directory hints,
+Watcher errors, and invalid paths promote to sticky `bulk_dirty`, discard all
+path details, and retain only bounded reasons plus stability time.
+
+Manifest candidates store one compact logical record per resource with separate
+source and `.meta` fingerprints. Fixed-size JSONL chunks and fixed-fan-in merge
+passes provide path and GUID indexes without a giant array or GUID hash set.
+Targeted paths preserve unselected records, subtree selectors stream prefix
+replacement, and full selection handles offline/bulk/scope recovery. The diff
+keeps deletion, missing/orphan meta, move, same-path GUID replacement, Package
+replacement, and removal-from-scope meanings distinct.
+
+The Worker consumes one strict canonical request bound to a complete Manifest
+receipt and exact source roots. It emits project-local PID/start-identity
+heartbeats and one terminal result. One launch lock plus one child-held Worker
+lock prevent concurrent workers. Parser tasks share a bounded Aggregator queue,
+one Aggregator reader, and one SQLite writer connection. Cancellation, hard
+pressure, receipt mismatch, and invalid source bindings preserve the previous
+active generation; accurately marked abandoned staging is recovered without
+deleting unmarked or immutable generation directories.
+
+Each Unity YAML attempt can carry one linked deadline. Staging schema
+`external-fact-staging-v4` retains its attempt class, elapsed time, bytes read,
+diagnostics, provisional counts, committed Fact count, and failure details;
+timed-out attempts commit zero Facts. The production default requires
+`valid_complete`, so every source or `.meta` Provider failure preserves the
+active generation. This path does not filter, split, rewrite, or modify large
+source assets. Any degraded-publication or coverage-filter policy requires a
+separate generic, versioned configuration and is not bundled as a consumer
+preset.
+
+All generated state is confined to:
+
+```text
+<unity-project>/Library/ResDB/poc/project-service-v1/
+<unity-project>/Library/ResDB/reports/project-service-v1/runs/<run-id>/
+```
+
+Run from the repository root:
+
+```powershell
+& 'Packages/com.rice.unity-resdb/Tools~/project-service-poc/scripts/Restore.ps1' -Initial
+& 'Packages/com.rice.unity-resdb/Tools~/project-service-poc/scripts/Run-Contract-Tests.ps1'
+```
+
+The contract suite does not start Unity or activate production maintenance.
+C-4 hosts the production Service only against a synthetic Unity
+project created below the project-local POC workspace; it proves external scan,
+publication, startup recovery, Watcher-triggered replacement, broker query,
+Editor-close exit, and lease release without modifying Unity resources. The
+file control adapter writes only its fixed project-local control records. One
+disposable Windows Watcher smoke and all Manifest, Worker, SQLite, generation,
+and report files remain below `Library/ResDB`.

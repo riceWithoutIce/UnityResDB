@@ -1,0 +1,138 @@
+{
+  "document_type": "freshness_scenarios",
+  "protocol_schema_version": 1,
+  "scenarios": [
+    {
+      "name": "invalid_checksum_wins_over_offline",
+      "input": {"producer_availability":"offline","producer_phase":"ready","consumer_phase":"ready","has_complete_index":true,"producer_generation":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","consumer_generation":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","producer_settings_hash":"4cc307e00ae188b5729539e42a8a9d72b450aef8ba8c6fc664b5e77bd35ca1ae","consumer_settings_hash":"4cc307e00ae188b5729539e42a8a9d72b450aef8ba8c6fc664b5e77bd35ca1ae","produced_sequence":1,"applied_sequence":1,"producer_head_manifest_sha256":"eb70436605aaaa3712951888da2da84a97f5893c4e4b093c23faefd7664ef05f","consumer_head_manifest_sha256":"eb70436605aaaa3712951888da2da84a97f5893c4e4b093c23faefd7664ef05f","dirty":false,"pending_count":0,"producer_state_stable":true,"invalid_reasons":["checksum_mismatch"]},
+      "expected_freshness": "invalid",
+      "expected_reasons": ["checksum_mismatch", "producer_offline"]
+    },
+    {
+      "name": "reason_order_across_all_priority_groups",
+      "input": {"producer_availability":"offline","producer_phase":"building","consumer_phase":"building","has_complete_index":false,"producer_generation":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","consumer_generation":null,"producer_settings_hash":"4cc307e00ae188b5729539e42a8a9d72b450aef8ba8c6fc664b5e77bd35ca1ae","consumer_settings_hash":null,"produced_sequence":1,"applied_sequence":null,"producer_head_manifest_sha256":"eb70436605aaaa3712951888da2da84a97f5893c4e4b093c23faefd7664ef05f","consumer_head_manifest_sha256":null,"dirty":true,"pending_count":2,"producer_state_stable":false,"invalid_reasons":["coverage_mismatch","checksum_mismatch"]},
+      "expected_freshness": "invalid",
+      "expected_reasons": ["coverage_mismatch", "checksum_mismatch", "producer_offline", "producer_building", "consumer_building", "no_complete_index", "producer_state_changed", "producer_dirty", "pending_changes"]
+    },
+    {
+      "name": "offline_with_complete_index",
+      "input": {"producer_availability":"offline","producer_phase":"ready","consumer_phase":"ready","has_complete_index":true,"producer_generation":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","consumer_generation":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","producer_settings_hash":"4cc307e00ae188b5729539e42a8a9d72b450aef8ba8c6fc664b5e77bd35ca1ae","consumer_settings_hash":"4cc307e00ae188b5729539e42a8a9d72b450aef8ba8c6fc664b5e77bd35ca1ae","produced_sequence":1,"applied_sequence":1,"producer_head_manifest_sha256":"eb70436605aaaa3712951888da2da84a97f5893c4e4b093c23faefd7664ef05f","consumer_head_manifest_sha256":"eb70436605aaaa3712951888da2da84a97f5893c4e4b093c23faefd7664ef05f","dirty":false,"pending_count":0,"producer_state_stable":true,"invalid_reasons":[]},
+      "expected_freshness": "offline_snapshot",
+      "expected_reasons": ["producer_offline"]
+    },
+    {
+      "name": "offline_without_complete_index",
+      "input": {"producer_availability":"offline","producer_phase":"ready","consumer_phase":"unavailable","has_complete_index":false,"producer_generation":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","consumer_generation":null,"producer_settings_hash":"4cc307e00ae188b5729539e42a8a9d72b450aef8ba8c6fc664b5e77bd35ca1ae","consumer_settings_hash":null,"produced_sequence":1,"applied_sequence":null,"producer_head_manifest_sha256":"eb70436605aaaa3712951888da2da84a97f5893c4e4b093c23faefd7664ef05f","consumer_head_manifest_sha256":null,"dirty":false,"pending_count":0,"producer_state_stable":true,"invalid_reasons":[]},
+      "expected_freshness": "unavailable",
+      "expected_reasons": ["producer_offline", "no_complete_index"]
+    },
+    {
+      "name": "unknown_availability_with_complete_index",
+      "input": {"producer_availability":"unknown","producer_phase":"ready","consumer_phase":"ready","has_complete_index":true,"producer_generation":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","consumer_generation":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","producer_settings_hash":"4cc307e00ae188b5729539e42a8a9d72b450aef8ba8c6fc664b5e77bd35ca1ae","consumer_settings_hash":"4cc307e00ae188b5729539e42a8a9d72b450aef8ba8c6fc664b5e77bd35ca1ae","produced_sequence":1,"applied_sequence":1,"producer_head_manifest_sha256":"eb70436605aaaa3712951888da2da84a97f5893c4e4b093c23faefd7664ef05f","consumer_head_manifest_sha256":"eb70436605aaaa3712951888da2da84a97f5893c4e4b093c23faefd7664ef05f","dirty":false,"pending_count":0,"producer_state_stable":true,"invalid_reasons":[]},
+      "expected_freshness": "offline_snapshot",
+      "expected_reasons": ["producer_availability_unknown"]
+    },
+    {
+      "name": "initial_unknown_without_index",
+      "input": {"producer_availability":"unknown","producer_phase":"unavailable","consumer_phase":"unavailable","has_complete_index":false,"producer_generation":null,"consumer_generation":null,"producer_settings_hash":"4cc307e00ae188b5729539e42a8a9d72b450aef8ba8c6fc664b5e77bd35ca1ae","consumer_settings_hash":null,"produced_sequence":null,"applied_sequence":null,"producer_head_manifest_sha256":null,"consumer_head_manifest_sha256":null,"dirty":false,"pending_count":0,"producer_state_stable":true,"invalid_reasons":[]},
+      "expected_freshness": "unavailable",
+      "expected_reasons": ["producer_availability_unknown", "no_complete_index"]
+    },
+    {
+      "name": "producer_building_new_settings",
+      "input": {"producer_availability":"online","producer_phase":"building","consumer_phase":"ready","has_complete_index":true,"producer_generation":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","consumer_generation":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","producer_settings_hash":"6666666666666666666666666666666666666666666666666666666666666666","consumer_settings_hash":"4cc307e00ae188b5729539e42a8a9d72b450aef8ba8c6fc664b5e77bd35ca1ae","produced_sequence":1,"applied_sequence":1,"producer_head_manifest_sha256":"eb70436605aaaa3712951888da2da84a97f5893c4e4b093c23faefd7664ef05f","consumer_head_manifest_sha256":"eb70436605aaaa3712951888da2da84a97f5893c4e4b093c23faefd7664ef05f","dirty":false,"pending_count":0,"producer_state_stable":true,"invalid_reasons":[]},
+      "expected_freshness": "building",
+      "expected_reasons": ["producer_building", "settings_mismatch"]
+    },
+    {
+      "name": "producer_reconciling",
+      "input": {"producer_availability":"online","producer_phase":"reconciling","consumer_phase":"ready","has_complete_index":true,"producer_generation":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","consumer_generation":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","producer_settings_hash":"4cc307e00ae188b5729539e42a8a9d72b450aef8ba8c6fc664b5e77bd35ca1ae","consumer_settings_hash":"4cc307e00ae188b5729539e42a8a9d72b450aef8ba8c6fc664b5e77bd35ca1ae","produced_sequence":1,"applied_sequence":1,"producer_head_manifest_sha256":"eb70436605aaaa3712951888da2da84a97f5893c4e4b093c23faefd7664ef05f","consumer_head_manifest_sha256":"eb70436605aaaa3712951888da2da84a97f5893c4e4b093c23faefd7664ef05f","dirty":false,"pending_count":0,"producer_state_stable":true,"invalid_reasons":[]},
+      "expected_freshness": "building",
+      "expected_reasons": ["producer_reconciling"]
+    },
+    {
+      "name": "consumer_building_without_index",
+      "input": {"producer_availability":"online","producer_phase":"ready","consumer_phase":"building","has_complete_index":false,"producer_generation":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","consumer_generation":null,"producer_settings_hash":"4cc307e00ae188b5729539e42a8a9d72b450aef8ba8c6fc664b5e77bd35ca1ae","consumer_settings_hash":null,"produced_sequence":1,"applied_sequence":null,"producer_head_manifest_sha256":"eb70436605aaaa3712951888da2da84a97f5893c4e4b093c23faefd7664ef05f","consumer_head_manifest_sha256":null,"dirty":false,"pending_count":0,"producer_state_stable":true,"invalid_reasons":[]},
+      "expected_freshness": "building",
+      "expected_reasons": ["consumer_building", "no_complete_index"]
+    },
+    {
+      "name": "online_ready_without_index",
+      "input": {"producer_availability":"online","producer_phase":"ready","consumer_phase":"unavailable","has_complete_index":false,"producer_generation":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","consumer_generation":null,"producer_settings_hash":"4cc307e00ae188b5729539e42a8a9d72b450aef8ba8c6fc664b5e77bd35ca1ae","consumer_settings_hash":null,"produced_sequence":1,"applied_sequence":null,"producer_head_manifest_sha256":"eb70436605aaaa3712951888da2da84a97f5893c4e4b093c23faefd7664ef05f","consumer_head_manifest_sha256":null,"dirty":false,"pending_count":0,"producer_state_stable":true,"invalid_reasons":[]},
+      "expected_freshness": "unavailable",
+      "expected_reasons": ["no_complete_index"]
+    },
+    {
+      "name": "contradictory_consumer_tuple_is_invalid",
+      "input": {"producer_availability":"online","producer_phase":"ready","consumer_phase":"unavailable","has_complete_index":false,"producer_generation":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","consumer_generation":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","producer_settings_hash":"4cc307e00ae188b5729539e42a8a9d72b450aef8ba8c6fc664b5e77bd35ca1ae","consumer_settings_hash":"4cc307e00ae188b5729539e42a8a9d72b450aef8ba8c6fc664b5e77bd35ca1ae","produced_sequence":1,"applied_sequence":1,"producer_head_manifest_sha256":"eb70436605aaaa3712951888da2da84a97f5893c4e4b093c23faefd7664ef05f","consumer_head_manifest_sha256":"eb70436605aaaa3712951888da2da84a97f5893c4e4b093c23faefd7664ef05f","dirty":false,"pending_count":0,"producer_state_stable":true,"invalid_reasons":["state_invalid"]},
+      "expected_freshness": "invalid",
+      "expected_reasons": ["state_invalid", "no_complete_index"]
+    },
+    {
+      "name": "generation_and_settings_mismatch",
+      "input": {"producer_availability":"online","producer_phase":"ready","consumer_phase":"ready","has_complete_index":true,"producer_generation":"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb","consumer_generation":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","producer_settings_hash":"6666666666666666666666666666666666666666666666666666666666666666","consumer_settings_hash":"4cc307e00ae188b5729539e42a8a9d72b450aef8ba8c6fc664b5e77bd35ca1ae","produced_sequence":0,"applied_sequence":1,"producer_head_manifest_sha256":"128d2a156f1099d0f4cae91a80b48052e3b2fbf91748706211962f7a73295ac6","consumer_head_manifest_sha256":"eb70436605aaaa3712951888da2da84a97f5893c4e4b093c23faefd7664ef05f","dirty":false,"pending_count":0,"producer_state_stable":true,"invalid_reasons":[]},
+      "expected_freshness": "lagging",
+      "expected_reasons": ["generation_mismatch", "settings_mismatch"]
+    },
+    {
+      "name": "dirty_without_sequence_advance",
+      "input": {"producer_availability":"online","producer_phase":"ready","consumer_phase":"ready","has_complete_index":true,"producer_generation":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","consumer_generation":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","producer_settings_hash":"4cc307e00ae188b5729539e42a8a9d72b450aef8ba8c6fc664b5e77bd35ca1ae","consumer_settings_hash":"4cc307e00ae188b5729539e42a8a9d72b450aef8ba8c6fc664b5e77bd35ca1ae","produced_sequence":1,"applied_sequence":1,"producer_head_manifest_sha256":"eb70436605aaaa3712951888da2da84a97f5893c4e4b093c23faefd7664ef05f","consumer_head_manifest_sha256":"eb70436605aaaa3712951888da2da84a97f5893c4e4b093c23faefd7664ef05f","dirty":true,"pending_count":0,"producer_state_stable":true,"invalid_reasons":[]},
+      "expected_freshness": "lagging",
+      "expected_reasons": ["producer_dirty"]
+    },
+    {
+      "name": "pending_changes",
+      "input": {"producer_availability":"online","producer_phase":"ready","consumer_phase":"ready","has_complete_index":true,"producer_generation":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","consumer_generation":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","producer_settings_hash":"4cc307e00ae188b5729539e42a8a9d72b450aef8ba8c6fc664b5e77bd35ca1ae","consumer_settings_hash":"4cc307e00ae188b5729539e42a8a9d72b450aef8ba8c6fc664b5e77bd35ca1ae","produced_sequence":1,"applied_sequence":1,"producer_head_manifest_sha256":"eb70436605aaaa3712951888da2da84a97f5893c4e4b093c23faefd7664ef05f","consumer_head_manifest_sha256":"eb70436605aaaa3712951888da2da84a97f5893c4e4b093c23faefd7664ef05f","dirty":false,"pending_count":2,"producer_state_stable":true,"invalid_reasons":[]},
+      "expected_freshness": "lagging",
+      "expected_reasons": ["pending_changes"]
+    },
+    {
+      "name": "consumer_applying",
+      "input": {"producer_availability":"online","producer_phase":"ready","consumer_phase":"applying","has_complete_index":true,"producer_generation":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","consumer_generation":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","producer_settings_hash":"4cc307e00ae188b5729539e42a8a9d72b450aef8ba8c6fc664b5e77bd35ca1ae","consumer_settings_hash":"4cc307e00ae188b5729539e42a8a9d72b450aef8ba8c6fc664b5e77bd35ca1ae","produced_sequence":1,"applied_sequence":0,"producer_head_manifest_sha256":"eb70436605aaaa3712951888da2da84a97f5893c4e4b093c23faefd7664ef05f","consumer_head_manifest_sha256":"e70ac528a267c197016333319649869e5217facf0b44bc508f135af0185cbe0b","dirty":false,"pending_count":0,"producer_state_stable":true,"invalid_reasons":[]},
+      "expected_freshness": "lagging",
+      "expected_reasons": ["consumer_applying", "sequence_lag"]
+    },
+    {
+      "name": "producer_state_changed_during_composition",
+      "input": {"producer_availability":"online","producer_phase":"ready","consumer_phase":"ready","has_complete_index":true,"producer_generation":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","consumer_generation":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","producer_settings_hash":"4cc307e00ae188b5729539e42a8a9d72b450aef8ba8c6fc664b5e77bd35ca1ae","consumer_settings_hash":"4cc307e00ae188b5729539e42a8a9d72b450aef8ba8c6fc664b5e77bd35ca1ae","produced_sequence":1,"applied_sequence":1,"producer_head_manifest_sha256":"eb70436605aaaa3712951888da2da84a97f5893c4e4b093c23faefd7664ef05f","consumer_head_manifest_sha256":"eb70436605aaaa3712951888da2da84a97f5893c4e4b093c23faefd7664ef05f","dirty":false,"pending_count":0,"producer_state_stable":false,"invalid_reasons":[]},
+      "expected_freshness": "lagging",
+      "expected_reasons": ["producer_state_changed"]
+    },
+    {
+      "name": "sequence_lag",
+      "input": {"producer_availability":"online","producer_phase":"ready","consumer_phase":"ready","has_complete_index":true,"producer_generation":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","consumer_generation":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","producer_settings_hash":"4cc307e00ae188b5729539e42a8a9d72b450aef8ba8c6fc664b5e77bd35ca1ae","consumer_settings_hash":"4cc307e00ae188b5729539e42a8a9d72b450aef8ba8c6fc664b5e77bd35ca1ae","produced_sequence":1,"applied_sequence":0,"producer_head_manifest_sha256":"eb70436605aaaa3712951888da2da84a97f5893c4e4b093c23faefd7664ef05f","consumer_head_manifest_sha256":"e70ac528a267c197016333319649869e5217facf0b44bc508f135af0185cbe0b","dirty":false,"pending_count":0,"producer_state_stable":true,"invalid_reasons":[]},
+      "expected_freshness": "lagging",
+      "expected_reasons": ["sequence_lag"]
+    },
+    {
+      "name": "producer_failed_with_complete_index",
+      "input": {"producer_availability":"online","producer_phase":"failed","consumer_phase":"ready","has_complete_index":true,"producer_generation":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","consumer_generation":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","producer_settings_hash":"4cc307e00ae188b5729539e42a8a9d72b450aef8ba8c6fc664b5e77bd35ca1ae","consumer_settings_hash":"4cc307e00ae188b5729539e42a8a9d72b450aef8ba8c6fc664b5e77bd35ca1ae","produced_sequence":1,"applied_sequence":1,"producer_head_manifest_sha256":"eb70436605aaaa3712951888da2da84a97f5893c4e4b093c23faefd7664ef05f","consumer_head_manifest_sha256":"eb70436605aaaa3712951888da2da84a97f5893c4e4b093c23faefd7664ef05f","dirty":false,"pending_count":0,"producer_state_stable":true,"invalid_reasons":[]},
+      "expected_freshness": "lagging",
+      "expected_reasons": ["producer_failed"]
+    },
+    {
+      "name": "consumer_failed_with_complete_index",
+      "input": {"producer_availability":"online","producer_phase":"ready","consumer_phase":"failed","has_complete_index":true,"producer_generation":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","consumer_generation":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","producer_settings_hash":"4cc307e00ae188b5729539e42a8a9d72b450aef8ba8c6fc664b5e77bd35ca1ae","consumer_settings_hash":"4cc307e00ae188b5729539e42a8a9d72b450aef8ba8c6fc664b5e77bd35ca1ae","produced_sequence":1,"applied_sequence":1,"producer_head_manifest_sha256":"eb70436605aaaa3712951888da2da84a97f5893c4e4b093c23faefd7664ef05f","consumer_head_manifest_sha256":"eb70436605aaaa3712951888da2da84a97f5893c4e4b093c23faefd7664ef05f","dirty":false,"pending_count":0,"producer_state_stable":true,"invalid_reasons":[]},
+      "expected_freshness": "lagging",
+      "expected_reasons": ["consumer_failed"]
+    },
+    {
+      "name": "consumer_ahead_is_invalid",
+      "input": {"producer_availability":"online","producer_phase":"ready","consumer_phase":"ready","has_complete_index":true,"producer_generation":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","consumer_generation":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","producer_settings_hash":"4cc307e00ae188b5729539e42a8a9d72b450aef8ba8c6fc664b5e77bd35ca1ae","consumer_settings_hash":"4cc307e00ae188b5729539e42a8a9d72b450aef8ba8c6fc664b5e77bd35ca1ae","produced_sequence":0,"applied_sequence":1,"producer_head_manifest_sha256":"e70ac528a267c197016333319649869e5217facf0b44bc508f135af0185cbe0b","consumer_head_manifest_sha256":"eb70436605aaaa3712951888da2da84a97f5893c4e4b093c23faefd7664ef05f","dirty":false,"pending_count":0,"producer_state_stable":true,"invalid_reasons":["consumer_ahead"]},
+      "expected_freshness": "invalid",
+      "expected_reasons": ["consumer_ahead"]
+    },
+    {
+      "name": "equal_sequence_head_fork_is_invalid",
+      "input": {"producer_availability":"online","producer_phase":"ready","consumer_phase":"ready","has_complete_index":true,"producer_generation":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","consumer_generation":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","producer_settings_hash":"4cc307e00ae188b5729539e42a8a9d72b450aef8ba8c6fc664b5e77bd35ca1ae","consumer_settings_hash":"4cc307e00ae188b5729539e42a8a9d72b450aef8ba8c6fc664b5e77bd35ca1ae","produced_sequence":1,"applied_sequence":1,"producer_head_manifest_sha256":"eb70436605aaaa3712951888da2da84a97f5893c4e4b093c23faefd7664ef05f","consumer_head_manifest_sha256":"0000000000000000000000000000000000000000000000000000000000000000","dirty":false,"pending_count":0,"producer_state_stable":true,"invalid_reasons":["head_manifest_mismatch"]},
+      "expected_freshness": "invalid",
+      "expected_reasons": ["head_manifest_mismatch"]
+    },
+    {
+      "name": "fresh",
+      "input": {"producer_availability":"online","producer_phase":"ready","consumer_phase":"ready","has_complete_index":true,"producer_generation":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","consumer_generation":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","producer_settings_hash":"4cc307e00ae188b5729539e42a8a9d72b450aef8ba8c6fc664b5e77bd35ca1ae","consumer_settings_hash":"4cc307e00ae188b5729539e42a8a9d72b450aef8ba8c6fc664b5e77bd35ca1ae","produced_sequence":1,"applied_sequence":1,"producer_head_manifest_sha256":"eb70436605aaaa3712951888da2da84a97f5893c4e4b093c23faefd7664ef05f","consumer_head_manifest_sha256":"eb70436605aaaa3712951888da2da84a97f5893c4e4b093c23faefd7664ef05f","dirty":false,"pending_count":0,"producer_state_stable":true,"invalid_reasons":[]},
+      "expected_freshness": "fresh",
+      "expected_reasons": []
+    }
+  ]
+}

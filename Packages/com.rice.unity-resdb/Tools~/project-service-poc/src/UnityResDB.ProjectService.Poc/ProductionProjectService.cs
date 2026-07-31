@@ -1,0 +1,868 @@
+using System.Diagnostics;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using Aggregator = Rice.UnityResDB.FactAggregator;
+using QueryTransport = Rice.UnityResDB.QueryTransport;
+using StableReader = Rice.UnityResDB.StableReader;
+
+namespace Rice.UnityResDB.ProjectService;
+
+public static class ProjectServiceRuntime
+{
+    public static Task<int> RunHostAsync(
+        string projectRoot,
+        CancellationToken cancellationToken = default)
+    {
+        return ProductionProjectServiceHost.RunAsync(projectRoot, cancellationToken);
+    }
+
+    public static Task<int> RunWorkerAsync(
+        string projectRoot,
+        string requestPath,
+        bool production,
+        string? runId = null)
+    {
+        var paths = production
+            ? ProjectServicePaths.Production(projectRoot)
+            : new ProjectServicePaths(
+                projectRoot,
+                runId ?? throw new ArgumentNullException(nameof(runId)));
+        return IndexWorkerProcess.RunAsync(paths, Path.GetFullPath(requestPath));
+    }
+}
+
+internal static class ProductionProjectServiceHost
+{
+    private static readonly TimeSpan PollInterval = TimeSpan.FromMilliseconds(200);
+    private static readonly TimeSpan HeartbeatInterval = TimeSpan.FromSeconds(1);
+    private static readonly TimeSpan WatcherQuietWindow = TimeSpan.FromSeconds(2);
+    private const int MaximumWatchers = 16;
+    private const int WatcherBufferBytes = 16 * 1024;
+    private const int MaximumDetailedPaths = 128;
+    private const long MaximumEventsPerWindow = 100_000;
+
+    public static async Task<int> RunAsync(
+        string projectRoot,
+        CancellationToken cancellationToken)
+    {
+        var paths = ProjectServicePaths.Production(projectRoot);
+        var store = new ExternalControlStore(paths);
+        var configuration = store.ReadConfiguration();
+        var publisher = new Aggregator.ImmutableGenerationPublisher(
+            paths.RunRoot,
+            paths.PublicationRoot);
+        var active = publisher.ObserveActiveControl();
+        using var lease = ProjectServiceLease.Acquire(
+            paths,
+            store.Paths.ServiceStateRoot,
+            configuration.ProjectId,
+            configuration.InstanceId,
+            DateTimeOffset.UtcNow);
+        var adapter = new ExternalProjectServiceAdapter(store, active?.Generation);
+        var identity = new QueryTransport.ExternalQueryWireIdentity(
+            configuration.ProjectId,
+            configuration.InstanceId,
+            configuration.ConfigurationHash);
+        var freshness = new FixedExternalQueryFreshnessSource(
+            active == null ? ExternalQueryFreshness.Offline() : ExternalQueryFreshness.Fresh());
+        await using var manager = new ExternalProjectQueryManager(
+            identity,
+            paths.RunRoot,
+            paths.PublicationRoot,
+            freshness);
+        await using var broker = new ExternalQueryPipeBroker(identity, manager, listenerCount: 4);
+        var sourceRoots = ProductionSourceRootResolver.Resolve(paths.ProjectRoot, configuration);
+        var registrations = WatcherRegistrationPlanner.Create(
+            paths.ProjectRoot,
+            sourceRoots.Select(value => new WatchRootInput(
+                value.Scope.LogicalRoot,
+                value.Binding.PhysicalRoot)),
+            MaximumWatchers,
+            WatcherBufferBytes);
+        var watcherAccumulator = new BoundedWatcherAccumulator(
+            registrations,
+            MaximumDetailedPaths,
+            MaximumEventsPerWindow,
+            WatcherQuietWindow);
+        using var watchers = new ProjectRootWatcherSet(registrations, watcherAccumulator);
+
+        Task<IndexWorkerResult>? indexTask = null;
+        CancellationTokenSource? indexCancellation = null;
+        ManifestReconcilePlan? activePlan = null;
+        var pendingReasons = new HashSet<ManifestReconcileReason>
+        {
+            ManifestReconcileReason.OfflineInterval
+        };
+        var pendingTail = false;
+        var nextHeartbeat = DateTimeOffset.UtcNow + HeartbeatInterval;
+        watchers.Start();
+        try
+        {
+            while (!cancellationToken.IsCancellationRequested)
+            {
+                adapter.ProcessOnce();
+                var snapshot = adapter.Snapshot();
+                active = publisher.ObserveActiveControl();
+                freshness.Set(ObserveFreshness(snapshot, active));
+
+                if (watcherAccumulator.TrySeal(DateTimeOffset.UtcNow, out var batch) &&
+                    batch != null)
+                {
+                    pendingReasons.Add(batch.Selection == ReconcileSelection.Full
+                        ? ManifestReconcileReason.WatcherBulk
+                        : ManifestReconcileReason.WatcherPaths);
+                    if (snapshot.Service.ActiveWorkers == 1 && !pendingTail)
+                    {
+                        pendingTail = adapter.SignalAutomaticMaintenance() ==
+                            IndexRequestDisposition.CoalescedTail;
+                        snapshot = adapter.Snapshot();
+                    }
+                }
+
+                if (indexTask == null && pendingReasons.Count != 0 &&
+                    snapshot.Service.Phase == ServicePhase.Idle && !snapshot.Service.Paused)
+                {
+                    var started = pendingTail
+                        ? adapter.StartTailMaintenance()
+                        : adapter.SignalAutomaticMaintenance() == IndexRequestDisposition.Started;
+                    if (started)
+                    {
+                        activePlan = CreateAutomaticPlan(pendingReasons);
+                        pendingReasons.Clear();
+                        pendingTail = false;
+                        snapshot = adapter.Snapshot();
+                    }
+                }
+
+                if (indexTask == null &&
+                    snapshot.Service.ActiveWorkers == 1 &&
+                    snapshot.ActiveIndexCommandId != null &&
+                    snapshot.Service.ActiveJobKind != null)
+                {
+                    indexCancellation = CancellationTokenSource.CreateLinkedTokenSource(
+                        cancellationToken);
+                    indexTask = ProductionIndexJob.RunAsync(
+                        paths,
+                        configuration,
+                        snapshot.ActiveIndexCommandId,
+                        snapshot.Service.ActiveJobKind.Value,
+                        typeof(ProjectServiceRuntime).Assembly.Location,
+                        indexCancellation.Token,
+                        activePlan);
+                }
+
+                if (snapshot.Service.CancellationRequested)
+                {
+                    indexCancellation?.Cancel();
+                }
+
+                if (indexTask is { IsCompleted: true })
+                {
+                    CompleteIndex(
+                        adapter,
+                        publisher,
+                        await ObserveResultAsync(indexTask).ConfigureAwait(false));
+                    indexCancellation?.Dispose();
+                    indexCancellation = null;
+                    indexTask = null;
+                    activePlan = null;
+                    snapshot = adapter.Snapshot();
+                    active = publisher.ObserveActiveControl();
+                    freshness.Set(ObserveFreshness(snapshot, active));
+                }
+
+                var now = DateTimeOffset.UtcNow;
+                if (now >= nextHeartbeat)
+                {
+                    lease.Heartbeat(now);
+                    nextHeartbeat = now + HeartbeatInterval;
+                }
+
+                if (snapshot.Service.Phase == ServicePhase.Stopped && indexTask == null)
+                {
+                    return 0;
+                }
+
+                await Task.Delay(PollInterval, cancellationToken).ConfigureAwait(false);
+            }
+
+            indexCancellation?.Cancel();
+            if (indexTask != null)
+            {
+                CompleteIndex(
+                    adapter,
+                    publisher,
+                    await ObserveResultAsync(indexTask).ConfigureAwait(false));
+            }
+
+            return 0;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            return 0;
+        }
+        finally
+        {
+            indexCancellation?.Dispose();
+        }
+    }
+
+    private static ManifestReconcilePlan CreateAutomaticPlan(
+        IEnumerable<ManifestReconcileReason> reasons)
+    {
+        return new ManifestReconcilePlan(
+            ManifestReconcileMode.Full,
+            reasons.Distinct().OrderBy(value => value).ToArray(),
+            Array.Empty<string>(),
+            Array.Empty<string>(),
+            Array.Empty<string>());
+    }
+
+    private static ExternalQueryFreshness ObserveFreshness(
+        ExternalControlAdapterSnapshot snapshot,
+        Aggregator.GenerationControlDocument? active)
+    {
+        if (active == null)
+        {
+            return ExternalQueryFreshness.Offline();
+        }
+
+        if (active.CandidateStatus == "valid_degraded")
+        {
+            return new ExternalQueryFreshness("lagging", new[] { "active_degraded" });
+        }
+
+        if (snapshot.Service.ActiveWorkers == 1)
+        {
+            return new ExternalQueryFreshness(
+                "building",
+                new[]
+                {
+                    snapshot.Service.ActiveJobKind == IndexJobKind.FirstFull
+                        ? "service_building"
+                        : "service_reconciling"
+                });
+        }
+
+        if (snapshot.Service.TailPending || snapshot.Service.DirtyAfterDrain)
+        {
+            return new ExternalQueryFreshness("lagging", new[] { "pending_changes" });
+        }
+
+        return ExternalQueryFreshness.Fresh();
+    }
+
+    private static async Task<IndexWorkerResult> ObserveResultAsync(
+        Task<IndexWorkerResult> task)
+    {
+        try
+        {
+            return await task.ConfigureAwait(false);
+        }
+        catch (OperationCanceledException exception)
+        {
+            return ProductionIndexJob.Failed("index_cancelled", exception.Message, cancelled: true);
+        }
+        catch (Exception exception)
+        {
+            var code = exception switch
+            {
+                ProjectServiceContractException contract => contract.Code,
+                IndexWorkerContractException worker => worker.Code,
+                _ => "index_job_failed"
+            };
+            return ProductionIndexJob.Failed(code, exception.Message, cancelled: false);
+        }
+    }
+
+    private static void CompleteIndex(
+        ExternalProjectServiceAdapter adapter,
+        Aggregator.ImmutableGenerationPublisher publisher,
+        IndexWorkerResult result)
+    {
+        var disposition = result.State switch
+        {
+            IndexWorkerTerminalState.Published => "published",
+            IndexWorkerTerminalState.Cancelled => "cancelled",
+            _ => "failed"
+        };
+        adapter.CompleteActiveIndex(
+            disposition,
+            result.Published ? result.Generation : null,
+            result.ProcessedRecordCount,
+            result.ManifestRecordCount,
+            result.IdentityCount,
+            result.FactCount,
+            result.Published
+                ? publisher.ObserveActiveControl()?.DatabaseBytes ?? 0
+                : 0,
+            result.FailureCode ?? string.Empty,
+            BoundMessage(result.FailureMessage));
+    }
+
+    private static string BoundMessage(string? value)
+    {
+        var normalized = (value ?? string.Empty).Normalize(NormalizationForm.FormC);
+        if (normalized.Length <= 4096)
+        {
+            return normalized;
+        }
+
+        var length = char.IsHighSurrogate(normalized[4095]) ? 4095 : 4096;
+        return normalized[..length];
+    }
+}
+
+internal static class ProductionIndexJob
+{
+    internal const int MaximumMetaBytesForScanner = 4 * 1024 * 1024;
+
+    private static readonly ManifestStoreOptions ManifestOptions = new(
+        new ExternalSortOptions(
+            MaximumChunkRecords: 2048,
+            MaximumMergeFanIn: 8,
+            MaximumRecordBytes: 256 * 1024));
+
+    private static readonly IndexWorkerLimits WorkerLimits = new(
+        ParserConcurrency: 2,
+        AggregatorChannelCapacity: 16,
+        MaximumOpenAttempts: 4,
+        MaximumFactCountPerBatch: 512,
+        MaximumFactBytesPerBatch: 512 * 1024,
+        MaximumTargetCatalogEntriesPerBatch: 512,
+        MaximumTargetCatalogBytesPerBatch: 512 * 1024,
+        MaximumInputBytes: 4L * 1024 * 1024 * 1024,
+        MaximumSourceBytes: 4L * 1024 * 1024 * 1024,
+        MaximumWorkingSetBytes: 2L * 1024 * 1024 * 1024,
+        MinimumAvailableMemoryBytes: 512L * 1024 * 1024,
+        MaximumWorkerCpuMilliCores: 0,
+        CpuSampleWindowMilliseconds: 30_000,
+        MinimumLaunchDiskBytes: 0,
+        MinimumAvailableDiskBytes: 0,
+        MaximumCandidateDatabaseBytes: 4L * 1024 * 1024 * 1024,
+        FullBuildTargetMilliseconds: 5 * 60 * 1000,
+        MaximumElapsedMilliseconds: 5 * 60 * 1000,
+        YamlFileTimeoutMilliseconds: 0,
+        HeartbeatIntervalMilliseconds: 250,
+        CancellationGraceMilliseconds: 5_000,
+        ArtificialFileDelayMilliseconds: 0);
+
+    public static async Task<IndexWorkerResult> RunAsync(
+        ProjectServicePaths paths,
+        ExternalProjectConfiguration configuration,
+        string commandId,
+        IndexJobKind jobKind,
+        string assemblyPath,
+        CancellationToken cancellationToken,
+        ManifestReconcilePlan? reconcilePlan = null)
+    {
+        var jobId = "job-" + Guid.Parse(commandId).ToString("N");
+        var workerPaths = new IndexWorkerPaths(paths, jobId);
+        if (File.Exists(workerPaths.ResultPath))
+        {
+            return IndexWorkerProtocol.ReadResult(paths, workerPaths.ResultPath);
+        }
+
+        if (File.Exists(workerPaths.RequestPath))
+        {
+            throw new ProjectServiceContractException(
+                "index_worker_recovery_pending",
+                "A recovered Index Worker request has no terminal result yet.");
+        }
+
+        var roots = ProductionSourceRootResolver.Resolve(paths.ProjectRoot, configuration);
+        var scope = new ManifestScopeDescriptor(
+            configuration.ConfigurationHash,
+            roots.Select(value => value.Scope).ToArray());
+        var plan = reconcilePlan ?? new ManifestReconcilePlan(
+            ManifestReconcileMode.Full,
+            new[] { ManifestReconcileReason.ManualFull },
+            Array.Empty<string>(),
+            Array.Empty<string>(),
+            Array.Empty<string>());
+        var manifestRoot = Path.Combine(paths.ManifestJobsRoot, jobId);
+        paths.AssertOwned(manifestRoot);
+        var matcher = new ProductionExcludeMatcher(configuration.Excludes);
+        var manifest = ReconcileManifestStore.Publish(
+            paths,
+            manifestRoot,
+            scope,
+            ProductionManifestScanner.Enumerate(roots, matcher, cancellationToken),
+            ManifestOptions);
+        var receipt = new IndexWorkerManifestReceipt(
+            IndexWorkerManifestReceipt.ExpectedSchema,
+            ManifestInvariant.ComputeScopeHash(manifest.Descriptor.Scope),
+            ManifestReconcilePlanner.ComputePlanHash(plan),
+            HashFile(manifest.DescriptorPath),
+            manifest.Descriptor.RecordCount,
+            manifest.Descriptor.IndexedRecordCount,
+            Complete: true,
+            Failure: null);
+        var request = new IndexWorkerRequest(
+            IndexWorkerRequest.ExpectedSchema,
+            jobId,
+            Guid.NewGuid().ToString("D"),
+            manifest.DescriptorPath,
+            plan,
+            receipt,
+            roots.Select(value => value.Binding).ToArray(),
+            WorkerLimits,
+            RequireCompleteCandidate: true);
+        return await new IndexWorkerLauncher(paths, assemblyPath)
+            .ExecuteAsync(request, cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    public static IndexWorkerResult Failed(string code, string message, bool cancelled)
+    {
+        return new IndexWorkerResult(
+            IndexWorkerResult.ExpectedSchema,
+            "job-failed",
+            Guid.NewGuid().ToString("D"),
+            cancelled ? IndexWorkerTerminalState.Cancelled : IndexWorkerTerminalState.Failed,
+            Published: false,
+            code,
+            message,
+            CandidateStatus: null,
+            ActiveGenerationBefore: null,
+            ActiveGenerationAfter: null,
+            ManifestRecordCount: 0,
+            IndexedRecordCount: 0,
+            ProcessedRecordCount: 0,
+            IdentityCount: 0,
+            ProviderAttemptCount: 0,
+            FactCount: 0,
+            MaximumParserConcurrency: 0,
+            AggregatorWriterLoopCount: 0,
+            AggregatorWriterConnectionCount: 0,
+            AggregatorQueueHighWater: 0,
+            AggregatorBackpressureWaitCount: 0,
+            HeartbeatSequence: 0,
+            RecoveredStagingCount: 0,
+            ElapsedMilliseconds: 0,
+            PeakWorkingSetBytes: 0);
+    }
+
+    private static string HashFile(string path)
+    {
+        using var stream = new FileStream(
+            path,
+            FileMode.Open,
+            FileAccess.Read,
+            FileShare.Read | FileShare.Delete,
+            64 * 1024,
+            FileOptions.SequentialScan);
+        return Convert.ToHexString(SHA256.HashData(stream)).ToLowerInvariant();
+    }
+}
+
+internal sealed record ProductionSourceRoot(
+    ManifestRootStamp Scope,
+    IndexWorkerSourceRoot Binding);
+
+internal static class ProductionSourceRootResolver
+{
+    public static IReadOnlyList<ProductionSourceRoot> Resolve(
+        string projectRoot,
+        ExternalProjectConfiguration configuration)
+    {
+        return configuration.Roots
+            .Select(root => ResolveOne(projectRoot, root))
+            .ToArray();
+    }
+
+    private static ProductionSourceRoot ResolveOne(string projectRoot, string logicalRoot)
+    {
+        var normalizedProject = Path.GetFullPath(projectRoot).TrimEnd('\\', '/');
+        string physicalRoot;
+        ManifestRootKind kind;
+        if (logicalRoot == "Assets" || logicalRoot.StartsWith("Assets/", StringComparison.Ordinal))
+        {
+            physicalRoot = Path.Combine(
+                normalizedProject,
+                logicalRoot.Replace('/', Path.DirectorySeparatorChar));
+            kind = ManifestRootKind.Assets;
+        }
+        else
+        {
+            (physicalRoot, kind) = ResolvePackage(normalizedProject, logicalRoot);
+        }
+
+        physicalRoot = Path.GetFullPath(physicalRoot).TrimEnd('\\', '/');
+        if (!Directory.Exists(physicalRoot))
+        {
+            throw new ProjectServiceContractException(
+                "source_root_missing",
+                "A configured source root is unavailable.");
+        }
+
+        var token = ComputeResolutionToken(normalizedProject, logicalRoot, physicalRoot, kind);
+        return new ProductionSourceRoot(
+            new ManifestRootStamp(logicalRoot, kind, token),
+            new IndexWorkerSourceRoot(
+                logicalRoot,
+                physicalRoot,
+                kind,
+                token,
+                SyntheticFixture: false));
+    }
+
+    private static (string PhysicalRoot, ManifestRootKind Kind) ResolvePackage(
+        string projectRoot,
+        string logicalRoot)
+    {
+        var segments = logicalRoot.Split('/');
+        if (segments.Length < 2)
+        {
+            throw new ProjectServiceContractException(
+                "package_root_invalid",
+                "A Package root must name one explicit package.");
+        }
+
+        var packageName = segments[1];
+        var packageRelative = string.Join(
+            Path.DirectorySeparatorChar.ToString(),
+            segments.Skip(2));
+        var projectPackage = Path.Combine(projectRoot, "Packages", packageName);
+        if (Directory.Exists(projectPackage))
+        {
+            var dependency = ReadManifestDependency(projectRoot, packageName);
+            var kind = dependency?.StartsWith("file:", StringComparison.OrdinalIgnoreCase) == true
+                ? ManifestRootKind.LocalPackage
+                : ManifestRootKind.EmbeddedPackage;
+            return (Path.Combine(projectPackage, packageRelative), kind);
+        }
+
+        var version = ReadLockedPackageVersion(projectRoot, packageName);
+        var cachePackage = Path.Combine(
+            projectRoot,
+            "Library",
+            "PackageCache",
+            packageName + "@" + version);
+        return (
+            Path.Combine(cachePackage, packageRelative),
+            ManifestRootKind.RegistryPackage);
+    }
+
+    private static string? ReadManifestDependency(string projectRoot, string packageName)
+    {
+        var path = Path.Combine(projectRoot, "Packages", "manifest.json");
+        using var document = JsonDocument.Parse(File.ReadAllBytes(path));
+        return document.RootElement.TryGetProperty("dependencies", out var dependencies) &&
+            dependencies.TryGetProperty(packageName, out var value) &&
+            value.ValueKind == JsonValueKind.String
+                ? value.GetString()
+                : null;
+    }
+
+    private static string ReadLockedPackageVersion(string projectRoot, string packageName)
+    {
+        var path = Path.Combine(projectRoot, "Packages", "packages-lock.json");
+        using var document = JsonDocument.Parse(File.ReadAllBytes(path));
+        if (!document.RootElement.TryGetProperty("dependencies", out var dependencies) ||
+            !dependencies.TryGetProperty(packageName, out var package) ||
+            !package.TryGetProperty("version", out var version) ||
+            version.ValueKind != JsonValueKind.String ||
+            string.IsNullOrWhiteSpace(version.GetString()))
+        {
+            throw new ProjectServiceContractException(
+                "package_unavailable",
+                "The selected Registry package is not resolved in packages-lock.json.");
+        }
+
+        return version.GetString()!;
+    }
+
+    private static string ComputeResolutionToken(
+        string projectRoot,
+        string logicalRoot,
+        string physicalRoot,
+        ManifestRootKind kind)
+    {
+        var relative = Path.GetRelativePath(projectRoot, physicalRoot).Replace('\\', '/');
+        var value = logicalRoot + "\n" + kind + "\n" + relative;
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value)))
+            .ToLowerInvariant();
+    }
+}
+
+internal static class ProductionManifestScanner
+{
+    public static IEnumerable<ManifestRecord> Enumerate(
+        IReadOnlyList<ProductionSourceRoot> roots,
+        ProductionExcludeMatcher excludes,
+        CancellationToken cancellationToken)
+    {
+        foreach (var root in roots)
+        {
+            foreach (var path in EnumerateFiles(root, excludes, cancellationToken))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var logicalPath = ToLogicalPath(root, path);
+                if (logicalPath.EndsWith(".meta", StringComparison.OrdinalIgnoreCase))
+                {
+                    var sourcePath = path[..^5];
+                    if (Directory.Exists(sourcePath) || File.Exists(sourcePath))
+                    {
+                        continue;
+                    }
+
+                    var identity = ReadMeta(path);
+                    yield return new ManifestRecord(
+                        logicalPath[..^5],
+                        root.Scope.LogicalRoot,
+                        identity.Guid,
+                        StableReader.StableResourceClassPolicy.Classify(sourcePath),
+                        ManifestRecordState.OrphanMeta,
+                        SourceFingerprint: null,
+                        MetaFingerprint: Fingerprint(path));
+                    continue;
+                }
+
+                var metaPath = path + ".meta";
+                if (!File.Exists(metaPath))
+                {
+                    yield return new ManifestRecord(
+                        logicalPath,
+                        root.Scope.LogicalRoot,
+                        Guid: null,
+                        StableReader.StableResourceClassPolicy.Classify(path),
+                        ManifestRecordState.MissingMeta,
+                        Fingerprint(path),
+                        MetaFingerprint: null);
+                    continue;
+                }
+
+                var metaIdentity = ReadMeta(metaPath);
+                yield return new ManifestRecord(
+                    logicalPath,
+                    root.Scope.LogicalRoot,
+                    metaIdentity.Guid,
+                    StableReader.StableResourceClassPolicy.Classify(path),
+                    ManifestRecordState.Indexed,
+                    Fingerprint(path),
+                    Fingerprint(metaPath));
+            }
+        }
+    }
+
+    private static IEnumerable<string> EnumerateFiles(
+        ProductionSourceRoot root,
+        ProductionExcludeMatcher excludes,
+        CancellationToken cancellationToken)
+    {
+        var stack = new Stack<IEnumerator<string>>();
+        stack.Push(Directory.EnumerateFileSystemEntries(root.Binding.PhysicalRoot).GetEnumerator());
+        try
+        {
+            while (stack.Count != 0)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var current = stack.Peek();
+                if (!current.MoveNext())
+                {
+                    current.Dispose();
+                    stack.Pop();
+                    continue;
+                }
+
+                var path = current.Current;
+                var attributes = File.GetAttributes(path);
+                if ((attributes & FileAttributes.ReparsePoint) != 0)
+                {
+                    throw new ProjectServiceContractException(
+                        "source_reparse_boundary",
+                        "A configured source root contains a reparse point.");
+                }
+
+                var logical = ToLogicalPath(root, path);
+                if (excludes.IsExcluded(logical))
+                {
+                    continue;
+                }
+
+                if ((attributes & FileAttributes.Directory) != 0)
+                {
+                    stack.Push(Directory.EnumerateFileSystemEntries(path).GetEnumerator());
+                }
+                else
+                {
+                    yield return path;
+                }
+            }
+        }
+        finally
+        {
+            while (stack.Count != 0)
+            {
+                stack.Pop().Dispose();
+            }
+        }
+    }
+
+    private static string ToLogicalPath(ProductionSourceRoot root, string physicalPath)
+    {
+        var relative = Path.GetRelativePath(root.Binding.PhysicalRoot, physicalPath)
+            .Replace('\\', '/');
+        return LogicalPath.NormalizeRelative(root.Scope.LogicalRoot + "/" + relative);
+    }
+
+    private static StableReader.MetaIdentity ReadMeta(string path)
+    {
+        var before = Fingerprint(path);
+        if (before.Length > ProductionIndexJob.MaximumMetaBytesForScanner)
+        {
+            throw new ProjectServiceContractException(
+                "meta_input_too_large",
+                "A .meta file exceeds the bounded scanner input limit.");
+        }
+
+        byte[] bytes;
+        using (var stream = new FileStream(
+            path,
+            FileMode.Open,
+            FileAccess.Read,
+            FileShare.ReadWrite | FileShare.Delete,
+            64 * 1024,
+            FileOptions.SequentialScan))
+        {
+            bytes = new byte[checked((int)before.Length)];
+            stream.ReadExactly(bytes);
+            if (stream.ReadByte() != -1)
+            {
+                throw new ProjectServiceContractException(
+                    "meta_changed_during_scan",
+                    "A .meta file changed while the Manifest was being observed.");
+            }
+        }
+
+        if (before != Fingerprint(path))
+        {
+            throw new ProjectServiceContractException(
+                "meta_changed_during_scan",
+                "A .meta file changed while the Manifest was being observed.");
+        }
+
+        var parsed = new StableReader.MetaYamlAdapter().Parse(bytes);
+        return parsed.Success && parsed.Identity != null
+            ? parsed.Identity
+            : throw new ProjectServiceContractException(
+                parsed.Outcome,
+                parsed.Message ?? "A .meta file failed structured parsing.");
+    }
+
+    private static ManifestFileFingerprint Fingerprint(string path)
+    {
+        var info = new FileInfo(path);
+        info.Refresh();
+        if (!info.Exists || info.LastWriteTimeUtc.Ticks <= 0)
+        {
+            throw new ProjectServiceContractException(
+                "manifest_file_unavailable",
+                "A source file disappeared during Manifest observation.");
+        }
+
+        return new ManifestFileFingerprint(
+            info.Length,
+            info.LastWriteTimeUtc.Ticks,
+            StableFileIdentity: null);
+    }
+}
+
+internal sealed class ProductionExcludeMatcher
+{
+    private readonly string[][] globs;
+    private readonly string[] prefixes;
+
+    public ProductionExcludeMatcher(IReadOnlyList<string> rules)
+    {
+        prefixes = rules
+            .Where(rule => rule.IndexOfAny(new[] { '*', '?' }) < 0)
+            .Select(LogicalPath.NormalizeRelative)
+            .ToArray();
+        globs = rules
+            .Where(rule => rule.IndexOfAny(new[] { '*', '?' }) >= 0)
+            .Select(rule => rule.Trim('/').Split('/'))
+            .ToArray();
+    }
+
+    public bool IsExcluded(string logicalPath)
+    {
+        var normalized = LogicalPath.NormalizeRelative(logicalPath);
+        if (prefixes.Any(prefix =>
+                ManifestInvariant.PathsEqual(prefix, normalized) ||
+                ManifestInvariant.IsUnder(normalized, prefix)))
+        {
+            return true;
+        }
+
+        var segments = normalized.Split('/');
+        return globs.Any(pattern => Match(pattern, segments, 0, 0));
+    }
+
+    private static bool Match(string[] pattern, string[] path, int patternIndex, int pathIndex)
+    {
+        while (patternIndex < pattern.Length)
+        {
+            if (pattern[patternIndex] == "**")
+            {
+                if (patternIndex + 1 == pattern.Length)
+                {
+                    return true;
+                }
+
+                for (var candidate = pathIndex; candidate <= path.Length; candidate++)
+                {
+                    if (Match(pattern, path, patternIndex + 1, candidate))
+                    {
+                        return true;
+                    }
+                }
+
+                return false;
+            }
+
+            if (pathIndex >= path.Length || !MatchSegment(pattern[patternIndex], path[pathIndex]))
+            {
+                return false;
+            }
+
+            patternIndex++;
+            pathIndex++;
+        }
+
+        return pathIndex == path.Length;
+    }
+
+    private static bool MatchSegment(string pattern, string value)
+    {
+        var previous = new bool[value.Length + 1];
+        previous[0] = true;
+        foreach (var token in pattern)
+        {
+            var current = new bool[value.Length + 1];
+            if (token == '*')
+            {
+                current[0] = previous[0];
+                for (var index = 1; index <= value.Length; index++)
+                {
+                    current[index] = previous[index] || current[index - 1];
+                }
+            }
+            else
+            {
+                for (var index = 1; index <= value.Length; index++)
+                {
+                    current[index] = previous[index - 1] &&
+                        (token == '?' || char.ToUpperInvariant(token) ==
+                            char.ToUpperInvariant(value[index - 1]));
+                }
+            }
+
+            previous = current;
+        }
+
+        return previous[value.Length];
+    }
+}

@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>UnityResDB.Sidecar.Tests</AssemblyName>
+    <RootNamespace>Rice.UnityResDB.Sidecar.Tests</RootNamespace>
+    <SelfContained>false</SelfContained>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\UnityResDB.Sidecar\UnityResDB.Sidecar.csproj" />
+  </ItemGroup>
+</Project>

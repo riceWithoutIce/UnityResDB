@@ -1,0 +1,111 @@
+[CmdletBinding()]
+param(
+    [string] $ProjectRoot,
+    [string] $RunId,
+    [ValidateRange(30, 1800)]
+    [int] $HardTimeoutSeconds = 300
+)
+
+. (Join-Path $PSScriptRoot 'Provider.Common.ps1')
+if (-not [string]::IsNullOrWhiteSpace($ProjectRoot)) {
+    Set-ProviderProject -ProjectRoot $ProjectRoot
+}
+
+if ([string]::IsNullOrWhiteSpace($RunId)) {
+    $RunId = [DateTime]::UtcNow.ToString(
+        'yyyyMMddTHHmmssfffZ',
+        [System.Globalization.CultureInfo]::InvariantCulture)
+}
+if ($RunId -notmatch '^[0-9]{8}T[0-9]{9}Z$') {
+    throw 'RunId must use yyyyMMddTHHmmssfffZ.'
+}
+
+& (Join-Path $PSScriptRoot 'Restore.ps1') -ProjectRoot $script:ProviderProjectRoot
+if ($LASTEXITCODE -ne 0) {
+    throw "Restore.ps1 failed with exit code $LASTEXITCODE."
+}
+
+$state = Initialize-ProviderToolchain
+Remove-ProviderOwnedDirectory -Path $state.Layout.RuntimeRoot
+New-Item -ItemType Directory -Force -Path $state.Layout.RuntimeRoot | Out-Null
+Invoke-ProviderDotNet -Arguments @(
+    'publish',
+    $script:ProviderProject,
+    '--configuration', 'Release',
+    '--self-contained', 'false',
+    '--no-restore',
+    '--output', $state.Layout.RuntimeRoot,
+    "-p:ProviderArtifactsRoot=$($state.Layout.ArtifactsRoot)"
+) -ToolchainState $state
+
+$assembly = Join-Path $state.Layout.RuntimeRoot 'UnityResDB.UnityYamlProvider.Poc.dll'
+if (-not (Test-Path -LiteralPath $assembly -PathType Leaf)) {
+    throw "Unity YAML Provider assembly is missing: $assembly"
+}
+
+$arguments = @(
+    ('"' + $assembly + '"'),
+    '--project-root', ('"' + $script:ProviderProjectRoot + '"'),
+    '--run-id', $RunId
+)
+
+$stdoutPath = Assert-ProviderOwnedPath -Path (
+    (Join-Path $state.Layout.LogsRoot "$RunId.stdout.log"))
+$stderrPath = Assert-ProviderOwnedPath -Path (
+    (Join-Path $state.Layout.LogsRoot "$RunId.stderr.log"))
+$baseCommit = (& git -C $script:ProviderRepositoryRoot rev-parse HEAD).Trim()
+if ($LASTEXITCODE -ne 0) {
+    $baseCommit = 'unknown'
+}
+$sourceStatus = @(& git -C $script:ProviderRepositoryRoot status --porcelain -- (
+    'Packages/com.rice.unity-resdb/Tools~/unity-yaml-provider-poc'))
+$sourceState = if ($LASTEXITCODE -eq 0 -and $sourceStatus.Count -eq 0) {
+    'clean'
+} else {
+    'dirty'
+}
+
+$previousCommit = $env:UNITY_YAML_PROVIDER_RESDB_COMMIT
+$previousSourceState = $env:UNITY_YAML_PROVIDER_SOURCE_STATE
+try {
+    $env:UNITY_YAML_PROVIDER_RESDB_COMMIT = $baseCommit
+    $env:UNITY_YAML_PROVIDER_SOURCE_STATE = $sourceState
+    $process = Start-Process `
+        -FilePath 'dotnet' `
+        -ArgumentList $arguments `
+        -RedirectStandardOutput $stdoutPath `
+        -RedirectStandardError $stderrPath `
+        -WindowStyle Hidden `
+        -PassThru
+    $null = $process.Handle
+} finally {
+    $env:UNITY_YAML_PROVIDER_RESDB_COMMIT = $previousCommit
+    $env:UNITY_YAML_PROVIDER_SOURCE_STATE = $previousSourceState
+}
+
+$exited = $process.WaitForExit($HardTimeoutSeconds * 1000)
+if (-not $exited) {
+    $process.Kill()
+    $process.WaitForExit()
+    throw "Unity YAML Provider contract tests exceeded the $HardTimeoutSeconds-second liveness limit."
+}
+$process.WaitForExit()
+$process.Refresh()
+$exitCode = $process.ExitCode
+if ($null -eq $exitCode) {
+    throw 'Unity YAML Provider contract tests exited, but the exit code was unavailable.'
+}
+
+if (Test-Path -LiteralPath $stdoutPath) {
+    Get-Content -LiteralPath $stdoutPath -Encoding UTF8 | Write-Host
+}
+if ($exitCode -ne 0) {
+    if (Test-Path -LiteralPath $stderrPath) {
+        Get-Content -LiteralPath $stderrPath -Encoding UTF8 | Write-Error
+    }
+    throw "Unity YAML Provider contract tests failed with exit code $exitCode."
+}
+
+$reportRoot = Assert-ProviderOwnedPath -Path (
+    (Join-Path $state.Layout.ReportsRoot "runs\$RunId"))
+Write-Host "Unity YAML Provider contract tests complete: $reportRoot"

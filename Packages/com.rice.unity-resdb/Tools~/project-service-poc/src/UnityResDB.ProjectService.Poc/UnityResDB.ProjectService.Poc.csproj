@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <OutputType Condition="'$(ResDBProductionRuntime)' == 'true' and '$(ResDBProductionHostExecutable)' != 'true'">Library</OutputType>
+    <AssemblyName>UnityResDB.ProjectService.Poc</AssemblyName>
+    <RootNamespace>Rice.UnityResDB.ProjectService</RootNamespace>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <RuntimeFrameworkVersion>10.0.8</RuntimeFrameworkVersion>
+    <SelfContained>false</SelfContained>
+    <InvariantGlobalization>true</InvariantGlobalization>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="..\..\..\query-transport\ExternalQueryWireProtocol.cs" Link="Shared\ExternalQueryWireProtocol.cs" />
+    <ProjectReference
+      Include="..\..\..\stable-reader-poc\src\UnityResDB.StableReader.Poc\UnityResDB.StableReader.Poc.csproj" />
+    <ProjectReference
+      Include="..\..\..\fact-aggregator-poc\src\UnityResDB.FactAggregator.Poc\UnityResDB.FactAggregator.Poc.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <None
+      Include="..\..\..\unity-yaml-provider-poc\licenses\YamlDotNet-LICENSE.txt"
+      CopyToOutputDirectory="PreserveNewest"
+      CopyToPublishDirectory="PreserveNewest"
+      TargetPath="licenses\YamlDotNet-LICENSE.txt" />
+    <None
+      Include="..\..\..\unity-yaml-provider-poc\licenses\THIRD-PARTY-NOTICES.md"
+      CopyToOutputDirectory="PreserveNewest"
+      CopyToPublishDirectory="PreserveNewest"
+      TargetPath="licenses\YamlDotNet-THIRD-PARTY-NOTICES.md" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,2199 @@
+using System.Diagnostics;
+using System.Security.Cryptography;
+using System.Text;
+using Aggregator = Rice.UnityResDB.FactAggregator;
+using StableReader = Rice.UnityResDB.StableReader;
+using YamlProvider = Rice.UnityResDB.UnityYamlProvider;
+
+namespace Rice.UnityResDB.ProjectService;
+
+internal sealed class IndexWorkerLauncher
+{
+    private readonly ProjectServicePaths projectPaths;
+    private readonly string assemblyPath;
+
+    public IndexWorkerLauncher(ProjectServicePaths projectPaths, string assemblyPath)
+    {
+        this.projectPaths = projectPaths ?? throw new ArgumentNullException(nameof(projectPaths));
+        ArgumentException.ThrowIfNullOrWhiteSpace(assemblyPath);
+        this.assemblyPath = Path.GetFullPath(assemblyPath);
+        if (!File.Exists(this.assemblyPath))
+        {
+            throw new FileNotFoundException("Index Worker assembly is missing.", this.assemblyPath);
+        }
+    }
+
+    public async Task<IndexWorkerResult> ExecuteAsync(
+        IndexWorkerRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        request.Validate(projectPaths);
+        cancellationToken.ThrowIfCancellationRequested();
+        var paths = new IndexWorkerPaths(projectPaths, request.JobId);
+        IndexWorkerDiskSpace.RequireAvailable(
+            paths.CandidateDatabasePath,
+            request.Limits.MinimumLaunchDiskBytes,
+            "resource_launch_disk",
+            "Index Worker launch disk reserve is below the selected profile.");
+        Directory.CreateDirectory(paths.WorkerRoot);
+        Directory.CreateDirectory(paths.ControlRoot);
+
+        FileStream launchLock;
+        try
+        {
+            launchLock = new FileStream(
+                paths.LaunchLockPath,
+                FileMode.OpenOrCreate,
+                FileAccess.ReadWrite,
+                FileShare.None);
+        }
+        catch (IOException exception)
+        {
+            throw new IndexWorkerContractException(
+                "index_worker_launch_locked",
+                "Another Project Service launch already owns the one Index Worker slot.",
+                exception);
+        }
+
+        using (launchLock)
+        {
+            IndexWorkerProtocol.WriteRequest(projectPaths, request);
+            var startInfo = CreateStartInfo(paths.RequestPath);
+            using var process = Process.Start(startInfo) ?? throw new IndexWorkerContractException(
+                "index_worker_start_failed",
+                "The Index Worker child process could not be created.");
+            var stopwatch = Stopwatch.StartNew();
+            var cancellationDeadline = new IndexWorkerCancellationDeadline(
+                request.Limits.CancellationGraceMilliseconds);
+            while (!process.HasExited)
+            {
+                var elapsed = stopwatch.ElapsedMilliseconds;
+                var workerCancellationRequested = ReadWorkerCancellationRequested(
+                    paths.StatusPath,
+                    request.JobId);
+                if (cancellationDeadline.Observe(
+                    cancellationToken.IsCancellationRequested || workerCancellationRequested,
+                    elapsed >= request.Limits.MaximumElapsedMilliseconds,
+                    elapsed))
+                {
+                    WriteCancellationSignal(paths.CancelPath);
+                }
+
+                if (cancellationDeadline.IsExpired(elapsed))
+                {
+                    try
+                    {
+                        process.Kill(entireProcessTree: true);
+                    }
+                    catch (InvalidOperationException) when (process.HasExited)
+                    {
+                    }
+
+                    await process.WaitForExitAsync().ConfigureAwait(false);
+                    throw new IndexWorkerContractException(
+                        "index_worker_cancellation_grace_exceeded",
+                        "Index Worker ignored cancellation beyond its profile grace period.");
+                }
+
+                await Task.Delay(25).ConfigureAwait(false);
+                process.Refresh();
+            }
+
+            await process.WaitForExitAsync().ConfigureAwait(false);
+            if (!File.Exists(paths.ResultPath))
+            {
+                throw new IndexWorkerContractException(
+                    "index_worker_result_missing",
+                    $"Index Worker exited with code {process.ExitCode} without a terminal result.");
+            }
+
+            var result = IndexWorkerProtocol.ReadResult(projectPaths, paths.ResultPath);
+            if (!string.Equals(result.JobId, request.JobId, StringComparison.Ordinal) ||
+                !string.Equals(result.Generation, request.Generation, StringComparison.Ordinal))
+            {
+                throw new IndexWorkerContractException(
+                    "index_worker_result_identity_mismatch",
+                    "Index Worker result does not belong to the launched request.");
+            }
+
+            return result;
+        }
+    }
+
+    private bool ReadWorkerCancellationRequested(string statusPath, string jobId)
+    {
+        if (!File.Exists(statusPath))
+        {
+            return false;
+        }
+
+        try
+        {
+            var status = IndexWorkerProtocol.ReadStatus(projectPaths, statusPath);
+            return string.Equals(status.JobId, jobId, StringComparison.Ordinal) &&
+                status.CancellationRequested;
+        }
+        catch (Exception exception) when (
+            exception is IOException or ProjectServiceContractException)
+        {
+            return false;
+        }
+    }
+
+    private ProcessStartInfo CreateStartInfo(string requestPath)
+    {
+        var processPath = Environment.ProcessPath ?? throw new IndexWorkerContractException(
+            "index_worker_host_missing",
+            "The current .NET process host path is unavailable.");
+        var startInfo = new ProcessStartInfo
+        {
+            FileName = processPath,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            WindowStyle = ProcessWindowStyle.Hidden,
+            WorkingDirectory = projectPaths.ProjectRoot
+        };
+        if (string.Equals(
+                Path.GetFileNameWithoutExtension(processPath),
+                "dotnet",
+                StringComparison.OrdinalIgnoreCase))
+        {
+            startInfo.ArgumentList.Add(assemblyPath);
+        }
+
+        startInfo.ArgumentList.Add("worker");
+        startInfo.ArgumentList.Add("--project-root");
+        startInfo.ArgumentList.Add(projectPaths.ProjectRoot);
+        startInfo.ArgumentList.Add("--mode");
+        startInfo.ArgumentList.Add(projectPaths.IsProduction ? "production" : "poc");
+        if (!projectPaths.IsProduction)
+        {
+            startInfo.ArgumentList.Add("--run-id");
+            startInfo.ArgumentList.Add(Path.GetFileName(projectPaths.RunRoot));
+        }
+
+        startInfo.ArgumentList.Add("--request");
+        startInfo.ArgumentList.Add(requestPath);
+        return startInfo;
+    }
+
+    private void WriteCancellationSignal(string path)
+    {
+        projectPaths.AssertOwned(path);
+        if (File.Exists(path))
+        {
+            return;
+        }
+
+        try
+        {
+            using var stream = new FileStream(
+                path,
+                FileMode.CreateNew,
+                FileAccess.Write,
+                FileShare.Read);
+            stream.Write("cancel\n"u8);
+            stream.Flush(flushToDisk: true);
+        }
+        catch (IOException) when (File.Exists(path))
+        {
+        }
+    }
+}
+
+internal static class IndexWorkerProcess
+{
+    private const string StagingMarkerName = ".resdb-index-worker-staging-v1";
+    private const string StagingMarkerContent = "resdb-index-worker-staging-v1\n";
+
+    private static readonly ManifestStoreOptions ManifestOptions = new(
+        new ExternalSortOptions(
+            MaximumChunkRecords: 512,
+            MaximumMergeFanIn: 8,
+            MaximumRecordBytes: 256 * 1024));
+
+    public static async Task<int> RunAsync(
+        ProjectServicePaths projectPaths,
+        string requestPath)
+    {
+        IndexWorkerRequest request;
+        try
+        {
+            request = IndexWorkerProtocol.ReadRequest(projectPaths, requestPath);
+        }
+        catch (Exception exception)
+        {
+            Console.Error.WriteLine(exception);
+            return 1;
+        }
+
+        var paths = new IndexWorkerPaths(projectPaths, request.JobId);
+        Directory.CreateDirectory(paths.WorkerRoot);
+        Directory.CreateDirectory(paths.ControlRoot);
+        Directory.CreateDirectory(paths.StagingRoot);
+        FileStream workerLock;
+        try
+        {
+            workerLock = new FileStream(
+                paths.WorkerLockPath,
+                FileMode.OpenOrCreate,
+                FileAccess.ReadWrite,
+                FileShare.None);
+        }
+        catch (IOException exception)
+        {
+            WriteEarlyFailure(
+                projectPaths,
+                paths,
+                request,
+                "index_worker_already_active",
+                exception.Message);
+            return 0;
+        }
+
+        using var ownedWorkerLock = workerLock;
+        using var heartbeat = new IndexWorkerHeartbeat(
+            projectPaths,
+            paths.StatusPath,
+            request.JobId,
+            request.ManifestReceipt.RecordCount,
+            request.Limits.HeartbeatIntervalMilliseconds);
+        using var cancellation = new CancellationTokenSource();
+        var cancellationMonitor = MonitorCancellationAsync(paths.CancelPath, cancellation);
+        using var guard = new IndexWorkerResourceGuard(
+            request.Limits,
+            paths.CandidateDatabasePath,
+            cancellation.Token,
+            heartbeat.MarkCancellationRequested);
+        var activeAtStart = TryReadActiveGeneration(projectPaths, paths);
+        var recoveredStagingCount = 0;
+        IndexWorkerResult result;
+        try
+        {
+            heartbeat.Update("recovering", 0, cancellation.IsCancellationRequested);
+            recoveredStagingCount = RecoverOwnedStaging(projectPaths, paths);
+            CreateOwnedStaging(projectPaths, paths.JobStagingRoot);
+            result = await ExecuteCoreAsync(
+                projectPaths,
+                paths,
+                request,
+                heartbeat,
+                guard,
+                recoveredStagingCount,
+                guard.CancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException exception)
+        {
+            if (guard.TryGetFailure(out var guardFailure))
+            {
+                result = FailedResult(
+                    request,
+                    IndexWorkerTerminalState.Failed,
+                    guardFailure.Code,
+                    guardFailure.Message,
+                    guard,
+                    heartbeat,
+                    recoveredStagingCount,
+                    activeAtStart,
+                    TryReadActiveGeneration(projectPaths, paths));
+            }
+            else
+            {
+                result = FailedResult(
+                    request,
+                    IndexWorkerTerminalState.Cancelled,
+                    "cancelled",
+                    exception.Message,
+                    guard,
+                    heartbeat,
+                    recoveredStagingCount,
+                    activeAtStart,
+                    TryReadActiveGeneration(projectPaths, paths));
+            }
+        }
+        catch (IndexWorkerContractException exception)
+        {
+            result = FailedResult(
+                request,
+                IndexWorkerTerminalState.Failed,
+                exception.Code,
+                exception.Message,
+                guard,
+                heartbeat,
+                recoveredStagingCount,
+                activeAtStart,
+                TryReadActiveGeneration(projectPaths, paths));
+        }
+        catch (Exception exception)
+        {
+            result = FailedResult(
+                request,
+                IndexWorkerTerminalState.Failed,
+                "index_worker_unhandled",
+                exception.ToString().ReplaceLineEndings(" "),
+                guard,
+                heartbeat,
+                recoveredStagingCount,
+                activeAtStart,
+                TryReadActiveGeneration(projectPaths, paths));
+        }
+        finally
+        {
+            cancellation.Cancel();
+            try
+            {
+                await cancellationMonitor.ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+            }
+        }
+
+        heartbeat.Update(
+            result.Published ? "completed" : result.State == IndexWorkerTerminalState.Cancelled
+                ? "cancelled"
+                : "failed",
+            result.ProcessedRecordCount,
+            result.State == IndexWorkerTerminalState.Cancelled);
+        result = result with { HeartbeatSequence = heartbeat.Sequence };
+        IndexWorkerProtocol.WriteResult(projectPaths, paths.ResultPath, result);
+        if (Directory.Exists(paths.JobStagingRoot))
+        {
+            DeleteOwnedStaging(projectPaths, paths.JobStagingRoot);
+        }
+
+        return 0;
+    }
+
+    private static async Task<IndexWorkerResult> ExecuteCoreAsync(
+        ProjectServicePaths projectPaths,
+        IndexWorkerPaths paths,
+        IndexWorkerRequest request,
+        IndexWorkerHeartbeat heartbeat,
+        IndexWorkerResourceGuard guard,
+        int recoveredStagingCount,
+        CancellationToken cancellationToken)
+    {
+        guard.Checkpoint("manifest_open");
+        heartbeat.Update("validating_manifest", 0, cancellationToken.IsCancellationRequested);
+        var manifest = ReconcileManifestStore.Open(
+            projectPaths,
+            request.ManifestDescriptorPath,
+            ManifestOptions);
+        ValidateManifestReceipt(request, manifest);
+        var resolver = new IndexWorkerSourceResolver(projectPaths, manifest, request.SourceRoots);
+        var publisher = new Aggregator.ImmutableGenerationPublisher(
+            projectPaths.RunRoot,
+            paths.PublicationRoot);
+        var activeBefore = publisher.ReadActive();
+        var baseline = activeBefore == null
+            ? null
+            : new Aggregator.BaselineGenerationInput(
+                activeBefore.DatabasePath,
+                activeBefore.LogicalContentSha256);
+        var limits = new Aggregator.AggregatorLimits(
+            request.Limits.AggregatorChannelCapacity,
+            request.Limits.MaximumOpenAttempts,
+            new Aggregator.FactBatchLimits(
+                request.Limits.MaximumFactCountPerBatch,
+                request.Limits.MaximumFactBytesPerBatch),
+            new Aggregator.TargetCatalogBatchLimits(
+                request.Limits.MaximumTargetCatalogEntriesPerBatch,
+                request.Limits.MaximumTargetCatalogBytesPerBatch));
+        long processedRecords = 0;
+        long identityCount = 0;
+        long providerAttemptCount = 0;
+        var activeParsers = 0;
+        var maximumParserConcurrency = 0;
+        var stableFileReader = new StableReader.StableFileReader();
+        var stableCoordinator = new StableReader.MetaFirstCoordinator(
+            stableFileReader,
+            new StableReader.MetaYamlAdapter(),
+            defaultQuietWindowMilliseconds: 1,
+            defaultMaxRetries: 1);
+        Aggregator.AggregatorRunResult candidate;
+
+        heartbeat.Update("building_candidate", 0, cancellationToken.IsCancellationRequested);
+        await using (var aggregator = new Aggregator.SingleWriterFactAggregator(
+            paths.CandidateDatabasePath,
+            limits,
+            baseline))
+        {
+            try
+            {
+                await Parallel.ForEachAsync(
+                    ReconcileManifestStore.ReadRecords(manifest, ManifestOptions),
+                    new ParallelOptions
+                    {
+                        MaxDegreeOfParallelism = request.Limits.ParserConcurrency,
+                        CancellationToken = cancellationToken
+                    },
+                    async (record, token) =>
+                    {
+                        guard.Checkpoint("record_start");
+                        if (request.Limits.ArtificialFileDelayMilliseconds != 0)
+                        {
+                            await Task.Delay(
+                                request.Limits.ArtificialFileDelayMilliseconds,
+                                token).ConfigureAwait(false);
+                        }
+
+                        if (record.State == ManifestRecordState.Indexed)
+                        {
+                            var concurrent = Interlocked.Increment(ref activeParsers);
+                            UpdateMaximum(ref maximumParserConcurrency, concurrent);
+                            try
+                            {
+                                var resolved = resolver.Resolve(record);
+                                guard.AdmitInput(
+                                    record.SourceFingerprint!.Length,
+                                    record.MetaFingerprint!.Length);
+                                var outcome = await ReadStablePairAsync(
+                                    stableCoordinator,
+                                    record,
+                                    resolved.SourcePath,
+                                    token).ConfigureAwait(false);
+                                var identity = CreateIdentity(record, outcome.Node!);
+                                await aggregator.PublishAsync(
+                                    new Aggregator.AssetIdentityAccepted(identity),
+                                    token).ConfigureAwait(false);
+                                Interlocked.Increment(ref identityCount);
+
+                                if (outcome.Node!.ExternalObjectEdges.Count != 0)
+                                {
+                                    await PublishMetaFactsAsync(
+                                        aggregator,
+                                        limits.FactBatchLimits,
+                                        request.JobId,
+                                        record,
+                                        outcome.Node.ExternalObjectEdges,
+                                        token).ConfigureAwait(false);
+                                    Interlocked.Increment(ref providerAttemptCount);
+                                }
+
+                                if (identity.NodeKind == Aggregator.AssetNodeKind.Structured)
+                                {
+                                    await PublishUnityYamlFactsAsync(
+                                        aggregator,
+                                        limits.FactBatchLimits,
+                                        request,
+                                        record,
+                                        resolved.SourcePath,
+                                        resolved.SyntheticYamlReadDelayMilliseconds,
+                                        outcome.Node,
+                                        stableFileReader,
+                                        token).ConfigureAwait(false);
+                                    Interlocked.Increment(ref providerAttemptCount);
+                                }
+                            }
+                            finally
+                            {
+                                Interlocked.Decrement(ref activeParsers);
+                            }
+                        }
+
+                        var processed = Interlocked.Increment(ref processedRecords);
+                        heartbeat.Update(
+                            "building_candidate",
+                            processed,
+                            token.IsCancellationRequested);
+                        guard.Checkpoint("record_complete");
+                    }).ConfigureAwait(false);
+                await aggregator.PublishAsync(
+                    new Aggregator.CandidateCatalogCompleted(
+                        identityCount,
+                        TargetCatalogBatchCount: 0,
+                        TargetCatalogEntryCount: 0,
+                        SerializedTargetCatalogBytes: 0),
+                    cancellationToken).ConfigureAwait(false);
+                candidate = await aggregator.CompleteAsync().ConfigureAwait(false);
+            }
+            catch
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                throw;
+            }
+        }
+
+        heartbeat.Update(
+            "validating_candidate",
+            processedRecords,
+            cancellationToken.IsCancellationRequested);
+        guard.Checkpoint("candidate_validated");
+        ValidateCandidateDegradationPolicy(candidate.Database, request);
+        if (request.RequireCompleteCandidate &&
+            !string.Equals(candidate.Database.CandidateStatus, "valid_complete", StringComparison.Ordinal))
+        {
+            throw new IndexWorkerContractException(
+                "candidate_not_complete",
+                "This job requires a valid_complete candidate before publication.");
+        }
+
+        heartbeat.Update(
+            "publishing",
+            processedRecords,
+            cancellationToken.IsCancellationRequested);
+        guard.Checkpoint("before_publication");
+        var published = publisher.Publish(
+            candidate,
+            request.Generation,
+            cancellationToken);
+        guard.ObserveAfterCommit();
+        return new IndexWorkerResult(
+            IndexWorkerResult.ExpectedSchema,
+            request.JobId,
+            request.Generation,
+            IndexWorkerTerminalState.Published,
+            Published: true,
+            FailureCode: null,
+            FailureMessage: null,
+            candidate.Database.CandidateStatus,
+            activeBefore?.Generation,
+            published.Generation,
+            manifest.Descriptor.RecordCount,
+            manifest.Descriptor.IndexedRecordCount,
+            processedRecords,
+            identityCount,
+            providerAttemptCount,
+            candidate.Metrics.FactCount,
+            maximumParserConcurrency,
+            candidate.Metrics.WriterLoopCount,
+            candidate.Metrics.WriterConnectionCount,
+            candidate.Metrics.QueueHighWater,
+            candidate.Metrics.BackpressureWaitCount,
+            heartbeat.Sequence,
+            recoveredStagingCount,
+            guard.ElapsedMilliseconds,
+            guard.PeakWorkingSetBytes);
+    }
+
+    private static async Task<StableReader.AssetReadOutcome> ReadStablePairAsync(
+        StableReader.MetaFirstCoordinator coordinator,
+        ManifestRecord record,
+        string physicalPath,
+        CancellationToken cancellationToken)
+    {
+        ValidateFingerprint(physicalPath, record.SourceFingerprint!, "source");
+        ValidateFingerprint(physicalPath + ".meta", record.MetaFingerprint!, "meta");
+        var outcome = await coordinator.ProcessAsync(
+            new StableReader.AssetReadScenario(record.LogicalPath, physicalPath),
+            cancellationToken).ConfigureAwait(false);
+        if (!outcome.Success || outcome.Node == null ||
+            !string.Equals(outcome.Node.Guid, record.Guid, StringComparison.Ordinal))
+        {
+            throw new IndexWorkerContractException(
+                outcome.Success ? "manifest_guid_drift" : "stable_pair_read_failed",
+                outcome.Message ?? outcome.LastFailureCode ?? outcome.Outcome);
+        }
+
+        ValidateFingerprint(physicalPath, record.SourceFingerprint!, "source");
+        ValidateFingerprint(physicalPath + ".meta", record.MetaFingerprint!, "meta");
+        return outcome;
+    }
+
+    private static Aggregator.AssetIdentityInput CreateIdentity(
+        ManifestRecord record,
+        StableReader.AssetIdentityNode node)
+    {
+        var (nodeKind, coverage) = node.ResourceClass switch
+        {
+            "yaml_candidate" => (
+                Aggregator.AssetNodeKind.Structured,
+                Aggregator.OutgoingCoverageKind.Structured),
+            "code_target" => (
+                Aggregator.AssetNodeKind.IdentityOnly,
+                Aggregator.OutgoingCoverageKind.IdentityOnly),
+            "opaque" when node.ExternalObjectEdges.Count != 0 => (
+                Aggregator.AssetNodeKind.Opaque,
+                Aggregator.OutgoingCoverageKind.MetaOnly),
+            "opaque" => (
+                Aggregator.AssetNodeKind.Opaque,
+                Aggregator.OutgoingCoverageKind.Opaque),
+            _ => throw new IndexWorkerContractException(
+                "stable_reader_resource_class_invalid",
+                "Stable Reader returned an unsupported resource class.")
+        };
+        return new Aggregator.AssetIdentityInput(
+            node.Guid,
+            record.LogicalPath,
+            record.ResourceClass,
+            nodeKind,
+            coverage,
+            node.MetaSha256,
+            node.SourceSha256);
+    }
+
+    private static async Task PublishMetaFactsAsync(
+        Aggregator.SingleWriterFactAggregator aggregator,
+        Aggregator.FactBatchLimits limits,
+        string jobId,
+        ManifestRecord record,
+        IReadOnlyList<StableReader.MetaExternalObjectEdge> edges,
+        CancellationToken cancellationToken)
+    {
+        var attemptId = jobId + "-meta-" + record.Guid;
+        const string provider = "meta_yaml_v1";
+        await aggregator.PublishAsync(new Aggregator.ProviderFileStarted(
+            attemptId,
+            record.LogicalPath,
+            record.Guid!,
+            provider,
+            "meta_external_objects_v1"), cancellationToken).ConfigureAwait(false);
+        var batchCount = 0;
+        var factCount = 0;
+        long serializedBytes = 0;
+        try
+        {
+            for (var index = 0; index < edges.Count; index++)
+            {
+                var edge = edges[index];
+                var fact = new Aggregator.ReferenceFactInput(
+                    edge.SourceGuid,
+                    edge.TargetGuid,
+                    Aggregator.ReferenceRelation.MetaExternalObject,
+                    new Aggregator.ReferenceEvidenceInput(
+                        record.LogicalPath,
+                        provider,
+                        SourceDocument: null,
+                        $".meta.externalObjects[{index}].second.guid",
+                        edge.SourceLine + 1,
+                        edge.SourceColumn + 1,
+                        edge.TargetFileId,
+                        edge.SerializedType,
+                        new Aggregator.MetaExternalObjectFirst(
+                            edge.FirstType,
+                            edge.FirstAssembly,
+                            edge.FirstName)));
+                var batch = Aggregator.FactBatchInput.Create(batchCount, new[] { fact })
+                    .Validate(limits);
+                await aggregator.PublishAsync(
+                    new Aggregator.FactBatchProduced(attemptId, record.LogicalPath, batch),
+                    cancellationToken).ConfigureAwait(false);
+                batchCount++;
+                factCount++;
+                serializedBytes = checked(serializedBytes + batch.SerializedByteCount);
+            }
+
+            await aggregator.PublishAsync(new Aggregator.ProviderFileCompleted(
+                attemptId,
+                record.LogicalPath,
+                batchCount,
+                factCount,
+                serializedBytes), cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            await aggregator.PublishAsync(new Aggregator.ProviderFileFailed(
+                attemptId,
+                record.LogicalPath,
+                "meta_fact_limit",
+                exception.Message,
+                Cancelled: false,
+                batchCount,
+                factCount), cancellationToken).ConfigureAwait(false);
+            throw new IndexWorkerContractException(
+                "meta_yaml_meta_fact_limit",
+                "Meta YAML Provider failed while producing a bounded FactBatch.",
+                exception);
+        }
+    }
+
+    private static async Task PublishUnityYamlFactsAsync(
+        Aggregator.SingleWriterFactAggregator aggregator,
+        Aggregator.FactBatchLimits aggregatorLimits,
+        IndexWorkerRequest request,
+        ManifestRecord record,
+        string physicalPath,
+        int syntheticYamlReadDelayMilliseconds,
+        StableReader.AssetIdentityNode initialNode,
+        StableReader.StableFileReader stableFileReader,
+        CancellationToken cancellationToken)
+    {
+        using var fileCancellation = CancellationTokenSource.CreateLinkedTokenSource(
+            cancellationToken);
+        if (request.Limits.YamlFileTimeoutMilliseconds != 0)
+        {
+            fileCancellation.CancelAfter(request.Limits.YamlFileTimeoutMilliseconds);
+        }
+
+        var fileToken = fileCancellation.Token;
+        var stopwatch = Stopwatch.StartNew();
+        var diagnosticCount = 0;
+        HashingReadStream? hashingProgress = null;
+        var providerLimits = new YamlProvider.FactBatchLimits(
+            request.Limits.MaximumFactCountPerBatch,
+            request.Limits.MaximumFactBytesPerBatch);
+        var bridge = new Aggregator.ProviderAttemptAggregatorBridge(
+            aggregator,
+            aggregatorLimits,
+            cancellationToken);
+        YamlProvider.FileCompleted? deferredCompletion = null;
+        Aggregator.ProviderAttemptEvidence Evidence()
+        {
+            return new Aggregator.ProviderAttemptEvidence(
+                stopwatch.ElapsedMilliseconds,
+                hashingProgress?.BytesRead ?? 0,
+                diagnosticCount);
+        }
+
+        bool IsLocalTimeout()
+        {
+            return request.Limits.YamlFileTimeoutMilliseconds != 0 &&
+                fileCancellation.IsCancellationRequested &&
+                !cancellationToken.IsCancellationRequested;
+        }
+
+        void Accept(YamlProvider.ProviderFileMessage message)
+        {
+            if (message is YamlProvider.FileCompleted completed)
+            {
+                deferredCompletion = completed;
+                return;
+            }
+
+            if (message is YamlProvider.FileFailed failed)
+            {
+                var translated = IsLocalTimeout() && failed.Cancelled
+                    ? failed with
+                    {
+                        FailureCode = "file_timeout",
+                        FailureMessage = "Unity YAML file exceeded its configured parsing deadline."
+                    }
+                    : failed;
+                bridge.Accept(translated, Evidence());
+                return;
+            }
+
+            bridge.Accept(message);
+        }
+
+        var attemptId = request.JobId + "-yaml-" + record.Guid;
+        using var stream = new FileStream(
+            physicalPath,
+            FileMode.Open,
+            FileAccess.Read,
+            FileShare.ReadWrite | FileShare.Delete,
+            64 * 1024,
+            FileOptions.SequentialScan);
+        RejectNonUtf8Bom(stream);
+        using var hashingStream = new HashingReadStream(stream);
+        hashingProgress = hashingStream;
+        using var reader = new StreamReader(
+            hashingStream,
+            new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true),
+            detectEncodingFromByteOrderMarks: true,
+            bufferSize: 64 * 1024,
+            leaveOpen: true);
+        TextReader providerReader = syntheticYamlReadDelayMilliseconds == 0
+            ? reader
+            : new SyntheticDelayedTextReader(
+                reader,
+                syntheticYamlReadDelayMilliseconds,
+                fileToken);
+        YamlProvider.UnityYamlProviderRunResult run;
+        try
+        {
+            run = new YamlProvider.UnityYamlReferenceProvider().Execute(
+                providerReader,
+                attemptId,
+                record.LogicalPath,
+                record.Guid!,
+                providerLimits,
+                Accept,
+                _ => diagnosticCount++,
+                fileToken);
+        }
+        catch (DecoderFallbackException exception)
+        {
+            if (!bridge.IsTerminal)
+            {
+                bridge.Accept(new YamlProvider.FileFailed(
+                    attemptId,
+                    record.LogicalPath,
+                    "invalid_utf8",
+                    exception.Message,
+                    Cancelled: false,
+                    bridge.BatchCount,
+                    bridge.FactCount), Evidence());
+            }
+
+            throw FatalYamlFailure("invalid_utf8", record.LogicalPath, exception);
+        }
+
+        if (!run.Success)
+        {
+            if (!bridge.IsTerminal)
+            {
+                throw new IndexWorkerContractException(
+                    "provider_terminal_missing",
+                    "Unity YAML Provider failed without a terminal bridge message.");
+            }
+
+            var failureCode = IsLocalTimeout()
+                ? "file_timeout"
+                : run.FailureCode ?? "provider_failure";
+            if (IsAllowedSceneTimeout(record.LogicalPath, failureCode))
+            {
+                return;
+            }
+
+            throw FatalYamlFailure(failureCode, record.LogicalPath);
+        }
+
+        var completion = deferredCompletion ?? throw new IndexWorkerContractException(
+            "provider_completion_missing",
+            "Unity YAML Provider succeeded without a deferred completion terminal.");
+        string? stabilityFailureCode = null;
+        string? stabilityFailureMessage = null;
+        try
+        {
+            fileToken.ThrowIfCancellationRequested();
+            reader.ReadToEnd();
+            fileToken.ThrowIfCancellationRequested();
+            var sourceSha256 = hashingStream.CompleteSha256();
+            var metaRead = await stableFileReader.ReadAsync(
+                physicalPath + ".meta",
+                new StableReader.StableReadRequest(
+                    CaptureContent: false,
+                    ForceWeakIdentity: false,
+                    QuietWindowMilliseconds: 1,
+                    MaximumCapturedBytes: 0,
+                    Probe: null),
+                fileToken).ConfigureAwait(false);
+            fileToken.ThrowIfCancellationRequested();
+            ValidateFingerprint(physicalPath, record.SourceFingerprint!, "source");
+            ValidateFingerprint(physicalPath + ".meta", record.MetaFingerprint!, "meta");
+            if (hashingStream.BytesRead != record.SourceFingerprint!.Length ||
+                !string.Equals(sourceSha256, initialNode.SourceSha256, StringComparison.Ordinal) ||
+                !metaRead.Success || metaRead.Seal == null ||
+                !string.Equals(
+                    metaRead.Seal.Sha256,
+                    initialNode.MetaSha256,
+                    StringComparison.Ordinal))
+            {
+                stabilityFailureCode = "changed_during_read";
+                stabilityFailureMessage =
+                    "Source/meta hashes changed while the Provider was reading.";
+            }
+        }
+        catch (DecoderFallbackException exception)
+        {
+            stabilityFailureCode = "invalid_utf8";
+            stabilityFailureMessage = exception.Message;
+        }
+        catch (IndexWorkerContractException exception)
+        {
+            stabilityFailureCode = "changed_during_read";
+            stabilityFailureMessage = exception.Message;
+        }
+        catch (OperationCanceledException) when (IsLocalTimeout())
+        {
+            stabilityFailureCode = "file_timeout";
+            stabilityFailureMessage =
+                "Unity YAML file exceeded its configured parsing deadline.";
+        }
+        catch (IOException exception)
+        {
+            stabilityFailureCode = "io_error";
+            stabilityFailureMessage = exception.Message;
+        }
+
+        if (stabilityFailureCode == null)
+        {
+            bridge.Accept(completion, Evidence());
+            return;
+        }
+
+        bridge.Accept(new YamlProvider.FileFailed(
+            completion.AttemptId,
+            completion.SourcePath,
+            stabilityFailureCode,
+            stabilityFailureMessage ?? "Unity YAML attempt failed during final validation.",
+            Cancelled: string.Equals(stabilityFailureCode, "file_timeout", StringComparison.Ordinal),
+            completion.BatchCount,
+            completion.FactCount), Evidence());
+        if (IsAllowedSceneTimeout(record.LogicalPath, stabilityFailureCode))
+        {
+            return;
+        }
+
+        throw FatalYamlFailure(stabilityFailureCode, record.LogicalPath);
+    }
+
+    private static void ValidateCandidateDegradationPolicy(
+        Aggregator.StagingDatabaseSnapshot candidate,
+        IndexWorkerRequest request)
+    {
+        var incompleteAttempts = candidate.Attempts
+            .Where(value => !string.Equals(value.State, "completed", StringComparison.Ordinal))
+            .ToArray();
+        if (string.Equals(candidate.CandidateStatus, "valid_complete", StringComparison.Ordinal))
+        {
+            if (incompleteAttempts.Length != 0)
+            {
+                throw new IndexWorkerContractException(
+                    "candidate_status_attempt_mismatch",
+                    "A valid_complete candidate retained a failed or cancelled Provider attempt.");
+            }
+
+            return;
+        }
+
+        var degradedAssets = candidate.Assets
+            .Where(value =>
+                !string.Equals(value.Completeness, "complete", StringComparison.Ordinal) ||
+                string.Equals(value.Freshness, "stale", StringComparison.Ordinal))
+            .Select(value => value.SourcePath)
+            .ToHashSet(StringComparer.Ordinal);
+        var degradedAttemptPaths = incompleteAttempts
+            .Select(value => value.SourcePath)
+            .ToHashSet(StringComparer.Ordinal);
+        var allowed = string.Equals(
+                candidate.CandidateStatus,
+                "valid_degraded",
+                StringComparison.Ordinal) &&
+            request.Limits.YamlFileTimeoutMilliseconds > 0 &&
+            incompleteAttempts.Length > 0 &&
+            candidate.ProvisionalFactCount == 0 &&
+            degradedAssets.SetEquals(degradedAttemptPaths) &&
+            incompleteAttempts.All(value =>
+                string.Equals(value.AttemptClass, "unity_yaml_scene", StringComparison.Ordinal) &&
+                string.Equals(value.Provider, "unity_yaml_v1", StringComparison.Ordinal) &&
+                string.Equals(value.State, "cancelled", StringComparison.Ordinal) &&
+                string.Equals(value.FailureCode, "file_timeout", StringComparison.Ordinal) &&
+                !string.IsNullOrWhiteSpace(value.FailureMessage) &&
+                value.ElapsedMilliseconds > 0 &&
+                value.CommittedFactCount == 0);
+        if (!allowed)
+        {
+            throw new IndexWorkerContractException(
+                "candidate_degradation_not_allowed",
+                "Only recorded unity_yaml_scene/file_timeout attempts may publish valid_degraded.");
+        }
+    }
+
+    private static bool IsAllowedSceneTimeout(string logicalPath, string failureCode)
+    {
+        return string.Equals(failureCode, "file_timeout", StringComparison.Ordinal) &&
+            string.Equals(Path.GetExtension(logicalPath), ".unity", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static IndexWorkerContractException FatalYamlFailure(
+        string failureCode,
+        string logicalPath,
+        Exception? inner = null)
+    {
+        return new IndexWorkerContractException(
+            "unity_yaml_" + failureCode,
+            $"Unity YAML Provider failed for {logicalPath}: {failureCode}.",
+            inner);
+    }
+
+    private static void RejectNonUtf8Bom(FileStream stream)
+    {
+        Span<byte> prefix = stackalloc byte[4];
+        var read = stream.Read(prefix);
+        stream.Position = 0;
+        var utf16 = read >= 2 &&
+            ((prefix[0] == 0xff && prefix[1] == 0xfe) ||
+             (prefix[0] == 0xfe && prefix[1] == 0xff));
+        var utf32 = read >= 4 &&
+            ((prefix[0] == 0x00 && prefix[1] == 0x00 && prefix[2] == 0xfe && prefix[3] == 0xff) ||
+             (prefix[0] == 0xff && prefix[1] == 0xfe && prefix[2] == 0x00 && prefix[3] == 0x00));
+        if (utf16 || utf32)
+        {
+            throw new IndexWorkerContractException(
+                "invalid_utf8",
+                "Unity YAML sources must use strict UTF-8.");
+        }
+    }
+
+    private sealed class HashingReadStream : Stream
+    {
+        private readonly Stream inner;
+        private readonly IncrementalHash hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        private bool completed;
+
+        public HashingReadStream(Stream inner)
+        {
+            this.inner = inner ?? throw new ArgumentNullException(nameof(inner));
+        }
+
+        public long BytesRead { get; private set; }
+
+        public override bool CanRead => inner.CanRead;
+
+        public override bool CanSeek => false;
+
+        public override bool CanWrite => false;
+
+        public override long Length => inner.Length;
+
+        public override long Position
+        {
+            get => inner.Position;
+            set => throw new NotSupportedException();
+        }
+
+        public string CompleteSha256()
+        {
+            if (completed)
+            {
+                throw new InvalidOperationException("Provider source hash is already complete.");
+            }
+
+            completed = true;
+            return Convert.ToHexString(hash.GetHashAndReset()).ToLowerInvariant();
+        }
+
+        public override int Read(byte[] buffer, int offset, int count)
+        {
+            var read = inner.Read(buffer, offset, count);
+            Append(buffer.AsSpan(offset, read));
+            return read;
+        }
+
+        public override int Read(Span<byte> buffer)
+        {
+            var read = inner.Read(buffer);
+            Append(buffer[..read]);
+            return read;
+        }
+
+        public override async ValueTask<int> ReadAsync(
+            Memory<byte> buffer,
+            CancellationToken cancellationToken = default)
+        {
+            var read = await inner.ReadAsync(buffer, cancellationToken).ConfigureAwait(false);
+            Append(buffer.Span[..read]);
+            return read;
+        }
+
+        public override void Flush()
+        {
+            throw new NotSupportedException();
+        }
+
+        public override long Seek(long offset, SeekOrigin origin)
+        {
+            throw new NotSupportedException();
+        }
+
+        public override void SetLength(long value)
+        {
+            throw new NotSupportedException();
+        }
+
+        public override void Write(byte[] buffer, int offset, int count)
+        {
+            throw new NotSupportedException();
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                hash.Dispose();
+            }
+
+            base.Dispose(disposing);
+        }
+
+        private void Append(ReadOnlySpan<byte> bytes)
+        {
+            if (completed)
+            {
+                throw new InvalidOperationException("Cannot read after Provider source hash completion.");
+            }
+
+            if (!bytes.IsEmpty)
+            {
+                hash.AppendData(bytes);
+                BytesRead = checked(BytesRead + bytes.Length);
+            }
+        }
+    }
+
+    private sealed class SyntheticDelayedTextReader : TextReader
+    {
+        private readonly TextReader inner;
+        private readonly int delayMilliseconds;
+        private readonly CancellationToken cancellationToken;
+        private int delayApplied;
+
+        public SyntheticDelayedTextReader(
+            TextReader inner,
+            int delayMilliseconds,
+            CancellationToken cancellationToken)
+        {
+            this.inner = inner ?? throw new ArgumentNullException(nameof(inner));
+            this.delayMilliseconds = delayMilliseconds > 0
+                ? delayMilliseconds
+                : throw new ArgumentOutOfRangeException(nameof(delayMilliseconds));
+            this.cancellationToken = cancellationToken;
+        }
+
+        public override int Peek()
+        {
+            DelayOnce();
+            return inner.Peek();
+        }
+
+        public override int Read()
+        {
+            DelayOnce();
+            return inner.Read();
+        }
+
+        public override int Read(char[] buffer, int index, int count)
+        {
+            DelayOnce();
+            return inner.Read(buffer, index, count);
+        }
+
+        public override int Read(Span<char> buffer)
+        {
+            DelayOnce();
+            return inner.Read(buffer);
+        }
+
+        private void DelayOnce()
+        {
+            if (Interlocked.Exchange(ref delayApplied, 1) == 0)
+            {
+                Task.Delay(delayMilliseconds, cancellationToken)
+                    .GetAwaiter()
+                    .GetResult();
+            }
+        }
+    }
+
+    private static void ValidateFingerprint(
+        string path,
+        ManifestFileFingerprint expected,
+        string label)
+    {
+        var info = new FileInfo(path);
+        if (!info.Exists || info.Length != expected.Length ||
+            info.LastWriteTimeUtc.Ticks != expected.LastWriteUtcTicks)
+        {
+            throw new IndexWorkerContractException(
+                "manifest_" + label + "_drift",
+                "Source pair no longer matches the accepted Manifest fingerprint.");
+        }
+    }
+
+    private static void ValidateManifestReceipt(
+        IndexWorkerRequest request,
+        ReconcileManifestSnapshot manifest)
+    {
+        var receipt = request.ManifestReceipt;
+        if (!string.Equals(
+                receipt.ScopeHash,
+                ManifestInvariant.ComputeScopeHash(manifest.Descriptor.Scope),
+                StringComparison.Ordinal) ||
+            !string.Equals(
+                receipt.DescriptorSha256,
+                IndexWorkerProtocol.ComputeSha256(manifest.DescriptorPath),
+                StringComparison.Ordinal) ||
+            receipt.RecordCount != manifest.Descriptor.RecordCount ||
+            receipt.IndexedRecordCount != manifest.Descriptor.IndexedRecordCount)
+        {
+            throw new IndexWorkerContractException(
+                "manifest_receipt_mismatch",
+                "Validated Manifest payload does not match the complete service receipt.");
+        }
+    }
+
+    private static int RecoverOwnedStaging(
+        ProjectServicePaths projectPaths,
+        IndexWorkerPaths paths)
+    {
+        if (!Directory.Exists(paths.StagingRoot))
+        {
+            return 0;
+        }
+
+        var recovered = 0;
+        foreach (var directory in Directory.EnumerateDirectories(paths.StagingRoot))
+        {
+            projectPaths.AssertOwned(directory);
+            if (string.Equals(
+                    Path.GetFullPath(directory),
+                    Path.GetFullPath(paths.JobStagingRoot),
+                    StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            var marker = Path.Combine(directory, StagingMarkerName);
+            projectPaths.AssertOwned(marker);
+            if (!File.Exists(marker) ||
+                !string.Equals(
+                    File.ReadAllText(marker, Encoding.ASCII),
+                    StagingMarkerContent,
+                    StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            DeleteOwnedStaging(projectPaths, directory);
+            recovered++;
+        }
+
+        return recovered;
+    }
+
+    private static void CreateOwnedStaging(
+        ProjectServicePaths projectPaths,
+        string stagingRoot)
+    {
+        projectPaths.AssertOwned(stagingRoot);
+        if (Directory.Exists(stagingRoot))
+        {
+            throw new IndexWorkerContractException(
+                "index_worker_staging_exists",
+                "Index Worker job staging already exists.");
+        }
+
+        Directory.CreateDirectory(stagingRoot);
+        var marker = Path.Combine(stagingRoot, StagingMarkerName);
+        projectPaths.AssertOwned(marker);
+        using var stream = new FileStream(
+            marker,
+            FileMode.CreateNew,
+            FileAccess.Write,
+            FileShare.Read);
+        stream.Write(Encoding.ASCII.GetBytes(StagingMarkerContent));
+        stream.Flush(flushToDisk: true);
+    }
+
+    private static void DeleteOwnedStaging(
+        ProjectServicePaths projectPaths,
+        string stagingRoot)
+    {
+        projectPaths.AssertOwned(stagingRoot);
+        var marker = Path.Combine(stagingRoot, StagingMarkerName);
+        projectPaths.AssertOwned(marker);
+        if (!File.Exists(marker) ||
+            !string.Equals(
+                File.ReadAllText(marker, Encoding.ASCII),
+                StagingMarkerContent,
+                StringComparison.Ordinal))
+        {
+            throw new IndexWorkerContractException(
+                "index_worker_staging_not_owned",
+                "Index Worker refused to delete unmarked staging.");
+        }
+
+        ValidateOwnedDeletionTree(projectPaths, stagingRoot);
+        Directory.Delete(stagingRoot, recursive: true);
+    }
+
+    private static void ValidateOwnedDeletionTree(
+        ProjectServicePaths projectPaths,
+        string stagingRoot)
+    {
+        const int maximumDirectories = 4096;
+        var pending = new Stack<string>();
+        pending.Push(stagingRoot);
+        var directoryCount = 0;
+        while (pending.Count != 0)
+        {
+            var directory = pending.Pop();
+            projectPaths.AssertOwned(directory);
+            if (++directoryCount > maximumDirectories)
+            {
+                throw new IndexWorkerContractException(
+                    "index_worker_recovery_tree_limit",
+                    "Abandoned staging exceeds the bounded recovery directory limit.");
+            }
+
+            foreach (var entry in Directory.EnumerateFileSystemEntries(directory))
+            {
+                projectPaths.AssertOwned(entry);
+                if (Directory.Exists(entry))
+                {
+                    pending.Push(entry);
+                }
+            }
+        }
+    }
+
+    private static void WriteEarlyFailure(
+        ProjectServicePaths projectPaths,
+        IndexWorkerPaths paths,
+        IndexWorkerRequest request,
+        string code,
+        string message)
+    {
+        var active = TryReadActiveGeneration(projectPaths, paths);
+        var result = new IndexWorkerResult(
+            IndexWorkerResult.ExpectedSchema,
+            request.JobId,
+            request.Generation,
+            IndexWorkerTerminalState.Failed,
+            Published: false,
+            code,
+            message,
+            CandidateStatus: null,
+            ActiveGenerationBefore: active,
+            ActiveGenerationAfter: active,
+            request.ManifestReceipt.RecordCount,
+            request.ManifestReceipt.IndexedRecordCount,
+            ProcessedRecordCount: 0,
+            IdentityCount: 0,
+            ProviderAttemptCount: 0,
+            FactCount: 0,
+            MaximumParserConcurrency: 0,
+            AggregatorWriterLoopCount: 0,
+            AggregatorWriterConnectionCount: 0,
+            AggregatorQueueHighWater: 0,
+            AggregatorBackpressureWaitCount: 0,
+            HeartbeatSequence: 0,
+            RecoveredStagingCount: 0,
+            ElapsedMilliseconds: 0,
+            PeakWorkingSetBytes: 0);
+        IndexWorkerProtocol.WriteResult(projectPaths, paths.ResultPath, result);
+    }
+
+    private static IndexWorkerResult FailedResult(
+        IndexWorkerRequest request,
+        IndexWorkerTerminalState state,
+        string code,
+        string message,
+        IndexWorkerResourceGuard guard,
+        IndexWorkerHeartbeat heartbeat,
+        int recoveredStagingCount,
+        string? activeGenerationBefore,
+        string? activeGenerationAfter)
+    {
+        return new IndexWorkerResult(
+            IndexWorkerResult.ExpectedSchema,
+            request.JobId,
+            request.Generation,
+            state,
+            Published: false,
+            code,
+            message,
+            CandidateStatus: null,
+            activeGenerationBefore,
+            activeGenerationAfter,
+            request.ManifestReceipt.RecordCount,
+            request.ManifestReceipt.IndexedRecordCount,
+            heartbeat.ProcessedRecords,
+            IdentityCount: 0,
+            ProviderAttemptCount: 0,
+            FactCount: 0,
+            MaximumParserConcurrency: 0,
+            AggregatorWriterLoopCount: 0,
+            AggregatorWriterConnectionCount: 0,
+            AggregatorQueueHighWater: 0,
+            AggregatorBackpressureWaitCount: 0,
+            heartbeat.Sequence,
+            recoveredStagingCount,
+            guard.ElapsedMilliseconds,
+            guard.PeakWorkingSetBytes);
+    }
+
+    private static string? TryReadActiveGeneration(
+        ProjectServicePaths projectPaths,
+        IndexWorkerPaths paths)
+    {
+        try
+        {
+            return new Aggregator.ImmutableGenerationPublisher(
+                projectPaths.RunRoot,
+                paths.PublicationRoot).ReadActive()?.Generation;
+        }
+        catch (Exception exception) when (exception is IOException or InvalidDataException)
+        {
+            return null;
+        }
+    }
+
+    private static void UpdateMaximum(ref int location, int value)
+    {
+        var current = Volatile.Read(ref location);
+        while (value > current)
+        {
+            var observed = Interlocked.CompareExchange(ref location, value, current);
+            if (observed == current)
+            {
+                return;
+            }
+
+            current = observed;
+        }
+    }
+
+    private static async Task MonitorCancellationAsync(
+        string cancelPath,
+        CancellationTokenSource cancellation)
+    {
+        try
+        {
+            while (!cancellation.IsCancellationRequested)
+            {
+                if (File.Exists(cancelPath))
+                {
+                    cancellation.Cancel();
+                    return;
+                }
+
+                await Task.Delay(25, cancellation.Token).ConfigureAwait(false);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+    }
+}
+
+internal sealed class IndexWorkerSourceResolver
+{
+    private readonly ProjectServicePaths projectPaths;
+    private readonly IReadOnlyList<IndexWorkerSourceRoot> roots;
+
+    public IndexWorkerSourceResolver(
+        ProjectServicePaths projectPaths,
+        ReconcileManifestSnapshot manifest,
+        IReadOnlyList<IndexWorkerSourceRoot> roots)
+    {
+        this.projectPaths = projectPaths ?? throw new ArgumentNullException(nameof(projectPaths));
+        ArgumentNullException.ThrowIfNull(manifest);
+        this.roots = roots ?? throw new ArgumentNullException(nameof(roots));
+        var bindings = roots.ToDictionary(value => value.LogicalRoot, StringComparer.OrdinalIgnoreCase);
+        if (bindings.Count != manifest.Descriptor.Scope.Roots.Count)
+        {
+            throw new IndexWorkerContractException(
+                "source_root_scope_mismatch",
+                "Worker root bindings do not exactly cover the Manifest scope.");
+        }
+
+        foreach (var root in manifest.Descriptor.Scope.Roots)
+        {
+            if (!bindings.TryGetValue(root.LogicalRoot, out var binding) ||
+                binding.Kind != root.Kind ||
+                !string.Equals(
+                    binding.ResolutionToken,
+                    root.ResolutionToken,
+                    StringComparison.Ordinal))
+            {
+                throw new IndexWorkerContractException(
+                    "source_root_scope_mismatch",
+                    "Worker root binding identity differs from the Manifest scope.");
+            }
+
+            ValidatePhysicalRoot(binding);
+        }
+    }
+
+    public ResolvedWorkerSource Resolve(ManifestRecord record)
+    {
+        var root = roots.Single(value =>
+            ManifestInvariant.PathsEqual(value.LogicalRoot, record.ScopeRoot));
+        var relative = record.LogicalPath[(root.LogicalRoot.Length + 1)..]
+            .Replace('/', Path.DirectorySeparatorChar);
+        var physicalRoot = Path.GetFullPath(root.PhysicalRoot).TrimEnd('\\', '/');
+        var sourcePath = Path.GetFullPath(Path.Combine(physicalRoot, relative));
+        if (!sourcePath.StartsWith(
+                physicalRoot + Path.DirectorySeparatorChar,
+                StringComparison.OrdinalIgnoreCase))
+        {
+            throw new IndexWorkerContractException(
+                "source_path_escape",
+                "Manifest logical path escaped its bound physical root.");
+        }
+
+        RequireNoReparsePoints(sourcePath);
+        RequireNoReparsePoints(sourcePath + ".meta");
+        return new ResolvedWorkerSource(
+            sourcePath,
+            root.SyntheticYamlReadDelayMilliseconds);
+    }
+
+    private void ValidatePhysicalRoot(IndexWorkerSourceRoot root)
+    {
+        var physical = Path.GetFullPath(root.PhysicalRoot).TrimEnd('\\', '/');
+        var project = projectPaths.ProjectRoot.TrimEnd('\\', '/');
+        if (!physical.StartsWith(
+                project + Path.DirectorySeparatorChar,
+                StringComparison.OrdinalIgnoreCase) ||
+            !Directory.Exists(physical))
+        {
+            throw new IndexWorkerContractException(
+                "source_root_outside_project",
+                "Index Worker source bindings must remain inside the selected Unity project.");
+        }
+
+        string requiredRoot;
+        if (root.SyntheticFixture)
+        {
+            requiredRoot = projectPaths.RunRoot;
+        }
+        else
+        {
+            requiredRoot = root.Kind switch
+            {
+                ManifestRootKind.Assets => Path.Combine(project, "Assets"),
+                ManifestRootKind.EmbeddedPackage or ManifestRootKind.LocalPackage =>
+                    Path.Combine(project, "Packages"),
+                ManifestRootKind.RegistryPackage => Path.Combine(project, "Library", "PackageCache"),
+                _ => throw new ArgumentOutOfRangeException(nameof(root))
+            };
+        }
+
+        requiredRoot = Path.GetFullPath(requiredRoot).TrimEnd('\\', '/');
+        if (!string.Equals(physical, requiredRoot, StringComparison.OrdinalIgnoreCase) &&
+            !physical.StartsWith(
+                requiredRoot + Path.DirectorySeparatorChar,
+                StringComparison.OrdinalIgnoreCase))
+        {
+            throw new IndexWorkerContractException(
+                "source_root_kind_mismatch",
+                "Physical source binding does not match its declared Unity root kind.");
+        }
+
+        RequireNoReparsePoints(physical);
+    }
+
+    private void RequireNoReparsePoints(string path)
+    {
+        var full = Path.GetFullPath(path);
+        var relative = Path.GetRelativePath(projectPaths.ProjectRoot, full);
+        var current = projectPaths.ProjectRoot;
+        foreach (var segment in relative.Split(
+            new[] { Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar },
+            StringSplitOptions.RemoveEmptyEntries))
+        {
+            current = Path.Combine(current, segment);
+            if ((File.Exists(current) || Directory.Exists(current)) &&
+                (File.GetAttributes(current) & FileAttributes.ReparsePoint) != 0)
+            {
+                throw new IndexWorkerContractException(
+                    "source_reparse_boundary",
+                    "Index Worker source path crosses a reparse point.");
+            }
+        }
+    }
+}
+
+internal sealed record ResolvedWorkerSource(
+    string SourcePath,
+    int SyntheticYamlReadDelayMilliseconds);
+
+internal sealed class IndexWorkerCancellationDeadline
+{
+    private readonly int graceMilliseconds;
+    private long? signalledAtMilliseconds;
+
+    public IndexWorkerCancellationDeadline(int graceMilliseconds)
+    {
+        if (graceMilliseconds < 1)
+        {
+            throw new ArgumentOutOfRangeException(nameof(graceMilliseconds));
+        }
+
+        this.graceMilliseconds = graceMilliseconds;
+    }
+
+    public long? SignalledAtMilliseconds => signalledAtMilliseconds;
+
+    public bool Observe(
+        bool cancellationRequested,
+        bool elapsedLimitReached,
+        long elapsedMilliseconds)
+    {
+        if (signalledAtMilliseconds != null ||
+            (!cancellationRequested && !elapsedLimitReached))
+        {
+            return false;
+        }
+
+        signalledAtMilliseconds = elapsedMilliseconds;
+        return true;
+    }
+
+    public bool IsExpired(long elapsedMilliseconds)
+    {
+        return signalledAtMilliseconds != null &&
+            elapsedMilliseconds - signalledAtMilliseconds.Value >= graceMilliseconds;
+    }
+}
+
+internal static class IndexWorkerDiskSpace
+{
+    public static void RequireAvailable(
+        string path,
+        long minimumBytes,
+        string code,
+        string message)
+    {
+        if (minimumBytes == 0)
+        {
+            return;
+        }
+
+        long available;
+        try
+        {
+            available = GetAvailableBytes(path);
+        }
+        catch (Exception exception) when (
+            exception is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            throw new IndexWorkerContractException(
+                "resource_disk_probe",
+                "Index Worker could not read the selected volume's available space.",
+                exception);
+        }
+
+        if (available < minimumBytes)
+        {
+            throw new IndexWorkerContractException(code, message);
+        }
+    }
+
+    public static long GetAvailableBytes(string path)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        var root = Path.GetPathRoot(Path.GetFullPath(path));
+        if (string.IsNullOrWhiteSpace(root))
+        {
+            throw new ArgumentException("A volume root is required.", nameof(path));
+        }
+
+        var drive = new DriveInfo(root);
+        if (!drive.IsReady)
+        {
+            throw new IOException("The selected volume is not ready.");
+        }
+
+        return drive.AvailableFreeSpace;
+    }
+}
+
+internal sealed class IndexWorkerCpuWindow
+{
+    private readonly int windowMilliseconds;
+    private readonly int maximumMilliCores;
+    private readonly List<CpuSample> samples = new();
+
+    public IndexWorkerCpuWindow(int windowMilliseconds, int maximumMilliCores)
+    {
+        this.windowMilliseconds = windowMilliseconds;
+        this.maximumMilliCores = maximumMilliCores;
+    }
+
+    public long PeakMilliCores { get; private set; }
+
+    public bool Observe(long elapsedMilliseconds, TimeSpan processorTime)
+    {
+        if (maximumMilliCores == 0)
+        {
+            return false;
+        }
+
+        samples.Add(new CpuSample(elapsedMilliseconds, processorTime.Ticks));
+        var cutoff = elapsedMilliseconds - windowMilliseconds;
+        while (samples.Count > 1 && samples[1].ElapsedMilliseconds <= cutoff)
+        {
+            samples.RemoveAt(0);
+        }
+
+        var baseline = samples[0];
+        var elapsed = elapsedMilliseconds - baseline.ElapsedMilliseconds;
+        if (elapsed < windowMilliseconds)
+        {
+            return false;
+        }
+
+        var processorTicks = Math.Max(0, processorTime.Ticks - baseline.ProcessorTicks);
+        var milliCores = (long)Math.Ceiling(
+            processorTicks / (double)TimeSpan.TicksPerMillisecond * 1000d / elapsed);
+        PeakMilliCores = Math.Max(PeakMilliCores, milliCores);
+        return milliCores > maximumMilliCores;
+    }
+
+    private sealed record CpuSample(long ElapsedMilliseconds, long ProcessorTicks);
+}
+
+internal sealed class IndexWorkerResourceGuard : IDisposable
+{
+    private readonly object sync = new();
+    private readonly IndexWorkerLimits limits;
+    private readonly string candidateDatabasePath;
+    private readonly CancellationTokenSource cancellation;
+    private readonly Action? failureSignalled;
+    private readonly Stopwatch stopwatch = Stopwatch.StartNew();
+    private readonly Process process = Process.GetCurrentProcess();
+    private readonly IndexWorkerCpuWindow cpuWindow;
+    private readonly Timer timer;
+    private long inputBytes;
+    private long peakWorkingSetBytes;
+    private IndexWorkerContractException? failure;
+    private int failureNotificationSignalled;
+    private bool disposed;
+
+    public IndexWorkerResourceGuard(
+        IndexWorkerLimits limits,
+        string candidateDatabasePath,
+        CancellationToken cancellationToken,
+        Action? failureSignalled = null)
+    {
+        this.limits = limits ?? throw new ArgumentNullException(nameof(limits));
+        ArgumentException.ThrowIfNullOrWhiteSpace(candidateDatabasePath);
+        this.candidateDatabasePath = Path.GetFullPath(candidateDatabasePath);
+        this.failureSignalled = failureSignalled;
+        cancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        cpuWindow = new IndexWorkerCpuWindow(
+            limits.CpuSampleWindowMilliseconds,
+            limits.MaximumWorkerCpuMilliCores);
+        Sample("startup");
+        timer = new Timer(
+            _ => SamplePeriodic(),
+            null,
+            limits.HeartbeatIntervalMilliseconds,
+            limits.HeartbeatIntervalMilliseconds);
+    }
+
+    public long ElapsedMilliseconds => stopwatch.ElapsedMilliseconds;
+
+    public long PeakWorkingSetBytes => Volatile.Read(ref peakWorkingSetBytes);
+
+    public CancellationToken CancellationToken => cancellation.Token;
+
+    public void AdmitInput(long sourceBytes, long metaBytes)
+    {
+        IndexWorkerContractException? detected = null;
+        lock (sync)
+        {
+            ThrowIfDisposed();
+            if (failure != null)
+            {
+                throw failure;
+            }
+
+            long total;
+            try
+            {
+                total = checked(inputBytes + sourceBytes + metaBytes);
+            }
+            catch (OverflowException exception)
+            {
+                detected = new IndexWorkerContractException(
+                    "resource_input_bytes",
+                    "Index Worker input-byte accounting overflowed.",
+                    exception);
+                total = long.MaxValue;
+            }
+
+            if (detected == null &&
+                (sourceBytes < 0 || metaBytes < 0 || total > limits.MaximumInputBytes))
+            {
+                detected = new IndexWorkerContractException(
+                    "resource_input_bytes",
+                    "Index Worker input-byte budget was exceeded.");
+            }
+            else if (detected == null && sourceBytes > limits.MaximumSourceBytes)
+            {
+                detected = new IndexWorkerContractException(
+                    "resource_source_bytes",
+                    "Index Worker single-source byte budget was exceeded.");
+            }
+
+            if (detected == null)
+            {
+                inputBytes = total;
+            }
+            else
+            {
+                failure = detected;
+            }
+        }
+
+        if (detected != null)
+        {
+            CancelForFailure();
+            throw detected;
+        }
+
+        Checkpoint("input_bytes");
+    }
+
+    public void Checkpoint(string stage)
+    {
+        Sample(stage);
+        if (TryGetFailure(out var guardFailure))
+        {
+            throw guardFailure;
+        }
+
+        cancellation.Token.ThrowIfCancellationRequested();
+    }
+
+    public bool TryGetFailure(out IndexWorkerContractException guardFailure)
+    {
+        lock (sync)
+        {
+            guardFailure = failure!;
+            return failure != null;
+        }
+    }
+
+    public void ObserveAfterCommit()
+    {
+        Sample("after_commit", enforce: false);
+    }
+
+    public void Dispose()
+    {
+        lock (sync)
+        {
+            if (disposed)
+            {
+                return;
+            }
+
+            disposed = true;
+        }
+
+        timer.Dispose();
+        cancellation.Dispose();
+        process.Dispose();
+    }
+
+    private void SamplePeriodic()
+    {
+        try
+        {
+            Sample("periodic");
+        }
+        catch (Exception exception)
+        {
+            RecordFailure(new IndexWorkerContractException(
+                "resource_monitor_failure",
+                "Index Worker periodic resource monitoring failed.",
+                exception));
+        }
+    }
+
+    private void Sample(string stage, bool enforce = true)
+    {
+        IndexWorkerContractException? detected = null;
+        lock (sync)
+        {
+            if (disposed || failure != null)
+            {
+                return;
+            }
+
+            try
+            {
+                process.Refresh();
+                var elapsed = stopwatch.ElapsedMilliseconds;
+                peakWorkingSetBytes = Math.Max(peakWorkingSetBytes, process.WorkingSet64);
+                if (enforce && elapsed >= limits.MaximumElapsedMilliseconds)
+                {
+                    detected = Failure(
+                        "resource_elapsed_time",
+                        "Index Worker elapsed-time budget was exceeded at " + stage + ".");
+                }
+                else if (enforce && peakWorkingSetBytes > limits.MaximumWorkingSetBytes)
+                {
+                    detected = Failure(
+                        "resource_working_set",
+                        "Index Worker Working Set budget was exceeded at " + stage + ".");
+                }
+                else if (enforce && limits.MinimumAvailableMemoryBytes != 0)
+                {
+                    if (!StableReader.SystemMemory.TryCapture(out var memory) || memory == null)
+                    {
+                        detected = Failure(
+                            "resource_memory_probe",
+                            "Index Worker could not read available physical memory.");
+                    }
+                    else if (memory.AvailablePhysical <
+                        (ulong)limits.MinimumAvailableMemoryBytes)
+                    {
+                        detected = Failure(
+                            "resource_available_memory",
+                            "Index Worker protected system-memory reserve was crossed at " +
+                            stage + ".");
+                    }
+                }
+
+                if (enforce && detected == null &&
+                    cpuWindow.Observe(elapsed, process.TotalProcessorTime))
+                {
+                    detected = Failure(
+                        "resource_worker_cpu",
+                        "Index Worker sustained CPU budget was exceeded at " + stage + ".");
+                }
+
+                if (enforce && detected == null && limits.MinimumAvailableDiskBytes != 0)
+                {
+                    var availableDisk = IndexWorkerDiskSpace.GetAvailableBytes(
+                        candidateDatabasePath);
+                    if (availableDisk < limits.MinimumAvailableDiskBytes)
+                    {
+                        detected = Failure(
+                            "resource_available_disk",
+                            "Index Worker protected disk reserve was crossed at " + stage + ".");
+                    }
+                }
+
+                if (enforce && detected == null &&
+                    CandidateDatabaseBytes(candidateDatabasePath) >
+                        limits.MaximumCandidateDatabaseBytes)
+                {
+                    detected = Failure(
+                        "resource_candidate_database",
+                        "Index Worker candidate database byte budget was exceeded at " +
+                        stage + ".");
+                }
+            }
+            catch (Exception exception) when (
+                exception is IOException or UnauthorizedAccessException or ArgumentException)
+            {
+                detected = new IndexWorkerContractException(
+                    "resource_probe_failure",
+                    "Index Worker could not sample a required resource at " + stage + ".",
+                    exception);
+            }
+
+            if (detected != null)
+            {
+                failure = detected;
+            }
+        }
+
+        if (detected != null)
+        {
+            CancelForFailure();
+        }
+    }
+
+    private void RecordFailure(IndexWorkerContractException detected)
+    {
+        var recorded = false;
+        lock (sync)
+        {
+            if (!disposed && failure == null)
+            {
+                failure = detected;
+                recorded = true;
+            }
+        }
+
+        if (recorded)
+        {
+            CancelForFailure();
+        }
+    }
+
+    private void CancelForFailure()
+    {
+        if (Interlocked.Exchange(ref failureNotificationSignalled, 1) == 0)
+        {
+            try
+            {
+                failureSignalled?.Invoke();
+            }
+            catch (Exception exception) when (
+                exception is IOException or ProjectServiceContractException or
+                    ObjectDisposedException)
+            {
+            }
+        }
+
+        try
+        {
+            cancellation.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+    }
+
+    private void ThrowIfDisposed()
+    {
+        ObjectDisposedException.ThrowIf(disposed, this);
+    }
+
+    private static IndexWorkerContractException Failure(string code, string message)
+    {
+        return new IndexWorkerContractException(code, message);
+    }
+
+    private static long CandidateDatabaseBytes(string databasePath)
+    {
+        long total = 0;
+        foreach (var path in new[]
+        {
+            databasePath,
+            databasePath + "-journal",
+            databasePath + "-wal",
+            databasePath + "-shm"
+        })
+        {
+            try
+            {
+                var info = new FileInfo(path);
+                info.Refresh();
+                if (!info.Exists)
+                {
+                    continue;
+                }
+
+                var length = info.Length;
+                total = total > long.MaxValue - length
+                    ? long.MaxValue
+                    : total + length;
+            }
+            catch (FileNotFoundException)
+            {
+                // SQLite DELETE-journal sidecars may disappear between metadata probes.
+            }
+            catch (DirectoryNotFoundException)
+            {
+                // Owned staging can be retired immediately after a terminal checkpoint.
+            }
+        }
+
+        return total;
+    }
+}
+
+internal sealed class IndexWorkerHeartbeat : IDisposable
+{
+    private readonly object sync = new();
+    private readonly ProjectServicePaths projectPaths;
+    private readonly string statusPath;
+    private readonly string jobId;
+    private readonly string launchId = Guid.NewGuid().ToString("D");
+    private readonly int processId = Environment.ProcessId;
+    private readonly long processStartUtcTicks = Process.GetCurrentProcess()
+        .StartTime.ToUniversalTime().Ticks;
+    private readonly long totalRecords;
+    private readonly Timer timer;
+    private string phase = "starting";
+    private long sequence;
+    private long processedRecords;
+    private bool cancellationRequested;
+    private bool disposed;
+
+    public IndexWorkerHeartbeat(
+        ProjectServicePaths projectPaths,
+        string statusPath,
+        string jobId,
+        long totalRecords,
+        int intervalMilliseconds)
+    {
+        this.projectPaths = projectPaths;
+        this.statusPath = statusPath;
+        this.jobId = jobId;
+        this.totalRecords = totalRecords;
+        WriteLocked();
+        timer = new Timer(_ => Tick(), null, intervalMilliseconds, intervalMilliseconds);
+    }
+
+    public long Sequence
+    {
+        get
+        {
+            lock (sync)
+            {
+                return sequence;
+            }
+        }
+    }
+
+    public long ProcessedRecords
+    {
+        get
+        {
+            lock (sync)
+            {
+                return processedRecords;
+            }
+        }
+    }
+
+    public void Update(string nextPhase, long processed, bool cancelled)
+    {
+        lock (sync)
+        {
+            ObjectDisposedException.ThrowIf(disposed, this);
+            phase = nextPhase;
+            processedRecords = Math.Max(processedRecords, processed);
+            cancellationRequested |= cancelled;
+            WriteLocked();
+        }
+    }
+
+    public void MarkCancellationRequested()
+    {
+        lock (sync)
+        {
+            ObjectDisposedException.ThrowIf(disposed, this);
+            cancellationRequested = true;
+            WriteLocked();
+        }
+    }
+
+    public void Dispose()
+    {
+        lock (sync)
+        {
+            if (disposed)
+            {
+                return;
+            }
+
+            disposed = true;
+            timer.Dispose();
+        }
+    }
+
+    private void Tick()
+    {
+        lock (sync)
+        {
+            if (disposed)
+            {
+                return;
+            }
+
+            try
+            {
+                WriteLocked();
+            }
+            catch (IOException)
+            {
+            }
+        }
+    }
+
+    private void WriteLocked()
+    {
+        sequence++;
+        IndexWorkerProtocol.WriteStatus(
+            projectPaths,
+            statusPath,
+            new IndexWorkerStatus(
+                IndexWorkerStatus.ExpectedSchema,
+                jobId,
+                launchId,
+                processId,
+                processStartUtcTicks,
+                phase,
+                sequence,
+                DateTimeOffset.UtcNow,
+                processedRecords,
+                totalRecords,
+                cancellationRequested));
+    }
+}

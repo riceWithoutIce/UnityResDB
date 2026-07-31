@@ -1,0 +1,527 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
+
+namespace Rice.UnityResDB.FactAggregator;
+
+internal enum AssetNodeKind
+{
+    Structured,
+    IdentityOnly,
+    Opaque
+}
+
+internal enum OutgoingCoverageKind
+{
+    Structured,
+    IdentityOnly,
+    Opaque,
+    MetaOnly
+}
+
+internal enum ReferenceRelation
+{
+    MaterialShader,
+    ComponentScript,
+    PrefabSource,
+    MetaExternalObject,
+    SerializedReference
+}
+
+internal enum ReferenceTargetState
+{
+    Unresolved,
+    ProjectTarget,
+    ExternalBuiltin,
+    MissingTarget,
+    ExcludedTarget,
+    PackageUnavailable
+}
+
+internal enum TargetCatalogKind
+{
+    ExcludedTarget,
+    PackageUnavailable
+}
+
+internal sealed record SourceDocumentIdentity(
+    int DocumentIndex,
+    long ClassId,
+    long Anchor,
+    bool Stripped);
+
+internal sealed record MetaExternalObjectFirst(
+    string? Type,
+    string? Assembly,
+    string? Name);
+
+internal sealed record ReferenceEvidenceInput(
+    string SourcePath,
+    string Provider,
+    SourceDocumentIdentity? SourceDocument,
+    string FieldPath,
+    long SourceLine,
+    long SourceColumn,
+    long? TargetFileId,
+    int? SerializedType,
+    MetaExternalObjectFirst? MetaFirst)
+{
+    public ReferenceEvidenceInput Validate()
+    {
+        AggregatorValue.RequireLogicalPath(SourcePath, nameof(SourcePath));
+        ArgumentException.ThrowIfNullOrWhiteSpace(Provider);
+        ArgumentException.ThrowIfNullOrWhiteSpace(FieldPath);
+        if (SourceLine < 1 || SourceColumn < 1)
+        {
+            throw new AggregatorContractException(
+                "invalid_evidence_position",
+                "Evidence positions must be one-based.");
+        }
+
+        if (SourceDocument is { DocumentIndex: < 0 })
+        {
+            throw new AggregatorContractException(
+                "invalid_document_identity",
+                "DocumentIndex cannot be negative.");
+        }
+
+        return this;
+    }
+}
+
+internal sealed record ReferenceFactInput
+{
+    public ReferenceFactInput(
+        string sourceGuid,
+        string targetGuid,
+        ReferenceRelation relation,
+        ReferenceEvidenceInput evidence)
+    {
+        SourceGuid = AggregatorValue.RequireGuid(sourceGuid, nameof(sourceGuid));
+        TargetGuid = AggregatorValue.RequireGuid(targetGuid, nameof(targetGuid));
+        Relation = relation;
+        TargetState = ReferenceTargetState.Unresolved;
+        Evidence = (evidence ?? throw new ArgumentNullException(nameof(evidence))).Validate();
+    }
+
+    public string SourceGuid { get; }
+
+    public string TargetGuid { get; }
+
+    public ReferenceRelation Relation { get; }
+
+    public ReferenceTargetState TargetState { get; }
+
+    public ReferenceEvidenceInput Evidence { get; }
+}
+
+internal sealed record AssetIdentityInput
+{
+    public AssetIdentityInput(
+        string guid,
+        string sourcePath,
+        string resourceClass,
+        AssetNodeKind nodeKind,
+        OutgoingCoverageKind outgoingCoverage,
+        string metaSha256,
+        string sourceSha256)
+    {
+        Guid = AggregatorValue.RequireGuid(guid, nameof(guid));
+        if (AggregatorValue.IsKnownBuiltInGuid(Guid))
+        {
+            throw new AggregatorContractException(
+                "builtin_asset_identity",
+                "A known Unity built-in GUID cannot become a project asset identity.");
+        }
+
+        SourcePath = AggregatorValue.RequireLogicalPath(sourcePath, nameof(sourcePath));
+        ArgumentException.ThrowIfNullOrWhiteSpace(resourceClass);
+        ResourceClass = resourceClass;
+        NodeKind = nodeKind;
+        OutgoingCoverage = outgoingCoverage;
+        MetaSha256 = AggregatorValue.RequireSha256(metaSha256, nameof(metaSha256));
+        SourceSha256 = AggregatorValue.RequireSha256(sourceSha256, nameof(sourceSha256));
+    }
+
+    public string Guid { get; }
+
+    public string SourcePath { get; }
+
+    public string ResourceClass { get; }
+
+    public AssetNodeKind NodeKind { get; }
+
+    public OutgoingCoverageKind OutgoingCoverage { get; }
+
+    public string MetaSha256 { get; }
+
+    public string SourceSha256 { get; }
+}
+
+internal sealed record BaselineGenerationInput
+{
+    public BaselineGenerationInput(string databasePath, string logicalContentSha256)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(databasePath);
+        DatabasePath = Path.GetFullPath(databasePath);
+        LogicalContentSha256 = AggregatorValue.RequireSha256(
+            logicalContentSha256,
+            nameof(logicalContentSha256));
+    }
+
+    public string DatabasePath { get; }
+
+    public string LogicalContentSha256 { get; }
+}
+
+internal sealed record TargetCatalogEntryInput
+{
+    public TargetCatalogEntryInput(string guid, TargetCatalogKind kind)
+    {
+        Guid = AggregatorValue.RequireGuid(guid, nameof(guid));
+        if (AggregatorValue.IsKnownBuiltInGuid(Guid))
+        {
+            throw new AggregatorContractException(
+                "builtin_target_catalog_entry",
+                "Known Unity built-in GUIDs are resolved without catalog rows.");
+        }
+
+        if (kind is not (TargetCatalogKind.ExcludedTarget or
+            TargetCatalogKind.PackageUnavailable))
+        {
+            throw new AggregatorContractException(
+                "invalid_target_catalog_kind",
+                "Target catalog entries may only classify excluded or unavailable targets.");
+        }
+
+        Kind = kind;
+    }
+
+    public string Guid { get; }
+
+    public TargetCatalogKind Kind { get; }
+}
+
+internal sealed record TargetCatalogBatchLimits(
+    int MaximumEntryCount,
+    int MaximumSerializedBytes)
+{
+    public TargetCatalogBatchLimits Validate()
+    {
+        if (MaximumEntryCount < 1 || MaximumSerializedBytes < 2)
+        {
+            throw new AggregatorContractException(
+                "invalid_target_catalog_batch_limits",
+                "Target catalog batch limits must accept at least one entry.");
+        }
+
+        return this;
+    }
+}
+
+internal sealed record TargetCatalogBatchInput(
+    int Sequence,
+    IReadOnlyList<TargetCatalogEntryInput> Entries,
+    int SerializedByteCount)
+{
+    public static TargetCatalogBatchInput Create(
+        int sequence,
+        IReadOnlyList<TargetCatalogEntryInput> entries)
+    {
+        ArgumentNullException.ThrowIfNull(entries);
+        var frozen = entries.ToArray();
+        return new TargetCatalogBatchInput(
+            sequence,
+            frozen,
+            AggregatorFactJson.SerializeTargetCatalogBatch(frozen).Length);
+    }
+
+    public TargetCatalogBatchInput Validate(TargetCatalogBatchLimits limits)
+    {
+        ArgumentNullException.ThrowIfNull(limits);
+        if (Sequence < 0)
+        {
+            throw new AggregatorContractException(
+                "invalid_target_catalog_batch_sequence",
+                "Target catalog batch sequence cannot be negative.");
+        }
+
+        if (Entries.Count < 1 || Entries.Count > limits.MaximumEntryCount)
+        {
+            throw new AggregatorContractException(
+                "target_catalog_batch_count_limit",
+                "Target catalog entry count is outside the configured bound.");
+        }
+
+        var bytes = AggregatorFactJson.SerializeTargetCatalogBatch(Entries).Length;
+        if (bytes != SerializedByteCount || bytes > limits.MaximumSerializedBytes)
+        {
+            throw new AggregatorContractException(
+                "target_catalog_batch_byte_limit",
+                "Target catalog byte declaration is invalid or outside the bound.");
+        }
+
+        return this;
+    }
+}
+
+internal sealed record FactBatchLimits(
+    int MaximumFactCount,
+    int MaximumSerializedBytes)
+{
+    public FactBatchLimits Validate()
+    {
+        if (MaximumFactCount < 1 || MaximumSerializedBytes < 2)
+        {
+            throw new AggregatorContractException(
+                "invalid_batch_limits",
+                "FactBatch limits must accept at least one fact and a JSON array envelope.");
+        }
+
+        return this;
+    }
+}
+
+internal sealed record FactBatchInput(
+    int Sequence,
+    IReadOnlyList<ReferenceFactInput> Facts,
+    int SerializedByteCount)
+{
+    public static FactBatchInput Create(
+        int sequence,
+        IReadOnlyList<ReferenceFactInput> facts)
+    {
+        ArgumentNullException.ThrowIfNull(facts);
+        var frozen = facts.ToArray();
+        return new FactBatchInput(
+            sequence,
+            frozen,
+            AggregatorFactJson.SerializeBatch(frozen).Length);
+    }
+
+    public FactBatchInput Validate(FactBatchLimits limits)
+    {
+        ArgumentNullException.ThrowIfNull(limits);
+        if (Sequence < 0)
+        {
+            throw new AggregatorContractException(
+                "invalid_batch_sequence",
+                "FactBatch sequence cannot be negative.");
+        }
+
+        if (Facts.Count < 1 || Facts.Count > limits.MaximumFactCount)
+        {
+            throw new AggregatorContractException(
+                "batch_count_limit",
+                "FactBatch fact count is outside the configured bound.");
+        }
+
+        var bytes = AggregatorFactJson.SerializeBatch(Facts).Length;
+        if (bytes != SerializedByteCount || bytes > limits.MaximumSerializedBytes)
+        {
+            throw new AggregatorContractException(
+                "batch_byte_limit",
+                "FactBatch serialized byte declaration is invalid or outside the bound.");
+        }
+
+        return this;
+    }
+}
+
+internal abstract record AggregatorMessage;
+
+internal sealed record AssetIdentityAccepted(AssetIdentityInput Identity)
+    : AggregatorMessage;
+
+internal sealed record TargetCatalogBatchAccepted(TargetCatalogBatchInput Batch)
+    : AggregatorMessage;
+
+internal sealed record CandidateCatalogCompleted(
+    long IdentityCount,
+    int TargetCatalogBatchCount,
+    long TargetCatalogEntryCount,
+    long SerializedTargetCatalogBytes)
+    : AggregatorMessage;
+
+internal sealed record ProviderFileStarted(
+    string AttemptId,
+    string SourcePath,
+    string SourceGuid,
+    string Provider,
+    string RegistryVersion)
+    : AggregatorMessage;
+
+internal sealed record FactBatchProduced(
+    string AttemptId,
+    string SourcePath,
+    FactBatchInput Batch)
+    : AggregatorMessage;
+
+internal sealed record ProviderFileCompleted(
+    string AttemptId,
+    string SourcePath,
+    int BatchCount,
+    int FactCount,
+    long SerializedFactBytes,
+    ProviderAttemptEvidence? Evidence = null)
+    : AggregatorMessage;
+
+internal sealed record ProviderFileFailed(
+    string AttemptId,
+    string SourcePath,
+    string FailureCode,
+    string FailureMessage,
+    bool Cancelled,
+    int ProvisionalBatchCount,
+    int ProvisionalFactCount,
+    ProviderAttemptEvidence? Evidence = null)
+    : AggregatorMessage;
+
+internal sealed record ProviderAttemptEvidence(
+    long ElapsedMilliseconds,
+    long SourceBytesRead,
+    int DiagnosticCount)
+{
+    public static ProviderAttemptEvidence Empty { get; } = new(0, 0, 0);
+
+    public ProviderAttemptEvidence Validate()
+    {
+        if (ElapsedMilliseconds < 0 || SourceBytesRead < 0 || DiagnosticCount < 0)
+        {
+            throw new AggregatorContractException(
+                "invalid_attempt_evidence",
+                "Provider attempt timing, progress, and diagnostic counts cannot be negative.");
+        }
+
+        return this;
+    }
+}
+
+internal sealed record AggregatorLimits(
+    int ChannelCapacity,
+    int MaximumOpenAttempts,
+    FactBatchLimits FactBatchLimits,
+    TargetCatalogBatchLimits TargetCatalogBatchLimits,
+    int ArtificialMessageDelayMilliseconds = 0)
+{
+    public AggregatorLimits Validate()
+    {
+        if (ChannelCapacity < 1 || MaximumOpenAttempts < 1 ||
+            ArtificialMessageDelayMilliseconds < 0)
+        {
+            throw new AggregatorContractException(
+                "invalid_aggregator_limits",
+                "Aggregator channel, attempt, and delay limits are invalid.");
+        }
+
+        FactBatchLimits.Validate();
+        TargetCatalogBatchLimits.Validate();
+        return this;
+    }
+}
+
+internal static class AggregatorFactJson
+{
+    private static readonly JsonSerializerOptions Options = CreateOptions();
+
+    public static byte[] SerializeBatch(IReadOnlyList<ReferenceFactInput> facts)
+    {
+        return JsonSerializer.SerializeToUtf8Bytes(facts, Options);
+    }
+
+    public static byte[] SerializeTargetCatalogBatch(
+        IReadOnlyList<TargetCatalogEntryInput> entries)
+    {
+        return JsonSerializer.SerializeToUtf8Bytes(entries, Options);
+    }
+
+    private static JsonSerializerOptions CreateOptions()
+    {
+        var options = new JsonSerializerOptions
+        {
+            PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower,
+            WriteIndented = false
+        };
+        options.Converters.Add(new JsonStringEnumConverter(JsonNamingPolicy.SnakeCaseLower));
+        return options;
+    }
+}
+
+internal static partial class AggregatorValue
+{
+    private static readonly Regex GuidPattern = GuidRegex();
+    private static readonly Regex Sha256Pattern = Sha256Regex();
+    private static readonly HashSet<string> KnownBuiltInGuids = new(
+        new[]
+        {
+            "0000000000000000d000000000000000",
+            "0000000000000000e000000000000000",
+            "0000000000000000f000000000000000"
+        },
+        StringComparer.Ordinal);
+
+    public static IReadOnlyList<string> BuiltInGuids { get; } =
+        KnownBuiltInGuids.OrderBy(value => value, StringComparer.Ordinal).ToArray();
+
+    public static bool IsKnownBuiltInGuid(string guid)
+    {
+        return KnownBuiltInGuids.Contains(guid);
+    }
+
+    public static string RequireGuid(string value, string description)
+    {
+        if (value == null || !GuidPattern.IsMatch(value) || value.All(character => character == '0'))
+        {
+            throw new AggregatorContractException(
+                "invalid_guid",
+                $"{description} must be a canonical nonzero lowercase Unity GUID.");
+        }
+
+        return value;
+    }
+
+    public static string RequireSha256(string value, string description)
+    {
+        if (value == null || !Sha256Pattern.IsMatch(value))
+        {
+            throw new AggregatorContractException(
+                "invalid_sha256",
+                $"{description} must be a canonical lowercase SHA-256 value.");
+        }
+
+        return value;
+    }
+
+    public static string RequireLogicalPath(string value, string description)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(value);
+        if (Path.IsPathFullyQualified(value) || value.Contains('\\') ||
+            value.Split('/').Any(segment => segment is "" or "." or "..") ||
+            !(value.StartsWith("Assets/", StringComparison.Ordinal) ||
+              value.StartsWith("Packages/", StringComparison.Ordinal)))
+        {
+            throw new AggregatorContractException(
+                "invalid_logical_path",
+                $"{description} must be a normalized Unity logical path.");
+        }
+
+        return value;
+    }
+
+    [GeneratedRegex("^[0-9a-f]{32}$", RegexOptions.CultureInvariant)]
+    private static partial Regex GuidRegex();
+
+    [GeneratedRegex("^[0-9a-f]{64}$", RegexOptions.CultureInvariant)]
+    private static partial Regex Sha256Regex();
+}
+
+internal sealed class AggregatorContractException : Exception
+{
+    public AggregatorContractException(string code, string message)
+        : base(message)
+    {
+        Code = code;
+    }
+
+    public string Code { get; }
+}

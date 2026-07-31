@@ -1,0 +1,288 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:unity-resdb:schema:project-settings:2",
+  "title": "UnityResDB project settings",
+  "description": "Tracked project identity and versioned resource coverage settings for one Unity project.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "settings_schema_version",
+    "project_id",
+    "coverage"
+  ],
+  "properties": {
+    "settings_schema_version": {
+      "enum": [
+        1,
+        2
+      ]
+    },
+    "project_id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+    },
+    "coverage": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/coverage_v1"
+        },
+        {
+          "$ref": "#/$defs/coverage_v2"
+        }
+      ]
+    }
+  },
+  "oneOf": [
+    {
+      "properties": {
+        "settings_schema_version": {
+          "const": 1
+        },
+        "coverage": {
+          "$ref": "#/$defs/coverage_v1"
+        }
+      }
+    },
+    {
+      "properties": {
+        "settings_schema_version": {
+          "const": 2
+        },
+        "coverage": {
+          "$ref": "#/$defs/coverage_v2"
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "coverage_v1": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "policy",
+        "roots",
+        "excludes",
+        "included_main_types",
+        "excluded_main_types",
+        "included_text_extensions",
+        "additional_excluded_extensions"
+      ],
+      "properties": {
+        "policy": {
+          "const": "unity_non_code_v1"
+        },
+        "roots": {
+          "$ref": "#/$defs/roots"
+        },
+        "excludes": {
+          "$ref": "#/$defs/excludes"
+        },
+        "included_main_types": {
+          "$ref": "#/$defs/type_ids"
+        },
+        "excluded_main_types": {
+          "$ref": "#/$defs/type_ids"
+        },
+        "included_text_extensions": {
+          "$ref": "#/$defs/included_text_extensions"
+        },
+        "additional_excluded_extensions": {
+          "$ref": "#/$defs/configured_extensions"
+        }
+      }
+    },
+    "coverage_v2": {
+      "type": "object",
+      "description": "Non-code resources plus identity-only MonoScript/Shader reference targets; names are path-derived and labels are excluded by policy.",
+      "additionalProperties": false,
+      "required": [
+        "policy",
+        "roots",
+        "excludes",
+        "included_main_types",
+        "excluded_main_types",
+        "included_text_extensions",
+        "additional_excluded_extensions",
+        "reference_target_main_types"
+      ],
+      "properties": {
+        "policy": {
+          "const": "unity_non_code_refs_v1"
+        },
+        "roots": {
+          "$ref": "#/$defs/roots"
+        },
+        "excludes": {
+          "$ref": "#/$defs/excludes"
+        },
+        "included_main_types": {
+          "$ref": "#/$defs/type_ids"
+        },
+        "excluded_main_types": {
+          "$ref": "#/$defs/type_ids"
+        },
+        "included_text_extensions": {
+          "$ref": "#/$defs/included_text_extensions"
+        },
+        "additional_excluded_extensions": {
+          "$ref": "#/$defs/configured_extensions"
+        },
+        "reference_target_main_types": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "UnityEditor.CoreModule:UnityEditor.MonoScript",
+              "UnityEngine.CoreModule:UnityEngine.Shader"
+            ]
+          }
+        }
+      }
+    },
+    "roots": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/$defs/asset_path"
+      }
+    },
+    "excludes": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/$defs/asset_path"
+      }
+    },
+    "type_ids": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/$defs/type_id"
+      }
+    },
+    "included_text_extensions": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "allOf": [
+          {
+            "$ref": "#/$defs/extension"
+          },
+          {
+            "not": {
+              "$ref": "#/$defs/hard_excluded_extension"
+            }
+          }
+        ]
+      }
+    },
+    "configured_extensions": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/$defs/extension"
+      }
+    },
+    "asset_path": {
+      "type": "string",
+      "minLength": 6,
+      "pattern": "^(?:Assets(?:/(?!\\.{1,2}(?:/|$))[^/\\\\\\u0000-\\u001f\\u0022:*?<>|\\[\\]{}]+)*|Packages/[a-z0-9][a-z0-9._-]*(?:/(?!\\.{1,2}(?:/|$))[^/\\\\\\u0000-\\u001f\\u0022:*?<>|\\[\\]{}]+)*)$"
+    },
+    "extension": {
+      "type": "string",
+      "pattern": "^\\.[a-z0-9][a-z0-9._+-]*$"
+    },
+    "type_id": {
+      "type": "string",
+      "pattern": "^[^:\\s]+:[^:\\s]+$"
+    },
+    "hard_excluded_extension": {
+      "enum": [
+        ".a",
+        ".aar",
+        ".asm",
+        ".asmdef",
+        ".asmref",
+        ".bash",
+        ".bat",
+        ".boo",
+        ".bundle",
+        ".c",
+        ".cc",
+        ".cg",
+        ".cginc",
+        ".cjs",
+        ".class",
+        ".cmd",
+        ".compute",
+        ".cpp",
+        ".cs",
+        ".csx",
+        ".cxx",
+        ".dll",
+        ".dylib",
+        ".exe",
+        ".fish",
+        ".framework",
+        ".fs",
+        ".fsx",
+        ".glsl",
+        ".glslinc",
+        ".go",
+        ".h",
+        ".hh",
+        ".hlsl",
+        ".hlslinc",
+        ".hlsli",
+        ".hpp",
+        ".hxx",
+        ".inc",
+        ".jar",
+        ".java",
+        ".js",
+        ".jsx",
+        ".kt",
+        ".kts",
+        ".lib",
+        ".lua",
+        ".luac",
+        ".m",
+        ".mdb",
+        ".metal",
+        ".meta",
+        ".mjs",
+        ".mm",
+        ".pdb",
+        ".php",
+        ".pl",
+        ".ps1",
+        ".psm1",
+        ".py",
+        ".pyw",
+        ".raytrace",
+        ".rb",
+        ".rs",
+        ".rsp",
+        ".s",
+        ".sh",
+        ".shader",
+        ".shadergraph",
+        ".shadersubgraph",
+        ".shadervariants",
+        ".so",
+        ".swift",
+        ".ts",
+        ".tsx",
+        ".vb",
+        ".vbs",
+        ".vfx",
+        ".vfxblock",
+        ".vfxoperator",
+        ".wasm",
+        ".winmd",
+        ".zsh"
+      ]
+    }
+  }
+}

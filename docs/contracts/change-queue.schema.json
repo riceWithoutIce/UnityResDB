@@ -1,0 +1,234 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:unity-resdb:schema:change-observation-batch:1",
+  "title": "UnityResDB persistent change observation batch",
+  "description": "One immutable canonical OnPostprocessAllAssets observation batch for Phase 3 slice 8A.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "record_type",
+    "queue_schema_version",
+    "protocol_schema_version",
+    "producer_version",
+    "batch_id",
+    "project_id",
+    "instance_id",
+    "settings_hash",
+    "base_active",
+    "imported",
+    "deleted",
+    "moved",
+    "event_count",
+    "requires_bulk_reconcile",
+    "reasons"
+  ],
+  "properties": {
+    "record_type": {
+      "const": "change_observation_batch"
+    },
+    "queue_schema_version": {
+      "const": 1
+    },
+    "protocol_schema_version": {
+      "const": 1
+    },
+    "producer_version": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "batch_id": {
+      "$ref": "#/$defs/uuid_v4"
+    },
+    "project_id": {
+      "$ref": "#/$defs/uuid_v4"
+    },
+    "instance_id": {
+      "$ref": "#/$defs/sha256"
+    },
+    "settings_hash": {
+      "$ref": "#/$defs/sha256"
+    },
+    "base_active": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/$defs/producer_active"
+        }
+      ]
+    },
+    "imported": {
+      "$ref": "#/$defs/path_set"
+    },
+    "deleted": {
+      "$ref": "#/$defs/path_set"
+    },
+    "moved": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/$defs/move"
+      }
+    },
+    "event_count": {
+      "$ref": "#/$defs/safe_integer"
+    },
+    "requires_bulk_reconcile": {
+      "type": "boolean"
+    },
+    "reasons": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/$defs/bulk_reason"
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "requires_bulk_reconcile": {
+            "const": true
+          }
+        },
+        "required": [
+          "requires_bulk_reconcile"
+        ]
+      },
+      "then": {
+        "properties": {
+          "reasons": {
+            "minItems": 1
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "reasons": {
+            "maxItems": 0
+          }
+        }
+      }
+    },
+    {
+      "anyOf": [
+        {
+          "properties": {
+            "imported": {
+              "minItems": 1
+            }
+          }
+        },
+        {
+          "properties": {
+            "deleted": {
+              "minItems": 1
+            }
+          }
+        },
+        {
+          "properties": {
+            "moved": {
+              "minItems": 1
+            }
+          }
+        },
+        {
+          "properties": {
+            "requires_bulk_reconcile": {
+              "const": true
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "$defs": {
+    "uuid_v4": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+    },
+    "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "safe_integer": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    },
+    "asset_path": {
+      "type": "string",
+      "minLength": 6,
+      "pattern": "^(?:Assets(?:/(?!\\.{1,2}(?:/|$))[^/\\\\\\u0000-\\u001f\\u0022:*?<>|\\[\\]{}]+)*|Packages/[a-z0-9][a-z0-9._-]*(?:/(?!\\.{1,2}(?:/|$))[^/\\\\\\u0000-\\u001f\\u0022:*?<>|\\[\\]{}]+)*)$"
+    },
+    "path_set": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/$defs/asset_path"
+      }
+    },
+    "move": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "from_path",
+        "to_path"
+      ],
+      "properties": {
+        "from_path": {
+          "$ref": "#/$defs/asset_path"
+        },
+        "to_path": {
+          "$ref": "#/$defs/asset_path"
+        }
+      }
+    },
+    "producer_active": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "generation",
+        "settings_hash",
+        "snapshot_manifest_sha256",
+        "produced_sequence",
+        "head_manifest_sha256"
+      ],
+      "properties": {
+        "generation": {
+          "$ref": "#/$defs/uuid_v4"
+        },
+        "settings_hash": {
+          "$ref": "#/$defs/sha256"
+        },
+        "snapshot_manifest_sha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "produced_sequence": {
+          "$ref": "#/$defs/safe_integer"
+        },
+        "head_manifest_sha256": {
+          "$ref": "#/$defs/sha256"
+        }
+      }
+    },
+    "bulk_reason": {
+      "type": "string",
+      "enum": [
+        "base_active_mismatch",
+        "counter_overflow",
+        "directory_path_observed",
+        "event_threshold_exceeded",
+        "invalid_callback_path",
+        "move_array_length_mismatch",
+        "pending_batch_invalid",
+        "pending_count_mismatch",
+        "settings_changed"
+      ]
+    }
+  }
+}

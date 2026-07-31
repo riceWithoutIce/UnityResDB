@@ -1,0 +1,23 @@
+<Project>
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <Deterministic>true</Deterministic>
+    <ContinuousIntegrationBuild>true</ContinuousIntegrationBuild>
+    <DebugType>embedded</DebugType>
+    <Version>0.3.0-preview.1</Version>
+    <AssemblyVersion>0.3.0.0</AssemblyVersion>
+    <FileVersion>0.3.0.0</FileVersion>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+    <RestoreIgnoreFailedSources>false</RestoreIgnoreFailedSources>
+    <ResDBGeneratedRoot>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)..\..\..\..\FixtureProject\Library\ResDB'))</ResDBGeneratedRoot>
+    <ResDBArtifactsRoot Condition="'$(RESDB_ARTIFACTS_ROOT)' != ''">$(RESDB_ARTIFACTS_ROOT)</ResDBArtifactsRoot>
+    <ResDBArtifactsRoot Condition="'$(ResDBArtifactsRoot)' == ''">$(ResDBGeneratedRoot)\artifacts\online</ResDBArtifactsRoot>
+    <BaseOutputPath>$(ResDBArtifactsRoot)\bin\$(MSBuildProjectName)\</BaseOutputPath>
+    <BaseIntermediateOutputPath>$(ResDBArtifactsRoot)\obj\$(MSBuildProjectName)\</BaseIntermediateOutputPath>
+    <PackageOutputPath>$(ResDBArtifactsRoot)\packages\</PackageOutputPath>
+  </PropertyGroup>
+</Project>

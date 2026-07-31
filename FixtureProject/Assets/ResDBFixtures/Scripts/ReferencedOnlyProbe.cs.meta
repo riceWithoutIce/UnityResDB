@@ -1,0 +1,15 @@
+fileFormatVersion: 2
+guid: 7c2d87da2c484cc0904bfe1dd9749139
+labels:
+- fixture
+- reference-probe
+- script
+MonoImporter:
+  externalObjects: {}
+  serializedVersion: 2
+  defaultReferences: []
+  executionOrder: 0
+  icon: {instanceID: 0}
+  userData: 
+  assetBundleName: 
+  assetBundleVariant: 

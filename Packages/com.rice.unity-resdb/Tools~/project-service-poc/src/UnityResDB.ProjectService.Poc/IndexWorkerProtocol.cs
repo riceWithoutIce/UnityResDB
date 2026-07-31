@@ -1,0 +1,584 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
+using Aggregator = Rice.UnityResDB.FactAggregator;
+
+namespace Rice.UnityResDB.ProjectService;
+
+internal enum IndexWorkerTerminalState
+{
+    Published,
+    Failed,
+    Cancelled
+}
+
+internal sealed record IndexWorkerSourceRoot(
+    string LogicalRoot,
+    string PhysicalRoot,
+    ManifestRootKind Kind,
+    string ResolutionToken,
+    bool SyntheticFixture,
+    int SyntheticYamlReadDelayMilliseconds = 0);
+
+internal sealed record IndexWorkerManifestReceipt(
+    string Schema,
+    string ScopeHash,
+    string PlanHash,
+    string DescriptorSha256,
+    long RecordCount,
+    long IndexedRecordCount,
+    bool Complete,
+    ManifestObservationFailure? Failure)
+{
+    public const string ExpectedSchema = "resdb-index-worker-manifest-receipt-v1";
+}
+
+internal sealed record IndexWorkerLimits(
+    int ParserConcurrency,
+    int AggregatorChannelCapacity,
+    int MaximumOpenAttempts,
+    int MaximumFactCountPerBatch,
+    int MaximumFactBytesPerBatch,
+    int MaximumTargetCatalogEntriesPerBatch,
+    int MaximumTargetCatalogBytesPerBatch,
+    long MaximumInputBytes,
+    long MaximumSourceBytes,
+    long MaximumWorkingSetBytes,
+    long MinimumAvailableMemoryBytes,
+    int MaximumWorkerCpuMilliCores,
+    int CpuSampleWindowMilliseconds,
+    long MinimumLaunchDiskBytes,
+    long MinimumAvailableDiskBytes,
+    long MaximumCandidateDatabaseBytes,
+    int FullBuildTargetMilliseconds,
+    int MaximumElapsedMilliseconds,
+    int YamlFileTimeoutMilliseconds,
+    int HeartbeatIntervalMilliseconds,
+    int CancellationGraceMilliseconds,
+    int ArtificialFileDelayMilliseconds)
+{
+    public void Validate()
+    {
+        if (ParserConcurrency is < 1 or > 16 ||
+            AggregatorChannelCapacity is < 1 or > 256 ||
+            MaximumOpenAttempts < ParserConcurrency || MaximumOpenAttempts > 64 ||
+            MaximumFactCountPerBatch is < 1 or > 4096 ||
+            MaximumFactBytesPerBatch is < 1024 or > 4 * 1024 * 1024 ||
+            MaximumTargetCatalogEntriesPerBatch is < 1 or > 4096 ||
+            MaximumTargetCatalogBytesPerBatch is < 1024 or > 4 * 1024 * 1024 ||
+            MaximumInputBytes < 1 || MaximumSourceBytes < 1 ||
+            MaximumSourceBytes > MaximumInputBytes || MaximumWorkingSetBytes < 1 ||
+            MinimumAvailableMemoryBytes < 0 ||
+            MaximumWorkerCpuMilliCores is < 0 or > 64_000 ||
+            CpuSampleWindowMilliseconds is < 1_000 or > 5 * 60 * 1000 ||
+            MinimumLaunchDiskBytes < 0 || MinimumAvailableDiskBytes < 0 ||
+            MinimumAvailableDiskBytes > MinimumLaunchDiskBytes ||
+            MaximumCandidateDatabaseBytes < 1 ||
+            FullBuildTargetMilliseconds is < 100 or > 30 * 60 * 1000 ||
+            MaximumElapsedMilliseconds is < 100 or > 30 * 60 * 1000 ||
+            FullBuildTargetMilliseconds > MaximumElapsedMilliseconds ||
+            YamlFileTimeoutMilliseconds is < 0 or > 30 * 60 * 1000 ||
+            HeartbeatIntervalMilliseconds is < 25 or > 10_000 ||
+            CancellationGraceMilliseconds is < 100 or > 60_000 ||
+            ArtificialFileDelayMilliseconds is < 0 or > 10_000)
+        {
+            throw new ProjectServiceContractException(
+                "index_worker_limits_invalid",
+                "Index Worker limits are outside their bounded protocol ranges.");
+        }
+    }
+}
+
+internal sealed record IndexWorkerRequest(
+    string Schema,
+    string JobId,
+    string Generation,
+    string ManifestDescriptorPath,
+    ManifestReconcilePlan Plan,
+    IndexWorkerManifestReceipt ManifestReceipt,
+    IReadOnlyList<IndexWorkerSourceRoot> SourceRoots,
+    IndexWorkerLimits Limits,
+    bool RequireCompleteCandidate)
+{
+    public const string ExpectedSchema = "resdb-index-worker-request-v1";
+
+    public void Validate(ProjectServicePaths paths)
+    {
+        ArgumentNullException.ThrowIfNull(paths);
+        if (Schema != ExpectedSchema || !IndexWorkerProtocol.IsJobId(JobId))
+        {
+            throw new ProjectServiceContractException(
+                "index_worker_request_identity_invalid",
+                "Index Worker request schema or job identity is invalid.");
+        }
+
+        Aggregator.GenerationControlDocument.RequireGeneration(Generation);
+        ArgumentNullException.ThrowIfNull(Plan);
+        ArgumentNullException.ThrowIfNull(ManifestReceipt);
+        ArgumentNullException.ThrowIfNull(SourceRoots);
+        ArgumentNullException.ThrowIfNull(Limits);
+        Limits.Validate();
+        IndexWorkerProtocol.RequireRunOwnedPath(paths, ManifestDescriptorPath);
+        if (!File.Exists(ManifestDescriptorPath))
+        {
+            throw new ProjectServiceContractException(
+                "index_worker_manifest_missing",
+                "Index Worker Manifest descriptor does not exist.");
+        }
+
+        if (ManifestReceipt.Schema != IndexWorkerManifestReceipt.ExpectedSchema ||
+            !IndexWorkerProtocol.IsLowerHex(ManifestReceipt.ScopeHash, 64) ||
+            !IndexWorkerProtocol.IsLowerHex(ManifestReceipt.PlanHash, 64) ||
+            !IndexWorkerProtocol.IsLowerHex(ManifestReceipt.DescriptorSha256, 64) ||
+            ManifestReceipt.RecordCount < 0 || ManifestReceipt.IndexedRecordCount < 0 ||
+            ManifestReceipt.IndexedRecordCount > ManifestReceipt.RecordCount ||
+            !ManifestReceipt.Complete || ManifestReceipt.Failure != null)
+        {
+            throw new ProjectServiceContractException(
+                "index_worker_manifest_receipt_invalid",
+                "Index Worker requires one complete, bounded Manifest receipt.");
+        }
+
+        if (!string.Equals(
+                ManifestReceipt.PlanHash,
+                ManifestReconcilePlanner.ComputePlanHash(Plan),
+                StringComparison.Ordinal))
+        {
+            throw new ProjectServiceContractException(
+                "index_worker_plan_receipt_mismatch",
+                "Index Worker plan does not match its Manifest receipt.");
+        }
+
+        if (SourceRoots.Count is < 1 or > 256)
+        {
+            throw new ProjectServiceContractException(
+                "index_worker_source_root_count_invalid",
+                "Index Worker requires between one and 256 source roots.");
+        }
+
+        var logicalRoots = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var sourceRoot in SourceRoots)
+        {
+            ArgumentNullException.ThrowIfNull(sourceRoot);
+            var logical = LogicalPath.NormalizeRoot(sourceRoot.LogicalRoot);
+            if (!string.Equals(logical, sourceRoot.LogicalRoot, StringComparison.Ordinal) ||
+                !logicalRoots.Add(logical) ||
+                !Path.IsPathFullyQualified(sourceRoot.PhysicalRoot) ||
+                !IndexWorkerProtocol.IsLowerHex(sourceRoot.ResolutionToken, 64) ||
+                sourceRoot.SyntheticYamlReadDelayMilliseconds is < 0 or > 10_000 ||
+                !sourceRoot.SyntheticFixture &&
+                    sourceRoot.SyntheticYamlReadDelayMilliseconds != 0)
+            {
+                throw new ProjectServiceContractException(
+                    "index_worker_source_root_invalid",
+                    "Index Worker source roots must be unique canonical roots with absolute bindings.");
+            }
+        }
+    }
+}
+
+internal sealed record IndexWorkerStatus(
+    string Schema,
+    string JobId,
+    string LaunchId,
+    int ProcessId,
+    long ProcessStartUtcTicks,
+    string Phase,
+    long HeartbeatSequence,
+    DateTimeOffset HeartbeatUtc,
+    long ProcessedRecords,
+    long TotalRecords,
+    bool CancellationRequested)
+{
+    public const string ExpectedSchema = "resdb-index-worker-status-v1";
+}
+
+internal sealed record IndexWorkerResult(
+    string Schema,
+    string JobId,
+    string Generation,
+    IndexWorkerTerminalState State,
+    bool Published,
+    string? FailureCode,
+    string? FailureMessage,
+    string? CandidateStatus,
+    string? ActiveGenerationBefore,
+    string? ActiveGenerationAfter,
+    long ManifestRecordCount,
+    long IndexedRecordCount,
+    long ProcessedRecordCount,
+    long IdentityCount,
+    long ProviderAttemptCount,
+    long FactCount,
+    int MaximumParserConcurrency,
+    int AggregatorWriterLoopCount,
+    int AggregatorWriterConnectionCount,
+    int AggregatorQueueHighWater,
+    long AggregatorBackpressureWaitCount,
+    long HeartbeatSequence,
+    int RecoveredStagingCount,
+    long ElapsedMilliseconds,
+    long PeakWorkingSetBytes)
+{
+    public const string ExpectedSchema = "resdb-index-worker-result-v1";
+
+    public void Validate()
+    {
+        if (Schema != ExpectedSchema || !IndexWorkerProtocol.IsJobId(JobId) ||
+            Published != (State == IndexWorkerTerminalState.Published) ||
+            (Published && (FailureCode != null || ActiveGenerationAfter != Generation)) ||
+            (!Published && string.IsNullOrWhiteSpace(FailureCode)) ||
+            (!Published && ActiveGenerationBefore != ActiveGenerationAfter) ||
+            ManifestRecordCount < 0 || IndexedRecordCount < 0 ||
+            ProcessedRecordCount < 0 || IdentityCount < 0 ||
+            ProviderAttemptCount < 0 || FactCount < 0 ||
+            MaximumParserConcurrency < 0 || AggregatorWriterLoopCount < 0 ||
+            AggregatorWriterConnectionCount < 0 || AggregatorQueueHighWater < 0 ||
+            AggregatorBackpressureWaitCount < 0 || HeartbeatSequence < 0 ||
+            RecoveredStagingCount < 0 || ElapsedMilliseconds < 0 ||
+            PeakWorkingSetBytes < 0)
+        {
+            throw new ProjectServiceContractException(
+                "index_worker_result_invalid",
+                "Index Worker result violates the terminal protocol shape.");
+        }
+
+        Aggregator.GenerationControlDocument.RequireGeneration(Generation);
+        if (ActiveGenerationBefore != null)
+        {
+            Aggregator.GenerationControlDocument.RequireGeneration(ActiveGenerationBefore);
+        }
+
+        if (ActiveGenerationAfter != null)
+        {
+            Aggregator.GenerationControlDocument.RequireGeneration(ActiveGenerationAfter);
+        }
+    }
+}
+
+internal sealed class IndexWorkerContractException : Exception
+{
+    public IndexWorkerContractException(string code, string message, Exception? inner = null)
+        : base(message, inner)
+    {
+        Code = code;
+    }
+
+    public string Code { get; }
+}
+
+internal sealed class IndexWorkerPaths
+{
+    public IndexWorkerPaths(ProjectServicePaths projectPaths, string jobId)
+    {
+        ArgumentNullException.ThrowIfNull(projectPaths);
+        if (!IndexWorkerProtocol.IsJobId(jobId))
+        {
+            throw new ArgumentException("Invalid Index Worker job ID.", nameof(jobId));
+        }
+
+        WorkerRoot = Path.Combine(projectPaths.RunRoot, "worker");
+        ControlRoot = Path.Combine(WorkerRoot, "control");
+        StagingRoot = Path.Combine(WorkerRoot, "staging");
+        PublicationRoot = projectPaths.PublicationRoot;
+        RequestPath = Path.Combine(ControlRoot, jobId + ".request.json");
+        ResultPath = Path.Combine(ControlRoot, jobId + ".result.json");
+        StatusPath = Path.Combine(ControlRoot, jobId + ".status.json");
+        CancelPath = Path.Combine(ControlRoot, jobId + ".cancel");
+        LaunchLockPath = Path.Combine(WorkerRoot, "index-worker-launch.lock");
+        WorkerLockPath = Path.Combine(WorkerRoot, "index-worker.lock");
+        JobStagingRoot = Path.Combine(StagingRoot, jobId);
+        CandidateDatabasePath = Path.Combine(JobStagingRoot, "candidate", "resdb.sqlite");
+        StdoutPath = Path.Combine(ControlRoot, jobId + ".stdout.log");
+        StderrPath = Path.Combine(ControlRoot, jobId + ".stderr.log");
+
+        foreach (var path in new[]
+        {
+            WorkerRoot,
+            ControlRoot,
+            StagingRoot,
+            PublicationRoot,
+            RequestPath,
+            ResultPath,
+            StatusPath,
+            CancelPath,
+            LaunchLockPath,
+            WorkerLockPath,
+            JobStagingRoot,
+            CandidateDatabasePath,
+            StdoutPath,
+            StderrPath
+        })
+        {
+            projectPaths.AssertOwned(path);
+        }
+    }
+
+    public string WorkerRoot { get; }
+
+    public string ControlRoot { get; }
+
+    public string StagingRoot { get; }
+
+    public string PublicationRoot { get; }
+
+    public string RequestPath { get; }
+
+    public string ResultPath { get; }
+
+    public string StatusPath { get; }
+
+    public string CancelPath { get; }
+
+    public string LaunchLockPath { get; }
+
+    public string WorkerLockPath { get; }
+
+    public string JobStagingRoot { get; }
+
+    public string CandidateDatabasePath { get; }
+
+    public string StdoutPath { get; }
+
+    public string StderrPath { get; }
+}
+
+internal static partial class IndexWorkerProtocol
+{
+    private const int MaximumControlBytes = 1024 * 1024;
+
+    private static readonly JsonSerializerOptions StrictJson = CreateJsonOptions();
+
+    [GeneratedRegex("^[a-z0-9](?:[a-z0-9_-]{0,62}[a-z0-9])?$", RegexOptions.CultureInvariant)]
+    private static partial Regex JobIdRegex();
+
+    public static bool IsJobId(string? value)
+    {
+        return value != null && JobIdRegex().IsMatch(value);
+    }
+
+    public static bool IsLowerHex(string? value, int length)
+    {
+        return value != null && value.Length == length &&
+            value.All(character => character is >= '0' and <= '9' or >= 'a' and <= 'f');
+    }
+
+    public static string ComputeSha256(string path)
+    {
+        using var stream = new FileStream(
+            path,
+            FileMode.Open,
+            FileAccess.Read,
+            FileShare.Read | FileShare.Delete,
+            64 * 1024,
+            FileOptions.SequentialScan);
+        return Convert.ToHexString(SHA256.HashData(stream)).ToLowerInvariant();
+    }
+
+    public static void WriteRequest(
+        ProjectServicePaths paths,
+        IndexWorkerRequest request)
+    {
+        request.Validate(paths);
+        WriteCanonical(paths, new IndexWorkerPaths(paths, request.JobId).RequestPath, request);
+    }
+
+    public static IndexWorkerRequest ReadRequest(
+        ProjectServicePaths paths,
+        string path)
+    {
+        var request = ReadCanonical<IndexWorkerRequest>(paths, path, "Index Worker request");
+        request.Validate(paths);
+        return request;
+    }
+
+    public static void WriteStatus(
+        ProjectServicePaths paths,
+        string path,
+        IndexWorkerStatus status)
+    {
+        if (status.Schema != IndexWorkerStatus.ExpectedSchema ||
+            !IsJobId(status.JobId) || !Guid.TryParseExact(status.LaunchId, "D", out _) ||
+            status.ProcessId <= 0 || status.ProcessStartUtcTicks <= 0 ||
+            string.IsNullOrWhiteSpace(status.Phase) || status.HeartbeatSequence < 0 ||
+            status.ProcessedRecords < 0 || status.TotalRecords < 0)
+        {
+            throw new ProjectServiceContractException(
+                "index_worker_status_invalid",
+                "Index Worker heartbeat status is invalid.");
+        }
+
+        WriteCanonical(paths, path, status, replace: true);
+    }
+
+    public static IndexWorkerStatus ReadStatus(ProjectServicePaths paths, string path)
+    {
+        return ReadCanonical<IndexWorkerStatus>(paths, path, "Index Worker status");
+    }
+
+    public static void WriteResult(
+        ProjectServicePaths paths,
+        string path,
+        IndexWorkerResult result)
+    {
+        result.Validate();
+        WriteCanonical(paths, path, result, replace: true);
+    }
+
+    public static IndexWorkerResult ReadResult(ProjectServicePaths paths, string path)
+    {
+        var result = ReadCanonical<IndexWorkerResult>(paths, path, "Index Worker result");
+        result.Validate();
+        return result;
+    }
+
+    public static string RequireRunOwnedPath(ProjectServicePaths paths, string path)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        paths.AssertOwned(path);
+        var full = Path.GetFullPath(path).TrimEnd('\\', '/');
+        var runRoot = Path.GetFullPath(paths.RunRoot).TrimEnd('\\', '/');
+        if (!string.Equals(full, runRoot, StringComparison.OrdinalIgnoreCase) &&
+            !full.StartsWith(
+                runRoot + Path.DirectorySeparatorChar,
+                StringComparison.OrdinalIgnoreCase))
+        {
+            throw new ProjectServiceContractException(
+                "index_worker_path_outside_run",
+                "Index Worker control paths must remain inside the selected run root.");
+        }
+
+        return full;
+    }
+
+    private static T ReadCanonical<T>(
+        ProjectServicePaths paths,
+        string path,
+        string description)
+        where T : class
+    {
+        var fullPath = RequireRunOwnedPath(paths, path);
+        var info = new FileInfo(fullPath);
+        if (!info.Exists || info.Length is < 2 or > MaximumControlBytes)
+        {
+            throw new ProjectServiceContractException(
+                "index_worker_control_size_invalid",
+                description + " is missing, empty, or oversized.");
+        }
+
+        var bytes = File.ReadAllBytes(fullPath);
+        if (bytes[^1] != (byte)'\n')
+        {
+            throw new ProjectServiceContractException(
+                "index_worker_control_noncanonical",
+                description + " must end with one LF.");
+        }
+
+        T value;
+        try
+        {
+            value = JsonSerializer.Deserialize<T>(bytes.AsSpan(0, bytes.Length - 1), StrictJson)
+                ?? throw new JsonException(description + " deserialized as null.");
+        }
+        catch (JsonException exception)
+        {
+            throw new ProjectServiceContractException(
+                "index_worker_control_json_invalid",
+                description + " is not strict protocol JSON.",
+                exception);
+        }
+
+        var canonical = SerializeCanonical(value);
+        if (!bytes.AsSpan().SequenceEqual(canonical))
+        {
+            throw new ProjectServiceContractException(
+                "index_worker_control_noncanonical",
+                description + " is not canonical protocol JSON.");
+        }
+
+        return value;
+    }
+
+    private static void WriteCanonical<T>(
+        ProjectServicePaths paths,
+        string path,
+        T value,
+        bool replace = false)
+    {
+        var fullPath = RequireRunOwnedPath(paths, path);
+        var parent = Path.GetDirectoryName(fullPath) ?? throw new InvalidOperationException(
+            "Index Worker control file has no parent directory.");
+        paths.AssertOwned(parent);
+        Directory.CreateDirectory(parent);
+        var bytes = SerializeCanonical(value);
+        var tempPath = fullPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        paths.AssertOwned(tempPath);
+        try
+        {
+            using (var stream = new FileStream(
+                tempPath,
+                FileMode.CreateNew,
+                FileAccess.Write,
+                FileShare.None))
+            {
+                stream.Write(bytes);
+                stream.Flush(flushToDisk: true);
+            }
+
+            if (File.Exists(fullPath))
+            {
+                if (!replace)
+                {
+                    throw new ProjectServiceContractException(
+                        "index_worker_control_exists",
+                        "Index Worker immutable control file already exists.");
+                }
+
+                File.Replace(tempPath, fullPath, null);
+            }
+            else
+            {
+                File.Move(tempPath, fullPath);
+            }
+        }
+        finally
+        {
+            if (File.Exists(tempPath))
+            {
+                File.Delete(tempPath);
+            }
+        }
+    }
+
+    private static byte[] SerializeCanonical<T>(T value)
+    {
+        var json = JsonSerializer.SerializeToUtf8Bytes(value, StrictJson);
+        if (json.Length + 1 > MaximumControlBytes)
+        {
+            throw new ProjectServiceContractException(
+                "index_worker_control_too_large",
+                "Index Worker control payload exceeds its hard byte limit.");
+        }
+
+        var result = new byte[json.Length + 1];
+        json.CopyTo(result, 0);
+        result[^1] = (byte)'\n';
+        return result;
+    }
+
+    private static JsonSerializerOptions CreateJsonOptions()
+    {
+        var options = new JsonSerializerOptions
+        {
+            PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower,
+            WriteIndented = false,
+            DefaultIgnoreCondition = JsonIgnoreCondition.Never,
+            PropertyNameCaseInsensitive = false,
+            UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow
+        };
+        options.Converters.Add(new JsonStringEnumConverter(JsonNamingPolicy.SnakeCaseLower));
+        return options;
+    }
+}
