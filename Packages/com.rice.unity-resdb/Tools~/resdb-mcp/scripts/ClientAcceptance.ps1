@@ -167,7 +167,9 @@ if (-not (Test-Path -LiteralPath $sdkReportPath -PathType Leaf)) {
     throw "Official MCP SDK report is missing: $sdkReportPath"
 }
 $sdkReport = Get-Content -LiteralPath $sdkReportPath -Raw -Encoding UTF8 | ConvertFrom-Json
-if ($sdkReport.outcome -cne 'pass' -or $sdkReport.tools.count -ne 5) {
+if ($sdkReport.outcome -cne 'pass' -or
+    $sdkReport.tools.count -ne 5 -or
+    $sdkReport.calls.called_tool_count -ne 5) {
     throw 'Official MCP SDK launcher acceptance did not pass.'
 }
 
@@ -266,6 +268,9 @@ $report = [ordered]@{
         startup_ms = [double]$sdkReport.calls.startup_ms
         status_ms = [double]$sdkReport.calls.status_ms
         search_ms = [double]$sdkReport.calls.search_ms
+        get_ms = [double]$sdkReport.calls.get_ms
+        dependencies_ms = [double]$sdkReport.calls.dependencies_ms
+        references_ms = [double]$sdkReport.calls.references_ms
         search_item_count = [int]$sdkReport.calls.search_item_count
         absolute_path_leaked = [bool]$sdkReport.runtime.absolute_path_leaked
     }
@@ -302,6 +307,9 @@ $markdown = @"
 - Official SDK startup: $($sdkReport.calls.startup_ms) ms
 - Official SDK status: $($sdkReport.calls.status_ms) ms
 - Official SDK search: $($sdkReport.calls.search_ms) ms
+- Official SDK get: $($sdkReport.calls.get_ms) ms
+- Official SDK dependencies: $($sdkReport.calls.dependencies_ms) ms
+- Official SDK references: $($sdkReport.calls.references_ms) ms
 - Codex: $(($codexVersionOutput -join ' ').Trim()), project and template configs loaded
 - User-level Codex config/auth changed: false
 - Network transport configured: false

@@ -138,6 +138,70 @@ internal static class ClientLaunchAcceptance
             AssertEx.Equal(1, searchRoot.GetProperty("results").GetArrayLength());
             var searchItems = searchRoot.GetProperty("results")[0].GetProperty("items");
             AssertEx.True(searchItems.GetArrayLength() > 0);
+            var selectedGuid = searchItems[0].GetProperty("guid").GetString();
+            AssertEx.True(selectedGuid is { Length: 32 });
+
+            var getTimer = Stopwatch.StartNew();
+            var getText = CallText(
+                client,
+                "res_get",
+                new Dictionary<string, object?>
+                {
+                    ["requests"] = new object[]
+                    {
+                        new Dictionary<string, object?> { ["guid"] = selectedGuid }
+                    }
+                },
+                timeout.Token,
+                standardError);
+            getTimer.Stop();
+            AssertNoAbsolutePath(getText, workspaceRoot, projectRoot);
+            using var get = JsonDocument.Parse(getText);
+            AssertQueryResponse(get.RootElement, statusRoot, selectedGuid, requireItem: true);
+
+            var graphArguments = new Dictionary<string, object?>
+            {
+                ["requests"] = new object[]
+                {
+                    new Dictionary<string, object?>
+                    {
+                        ["guid"] = selectedGuid,
+                        ["max_depth"] = 1,
+                        ["limit"] = 10
+                    }
+                }
+            };
+            var dependenciesTimer = Stopwatch.StartNew();
+            var dependenciesText = CallText(
+                client,
+                "res_dependencies",
+                graphArguments,
+                timeout.Token,
+                standardError);
+            dependenciesTimer.Stop();
+            AssertNoAbsolutePath(dependenciesText, workspaceRoot, projectRoot);
+            using var dependencies = JsonDocument.Parse(dependenciesText);
+            AssertQueryResponse(
+                dependencies.RootElement,
+                statusRoot,
+                selectedGuid,
+                requireItem: false);
+
+            var referencesTimer = Stopwatch.StartNew();
+            var referencesText = CallText(
+                client,
+                "res_references",
+                graphArguments,
+                timeout.Token,
+                standardError);
+            referencesTimer.Stop();
+            AssertNoAbsolutePath(referencesText, workspaceRoot, projectRoot);
+            using var references = JsonDocument.Parse(referencesText);
+            AssertQueryResponse(
+                references.RootElement,
+                statusRoot,
+                selectedGuid,
+                requireItem: false);
 
             var report = new
             {
@@ -174,11 +238,15 @@ internal static class ClientLaunchAcceptance
                 },
                 calls = new
                 {
+                    called_tool_count = ExpectedTools.Length,
                     search_item_count = searchItems.GetArrayLength(),
                     startup_ms = Round(startupTimer.Elapsed.TotalMilliseconds),
                     list_tools_ms = Round(listTimer.Elapsed.TotalMilliseconds),
                     status_ms = Round(statusTimer.Elapsed.TotalMilliseconds),
-                    search_ms = Round(searchTimer.Elapsed.TotalMilliseconds)
+                    search_ms = Round(searchTimer.Elapsed.TotalMilliseconds),
+                    get_ms = Round(getTimer.Elapsed.TotalMilliseconds),
+                    dependencies_ms = Round(dependenciesTimer.Elapsed.TotalMilliseconds),
+                    references_ms = Round(referencesTimer.Elapsed.TotalMilliseconds)
                 },
                 stderr_line_count = standardError.Count
             };
@@ -196,6 +264,9 @@ internal static class ClientLaunchAcceptance
                     listTimer.Elapsed,
                     statusTimer.Elapsed,
                     searchTimer.Elapsed,
+                    getTimer.Elapsed,
+                    dependenciesTimer.Elapsed,
+                    referencesTimer.Elapsed,
                     searchItems.GetArrayLength(),
                     statusRoot),
                 new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
@@ -265,6 +336,28 @@ internal static class ClientLaunchAcceptance
         }
     }
 
+    private static void AssertQueryResponse(
+        JsonElement root,
+        JsonElement statusRoot,
+        string? selectedGuid,
+        bool requireItem)
+    {
+        AssertEx.Equal(1, root.GetProperty("query_schema_version").GetInt32());
+        AssertEx.Equal(
+            statusRoot.GetProperty("generation").GetString(),
+            root.GetProperty("generation").GetString());
+        var results = root.GetProperty("results");
+        AssertEx.Equal(1, results.GetArrayLength());
+        if (!requireItem)
+        {
+            return;
+        }
+
+        var items = results[0].GetProperty("items");
+        AssertEx.True(items.GetArrayLength() > 0);
+        AssertEx.Equal(selectedGuid, items[0].GetProperty("guid").GetString());
+    }
+
     private static double Round(double value)
     {
         return Math.Round(value, 3, MidpointRounding.AwayFromZero);
@@ -275,6 +368,9 @@ internal static class ClientLaunchAcceptance
         TimeSpan listTools,
         TimeSpan status,
         TimeSpan search,
+        TimeSpan get,
+        TimeSpan dependencies,
+        TimeSpan references,
         int searchItemCount,
         JsonElement statusRoot)
     {
@@ -288,6 +384,9 @@ internal static class ClientLaunchAcceptance
         builder.AppendLine("- List tools: " + Round(listTools.TotalMilliseconds) + " ms");
         builder.AppendLine("- Status: " + Round(status.TotalMilliseconds) + " ms");
         builder.AppendLine("- Search: " + Round(search.TotalMilliseconds) + " ms");
+        builder.AppendLine("- Get: " + Round(get.TotalMilliseconds) + " ms");
+        builder.AppendLine("- Dependencies: " + Round(dependencies.TotalMilliseconds) + " ms");
+        builder.AppendLine("- References: " + Round(references.TotalMilliseconds) + " ms");
         builder.AppendLine("- Search items: " + searchItemCount);
         builder.AppendLine("- Project ID: " + statusRoot.GetProperty("project_id").GetString());
         builder.AppendLine("- Generation: " + statusRoot.GetProperty("generation").GetString());
