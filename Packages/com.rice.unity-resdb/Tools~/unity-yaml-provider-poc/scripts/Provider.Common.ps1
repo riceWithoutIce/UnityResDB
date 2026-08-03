@@ -185,6 +185,42 @@ function Invoke-ProviderDotNet {
     }
 }
 
+function Normalize-ProviderProcessPathEnvironment {
+    $target = [System.EnvironmentVariableTarget]::Process
+    $variables = [System.Environment]::GetEnvironmentVariables($target)
+    $pathKeys = @($variables.Keys | Where-Object {
+        [string]::Equals(
+            [string]$_,
+            'Path',
+            [System.StringComparison]::OrdinalIgnoreCase)
+    })
+    if ($pathKeys.Count -le 1) {
+        return
+    }
+
+    $pathValue = $null
+    foreach ($key in $pathKeys) {
+        if ([string]::Equals(
+            [string]$key,
+            'Path',
+            [System.StringComparison]::Ordinal)) {
+            $pathValue = [string]$variables[$key]
+            break
+        }
+    }
+    if ([string]::IsNullOrWhiteSpace($pathValue)) {
+        $pathValue = [string]$variables[$pathKeys[0]]
+    }
+
+    foreach ($key in $pathKeys) {
+        [System.Environment]::SetEnvironmentVariable(
+            [string]$key,
+            $null,
+            $target)
+    }
+    [System.Environment]::SetEnvironmentVariable('Path', $pathValue, $target)
+}
+
 function Assert-ProviderRestoreIsolation {
     param(
         [Parameter(Mandatory = $true)][string] $AssetsPath,

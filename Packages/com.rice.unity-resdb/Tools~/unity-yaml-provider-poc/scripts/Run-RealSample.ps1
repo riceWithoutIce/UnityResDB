@@ -134,6 +134,7 @@ $previousSourceState = $env:UNITY_YAML_PROVIDER_SOURCE_STATE
 try {
     $env:UNITY_YAML_PROVIDER_RESDB_COMMIT = $baseCommit
     $env:UNITY_YAML_PROVIDER_SOURCE_STATE = $sourceState
+    Normalize-ProviderProcessPathEnvironment
     $process = Start-Process `
         -FilePath 'dotnet' `
         -ArgumentList $arguments `

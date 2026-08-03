@@ -2,6 +2,8 @@
 param(
     [string] $ProjectRoot,
     [string] $RunId,
+    [ValidateSet('Provider', 'DocumentRange')]
+    [string] $Suite = 'Provider',
     [ValidateRange(30, 1800)]
     [int] $HardTimeoutSeconds = 300
 )
@@ -43,16 +45,22 @@ if (-not (Test-Path -LiteralPath $assembly -PathType Leaf)) {
     throw "Unity YAML Provider assembly is missing: $assembly"
 }
 
-$arguments = @(
-    ('"' + $assembly + '"'),
-    '--project-root', ('"' + $script:ProviderProjectRoot + '"'),
-    '--run-id', $RunId
-)
+$arguments = [System.Collections.Generic.List[string]]::new()
+$arguments.Add(('"' + $assembly + '"'))
+if ($Suite -eq 'DocumentRange') {
+    $arguments.Add('--mode')
+    $arguments.Add('document-range-contract')
+}
+$arguments.Add('--project-root')
+$arguments.Add(('"' + $script:ProviderProjectRoot + '"'))
+$arguments.Add('--run-id')
+$arguments.Add($RunId)
 
+$logSuffix = if ($Suite -eq 'DocumentRange') { '.document-range' } else { '' }
 $stdoutPath = Assert-ProviderOwnedPath -Path (
-    (Join-Path $state.Layout.LogsRoot "$RunId.stdout.log"))
+    (Join-Path $state.Layout.LogsRoot "$RunId$logSuffix.stdout.log"))
 $stderrPath = Assert-ProviderOwnedPath -Path (
-    (Join-Path $state.Layout.LogsRoot "$RunId.stderr.log"))
+    (Join-Path $state.Layout.LogsRoot "$RunId$logSuffix.stderr.log"))
 $baseCommit = (& git -C $script:ProviderRepositoryRoot rev-parse HEAD).Trim()
 if ($LASTEXITCODE -ne 0) {
     $baseCommit = 'unknown'
@@ -70,6 +78,7 @@ $previousSourceState = $env:UNITY_YAML_PROVIDER_SOURCE_STATE
 try {
     $env:UNITY_YAML_PROVIDER_RESDB_COMMIT = $baseCommit
     $env:UNITY_YAML_PROVIDER_SOURCE_STATE = $sourceState
+    Normalize-ProviderProcessPathEnvironment
     $process = Start-Process `
         -FilePath 'dotnet' `
         -ArgumentList $arguments `
@@ -106,6 +115,11 @@ if ($exitCode -ne 0) {
     throw "Unity YAML Provider contract tests failed with exit code $exitCode."
 }
 
+$reportRelative = if ($Suite -eq 'DocumentRange') {
+    "document-range\runs\$RunId"
+} else {
+    "runs\$RunId"
+}
 $reportRoot = Assert-ProviderOwnedPath -Path (
-    (Join-Path $state.Layout.ReportsRoot "runs\$RunId"))
-Write-Host "Unity YAML Provider contract tests complete: $reportRoot"
+    (Join-Path $state.Layout.ReportsRoot $reportRelative))
+Write-Host "Unity YAML Provider $Suite contract tests complete: $reportRoot"

@@ -25,6 +25,29 @@ internal sealed class UnityYamlReferenceProvider
         Action<ReferenceDiagnostic>? diagnosticSink,
         CancellationToken cancellationToken)
     {
+        return Execute(
+            source,
+            attemptId,
+            sourcePath,
+            sourceGuid,
+            batchLimits,
+            messageSink,
+            diagnosticSink,
+            cancellationToken,
+            coordinateMap: null);
+    }
+
+    public UnityYamlProviderRunResult Execute(
+        TextReader source,
+        string attemptId,
+        string sourcePath,
+        string sourceGuid,
+        FactBatchLimits batchLimits,
+        Action<ProviderFileMessage> messageSink,
+        Action<ReferenceDiagnostic>? diagnosticSink,
+        CancellationToken cancellationToken,
+        UnityYamlCoordinateMap? coordinateMap)
+    {
         ArgumentNullException.ThrowIfNull(source);
         var route = UnityYamlExtensionRegistry.Select(sourcePath);
         if (route.SourceProvider != SourceProviderKind.UnityYaml)
@@ -53,7 +76,9 @@ internal sealed class UnityYamlReferenceProvider
         {
             syntaxOutcome = syntaxParser.Parse(
                 source,
-                consumer.Accept,
+                coordinateMap == null
+                    ? consumer.Accept
+                    : value => consumer.Accept(coordinateMap.Transform(value)),
                 cancellationToken,
                 captureDiagnosticFingerprint: false,
                 retainDocumentSummaries: false);

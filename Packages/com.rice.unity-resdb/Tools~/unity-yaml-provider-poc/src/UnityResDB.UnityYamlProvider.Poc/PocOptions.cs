@@ -94,6 +94,24 @@ internal sealed record PocOptions(string ProjectRoot, string RunId)
         return corpusRunRoot;
     }
 
+    public string CreateDocumentRangeCorpusRunRoot()
+    {
+        return CreateOwnedRunRoot(
+            "poc",
+            "unity-yaml-provider-v1",
+            "document-range",
+            "runs");
+    }
+
+    public string CreateDocumentRangeReportRunRoot()
+    {
+        return CreateOwnedRunRoot(
+            "reports",
+            "unity-yaml-provider-v1",
+            "document-range",
+            "runs");
+    }
+
     private static string Required(IReadOnlyDictionary<string, string> values, string name)
     {
         if (!values.TryGetValue(name, out var value) || string.IsNullOrWhiteSpace(value))
@@ -102,6 +120,29 @@ internal sealed record PocOptions(string ProjectRoot, string RunId)
         }
 
         return value;
+    }
+
+    private string CreateOwnedRunRoot(params string[] segments)
+    {
+        var generatedRoot = Path.GetFullPath(Path.Combine(ProjectRoot, "Library", "ResDB"));
+        var parent = generatedRoot;
+        foreach (var segment in segments)
+        {
+            parent = Path.Combine(parent, segment);
+        }
+        parent = Path.GetFullPath(parent);
+        var runRoot = Path.GetFullPath(Path.Combine(parent, RunId));
+        if (!runRoot.StartsWith(
+            parent.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar,
+            StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidOperationException("Document-range path escaped its POC root.");
+        }
+
+        AssertNoReparsePoint(generatedRoot, runRoot);
+        Directory.CreateDirectory(runRoot);
+        AssertNoReparsePoint(generatedRoot, runRoot);
+        return runRoot;
     }
 
     private static void AssertNoReparsePoint(string generatedRoot, string target)

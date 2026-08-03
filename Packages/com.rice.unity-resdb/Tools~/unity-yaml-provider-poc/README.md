@@ -58,6 +58,28 @@ Cleanup is explicit and ownership-checked:
 Contract-test evidence cannot approve production integration or lock numeric
 budgets.
 
+## Document-range parallelism contract POC
+
+The document-range route is disabled by default and runs only through an
+explicit test suite. It creates synthetic Scene inputs under `Library/ResDB`,
+opens one locked read handle, builds one sequential SHA-256 and complete Unity
+document boundary index, and compares independent instances of the same Parser
+and Provider with `1`, `2`, and `4` lanes:
+
+```powershell
+& 'Packages/com.rice.unity-resdb/Tools~/unity-yaml-provider-poc/scripts/Run-Contract-Tests.ps1' `
+  -ProjectRoot '<output-unity-project>' `
+  -Suite DocumentRange
+```
+
+The suite covers BOM, LF/CRLF, `%TAG`, `stripped`, global document and line
+coordinates, uneven ranges, exact range receipts, a dominant indivisible
+document, invalid headers, sibling cancellation, caller cancellation,
+same-length source change, zero partial commitment, and balanced handle, view,
+buffer, channel, task, cancellation, and session leases. A pass permits only a
+separate locked read-only Scene POC; it does not approve production integration
+or activate a fallback mode.
+
 ## Bounded representative-sample adjudication
 
 The real-sample mode consumes an independently verified parser-selection

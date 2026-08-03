@@ -2,7 +2,7 @@ namespace Rice.UnityResDB.UnityYamlProvider;
 
 internal static class Program
 {
-    private const string SuiteRevision = "unity-yaml-provider-contract-v1-slice-6";
+    private const string SuiteRevision = "unity-yaml-provider-contract-v1-slice-7";
 
     public static int Main(string[] args)
     {
@@ -18,6 +18,8 @@ internal static class Program
                 var modeArguments = args.Skip(2).ToArray();
                 return args[1] switch
                 {
+                    "document-range-contract" =>
+                        new DocumentRangeContractRunner().Run(PocOptions.Parse(modeArguments)),
                     "comparison-addendum-create" =>
                         new RealSampleAdjudicationRunner().CreateComparisonAddendum(
                             ComparisonAddendumCreateOptions.Parse(modeArguments)),
