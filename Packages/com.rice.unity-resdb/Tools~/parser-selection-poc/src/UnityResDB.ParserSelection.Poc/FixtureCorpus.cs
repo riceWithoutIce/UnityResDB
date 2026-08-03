@@ -22,6 +22,13 @@ internal sealed record FixtureResult(
     int? MaxDepth,
     int? MaxScalarChars);
 
+internal sealed record FixtureDifferentialResult(
+    string Name,
+    FixtureResult Baseline,
+    FixtureResult Challenger,
+    bool Passed,
+    string? Difference);
+
 internal sealed class FixtureCorpus
 {
     private static readonly UTF8Encoding StrictUtf8 = new(false, true);
@@ -51,6 +58,56 @@ internal sealed class FixtureCorpus
             var result = Evaluate(definition, first, second);
             results.Add(result);
             if (!result.Passed)
+            {
+                break;
+            }
+        }
+        return results;
+    }
+
+    public IReadOnlyList<FixtureDifferentialResult> RunDifferentialFixtures(
+        IYamlEventAdapter baseline,
+        IYamlEventAdapter challenger)
+    {
+        var definitions = CreateDefinitions();
+        var results = new List<FixtureDifferentialResult>(definitions.Count);
+        foreach (var definition in definitions)
+        {
+            var path = layout.AssertOwnedPath(Path.Combine(layout.FixtureRunRoot, definition.FileName));
+            definition.Write(path);
+            AddManifest(path, definition.ResourceClass, definition.SelectionReason);
+
+            var baselineResult = RunFixture(definition, path, baseline);
+            var challengerResult = RunFixture(definition, path, challenger);
+            var differences = new List<string>();
+            if (!baselineResult.Passed)
+            {
+                differences.Add($"{baseline.CandidateName}: {baselineResult.Difference}");
+            }
+            if (!challengerResult.Passed)
+            {
+                differences.Add($"{challenger.CandidateName}: {challengerResult.Difference}");
+            }
+            if (baselineResult.Passed &&
+                challengerResult.Passed &&
+                !string.Equals(
+                    baselineResult.EventSha256,
+                    challengerResult.EventSha256,
+                    StringComparison.Ordinal))
+            {
+                differences.Add(
+                    $"Normalized event digest differs: {baseline.CandidateName}=" +
+                    $"{baselineResult.EventSha256}, {challenger.CandidateName}=" +
+                    $"{challengerResult.EventSha256}.");
+            }
+
+            results.Add(new FixtureDifferentialResult(
+                definition.Name,
+                baselineResult,
+                challengerResult,
+                differences.Count == 0,
+                differences.Count == 0 ? null : string.Join(" ", differences)));
+            if (differences.Count != 0)
             {
                 break;
             }
@@ -289,6 +346,16 @@ internal sealed class FixtureCorpus
             first.Summary.DocumentCount,
             first.Summary.MaxDepth,
             first.Summary.MaxScalarChars);
+    }
+
+    private static FixtureResult RunFixture(
+        FixtureDefinition definition,
+        string path,
+        IYamlEventAdapter adapter)
+    {
+        var first = adapter.Parse(path, CancellationToken.None);
+        var second = adapter.Parse(path, CancellationToken.None);
+        return Evaluate(definition, first, second);
     }
 
     private void AddManifest(string path, string resourceClass, string selectionReason)

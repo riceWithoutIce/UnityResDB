@@ -10,12 +10,18 @@ internal sealed class DiscoveryRunner
         var layout = PocLayout.Create(options);
         var environment = EnvironmentSnapshot.Capture(options.ProjectRoot);
         var adapter = new YamlDotNetEventAdapter();
+        var challenger = new StrictUnityYamlEventAdapter();
         var corpus = new FixtureCorpus(layout);
-        var correctness = corpus.RunCorrectnessFixtures(adapter);
+        var differential = corpus.RunDifferentialFixtures(adapter, challenger);
+        var correctness = differential.Select(value => value.Baseline).ToArray();
+        var challengerCorrectness = differential.Select(value => value.Challenger).ToArray();
         var differences = correctness
             .Where(value => !value.Passed)
             .Select(value => value.Name + ": " + value.Difference)
             .ToList();
+        differences.AddRange(differential
+            .Where(value => !value.Passed)
+            .Select(value => value.Name + " differential: " + value.Difference));
         var correctnessPassed = differences.Count == 0;
 
         ParseMeasurement[] largeMeasurements = Array.Empty<ParseMeasurement>();
@@ -79,7 +85,10 @@ internal sealed class DiscoveryRunner
         DiscoveryReportWriter.Write(layout, report);
 
         Console.WriteLine($"decision={decision}");
-        Console.WriteLine($"fixture_pass={correctness.Count(value => value.Passed)}/{correctness.Count}");
+        Console.WriteLine($"fixture_pass={correctness.Count(value => value.Passed)}/{correctness.Length}");
+        Console.WriteLine(
+            $"strict_fixture_pass={challengerCorrectness.Count(value => value.Passed)}/" +
+            $"{challengerCorrectness.Length}");
         Console.WriteLine(!correctnessPassed
             ? "large_scalar_pass=skipped"
             : $"large_scalar_pass={largeMeasurements.Count(value => value.Success)}/{largeMeasurements.Length}");
