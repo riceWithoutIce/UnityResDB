@@ -6,6 +6,7 @@ param(
     [string] $RunId,
     [string] $VerifyManifestPath,
     [switch] $CompareParsers,
+    [string] $ComparisonAttemptId,
     [ValidateRange(16, 64)]
     [int] $MaxSamples = 64,
     [ValidateRange(1, 64)]
@@ -34,6 +35,9 @@ if ([string]::IsNullOrWhiteSpace($RunId) -and
 if ($CompareParsers -and [string]::IsNullOrWhiteSpace($VerifyManifestPath)) {
     throw 'CompareParsers requires VerifyManifestPath.'
 }
+if (-not $CompareParsers -and -not [string]::IsNullOrWhiteSpace($ComparisonAttemptId)) {
+    throw 'ComparisonAttemptId is valid only with CompareParsers.'
+}
 if ([string]::IsNullOrWhiteSpace($RunId)) {
     $RunId = [DateTime]::UtcNow.ToString(
         'yyyyMMddTHHmmssfffZ',
@@ -41,6 +45,15 @@ if ([string]::IsNullOrWhiteSpace($RunId)) {
 }
 if ($RunId -notmatch '^[0-9]{8}T[0-9]{9}Z$') {
     throw 'RunId must use yyyyMMddTHHmmssfffZ.'
+}
+if ($CompareParsers -and [string]::IsNullOrWhiteSpace($ComparisonAttemptId)) {
+    $ComparisonAttemptId = [DateTime]::UtcNow.ToString(
+        'yyyyMMddTHHmmssfffZ',
+        [System.Globalization.CultureInfo]::InvariantCulture)
+}
+if (-not [string]::IsNullOrWhiteSpace($ComparisonAttemptId) -and
+    $ComparisonAttemptId -notmatch '^[0-9]{8}T[0-9]{9}Z$') {
+    throw 'ComparisonAttemptId must use yyyyMMddTHHmmssfffZ.'
 }
 
 & (Join-Path $PSScriptRoot 'Restore.ps1') -ProjectRoot $script:ParserSelectionProjectRoot
@@ -90,6 +103,9 @@ if ([string]::IsNullOrWhiteSpace($VerifyManifestPath)) {
 } else {
     $manifestPath = [System.IO.Path]::GetFullPath($VerifyManifestPath)
     $arguments += @('--manifest-path', ('"' + $manifestPath + '"'))
+    if ($CompareParsers) {
+        $arguments += @('--attempt-id', $ComparisonAttemptId)
+    }
 }
 
 $logsRoot = Assert-ParserSelectionOwnedPath -Path (Join-Path $state.Layout.PocRoot 'logs')
@@ -101,10 +117,19 @@ $modeName = if ([string]::IsNullOrWhiteSpace($VerifyManifestPath)) {
 } else {
     'verify'
 }
+$logName = if ($CompareParsers) {
+    "$RunId.real-sample-$modeName.$ComparisonAttemptId"
+} else {
+    "$RunId.real-sample-$modeName"
+}
 $stdoutPath = Assert-ParserSelectionOwnedPath -Path (
-    Join-Path $logsRoot "$RunId.real-sample-$modeName.stdout.log")
+    Join-Path $logsRoot "$logName.stdout.log")
 $stderrPath = Assert-ParserSelectionOwnedPath -Path (
-    Join-Path $logsRoot "$RunId.real-sample-$modeName.stderr.log")
+    Join-Path $logsRoot "$logName.stderr.log")
+if ($CompareParsers -and
+    ((Test-Path -LiteralPath $stdoutPath) -or (Test-Path -LiteralPath $stderrPath))) {
+    throw 'Comparison attempt logs already exist and will not be overwritten.'
+}
 $baseCommit = (& git -C $script:ParserSelectionRepositoryRoot rev-parse HEAD).Trim()
 if ($LASTEXITCODE -ne 0) {
     $baseCommit = 'unknown'
@@ -168,6 +193,11 @@ if ($exitCode -ne 0) {
     throw "Real-sample POC failed with exit code $exitCode."
 }
 
+$reportRelativePath = if ($CompareParsers) {
+    "runs\$RunId\comparison-attempts\$($baseCommit.ToLowerInvariant())\$ComparisonAttemptId"
+} else {
+    "runs\$RunId"
+}
 $reportRoot = Assert-ParserSelectionOwnedPath -Path (
-    Join-Path $state.Layout.ReportsRoot "runs\$RunId")
+    Join-Path $state.Layout.ReportsRoot $reportRelativePath)
 Write-Host "Real-sample $modeName complete: $reportRoot"

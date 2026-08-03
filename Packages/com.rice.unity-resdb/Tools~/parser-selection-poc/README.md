@@ -99,7 +99,8 @@ Unity YAML entry without refreshing or expanding the sample:
   -SourceProjectRoot '<read-only-source-unity-project>' `
   -OutputProjectRoot '<output-unity-project>' `
   -VerifyManifestPath '<output-unity-project>/Library/ResDB/reports/parser-selection-v1/runs/<run-id>/real-sample-manifest.json' `
-  -CompareParsers
+  -CompareParsers `
+  -ComparisonAttemptId '<yyyyMMddTHHmmssfffZ>'
 ```
 
 Each file/candidate pair runs in an isolated worker with a fixed 30-second
@@ -108,6 +109,11 @@ safety control, not an acceptance budget. Source/meta hashes are checked before
 and after parsing. Comparison reports use opaque sample IDs and never persist
 the source-project root or source content. A baseline timeout or memory boundary
 leaves that sample's semantic equivalence unverified.
+
+Each comparison creates a new immutable evidence directory at
+`runs/<run-id>/comparison-attempts/<library-commit>/<attempt-id>/`. The wrapper
+generates the attempt ID when it is omitted and refuses to reuse an existing
+attempt or its logs. Earlier run-root comparison reports remain unchanged.
 
 The manifest and detailed verification remain in the selected output project's
 ignored `Library/ResDB`. Tracked summaries must not embed consumer asset paths,

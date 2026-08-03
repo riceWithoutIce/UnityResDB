@@ -55,6 +55,31 @@ internal sealed record RealSampleVerifyOptions(
     }
 }
 
+internal sealed record RealSampleCompareOptions(
+    string SourceProjectRoot,
+    string OutputProjectRoot,
+    string RunId,
+    string ManifestPath,
+    string AttemptId)
+{
+    public static RealSampleCompareOptions Parse(string[] args)
+    {
+        var values = RealSampleArguments.Parse(
+            args,
+            "--source-project-root",
+            "--output-project-root",
+            "--run-id",
+            "--manifest-path",
+            "--attempt-id");
+        return new RealSampleCompareOptions(
+            RealSampleArguments.ProjectRoot(values, "--source-project-root"),
+            RealSampleArguments.ProjectRoot(values, "--output-project-root"),
+            RealSampleArguments.RunId(values),
+            Path.GetFullPath(RealSampleArguments.Required(values, "--manifest-path")),
+            RealSampleArguments.TimestampIdentifier(values, "--attempt-id"));
+    }
+}
+
 internal sealed record ParserWorkerOptions(
     string Candidate,
     string InputPath,
@@ -166,12 +191,19 @@ internal static class RealSampleArguments
 
     public static string RunId(IReadOnlyDictionary<string, string> values)
     {
-        var runId = Required(values, "--run-id");
-        if (!RunIdPattern.IsMatch(runId))
+        return TimestampIdentifier(values, "--run-id");
+    }
+
+    public static string TimestampIdentifier(
+        IReadOnlyDictionary<string, string> values,
+        string name)
+    {
+        var value = Required(values, name);
+        if (!RunIdPattern.IsMatch(value))
         {
-            throw new ArgumentException("RunId must use yyyyMMddTHHmmssfffZ.");
+            throw new ArgumentException($"{name} must use yyyyMMddTHHmmssfffZ.");
         }
-        return runId;
+        return value;
     }
 
     public static int Integer(
@@ -250,6 +282,39 @@ internal sealed record RealSampleLayout(
         AssertNoReparsePoint(fullPath);
         Directory.CreateDirectory(fullPath);
         AssertNoReparsePoint(fullPath);
+    }
+
+    public string CreateComparisonAttemptRoot(string baseCommit, string attemptId)
+    {
+        if (!string.Equals(baseCommit, "unknown", StringComparison.Ordinal) &&
+            (baseCommit.Length != 40 || baseCommit.Any(value => !Uri.IsHexDigit(value))))
+        {
+            throw new InvalidOperationException(
+                "Comparison attempt commit identity must be a full Git object ID or unknown.");
+        }
+        if (!Regex.IsMatch(
+                attemptId,
+                "^[0-9]{8}T[0-9]{9}Z$",
+                RegexOptions.CultureInvariant))
+        {
+            throw new InvalidOperationException(
+                "Comparison attempt ID must use yyyyMMddTHHmmssfffZ.");
+        }
+
+        var parent = AssertOwnedPath(Path.Combine(
+            ReportRunRoot,
+            "comparison-attempts",
+            baseCommit.ToLowerInvariant()));
+        EnsureOwnedDirectory(parent);
+        var attemptRoot = AssertOwnedPath(Path.Combine(parent, attemptId));
+        if (Directory.Exists(attemptRoot) || File.Exists(attemptRoot))
+        {
+            throw new InvalidOperationException(
+                "Comparison attempt evidence already exists and will not be overwritten.");
+        }
+        Directory.CreateDirectory(attemptRoot);
+        AssertNoReparsePoint(attemptRoot);
+        return attemptRoot;
     }
 
     private void AssertNoReparsePoint(string target)

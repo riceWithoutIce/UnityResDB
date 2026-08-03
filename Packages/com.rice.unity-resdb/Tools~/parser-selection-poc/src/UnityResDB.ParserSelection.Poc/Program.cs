@@ -21,7 +21,7 @@ internal static class Program
                     "real-sample-verify" => new RealSampleRunner().Verify(
                         RealSampleVerifyOptions.Parse(modeArguments)),
                     "real-sample-compare" => new RealSampleRunner().Compare(
-                        RealSampleVerifyOptions.Parse(modeArguments)),
+                        RealSampleCompareOptions.Parse(modeArguments)),
                     "parser-worker" => new ParserWorkerRunner().Run(
                         ParserWorkerOptions.Parse(modeArguments)),
                     _ => throw new ArgumentException($"Unknown mode: {args[1]}")

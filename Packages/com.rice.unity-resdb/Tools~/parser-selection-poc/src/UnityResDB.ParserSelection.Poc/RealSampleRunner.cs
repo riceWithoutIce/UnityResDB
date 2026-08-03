@@ -109,7 +109,7 @@ internal sealed class RealSampleRunner
         var (manifest, manifestSha256) = RealSampleReportWriter.ReadManifest(
             layout,
             options.ManifestPath);
-        ValidateManifestIdentity(options, manifest);
+        ValidateManifestIdentity(options.SourceProjectRoot, options.RunId, manifest);
 
         var mismatches = new List<RealSampleVerificationMismatch>();
         var verifiedEntries = 0;
@@ -169,14 +169,14 @@ internal sealed class RealSampleRunner
         return mismatches.Count == 0 ? 0 : 4;
     }
 
-    public int Compare(RealSampleVerifyOptions options)
+    public int Compare(RealSampleCompareOptions options)
     {
         var startedUtc = DateTimeOffset.UtcNow;
         var layout = RealSampleLayout.Create(options.OutputProjectRoot, options.RunId);
         var (manifest, manifestSha256) = RealSampleReportWriter.ReadManifest(
             layout,
             options.ManifestPath);
-        ValidateManifestIdentity(options, manifest);
+        ValidateManifestIdentity(options.SourceProjectRoot, options.RunId, manifest);
         var yamlEntries = manifest.Entries
             .Where(value => value.ResourceClass.StartsWith("unity_yaml_", StringComparison.Ordinal))
             .OrderBy(value => value.LogicalPath, StringComparer.Ordinal)
@@ -186,15 +186,22 @@ internal sealed class RealSampleRunner
             throw new InvalidOperationException("The locked sample contains no Unity YAML entries.");
         }
 
+        var baseCommit = (
+            Environment.GetEnvironmentVariable("PARSER_SELECTION_RESDB_COMMIT") ?? "unknown")
+            .ToLowerInvariant();
+        var sourceState =
+            Environment.GetEnvironmentVariable("PARSER_SELECTION_SOURCE_STATE") ?? "unknown";
+
         var executable = Environment.ProcessPath;
         if (string.IsNullOrWhiteSpace(executable) || !File.Exists(executable))
         {
             throw new InvalidOperationException("The published Parser POC executable path is unavailable.");
         }
+        var attemptRoot = layout.CreateComparisonAttemptRoot(baseCommit, options.AttemptId);
         var workerRoot = layout.AssertOwnedPath(Path.Combine(
-            layout.ReportRunRoot,
+            attemptRoot,
             "parser-comparison-workers"));
-        Directory.CreateDirectory(workerRoot);
+        layout.EnsureOwnedDirectory(workerRoot);
 
         var runs = new List<RealSampleParserRun>(yamlEntries.Length * 2);
         var comparisons = new List<RealSampleParserComparison>(yamlEntries.Length);
@@ -323,12 +330,13 @@ internal sealed class RealSampleRunner
                 ? "challenger_completed_with_baseline_boundary"
                 : "representative_differential_pass";
         var report = new RealSampleParserComparisonReport(
-            "parser-selection-real-sample-comparison-v1",
+            "parser-selection-real-sample-comparison-v2",
             options.RunId,
+            options.AttemptId,
             startedUtc,
             DateTimeOffset.UtcNow,
-            Environment.GetEnvironmentVariable("PARSER_SELECTION_RESDB_COMMIT") ?? "unknown",
-            Environment.GetEnvironmentVariable("PARSER_SELECTION_SOURCE_STATE") ?? "unknown",
+            baseCommit,
+            sourceState,
             manifestSha256,
             yamlEntries.Length,
             yamlEntries.Sum(value => value.Source.Bytes),
@@ -344,14 +352,14 @@ internal sealed class RealSampleRunner
             comparisons,
             runs,
             "Read-only Parser comparison against the already locked sample. Each candidate ran in an isolated worker with the same input byte limit and a fixed 30-second boundary. Source/meta hashes were checked before and after parsing. The private-memory limit protects the host and is not an acceptance budget. The report contains opaque sample IDs, resource classes, sizes, event summaries, and telemetry; it contains no source-project path or source content. A baseline boundary leaves semantic equivalence for that sample unverified and cannot approve production integration.");
-        RealSampleReportWriter.WriteParserComparison(layout, report);
+        RealSampleReportWriter.WriteParserComparison(layout, attemptRoot, report);
         Console.WriteLine($"challenger_success={challengerSuccessCount}/{yamlEntries.Length}");
         Console.WriteLine($"exact_matches={comparableMatchCount}");
         Console.WriteLine($"baseline_boundaries={baselineBoundaryCount}");
         Console.WriteLine($"differences={differenceCount}");
         Console.WriteLine($"stability_failures={stabilityFailureCount}");
         Console.WriteLine($"decision={decision}");
-        Console.WriteLine($"report={Path.Combine(layout.ReportRunRoot, "real-sample-parser-comparison.md")}");
+        Console.WriteLine($"report={Path.Combine(attemptRoot, "real-sample-parser-comparison.md")}");
         return complete ? 0 : 5;
     }
 
@@ -914,18 +922,19 @@ internal sealed class RealSampleRunner
     }
 
     private static void ValidateManifestIdentity(
-        RealSampleVerifyOptions options,
+        string sourceProjectRoot,
+        string runId,
         RealSampleManifest manifest)
     {
         if (!string.Equals(
                 manifest.Schema,
                 "parser-selection-real-sample-manifest-v1",
                 StringComparison.Ordinal) ||
-            !string.Equals(manifest.RunId, options.RunId, StringComparison.Ordinal) ||
+            !string.Equals(manifest.RunId, runId, StringComparison.Ordinal) ||
             !string.Equals(manifest.LogicalRoot, "Assets", StringComparison.Ordinal) ||
             !string.Equals(
                 manifest.SourceProjectName,
-                new DirectoryInfo(options.SourceProjectRoot).Name,
+                new DirectoryInfo(sourceProjectRoot).Name,
                 StringComparison.Ordinal) ||
             manifest.Entries.Count > manifest.MaximumSamples ||
             manifest.Entries.Select(value => value.LogicalPath)

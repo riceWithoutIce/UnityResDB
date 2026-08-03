@@ -135,6 +135,7 @@ internal sealed record RealSampleParserComparison(
 internal sealed record RealSampleParserComparisonReport(
     string Schema,
     string RunId,
+    string AttemptId,
     DateTimeOffset StartedUtc,
     DateTimeOffset FinishedUtc,
     string BaseCommit,
@@ -235,13 +236,14 @@ internal static class RealSampleReportWriter
 
     public static void WriteParserComparison(
         RealSampleLayout layout,
+        string attemptRoot,
         RealSampleParserComparisonReport comparison)
     {
         var jsonPath = layout.AssertOwnedPath(Path.Combine(
-            layout.ReportRunRoot,
+            attemptRoot,
             "real-sample-parser-comparison.json"));
         var markdownPath = layout.AssertOwnedPath(Path.Combine(
-            layout.ReportRunRoot,
+            attemptRoot,
             "real-sample-parser-comparison.md"));
         WriteNewFile(
             jsonPath,
@@ -281,6 +283,7 @@ internal static class RealSampleReportWriter
         builder.AppendLine("# Unity ResDB Real-Sample Parser Comparison");
         builder.AppendLine();
         builder.AppendLine($"- Run: `{report.RunId}`");
+        builder.AppendLine($"- Attempt: `{report.AttemptId}`");
         builder.AppendLine($"- Decision: `{report.Decision}`");
         builder.AppendLine($"- Base commit: `{report.BaseCommit}` ({report.SourceState})");
         builder.AppendLine($"- Dataset manifest SHA-256: `{report.DatasetManifestSha256}`");
