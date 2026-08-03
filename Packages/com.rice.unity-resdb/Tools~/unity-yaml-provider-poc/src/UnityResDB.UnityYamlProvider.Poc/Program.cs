@@ -20,6 +20,8 @@ internal static class Program
                 {
                     "document-range-contract" =>
                         new DocumentRangeContractRunner().Run(PocOptions.Parse(modeArguments)),
+                    "document-range-v2-contract" =>
+                        new DocumentRangeV2ContractRunner().Run(PocOptions.Parse(modeArguments)),
                     "document-range-real-sample" =>
                         new DocumentRangeRealSampleRunner().Run(
                             DocumentRangeRealSampleOptions.Parse(modeArguments)),

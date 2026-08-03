@@ -2,7 +2,7 @@
 param(
     [string] $ProjectRoot,
     [string] $RunId,
-    [ValidateSet('Provider', 'DocumentRange')]
+    [ValidateSet('Provider', 'DocumentRange', 'DocumentRangeV2')]
     [string] $Suite = 'Provider',
     [ValidateRange(30, 1800)]
     [int] $HardTimeoutSeconds = 300
@@ -50,13 +50,20 @@ $arguments.Add(('"' + $assembly + '"'))
 if ($Suite -eq 'DocumentRange') {
     $arguments.Add('--mode')
     $arguments.Add('document-range-contract')
+} elseif ($Suite -eq 'DocumentRangeV2') {
+    $arguments.Add('--mode')
+    $arguments.Add('document-range-v2-contract')
 }
 $arguments.Add('--project-root')
 $arguments.Add(('"' + $script:ProviderProjectRoot + '"'))
 $arguments.Add('--run-id')
 $arguments.Add($RunId)
 
-$logSuffix = if ($Suite -eq 'DocumentRange') { '.document-range' } else { '' }
+$logSuffix = switch ($Suite) {
+    'DocumentRange' { '.document-range' }
+    'DocumentRangeV2' { '.document-range-v2' }
+    default { '' }
+}
 $stdoutPath = Assert-ProviderOwnedPath -Path (
     (Join-Path $state.Layout.LogsRoot "$RunId$logSuffix.stdout.log"))
 $stderrPath = Assert-ProviderOwnedPath -Path (
@@ -115,10 +122,10 @@ if ($exitCode -ne 0) {
     throw "Unity YAML Provider contract tests failed with exit code $exitCode."
 }
 
-$reportRelative = if ($Suite -eq 'DocumentRange') {
-    "document-range\runs\$RunId"
-} else {
-    "runs\$RunId"
+$reportRelative = switch ($Suite) {
+    'DocumentRange' { "document-range\runs\$RunId" }
+    'DocumentRangeV2' { "document-range-v2\runs\$RunId" }
+    default { "runs\$RunId" }
 }
 $reportRoot = Assert-ProviderOwnedPath -Path (
     (Join-Path $state.Layout.ReportsRoot $reportRelative))

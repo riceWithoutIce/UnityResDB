@@ -101,9 +101,45 @@ maximum-Scene adjudication reached its deadline and rejected the full-index
 route. The command is retained for evidence compatibility and must not be used
 as another attempt under the same configuration identity.
 
-`unity-yaml-document-range-parallelism/v2` now controls the separate
-size-targeted limited POC. It has no implementation or executable entry point
-in this tool yet.
+## Size-targeted document-range v2 contract POC
+
+The disabled-by-default v2 route is a separate synthetic POC for
+`unity-yaml-document-range-parallelism/v2`. It plans complete-document ranges
+around fixed byte targets, searches only within a bounded local window, merges
+a small final tail within its hard range cap, and feeds the resulting range
+descriptors to a fixed worker pool. A concurrent complete-source scanner owns
+strict UTF-8 validation, SHA-256, zero-based document ordinals, and one-based
+physical line coordinates; it progressively releases each range only after its
+coordinate base is known.
+
+Run the scaled synthetic contract explicitly:
+
+```powershell
+& 'Packages/com.rice.unity-resdb/Tools~/unity-yaml-provider-poc/scripts/Run-Contract-Tests.ps1' `
+  -ProjectRoot '<output-unity-project>' `
+  -Suite DocumentRangeV2
+```
+
+The suite separately asserts the locked 128 MiB target, 16 MiB search radius,
+64 MiB small-tail threshold, 192 MiB merged-range cap, four-worker production
+limit, 120-second deadline, and 1 GiB Working Set guard while using scaled
+fixtures. It covers exact header grammar, deterministic lower-offset ties,
+`1`/`2`/`4` worker equivalence, absent local boundaries, spill failure and
+cleanup, range failure, caller cancellation, malformed UTF-8, meta drift, and
+repeated resource balance. Reports preserve terminal failure details, global
+coordinates, range receipts, timing, canonical Fact/diagnostic digests, and the
+complete resource ledger under:
+
+```text
+<output-unity-project>/Library/ResDB/poc/unity-yaml-provider-v1/document-range-v2/runs/<run-id>/
+<output-unity-project>/Library/ResDB/reports/unity-yaml-provider-v1/document-range-v2/runs/<run-id>/
+```
+
+A full synthetic pass permits only the next independently reviewed real-sample
+entry. It does not execute or pass the maximum-Scene adjudication, approve
+production integration, enable automatic fallback, or modify a source Scene or
+Prefab. The historical v1 maximum-Scene command above remains evidence-only and
+must not be rerun under its rejected configuration identity.
 
 ## Bounded representative-sample adjudication
 
