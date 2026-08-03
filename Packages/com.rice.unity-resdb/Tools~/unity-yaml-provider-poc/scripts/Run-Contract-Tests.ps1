@@ -2,7 +2,7 @@
 param(
     [string] $ProjectRoot,
     [string] $RunId,
-    [ValidateSet('Provider', 'DocumentRange', 'DocumentRangeV2')]
+    [ValidateSet('Provider', 'DocumentRange', 'DocumentRangeV2', 'DocumentRangeV2RealSample')]
     [string] $Suite = 'Provider',
     [ValidateRange(30, 1800)]
     [int] $HardTimeoutSeconds = 300
@@ -53,6 +53,9 @@ if ($Suite -eq 'DocumentRange') {
 } elseif ($Suite -eq 'DocumentRangeV2') {
     $arguments.Add('--mode')
     $arguments.Add('document-range-v2-contract')
+} elseif ($Suite -eq 'DocumentRangeV2RealSample') {
+    $arguments.Add('--mode')
+    $arguments.Add('document-range-v2-real-sample-contract')
 }
 $arguments.Add('--project-root')
 $arguments.Add(('"' + $script:ProviderProjectRoot + '"'))
@@ -62,6 +65,7 @@ $arguments.Add($RunId)
 $logSuffix = switch ($Suite) {
     'DocumentRange' { '.document-range' }
     'DocumentRangeV2' { '.document-range-v2' }
+    'DocumentRangeV2RealSample' { '.document-range-v2-real-sample-contract' }
     default { '' }
 }
 $stdoutPath = Assert-ProviderOwnedPath -Path (
@@ -125,6 +129,9 @@ if ($exitCode -ne 0) {
 $reportRelative = switch ($Suite) {
     'DocumentRange' { "document-range\runs\$RunId" }
     'DocumentRangeV2' { "document-range-v2\runs\$RunId" }
+    'DocumentRangeV2RealSample' {
+        "document-range-v2\real-sample-entry-contract\runs\$RunId"
+    }
     default { "runs\$RunId" }
 }
 $reportRoot = Assert-ProviderOwnedPath -Path (

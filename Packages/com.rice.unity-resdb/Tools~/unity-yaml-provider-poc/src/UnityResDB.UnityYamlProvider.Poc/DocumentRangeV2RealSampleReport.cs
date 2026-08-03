@@ -1,0 +1,160 @@
+using System.Globalization;
+using System.Text;
+using System.Text.Json;
+
+namespace Rice.UnityResDB.UnityYamlProvider;
+
+internal sealed record DocumentRangeV2RealSampleReport(
+    string Schema,
+    string ContractIdentity,
+    string ConfigurationIdentity,
+    string SuiteRevision,
+    string ExecutionKind,
+    bool MaximumSceneExecuted,
+    string RunId,
+    DateTimeOffset StartedUtc,
+    DateTimeOffset FinishedUtc,
+    string BaseCommit,
+    string SourceState,
+    string SourceProjectName,
+    string LogicalPath,
+    int ManifestEntryCount,
+    int EligibleSceneCount,
+    string DatasetManifestSha256,
+    string DatasetVerificationSha256,
+    string ComparisonAddendumSha256,
+    LockedFileDigest ExpectedSource,
+    LockedFileDigest ExpectedMeta,
+    string ExpectedMetaGuid,
+    DocumentRangeV2Limits LockedLimits,
+    bool MetaLockMatchedBefore,
+    bool MetaGuidMatchedBefore,
+    bool MetaSealRevalidatedBeforeCommit,
+    long TotalAttemptElapsedMilliseconds,
+    long PeakWorkingSetBytes,
+    string Status,
+    string? FailureCode,
+    string? FailureMessage,
+    IReadOnlyList<string> GateFailures,
+    DocumentRangeV2ParseResult? ParseResult,
+    string Decision,
+    string Scope);
+
+internal static class DocumentRangeV2RealSampleReportWriter
+{
+    public static void Write(
+        DocumentRangeV2RealSampleLayout layout,
+        DocumentRangeV2RealSampleReport report)
+    {
+        ArgumentNullException.ThrowIfNull(layout);
+        ArgumentNullException.ThrowIfNull(report);
+        var jsonPath = layout.AssertOwnedPath(Path.Combine(
+            layout.ReportRunRoot,
+            "document-range-v2-real-sample.json"));
+        var markdownPath = layout.AssertOwnedPath(Path.Combine(
+            layout.ReportRunRoot,
+            "document-range-v2-real-sample.md"));
+        RealSampleAdjudicationReportWriter.WriteNewFile(
+            jsonPath,
+            JsonSerializer.SerializeToUtf8Bytes(
+                report,
+                RealSampleAdjudicationReportWriter.JsonOptions));
+        RealSampleAdjudicationReportWriter.WriteNewFile(
+            markdownPath,
+            new UTF8Encoding(false, true).GetBytes(BuildMarkdown(report)));
+    }
+
+    private static string BuildMarkdown(DocumentRangeV2RealSampleReport report)
+    {
+        var result = report.ParseResult;
+        var timing = result?.Timing;
+        var builder = new StringBuilder();
+        builder.AppendLine("# Unity YAML Size-Targeted Document-Range v2 Real-Sample Adjudication");
+        builder.AppendLine();
+        builder.AppendLine($"- Run: `{report.RunId}`");
+        builder.AppendLine($"- Execution: `{report.ExecutionKind}`");
+        builder.AppendLine($"- Maximum Scene executed: `{report.MaximumSceneExecuted}`");
+        builder.AppendLine($"- Decision: `{report.Decision}`");
+        builder.AppendLine($"- Status: `{report.Status}`");
+        builder.AppendLine($"- Failure: `{Escape(report.FailureCode ?? string.Empty)}`");
+        builder.AppendLine($"- Failure detail: {Escape(report.FailureMessage ?? string.Empty)}");
+        builder.AppendLine($"- Source: `{Escape(report.LogicalPath)}`");
+        builder.AppendLine(
+            $"- Eligible Scenes: `{report.EligibleSceneCount}/{report.ManifestEntryCount}`");
+        builder.AppendLine($"- Workers: `{report.LockedLimits.WorkerCount}`");
+        builder.AppendLine(
+            $"- Target/search/tail/merged: `{FormatMiB(report.LockedLimits.TargetRangeBytes)}` / " +
+            $"`{FormatMiB(report.LockedLimits.BoundarySearchRadiusBytes)}` / " +
+            $"`{FormatMiB(report.LockedLimits.SmallTailBytes)}` / " +
+            $"`{FormatMiB(report.LockedLimits.MaximumMergedRangeBytes)} MiB`");
+        builder.AppendLine(
+            $"- Shared deadline: `{report.LockedLimits.FileDeadline.TotalSeconds:F0} seconds`");
+        builder.AppendLine(
+            $"- Total attempt elapsed: `{report.TotalAttemptElapsedMilliseconds} ms`");
+        builder.AppendLine(
+            $"- Peak Working Set: `{FormatMiB(report.PeakWorkingSetBytes)} MiB` / " +
+            $"`{FormatMiB(report.LockedLimits.MaximumWorkingSetBytes)} MiB`");
+        builder.AppendLine(
+            $"- Documents/ranges: `{result?.DocumentCount ?? 0}/{result?.RangeCount ?? 0}`");
+        builder.AppendLine(
+            $"- Facts provisional/committed: " +
+            $"`{result?.ProvisionalFactCount ?? 0}/{result?.CommittedFactCount ?? 0}`");
+        builder.AppendLine($"- Diagnostics: `{result?.DiagnosticCount ?? 0}`");
+        builder.AppendLine(
+            $"- Parser start/integrity EOF: " +
+            $"`{timing?.FirstParserStartMilliseconds ?? 0}/" +
+            $"{timing?.IntegrityEofMilliseconds ?? 0} ms`");
+        builder.AppendLine(
+            $"- Probe/integrity/Parser bytes: " +
+            $"`{timing?.ProbeBytesRead ?? 0}/" +
+            $"{timing?.IntegrityBytesRead ?? 0}/" +
+            $"{timing?.ParserBytesRead ?? 0}`");
+        builder.AppendLine(
+            $"- Spill: `{FormatMiB(result?.SpilledBytes ?? 0)} MiB` / " +
+            $"`{FormatMiB(report.LockedLimits.MaximumSpillBytes)} MiB`");
+        builder.AppendLine(
+            $"- Resources: " +
+            $"`{(result?.Resources.Balanced == true ? "balanced" : "not-balanced")}`");
+        builder.AppendLine(
+            $"- Meta stable before commit: `{report.MetaSealRevalidatedBeforeCommit}`");
+        builder.AppendLine();
+        builder.AppendLine("## Acceptance gates");
+        builder.AppendLine();
+        if (report.GateFailures.Count == 0)
+        {
+            builder.AppendLine("All locked gates passed.");
+        }
+        else
+        {
+            foreach (var failure in report.GateFailures)
+            {
+                builder.AppendLine($"- `{Escape(failure)}`");
+            }
+        }
+        builder.AppendLine();
+        builder.AppendLine("## Input evidence");
+        builder.AppendLine();
+        builder.AppendLine($"- Dataset manifest SHA-256: `{report.DatasetManifestSha256}`");
+        builder.AppendLine(
+            $"- Dataset verification SHA-256: `{report.DatasetVerificationSha256}`");
+        builder.AppendLine(
+            $"- Comparison addendum SHA-256: `{report.ComparisonAddendumSha256}`");
+        builder.AppendLine();
+        builder.AppendLine("## Scope boundary");
+        builder.AppendLine();
+        builder.AppendLine(report.Scope);
+        return builder.ToString();
+    }
+
+    private static string Escape(string value)
+    {
+        return value.Replace("|", "\\|", StringComparison.Ordinal)
+            .Replace("\r", " ", StringComparison.Ordinal)
+            .Replace("\n", " ", StringComparison.Ordinal);
+    }
+
+    private static string FormatMiB(long bytes)
+    {
+        return (bytes / 1024d / 1024d).ToString("F2", CultureInfo.InvariantCulture);
+    }
+}

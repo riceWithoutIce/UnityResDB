@@ -135,11 +135,43 @@ complete resource ledger under:
 <output-unity-project>/Library/ResDB/reports/unity-yaml-provider-v1/document-range-v2/runs/<run-id>/
 ```
 
-A full synthetic pass permits only the next independently reviewed real-sample
-entry. It does not execute or pass the maximum-Scene adjudication, approve
-production integration, enable automatic fallback, or modify a source Scene or
-Prefab. The historical v1 maximum-Scene command above remains evidence-only and
-must not be rerun under its rejected configuration identity.
+The separate real-sample entry contract uses only generated, scaled inputs and
+does not claim the locked maximum-Scene attempt:
+
+```powershell
+& 'Packages/com.rice.unity-resdb/Tools~/unity-yaml-provider-poc/scripts/Run-Contract-Tests.ps1' `
+  -ProjectRoot '<output-unity-project>' `
+  -Suite DocumentRangeV2RealSample
+```
+
+It validates explicit acknowledgement, deterministic largest-eligible Scene
+selection, activation-threshold rejection, independent-verification drift,
+source drift with zero commitment, balanced resources, spill cleanup, and the
+atomic one-attempt marker in an isolated synthetic report root. Every generated
+attempt reports `maximum_scene_executed = false`.
+
+After both v2 contract suites pass and the exact evidence inputs are reviewed,
+the locked adjudication has one explicit command:
+
+```powershell
+& 'Packages/com.rice.unity-resdb/Tools~/unity-yaml-provider-poc/scripts/Run-DocumentRangeV2RealSample.ps1' `
+  -SourceProjectRoot '<read-only-source-unity-project>' `
+  -ManifestPath '<output-unity-project>/Library/ResDB/.../real-sample-manifest.json' `
+  -VerificationPath '<output-unity-project>/Library/ResDB/.../real-sample-verification.json' `
+  -ComparisonAddendumPath '<output-unity-project>/Library/ResDB/.../comparison-addendum.json' `
+  -OutputProjectRoot '<output-unity-project>' `
+  -ConfirmLockedMaximumScene
+```
+
+The command selects the largest locked `unity_yaml_scene` between the 256 MiB
+activation threshold and 2047 MiB source limit. It atomically creates one
+permanent attempt marker before source/meta admission and exposes no worker,
+deadline, range-size, retry, tuning, or fallback option. A full synthetic pass
+therefore permits only this independently reviewed attempt; it does not execute
+or pass the maximum-Scene adjudication, approve production integration, enable
+automatic fallback, or modify a source Scene or Prefab. The historical v1
+maximum-Scene command above remains evidence-only and must not be rerun under
+its rejected configuration identity.
 
 ## Bounded representative-sample adjudication
 

@@ -1,0 +1,479 @@
+using System.ComponentModel;
+using System.Diagnostics;
+using Rice.UnityResDB.StableReader;
+
+namespace Rice.UnityResDB.UnityYamlProvider;
+
+internal sealed class DocumentRangeV2RealSampleRunner
+{
+    private const string SuiteRevision =
+        "unity-yaml-size-targeted-document-range-parallelism-v2-real-sample-slice-1";
+    private const string ContractIdentity = "unity-yaml-document-range-parallelism/v2";
+
+    public int Run(DocumentRangeV2RealSampleOptions options)
+    {
+        var report = RunAsync(
+            options ?? throw new ArgumentNullException(nameof(options)),
+            DocumentRangeV2RealSampleProfile.Locked()).GetAwaiter().GetResult();
+        return string.Equals(report.Status, "success", StringComparison.Ordinal) ? 0 : 1;
+    }
+
+    internal async Task<DocumentRangeV2RealSampleReport> RunAsync(
+        DocumentRangeV2RealSampleOptions options,
+        DocumentRangeV2RealSampleProfile profile)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        profile = (profile ?? throw new ArgumentNullException(nameof(profile))).Validate();
+        var (manifest, manifestSha256) =
+            RealSampleAdjudicationReportWriter.ReadManifest(options.ManifestPath);
+        var (verification, verificationSha256) =
+            RealSampleAdjudicationReportWriter.ReadVerification(options.VerificationPath);
+        var (addendum, addendumSha256) =
+            RealSampleAdjudicationReportWriter.ReadAddendum(options.ComparisonAddendumPath);
+        RealSampleAdjudicationRunner.ValidateManifest(manifest);
+        RealSampleAdjudicationRunner.ValidateVerification(
+            manifest,
+            manifestSha256,
+            verification);
+        RealSampleAdjudicationRunner.ValidateAddendum(addendum);
+        RealSampleAdjudicationRunner.ValidateProjectIdentity(
+            options.SourceProjectRoot,
+            manifest,
+            addendum);
+        if (!string.Equals(manifest.RunId, addendum.RunId, StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException(
+                "The locked manifest and comparison addendum do not share one run identity.");
+        }
+
+        var eligible = manifest.Entries
+            .Where(value =>
+                string.Equals(value.Extension, ".unity", StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(value.ResourceClass, "unity_yaml_scene", StringComparison.Ordinal) &&
+                value.Source.Bytes >= profile.Limits.ActivationThresholdBytes &&
+                value.Source.Bytes <= profile.Limits.MaximumSourceBytes)
+            .OrderByDescending(value => value.Source.Bytes)
+            .ThenBy(value => value.LogicalPath, StringComparer.Ordinal)
+            .ToArray();
+        var selected = eligible.FirstOrDefault() ?? throw new InvalidOperationException(
+            "The locked manifest contains no Scene eligible for document-range v2.");
+        var expectedMetaGuid = UnityGuid.NormalizeNonZero(
+            selected.MetaGuid ?? string.Empty,
+            "locked Scene meta guid");
+        var physicalPath = RealSampleAdjudicationRunner.ResolveSourcePath(
+            options.SourceProjectRoot,
+            selected.LogicalPath);
+        var layout = DocumentRangeV2RealSampleLayout.Create(
+            options.OutputProjectRoot,
+            options.RunId,
+            profile);
+        if (profile.EnforceSingleAttempt)
+        {
+            layout.ClaimLockedAttempt(new DocumentRangeV2RealSampleAttemptMarker(
+                "unity-yaml-document-range-v2-locked-attempt-v1",
+                options.RunId,
+                DateTimeOffset.UtcNow,
+                profile.ConfigurationIdentity,
+                manifestSha256,
+                verificationSha256,
+                addendumSha256,
+                selected.LogicalPath));
+        }
+
+        var startedUtc = DateTimeOffset.UtcNow;
+        var attemptStopwatch = Stopwatch.StartNew();
+        using var deadlineCancellation = new CancellationTokenSource(
+            profile.Limits.FileDeadline);
+        var stableReader = new StableFileReader();
+        StableReadResult? metaRead = null;
+        SealValidationResult? metaValidation = null;
+        DocumentRangeV2ParseResult? parseResult = null;
+        var metaLockMatchedBefore = false;
+        var metaGuidMatchedBefore = false;
+        var peakWorkingSetBytes = DocumentRangeProcessMetrics.SampleWorkingSet();
+        string? failureCode = null;
+        string? failureMessage = null;
+
+        try
+        {
+            metaRead = await stableReader.ReadAsync(
+                physicalPath + ".meta",
+                new StableReadRequest(
+                    CaptureContent: true,
+                    ForceWeakIdentity: false,
+                    profile.QuietWindowMilliseconds,
+                    profile.MaximumMetaBytes,
+                    Probe: null),
+                deadlineCancellation.Token).ConfigureAwait(false);
+            peakWorkingSetBytes = Math.Max(
+                peakWorkingSetBytes,
+                metaRead.PeakWorkingSetBytes);
+            if (!metaRead.Success || metaRead.Seal == null || metaRead.Content == null)
+            {
+                throw new DocumentRangeV2Exception(
+                    deadlineCancellation.IsCancellationRequested
+                        ? "file_timeout"
+                        : "meta_read_failed",
+                    metaRead.Message ?? "The locked Scene meta file could not be read stably.");
+            }
+
+            var metaParse = new MetaYamlAdapter().Parse(metaRead.Content);
+            if (!metaParse.Success || metaParse.Identity == null)
+            {
+                throw new DocumentRangeV2Exception(
+                    "invalid_meta",
+                    metaParse.Message ?? "The locked Scene meta identity is invalid.");
+            }
+
+            metaLockMatchedBefore = RealSampleAdjudicationRunner.DigestMatches(
+                selected.Meta,
+                metaRead.Seal);
+            metaGuidMatchedBefore = string.Equals(
+                expectedMetaGuid,
+                metaParse.Identity.Guid,
+                StringComparison.Ordinal);
+            if (!metaLockMatchedBefore || !metaGuidMatchedBefore)
+            {
+                throw new DocumentRangeV2Exception(
+                    metaLockMatchedBefore ? "meta_guid_drift" : "meta_lock_drift",
+                    "The current Scene meta identity differs from locked evidence.");
+            }
+
+            var remaining = profile.Limits.FileDeadline - attemptStopwatch.Elapsed;
+            if (remaining <= TimeSpan.Zero)
+            {
+                throw new DocumentRangeV2Exception(
+                    "file_timeout",
+                    "The shared deadline expired before source-handle acquisition.");
+            }
+
+            var metaSeal = metaRead.Seal;
+            var hooks = new DocumentRangeV2Hooks(
+                BeforeCommitAsync: async (resources, cancellationToken) =>
+                {
+                    resources.Acquire("meta_validation_handle");
+                    try
+                    {
+                        metaValidation = await stableReader.ValidateSealAsync(
+                            metaSeal,
+                            cancellationToken).ConfigureAwait(false);
+                        peakWorkingSetBytes = Math.Max(
+                            peakWorkingSetBytes,
+                            metaValidation.PeakWorkingSetBytes);
+                        if (!metaValidation.Success)
+                        {
+                            throw new DocumentRangeV2Exception(
+                                cancellationToken.IsCancellationRequested
+                                    ? "file_timeout"
+                                    : "meta_changed_during_read",
+                                metaValidation.Message ??
+                                    "The Scene meta identity changed before commit.");
+                        }
+                    }
+                    finally
+                    {
+                        resources.Release("meta_validation_handle");
+                    }
+                });
+            var request = new DocumentRangeV2ParseRequest(
+                physicalPath,
+                physicalPath + ".meta",
+                selected.LogicalPath,
+                options.OutputProjectRoot,
+                Path.Combine(layout.ReportRunRoot, "staging"),
+                expectedMetaGuid,
+                selected.Source.Bytes,
+                selected.Source.Sha256,
+                selected.Source.LastWriteUtc.UtcDateTime.ToFileTimeUtc(),
+                selected.Meta.Bytes,
+                selected.Meta.Sha256,
+                selected.Meta.LastWriteUtc.UtcDateTime.ToFileTimeUtc(),
+                profile.Limits with { FileDeadline = remaining },
+                hooks);
+            parseResult = await new ParallelParseSessionV2().ExecuteAsync(
+                request,
+                deadlineCancellation.Token).ConfigureAwait(false);
+            peakWorkingSetBytes = Math.Max(
+                peakWorkingSetBytes,
+                parseResult.PeakWorkingSetBytes);
+            if (!parseResult.Success)
+            {
+                failureCode = deadlineCancellation.IsCancellationRequested &&
+                    string.Equals(parseResult.FailureCode, "cancelled", StringComparison.Ordinal)
+                        ? "file_timeout"
+                        : parseResult.FailureCode;
+                failureMessage = parseResult.FailureMessage;
+            }
+        }
+        catch (DocumentRangeV2Exception exception)
+        {
+            failureCode = exception.Code;
+            failureMessage = exception.Message;
+        }
+        catch (OperationCanceledException exception)
+        {
+            failureCode = deadlineCancellation.IsCancellationRequested
+                ? "file_timeout"
+                : "cancelled";
+            failureMessage = exception.Message;
+        }
+        catch (Exception exception) when (
+            exception is IOException or UnauthorizedAccessException or Win32Exception)
+        {
+            failureCode = "io_error";
+            failureMessage = exception.Message;
+        }
+        catch (Exception exception)
+        {
+            failureCode = "unexpected_real_sample_failure";
+            failureMessage = exception.Message;
+        }
+
+        attemptStopwatch.Stop();
+        peakWorkingSetBytes = Math.Max(
+            peakWorkingSetBytes,
+            DocumentRangeProcessMetrics.SampleWorkingSet());
+        var metaSealRevalidated = metaValidation?.Success == true;
+        var gateFailures = BuildGateFailures(
+            selected,
+            parseResult,
+            metaLockMatchedBefore,
+            metaGuidMatchedBefore,
+            metaSealRevalidated,
+            attemptStopwatch.ElapsedMilliseconds,
+            peakWorkingSetBytes,
+            deadlineCancellation.IsCancellationRequested,
+            profile);
+        var passed = gateFailures.Count == 0;
+        if (!passed && string.IsNullOrWhiteSpace(failureCode))
+        {
+            failureCode = "acceptance_gate_failure";
+            failureMessage = "One or more locked document-range v2 gates failed.";
+        }
+
+        var report = new DocumentRangeV2RealSampleReport(
+            "unity-yaml-size-targeted-document-range-real-sample-adjudication-v2",
+            ContractIdentity,
+            profile.ConfigurationIdentity,
+            SuiteRevision,
+            profile.ExecutionKind,
+            profile.MaximumSceneExecuted,
+            options.RunId,
+            startedUtc,
+            DateTimeOffset.UtcNow,
+            Environment.GetEnvironmentVariable("UNITY_YAML_PROVIDER_RESDB_COMMIT") ?? "unknown",
+            Environment.GetEnvironmentVariable("UNITY_YAML_PROVIDER_SOURCE_STATE") ?? "unknown",
+            manifest.SourceProjectName,
+            selected.LogicalPath,
+            manifest.Entries.Count,
+            eligible.Length,
+            manifestSha256,
+            verificationSha256,
+            addendumSha256,
+            selected.Source,
+            selected.Meta,
+            expectedMetaGuid,
+            profile.Limits,
+            metaLockMatchedBefore,
+            metaGuidMatchedBefore,
+            metaSealRevalidated,
+            attemptStopwatch.ElapsedMilliseconds,
+            peakWorkingSetBytes,
+            passed ? "success" : "failed",
+            failureCode,
+            SanitizeMessage(failureMessage, options, physicalPath),
+            gateFailures,
+            parseResult,
+            passed ? profile.SuccessDecision : profile.FailureDecision,
+            BuildScope(profile));
+        DocumentRangeV2RealSampleReportWriter.Write(layout, report);
+
+        Console.WriteLine($"Document-range v2 real-sample status: {report.Status}");
+        Console.WriteLine($"Execution: {report.ExecutionKind}");
+        Console.WriteLine($"Maximum Scene executed: {report.MaximumSceneExecuted}");
+        Console.WriteLine($"Decision: {report.Decision}");
+        Console.WriteLine($"Elapsed: {report.TotalAttemptElapsedMilliseconds} ms");
+        Console.WriteLine($"Peak Working Set: {report.PeakWorkingSetBytes} bytes");
+        Console.WriteLine(
+            $"Report JSON: {Path.Combine(layout.ReportRunRoot, "document-range-v2-real-sample.json")}");
+        return report;
+    }
+
+    private static IReadOnlyList<string> BuildGateFailures(
+        ParserSelectionManifestEntry selected,
+        DocumentRangeV2ParseResult? result,
+        bool metaLockMatchedBefore,
+        bool metaGuidMatchedBefore,
+        bool metaSealRevalidated,
+        long elapsedMilliseconds,
+        long peakWorkingSetBytes,
+        bool deadlineCancellationRequested,
+        DocumentRangeV2RealSampleProfile profile)
+    {
+        var failures = new List<string>();
+        AddFailure(failures, !metaLockMatchedBefore, "meta_lock_before");
+        AddFailure(failures, !metaGuidMatchedBefore, "meta_guid_before");
+        AddFailure(failures, !metaSealRevalidated, "meta_revalidation_before_commit");
+        AddFailure(
+            failures,
+            elapsedMilliseconds > profile.Limits.FileDeadline.TotalMilliseconds ||
+                deadlineCancellationRequested,
+            "shared_deadline");
+        AddFailure(
+            failures,
+            peakWorkingSetBytes > profile.Limits.MaximumWorkingSetBytes,
+            "working_set_guard");
+        if (result == null)
+        {
+            failures.Add("parse_result_missing");
+            return failures;
+        }
+
+        AddFailure(failures, !result.Success, "session_success");
+        AddFailure(
+            failures,
+            result.WorkerCount != DocumentRangeV2Limits.MaximumWorkers,
+            "worker_count");
+        AddFailure(
+            failures,
+            result.SourceLength != selected.Source.Bytes ||
+                !string.Equals(
+                    result.SourceSha256,
+                    selected.Source.Sha256,
+                    StringComparison.Ordinal),
+            "source_lock");
+        AddFailure(
+            failures,
+            result.DocumentCount < 1 || result.RangeCount < 2 ||
+                result.RangeCount > profile.Limits.MaximumLogicalRanges,
+            "complete_range_plan");
+        AddFailure(
+            failures,
+            result.ProvisionalFactCount != result.CommittedFactCount ||
+                string.IsNullOrWhiteSpace(result.FactEvidenceSha256) ||
+                string.IsNullOrWhiteSpace(result.DiagnosticSha256),
+            "complete_fact_evidence_commit");
+        AddFailure(
+            failures,
+            result.Timing.FirstParserStartMilliseconds >=
+                result.Timing.IntegrityEofMilliseconds ||
+                result.Timing.CoordinateBases.Count != result.RangeCount ||
+                result.Timing.IntegrityBytesRead != result.SourceLength ||
+                result.Timing.ParserBytesRead != result.SourceLength,
+            "progressive_complete_read");
+        AddFailure(
+            failures,
+            !result.Resources.Balanced || result.Resources.Outstanding != 0,
+            "resource_balance");
+        AddFailure(
+            failures,
+            result.StateHistory.Count == 0 ||
+                result.StateHistory[^1] != DocumentRangeV2SessionState.Disposed,
+            "disposed_terminal");
+        AddFailure(failures, !ReceiptsCoverSource(result), "range_receipt_coverage");
+
+        var requiredResources = new List<string>
+        {
+            "aggregate_queue",
+            "aggregator_task",
+            "cancellation_registration",
+            "cancellation_source",
+            "coordinator",
+            "integrity_buffer",
+            "integrity_cursor",
+            "integrity_task",
+            "meta_handle",
+            "meta_hash_buffer",
+            "meta_hash_cursor",
+            "meta_identity_lease",
+            "meta_validation_handle",
+            "parser_provider",
+            "planner_probe_buffer",
+            "range_buffer",
+            "range_queue",
+            "session_lease",
+            "source_handle",
+            "source_identity_lease",
+            "staging_lease",
+            "view",
+            "worker_task"
+        };
+        if (result.ProvisionalFactCount > 0)
+        {
+            requiredResources.Add("fact_batch");
+            requiredResources.Add("replay_buffer");
+            requiredResources.Add("spill_file");
+            requiredResources.Add("spill_handle");
+        }
+        AddFailure(
+            failures,
+            requiredResources.Any(name => !result.Resources.Resources.Any(
+                value => value.Name == name && value.Acquired > 0 && value.Balanced)),
+            "resource_receipt_coverage");
+        return failures;
+    }
+
+    private static bool ReceiptsCoverSource(DocumentRangeV2ParseResult result)
+    {
+        if (result.RangeReceipts.Count != result.RangeCount)
+        {
+            return false;
+        }
+
+        var nextByte = 0L;
+        var nextDocument = 0;
+        foreach (var receipt in result.RangeReceipts.OrderBy(value => value.RangeIndex))
+        {
+            if (!string.Equals(receipt.Status, "success", StringComparison.Ordinal) ||
+                receipt.StartByteOffset != nextByte ||
+                receipt.DocumentStartOrdinal != nextDocument ||
+                receipt.DocumentEndOrdinalExclusive <= receipt.DocumentStartOrdinal ||
+                receipt.BytesConsumed !=
+                    receipt.EndByteOffsetExclusive - receipt.StartByteOffset)
+            {
+                return false;
+            }
+            nextByte = receipt.EndByteOffsetExclusive;
+            nextDocument = receipt.DocumentEndOrdinalExclusive;
+        }
+        return nextByte == result.SourceLength && nextDocument == result.DocumentCount;
+    }
+
+    private static void AddFailure(List<string> failures, bool condition, string name)
+    {
+        if (condition)
+        {
+            failures.Add(name);
+        }
+    }
+
+    private static string BuildScope(DocumentRangeV2RealSampleProfile profile)
+    {
+        return profile.MaximumSceneExecuted
+            ? "This explicit read-only adjudication selected only the largest locked Scene eligible for unity_yaml_scene document-range v2 from a complete independently verified manifest. It used fixed byte-size range targets, bounded local boundary probes, one immutable source handle, one concurrent complete integrity scan, exactly four fixed workers, one Aggregator, and one shared deadline beginning before source/meta handle acquisition. It allowed no retry, tuning, fallback, source copy, YAML fragment, source modification, Unity, or AssetDatabase operation. Reports contain no source content and remain below the selected output project's Library/ResDB. A pass permits only separate integration planning; a failure rejects v2 without changing production or manual policy."
+            : "This scaled synthetic entry contract exercises the v2 real-sample admission, selection, report, parsing, aggregation, identity, and resource boundaries using generated inputs below Library/ResDB. It does not execute the locked maximum Scene, consume the one-attempt guard, approve production integration, read project Assets or Packages, start Unity, or modify any external source asset.";
+    }
+
+    private static string? SanitizeMessage(
+        string? message,
+        DocumentRangeV2RealSampleOptions options,
+        string physicalPath)
+    {
+        if (string.IsNullOrWhiteSpace(message))
+        {
+            return null;
+        }
+        return message
+            .Replace(physicalPath, "<source-file>", StringComparison.OrdinalIgnoreCase)
+            .Replace(
+                options.SourceProjectRoot,
+                "<source-project>",
+                StringComparison.OrdinalIgnoreCase)
+            .Replace(
+                options.OutputProjectRoot,
+                "<output-project>",
+                StringComparison.OrdinalIgnoreCase)
+            .Replace('\r', ' ')
+            .Replace('\n', ' ');
+    }
+}
