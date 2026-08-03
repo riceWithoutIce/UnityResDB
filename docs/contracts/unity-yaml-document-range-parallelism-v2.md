@@ -1,9 +1,10 @@
 # Unity YAML Size-Targeted Document-Range Parallelism v2 Contract
 
-Status: accepted for a limited POC, not for integration or production
-activation. This contract replaces the rejected v1 full-boundary-index
-experiment with a size-targeted, progressively admitted range design. It does
-not claim that v2 is implemented or that the route will pass its locked sample.
+Status: historical and rejected by its locked representative attempt. The
+synthetic v2 contract remains reproducible evidence, but the maximum-Scene
+configuration must not be rerun or reinterpreted as eligible for integration.
+The isolated-worker v3 hypothesis is governed by its own contract and does not
+change this outcome.
 
 Contract identity:
 
@@ -425,6 +426,13 @@ v2 POC FAIL
 Neither outcome automatically enables, disables, or reconfigures manual mode,
 degraded publication, large-file budgets, Worker protocols, or production
 parallelism.
+
+The locked representative v2 attempt selected `FAIL`. Its complete-file
+deadline expired with zero committed Facts, so the v2 configuration is
+rejected. Run-specific timestamps, paths, identities, hashes, and performance
+evidence remain only in generated acceptance artifacts. The later
+`unity-yaml-document-range-parallelism/v3` contract defines a distinct
+isolated-worker hypothesis; it is not a retry of this configuration.
 
 ## 13. Non-goals
 

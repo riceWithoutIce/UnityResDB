@@ -130,6 +130,24 @@ internal sealed record PocOptions(string ProjectRoot, string RunId)
             "runs");
     }
 
+    public string CreateDocumentRangeV3CorpusRunRoot()
+    {
+        return CreateOwnedRunRoot(
+            "poc",
+            "unity-yaml-provider-v1",
+            "document-range-v3",
+            "runs");
+    }
+
+    public string CreateDocumentRangeV3ReportRunRoot()
+    {
+        return CreateOwnedRunRoot(
+            "reports",
+            "unity-yaml-provider-v1",
+            "document-range-v3",
+            "runs");
+    }
+
     public string CreateDocumentRangeV2RealSampleContractCorpusRunRoot()
     {
         return CreateOwnedRunRoot(

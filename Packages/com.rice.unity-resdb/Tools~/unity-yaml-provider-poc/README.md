@@ -150,8 +150,8 @@ source drift with zero commitment, balanced resources, spill cleanup, and the
 atomic one-attempt marker in an isolated synthetic report root. Every generated
 attempt reports `maximum_scene_executed = false`.
 
-After both v2 contract suites pass and the exact evidence inputs are reviewed,
-the locked adjudication has one explicit command:
+The historical locked v2 adjudication command remains available only for
+evidence compatibility:
 
 ```powershell
 & 'Packages/com.rice.unity-resdb/Tools~/unity-yaml-provider-poc/scripts/Run-DocumentRangeV2RealSample.ps1' `
@@ -163,15 +163,49 @@ the locked adjudication has one explicit command:
   -ConfirmLockedMaximumScene
 ```
 
-The command selects the largest locked `unity_yaml_scene` between the 256 MiB
-activation threshold and 2047 MiB source limit. It atomically creates one
-permanent attempt marker before source/meta admission and exposes no worker,
-deadline, range-size, retry, tuning, or fallback option. A full synthetic pass
-therefore permits only this independently reviewed attempt; it does not execute
-or pass the maximum-Scene adjudication, approve production integration, enable
-automatic fallback, or modify a source Scene or Prefab. The historical v1
-maximum-Scene command above remains evidence-only and must not be rerun under
-its rejected configuration identity.
+The command selected the largest locked `unity_yaml_scene` between the 256 MiB
+activation threshold and 2047 MiB source limit and atomically created its
+permanent one-attempt marker before source/meta admission. That attempt reached
+the shared deadline and rejected the v2 configuration with zero committed
+Facts. It must not be rerun, tuned, or bypassed. Both historical v1 and v2
+maximum-Scene commands are now evidence-only.
+
+## Isolated document-range v3 synthetic contract POC
+
+The disabled-by-default v3 route evaluates a distinct worker-ownership model
+under `unity-yaml-document-range-parallelism/v3`. It reuses the reviewed
+fixed-byte-size complete-document planner, then preassigns every range into one
+or four immutable contiguous worklists. Four dedicated workers each own an
+independent source handle, range reader, Parser, Provider, byte-targeted local
+Fact/diagnostic batches, digest spill, and resource ledger. The parsing data
+path has no shared Channel, Aggregator, runtime range queue, Parser, stream,
+buffer, lock, or peer wait.
+
+Run the generated synthetic contract explicitly:
+
+```powershell
+& 'Packages/com.rice.unity-resdb/Tools~/unity-yaml-provider-poc/scripts/Run-Contract-Tests.ps1' `
+  -ProjectRoot '<output-unity-project>' `
+  -Suite DocumentRangeV3
+```
+
+The contract compares one and four workers over an identical range plan and
+canonical evidence. It also validates four distinct overlapping worker threads
+and Parser instances, zero peer/shared-queue wait receipts, high
+diagnostic-density local byte batches, integrity independence, global
+coordinate rebase, worker-local spill exhaustion, injected worker failure,
+caller cancellation, meta drift, zero partial commitment,
+source/meta immutability, repeated resource balance, and complete spill
+cleanup. Evidence remains below:
+
+```text
+<output-unity-project>/Library/ResDB/poc/unity-yaml-provider-v1/document-range-v3/runs/<run-id>/
+<output-unity-project>/Library/ResDB/reports/unity-yaml-provider-v1/document-range-v3/runs/<run-id>/
+```
+
+A synthetic pass permits only a separately reviewed generated one-worker versus
+four-worker benchmark. It does not authorize another representative Scene
+attempt, production integration, automatic fallback, or source modification.
 
 ## Bounded representative-sample adjudication
 
