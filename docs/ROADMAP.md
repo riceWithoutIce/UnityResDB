@@ -195,20 +195,26 @@ replacement build 期间继续读取旧完整 generation。`require_fresh=true` 
 - POC 和生产代码都不物理切分、复制、重写、重导、预处理或修改大型源资源来制造通过
   结果。
 
-已接受一个默认关闭的
 [Unity YAML Document-Range Parallelism v1](contracts/unity-yaml-document-range-parallelism-v1.md)
-有限 POC，但尚未批准集成。它先使用一个锁定的只读 handle 顺序完成 SHA-256、UTF-8
-校验和完整 Unity YAML document boundary index，再把相邻完整 document 组成虚拟 range。
-它不创建物理 YAML 分片；每个 lane 使用同一 Parser engine 的独立 Parser/Provider 实例，
-共享一个 120 秒完整文件 deadline 和同一组资源门禁。POC 只运行 `1/2/4` lanes，同一时刻
-最多处理一个大型 Scene，并要求所有 Fact/Evidence、全局 document ordinal、行号、class
-ID、anchor 与 source byte 坐标完整汇总。
+完整 boundary-index POC 已按锁定门禁拒绝。它要求在任何 Parser lane 启动前顺序完成完整
+SHA-256、UTF-8 校验和全部 document boundary index；锁定尝试在完成该前置索引后达到共享
+deadline，未完成 range 解析并提交零 Facts。该结果不重试、不提高 deadline，也不通过改变
+lane 数重新解释。
 
-任一 lane 失败都会取消、drain、await 并释放全部 sibling，整文件提交零 Facts；同一次
-attempt 不自动回退到单流。可完成样本的 `1/2/4` lanes 必须产生完全相同的规范化
-Facts/Evidence digest，锁定的最大 Scene 必须在 4 lanes 下连同索引、聚合、身份复核和清理
-一起落在共享 120 秒内。否则拒绝该路线，不提高 deadline、不继续增加 lanes，也不拆分
-单个 document 或 Scalar。
+当前已接受默认关闭的
+[Unity YAML Size-Targeted Document-Range Parallelism v2](contracts/unity-yaml-document-range-parallelism-v2.md)
+有限 POC，但尚未批准实现或集成。v2 把逻辑 range 数与并发 worker 数分离：达到 `256 MiB`
+的 `unity_yaml_scene` 按 `128 MiB` 目标大小规划 range，每个候选切点只在前后各 `16 MiB`
+窗口内校准到完整 Unity YAML document header。小于 `64 MiB` 的尾段仅在合并后不超过
+`192 MiB` 时并入前段；逻辑 range 最多 `32` 个，同时运行的 worker 和 range 最多 `4` 个。
+
+v2 不再保留全部 document boundary，也不等待完整文件扫描结束后才启动 Parser。一个顺序
+完整性任务与固定 worker pool 在同一 120 秒 deadline 内并发运行：完整性任务通过同一锁定
+handle 计算标准 SHA-256、校验 UTF-8/envelope，并在到达每个已规划切点时渐进发布全局
+document ordinal 和物理行号基值；range 获得基值后即可进入有界队列。所有 Facts/Evidence、
+诊断、range receipt、source/meta 身份和资源账本仍必须完整汇总，任一失败整文件提交零
+Facts。source 上限、Working Set 上限和 spill 上限分别锁定为 `2047 MiB`、`1 GiB` 和
+`1 GiB`，不按 range 或 worker 数倍增。
 
 `.unity` 仍属于 v1 强制覆盖范围。普通场景使用 30 秒单文件预算；经校准并激活的
 `unity_yaml_scene` profile 可以按锁定文件大小阈值选择更大的固定预算。场景达到其有效
@@ -221,10 +227,12 @@ per-file timeout 时，应记录为明确的项目覆盖边界：该文件提交
 `unity_yaml_prefab` 和其他类型预留 profile 形状但默认关闭；启用它们需要独立的锁定证据
 和版本化决策，也不能自动扩大 timeout degradation allowlist。
 
-并行 POC 的决策树已经冻结：`PASS` 只进入独立的 integration planning；`FAIL` 才使
-[Manual Large Scene v1](contracts/manual-large-scene-v1.md) fallback 获得启用资格。fallback
-仍需显式、版本化启用，默认 `large_scene_mode = automatic`，一次 timeout 或失败不能自动
-切换模式。`manual` 模式只把达到锁定阈值的 Scene 在 Parser admission 前标记为
+v1 拒绝已经使
+[Manual Large Scene v1](contracts/manual-large-scene-v1.md) fallback 获得启用资格，但尚未
+启用。v2 `PASS` 只进入独立的 integration planning；v2 `FAIL` 拒绝该版本。任一结果都不
+自动改变 manual policy。fallback 仍需显式、版本化启用，默认
+`large_scene_mode = automatic`，一次 timeout 或失败不能自动切换模式。`manual` 模式只把
+达到锁定阈值的 Scene 在 Parser admission 前标记为
 `manual_required`；它不是 `file_timeout`，不会自动重试。普通资产继续维护，旧 Scene Facts
 标 stale，新 Scene outgoing coverage 标 unknown。该模式必须与只允许
 `manual_required` 的窄范围 degraded publication policy 原子绑定，否则 `require_complete`
@@ -248,9 +256,10 @@ per-file timeout 时，应记录为明确的项目覆盖边界：该文件提交
 - 冻结 `.meta` 和 Unity YAML 的语法、字段、关系、Evidence 与 coverage 语义。
 - 使用 managed Parser 基线完成合成 corpus、异常、取消和资源发现 POC。
 - 建立同一 Parser 的大型结构化 YAML 独立处理通道。
-- 按 `1/2/4` lanes 执行完整 document-boundary parallelism POC，验证共享 deadline、资源
-  归零、完整聚合和语义等价。
-- POC 通过后只进入集成规划；POC 拒绝后才评估显式启用 manual fallback。
+- 保留已拒绝的 v1 完整 boundary-index 结果，不重试或调参。
+- 执行 v2 固定字节目标、多逻辑 range、最多 4-worker 的 document-boundary POC，验证渐进
+  坐标基值、共享 deadline、资源归零、完整聚合和语义等价。
+- v2 通过后只进入集成规划；v2 拒绝后 manual fallback 仍只具备显式启用资格。
 - 仅在已锁定多维预算失败时触发 strict Parser challenger 评估。
 
 退出条件：声明范围内正确率 100%，所有失败可观察，临时 Facts 不会越过失败边界，
@@ -358,10 +367,12 @@ AssetDatabase producer 不再作为大型项目生产路线。
 校准的 `unity_yaml_scene` profile 可以获得更大的固定预算；Prefab 与其他类型保持关闭。
 预算必须固定、有界且不放宽其他资源门禁，不能为一次失败临时提高。
 
-下一决策切片是执行默认关闭的 `unity-yaml-document-range-parallelism/v1` POC。它只允许在
-完整 Unity YAML document boundary 上建立虚拟 range，不修改或物理拆分 Scene。最大 Scene
-在 4 lanes 下必须于共享 120 秒内完整通过，否则路线被拒绝。通过只进入独立集成规划；
-拒绝后 `manual-large-scene/v1` 才获得显式启用资格。manual fallback 默认关闭，持续暴露
+`unity-yaml-document-range-parallelism/v1` 已因完整前置索引在锁定 deadline 内阻塞实际 range
+完成而被拒绝。下一决策切片是实现并执行默认关闭的
+`unity-yaml-document-range-parallelism/v2` POC：按固定 `128 MiB` 目标大小建立多个完整
+document ranges，以最多 4 个 worker 动态消费，并让完整 hash/坐标任务与 Parser 渐进并发。
+最大 Scene 必须在共享 120 秒内完整通过；通过只进入独立集成规划，失败则拒绝 v2，且不
+调参或重试。`manual-large-scene/v1` 已具备资格但仍默认关闭，持续暴露
 `manual_required`、stale/unknown 和最后手动结果，并把未完成 Scene 覆盖记为 `DEFERRED`。
 
 完成该决策后再继续代表性大型项目的覆盖、资源、自动维护与恢复验收，并把功能通过、

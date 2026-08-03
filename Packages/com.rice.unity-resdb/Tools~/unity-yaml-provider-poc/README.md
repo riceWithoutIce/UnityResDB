@@ -58,10 +58,11 @@ Cleanup is explicit and ownership-checked:
 Contract-test evidence cannot approve production integration or lock numeric
 budgets.
 
-## Document-range parallelism contract POC
+## Document-range parallelism v1 contract POC (historical)
 
-The document-range route is disabled by default and runs only through an
-explicit test suite. It creates synthetic Scene inputs under `Library/ResDB`,
+The document-range v1 route is disabled and retained only as historical POC
+evidence. Its explicit test suite creates synthetic Scene inputs under
+`Library/ResDB`,
 opens one locked read handle, builds one sequential SHA-256 and complete Unity
 document boundary index, and compares independent instances of the same Parser
 and Provider with `1`, `2`, and `4` lanes:
@@ -95,9 +96,14 @@ deadline, and writes its receipt only below `Library/ResDB`:
   -OutputProjectRoot '<output-unity-project>'
 ```
 
-The command has no lane, deadline, retry, or fallback option. A pass permits
-integration planning; any timeout, drift, dominant document, semantic,
-coverage, or resource failure rejects this route without changing production.
+The command has no lane, deadline, retry, or fallback option. The locked v1
+maximum-Scene adjudication reached its deadline and rejected the full-index
+route. The command is retained for evidence compatibility and must not be used
+as another attempt under the same configuration identity.
+
+`unity-yaml-document-range-parallelism/v2` now controls the separate
+size-targeted limited POC. It has no implementation or executable entry point
+in this tool yet.
 
 ## Bounded representative-sample adjudication
 

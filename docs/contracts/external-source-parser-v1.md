@@ -291,10 +291,12 @@ identity, cancellation, duplicate GUID, `hot_file`, and
 generated report and do not become production defaults automatically.
 
 The Stable Reader baseline does not itself authorize multiple views over one
-file. The disabled-by-default `unity-yaml-document-range-parallelism/v1` POC is
-the only v1 exception: it permits virtual ranges at complete document
-boundaries, while retaining one locked source handle, one complete hash,
-shared limits, complete-file rollback, and exact global Evidence coordinates.
+file. The rejected `unity-yaml-document-range-parallelism/v1` POC remains the
+historical full-index exception. The disabled-by-default
+`unity-yaml-document-range-parallelism/v2` POC is the current limited exception:
+it permits size-targeted virtual ranges at complete document boundaries while
+retaining one locked source handle, one complete hash, shared limits,
+complete-file rollback, and exact global Evidence coordinates.
 
 ## 8. Failure, old facts, and publication
 

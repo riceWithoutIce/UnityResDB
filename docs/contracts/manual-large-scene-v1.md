@@ -1,8 +1,9 @@
 # Manual Large Scene v1 Contract
 
-Status: accepted as a conditional fallback. It remains inactive until
-`unity-yaml-document-range-parallelism/v1` is formally rejected and this policy
-is explicitly enabled. This contract does not claim runtime implementation.
+Status: accepted as an eligible conditional fallback and still inactive. The
+locked `unity-yaml-document-range-parallelism/v1` POC has been rejected, but
+eligibility does not enable this policy. Explicit versioned activation remains
+required. This contract does not claim runtime implementation.
 
 Contract identity:
 
@@ -35,8 +36,10 @@ It does not claim complete Scene coverage while work is deferred.
 
 ## 2. Eligibility and activation
 
-Manual mode is eligible only after the locked document-range parallelism POC
-records a rejection. Eligibility does not activate it.
+Manual mode became eligible when the locked v1 document-range parallelism POC
+recorded its rejection. Eligibility does not activate it. Evaluation or outcome
+of the separate v2 POC does not automatically enable, disable, or reconfigure
+manual mode.
 
 An activated policy binds at least:
 
@@ -252,12 +255,13 @@ coverage pass even when all ordinary assets and query functions succeed.
 ## 10. Decision boundary
 
 ```text
-document-range POC passes
-  -> manual-large-scene/v1 remains inactive
-
-document-range POC is rejected
+document-range v1 POC is rejected
   -> manual-large-scene/v1 becomes eligible
   -> explicit policy enablement is still required
+
+document-range v2 POC passes or fails
+  -> manual-large-scene/v1 eligibility is unchanged
+  -> policy remains inactive unless explicitly enabled
 ```
 
 No timeout, process restart, failed lane, failed manual request, or observed

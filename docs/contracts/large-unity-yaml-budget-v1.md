@@ -40,8 +40,10 @@ This contract refines, but does not widen, the following contracts:
   hard limits, cancellation, staging, and publication.
 - `external-source-reference-index-v1.md` controls mandatory source coverage
   and graph semantics.
-- `unity-yaml-document-range-parallelism-v1.md` controls the separate,
-  disabled-by-default virtual document-range POC.
+- `unity-yaml-document-range-parallelism-v1.md` records the rejected historical
+  full-index POC.
+- `unity-yaml-document-range-parallelism-v2.md` controls the separate,
+  disabled-by-default size-targeted virtual document-range POC.
 - `manual-large-scene-v1.md` controls the conditional manual fallback and its
   distinct `manual_required` outcome.
 
@@ -156,12 +158,13 @@ The same strong-identity source handle supplies bytes to hashing and Parser
 consumption. The larger deadline does not permit physical copying or splitting,
 reserializing, importing, or modifying the source asset.
 
-This budget contract does not activate in-file parallelism. Only the limited
-`unity-yaml-document-range-parallelism/v1` POC may form logical ranges at
-validated, complete YAML document boundaries. Those ranges remain views over
-one immutable source handle, share this contract's complete-file deadline and
-resource envelope, and cannot publish partial-file results. Production use
-after a POC pass requires a separate integration decision.
+This budget contract does not activate in-file parallelism. The rejected
+`unity-yaml-document-range-parallelism/v1` contract remains historical. Only
+the limited `unity-yaml-document-range-parallelism/v2` POC may now form logical
+ranges at validated, complete YAML document boundaries. Those ranges remain
+views over one immutable source handle, share this contract's complete-file
+deadline and resource envelope, and cannot publish partial-file results.
+Production use after a POC pass requires a separate integration decision.
 
 The Worker job elapsed limit must be at least the largest enabled file timeout
 plus the locked finalization reserve and all required bounded overhead. An

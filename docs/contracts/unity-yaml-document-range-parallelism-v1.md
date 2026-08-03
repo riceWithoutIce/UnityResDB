@@ -1,8 +1,9 @@
 # Unity YAML Document-Range Parallelism v1 Contract
 
-Status: accepted for a limited POC, not for integration or production
-activation. This contract freezes the experiment boundary and its rejection
-criteria. It does not claim that document-range parallelism is implemented.
+Status: rejected by its locked POC. This contract is retained as the historical
+full-boundary-index experiment and its frozen rejection criteria. It is not
+eligible for integration, production activation, parameter adjustment, or
+another attempt under the same identity.
 
 Contract identity:
 
@@ -10,12 +11,21 @@ Contract identity:
 unity-yaml-document-range-parallelism/v1
 ```
 
+The locked maximum-Scene attempt reached the shared deadline after completing
+the required full sequential boundary index and before complete range parsing.
+It committed zero Facts and released its owned resources. Per this contract,
+the result rejects v1 without raising the deadline or changing lane count.
+
+`unity-yaml-document-range-parallelism/v2` is a separate size-targeted POC. It
+does not reinterpret, tune, or rerun this result.
+
 ## 1. Decision
 
-The POC may parse one large Unity Scene through a bounded number of virtual
-ranges formed only at complete Unity YAML document boundaries. It exists to
-test whether independent instances of the selected Parser engine can reduce
-wall time without changing source assets, graph semantics, or resource safety.
+The historical POC was authorized to parse one large Unity Scene through a
+bounded number of virtual ranges formed only at complete Unity YAML document
+boundaries. It exists to test whether independent instances of the selected
+Parser engine can reduce wall time without changing source assets, graph
+semantics, or resource safety.
 
 - Version 1 admits only `unity_yaml_scene` inputs selected by a locked large
   Scene classification. It does not admit Prefabs or other Provider kinds.
@@ -298,18 +308,16 @@ limits are not changed after observing the result.
 ## 11. Decision outcome
 
 ```text
-POC PASS
-  -> eligible for a separate integration-planning decision
-
-POC FAIL
+LOCKED POC FAIL
   -> reject document-range parallelism v1
   -> manual-large-scene/v1 becomes an eligible conditional fallback
+  -> a separately versioned v2 POC may be evaluated without changing v1
 ```
 
-Neither outcome changes production automatically. Integration after a pass
-requires protocol, configuration, implementation, migration, and full
-regression review. Fallback after a failure requires its own explicit
-enablement; one failed attempt cannot switch the project into manual mode.
+This outcome does not change production automatically. Fallback after the
+failure requires its own explicit enablement; one failed attempt cannot switch
+the project into manual mode. Version 2 retains its own independent POC and
+integration decision boundary.
 
 Any production request, settings, status, receipt, coverage, or generation
 schema change requires the owning protocol's normal versioning and compatibility
