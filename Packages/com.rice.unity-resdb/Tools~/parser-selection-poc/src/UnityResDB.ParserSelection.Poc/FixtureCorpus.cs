@@ -53,8 +53,8 @@ internal sealed class FixtureCorpus
             definition.Write(path);
             AddManifest(path, definition.ResourceClass, definition.SelectionReason);
 
-            var first = adapter.Parse(path, CancellationToken.None);
-            var second = adapter.Parse(path, CancellationToken.None);
+            var first = adapter.Parse(path, CancellationToken.None, definition.MaximumInputBytes);
+            var second = adapter.Parse(path, CancellationToken.None, definition.MaximumInputBytes);
             var result = Evaluate(definition, first, second);
             results.Add(result);
             if (!result.Passed)
@@ -282,6 +282,12 @@ internal sealed class FixtureCorpus
                 "invalid_utf8",
                 WriteInvalidUtf8),
             FixtureDefinition.Invalid(
+                "input_size_limit",
+                "input-size-limit.yaml",
+                "input_size_limit",
+                path => File.WriteAllText(path, UnityDocument("Root: {value: 1}\n"), StrictUtf8),
+                maximumInputBytes: 32),
+            FixtureDefinition.Invalid(
                 "truncated_quote",
                 "truncated-quote.yaml",
                 "yaml_syntax_error",
@@ -353,8 +359,8 @@ internal sealed class FixtureCorpus
         string path,
         IYamlEventAdapter adapter)
     {
-        var first = adapter.Parse(path, CancellationToken.None);
-        var second = adapter.Parse(path, CancellationToken.None);
+        var first = adapter.Parse(path, CancellationToken.None, definition.MaximumInputBytes);
+        var second = adapter.Parse(path, CancellationToken.None, definition.MaximumInputBytes);
         return Evaluate(definition, first, second);
     }
 
@@ -459,7 +465,8 @@ internal sealed class FixtureCorpus
         FixtureExpectation? Expectation,
         string? ExpectedFailureCode,
         string ResourceClass,
-        string SelectionReason)
+        string SelectionReason,
+        long? MaximumInputBytes)
     {
         public static FixtureDefinition Valid(
             string name,
@@ -476,14 +483,16 @@ internal sealed class FixtureCorpus
                 expectation,
                 null,
                 resourceClass,
-                selectionReason);
+                selectionReason,
+                null);
         }
 
         public static FixtureDefinition Invalid(
             string name,
             string fileName,
             string expectedFailureCode,
-            Action<string> write)
+            Action<string> write,
+            long? maximumInputBytes = null)
         {
             return new FixtureDefinition(
                 name,
@@ -492,7 +501,8 @@ internal sealed class FixtureCorpus
                 null,
                 expectedFailureCode,
                 "malformed_yaml",
-                "Deterministic explicit failure boundary");
+                "Deterministic explicit failure boundary",
+                maximumInputBytes);
         }
     }
 

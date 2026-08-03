@@ -16,14 +16,19 @@ internal sealed record AnomalyRecord(
     string Message,
     string? Input);
 
+internal sealed record ParserCandidateDescription(
+    string Role,
+    string Name,
+    string Version,
+    int MaximumRetainedScalarCharacters);
+
 internal sealed record DiscoveryReport(
     string Schema,
     string SuiteRevision,
     string RunId,
     DateTimeOffset StartedUtc,
     DateTimeOffset FinishedUtc,
-    string Candidate,
-    string CandidateVersion,
+    IReadOnlyList<ParserCandidateDescription> Candidates,
     string TargetFramework,
     string RuntimeIdentifier,
     string BaseCommit,
@@ -36,9 +41,9 @@ internal sealed record DiscoveryReport(
     string DiscoveryDecision,
     EnvironmentSnapshot Environment,
     IReadOnlyList<SelectionGate> TechnologyGates,
-    IReadOnlyList<FixtureResult> CorrectnessFixtures,
+    IReadOnlyList<FixtureDifferentialResult> CorrectnessFixtures,
     IReadOnlyList<ParseMeasurement> LargeScalarMeasurements,
-    ParseMeasurement? CancellationMeasurement,
+    IReadOnlyList<ParseMeasurement> CancellationMeasurements,
     IReadOnlyList<AnomalyRecord> Anomalies,
     IReadOnlyList<string> CorrectnessDifferences,
     string ReportScope);
@@ -76,7 +81,10 @@ internal static class DiscoveryReportWriter
         builder.AppendLine("# Unity ResDB Parser Selection Discovery");
         builder.AppendLine();
         builder.AppendLine($"- Run: `{report.RunId}`");
-        builder.AppendLine($"- Candidate: `{report.Candidate} {report.CandidateVersion}`");
+        builder.AppendLine("- Candidates: " + string.Join(
+            "; ",
+            report.Candidates.Select(value =>
+                $"`{value.Role}={value.Name} {value.Version}`")));
         builder.AppendLine($"- Decision: `{report.DiscoveryDecision}`");
         builder.AppendLine($"- Base commit: `{report.BaseCommit}` ({report.SourceState})");
         builder.AppendLine($"- Dataset: {report.DatasetFileCount} files / {FormatMiB(report.DatasetBytes)} MiB / `{report.DatasetManifestSha256}`");
@@ -84,7 +92,7 @@ internal static class DiscoveryReportWriter
         builder.AppendLine("- Production integration approved: no");
         builder.AppendLine();
         builder.AppendLine(
-            "This is a bounded discovery run. It can continue the managed baseline or trigger a challenger; it cannot approve production integration before reviewed numeric budgets and locked acceptance runs.");
+            "This is a bounded challenger run. It can permit the already locked read-only representative sample or stop before that sample; it cannot approve production integration before reviewed numeric budgets and locked acceptance runs.");
         builder.AppendLine();
         builder.AppendLine("## Technology gates");
         builder.AppendLine();
@@ -98,60 +106,57 @@ internal static class DiscoveryReportWriter
         builder.AppendLine();
         builder.AppendLine("## Correctness fixtures");
         builder.AppendLine();
-        builder.AppendLine("| Fixture | Expected | Actual | Result | Difference |");
-        builder.AppendLine("| --- | --- | --- | --- | --- |");
+        builder.AppendLine("| Fixture | Baseline | Challenger | Event SHA-256 | Result | Difference |");
+        builder.AppendLine("| --- | --- | --- | --- | --- | --- |");
         foreach (var fixture in report.CorrectnessFixtures)
         {
             builder.AppendLine(
-                $"| `{Escape(fixture.Name)}` | `{Escape(fixture.ExpectedOutcome)}` | `{Escape(fixture.ActualOutcome)}` | {(fixture.Passed ? "pass" : "fail")} | {Escape(fixture.Difference ?? string.Empty)} |");
+                $"| `{Escape(fixture.Name)}` | `{Escape(fixture.Baseline.ActualOutcome)}` | `{Escape(fixture.Challenger.ActualOutcome)}` | `{Escape(fixture.Baseline.EventSha256 ?? "n/a")}` / `{Escape(fixture.Challenger.EventSha256 ?? "n/a")}` | {(fixture.Passed ? "pass" : "fail")} | {Escape(fixture.Difference ?? string.Empty)} |");
         }
 
         builder.AppendLine();
         builder.AppendLine("## Large Scalar measurements");
         builder.AppendLine();
         builder.AppendLine(
-            "`Scalar UTF-16 MiB` is the minimum payload retained by the candidate's complete Scalar string; object overhead is excluded. `LOH snapshot MiB` is sampled from after-GC generation data and can under-report transient large objects.");
+            "`Retained Scalar UTF-16 MiB` is the candidate-declared upper bound for the largest generated Scalar payload retained at once; object and hash-state overhead are excluded. `LOH snapshot MiB` is sampled from after-GC generation data and can under-report transient large objects. Candidate order alternates by input to expose order bias; the filesystem cache state is not controlled.");
         builder.AppendLine();
-        builder.AppendLine("| Input | Style | MiB | Result | Wall ms | MiB/s | Peak WS MiB | Peak private MiB | Allocated MiB | Scalar UTF-16 MiB | LOH snapshot MiB | Drain WS MiB | Read MiB | Write MiB |");
-        builder.AppendLine("| --- | --- | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |");
+        builder.AppendLine("| Order | Candidate | Input | Style | MiB | Result | Wall ms | MiB/s | Peak WS MiB | Peak private MiB | Allocated MiB | Retained Scalar UTF-16 MiB | LOH snapshot MiB | Drain WS MiB | Read MiB | Write MiB |");
+        builder.AppendLine("| ---: | --- | --- | --- | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |");
         foreach (var value in report.LargeScalarMeasurements)
         {
             builder.AppendLine(
-                $"| `{Escape(value.Name)}` | {Escape(value.Style)} | {value.RequestedMiB} | {(value.Success ? "pass" : Escape(value.FailureCode ?? "fail"))} | {FormatMilliseconds(value.ElapsedMicroseconds)} | {value.ThroughputMiBPerSecond.ToString("F2", CultureInfo.InvariantCulture)} | {FormatMiB(value.PeakWorkingSetBytes)} | {FormatMiB(value.PeakPrivateBytes)} | {FormatMiB(value.ManagedAllocatedBytes)} | {FormatMiB(value.MaterializedScalarUtf16PayloadBytes)} | {FormatMiB(value.PeakObservedLohBytes)} | {FormatMiB(Math.Max(0L, value.PeakWorkingSetBytes - value.WorkingSetAfterDrainBytes))} | {FormatMiB(value.ProcessReadBytes)} | {FormatMiB(value.ProcessWriteBytes)} |");
+                $"| {value.MeasurementOrder} | `{Escape(value.Candidate)}` | `{Escape(value.Name)}` | {Escape(value.Style)} | {value.RequestedMiB} | {(value.Success ? "pass" : Escape(value.FailureCode ?? "fail"))} | {FormatMilliseconds(value.ElapsedMicroseconds)} | {value.ThroughputMiBPerSecond.ToString("F2", CultureInfo.InvariantCulture)} | {FormatMiB(value.PeakWorkingSetBytes)} | {FormatMiB(value.PeakPrivateBytes)} | {FormatMiB(value.ManagedAllocatedBytes)} | {FormatMiB(value.RetainedScalarUtf16PayloadBytes)} | {FormatMiB(value.PeakObservedLohBytes)} | {FormatMiB(Math.Max(0L, value.PeakWorkingSetBytes - value.WorkingSetAfterDrainBytes))} | {FormatMiB(value.ProcessReadBytes)} | {FormatMiB(value.ProcessWriteBytes)} |");
         }
 
         builder.AppendLine();
         builder.AppendLine("## Cancellation probe");
         builder.AppendLine();
-        if (report.CancellationMeasurement == null)
+        if (report.CancellationMeasurements.Count == 0)
         {
             builder.AppendLine("Skipped after a correctness hard-gate failure.");
         }
         else
         {
-            var cancellation = report.CancellationMeasurement;
-            builder.AppendLine($"- Input: `{cancellation.Name}` ({cancellation.RequestedMiB} MiB {cancellation.Style})");
-            builder.AppendLine($"- Requested: `{cancellation.CancellationRequested}`");
-            builder.AppendLine($"- Observed: `{cancellation.CancellationObserved}`");
-            builder.AppendLine($"- Result: `{cancellation.FailureCode ?? "success"}`");
-            builder.AppendLine($"- Latency: `{(cancellation.CancellationLatencyMicroseconds.HasValue ? FormatMilliseconds(cancellation.CancellationLatencyMicroseconds.Value) + " ms" : "not observed")}`");
-            builder.AppendLine($"- Scalar UTF-16 payload lower bound: `{FormatMiB(cancellation.MaterializedScalarUtf16PayloadBytes)}` MiB");
+            builder.AppendLine("| Order | Candidate | Input | Requested | Observed | Result | Latency ms | Retained Scalar UTF-16 MiB |");
+            builder.AppendLine("| ---: | --- | --- | --- | --- | --- | ---: | ---: |");
+            foreach (var cancellation in report.CancellationMeasurements)
+            {
+                builder.AppendLine(
+                    $"| {cancellation.MeasurementOrder} | `{Escape(cancellation.Candidate)}` | `{Escape(cancellation.Name)}` | {cancellation.CancellationRequested} | {cancellation.CancellationObserved} | `{Escape(cancellation.FailureCode ?? "success")}` | {(cancellation.CancellationLatencyMicroseconds.HasValue ? FormatMilliseconds(cancellation.CancellationLatencyMicroseconds.Value) : "n/a")} | {FormatMiB(cancellation.RetainedScalarUtf16PayloadBytes)} |");
+            }
         }
 
         builder.AppendLine();
         builder.AppendLine("## CPU, GC, and drain details");
         builder.AppendLine();
-        builder.AppendLine("| Input | CPU ms | GC 0/1/2 | WS before/peak/after MiB | Private before/peak/after MiB | Managed before/peak/after MiB | LOH snapshot before/peak/after MiB |");
-        builder.AppendLine("| --- | ---: | --- | --- | --- | --- | --- |");
+        builder.AppendLine("| Candidate | Input | CPU ms | GC 0/1/2 | WS before/peak/after MiB | Private before/peak/after MiB | Managed before/peak/after MiB | LOH snapshot before/peak/after MiB |");
+        builder.AppendLine("| --- | --- | ---: | --- | --- | --- | --- | --- |");
         IEnumerable<ParseMeasurement> resourceMeasurements = report.LargeScalarMeasurements;
-        if (report.CancellationMeasurement is { } cancellationForResources)
-        {
-            resourceMeasurements = resourceMeasurements.Append(cancellationForResources);
-        }
+        resourceMeasurements = resourceMeasurements.Concat(report.CancellationMeasurements);
         foreach (var value in resourceMeasurements)
         {
             builder.AppendLine(
-                $"| `{Escape(value.Name)}` | {FormatMilliseconds(value.CpuMicroseconds)} | {value.Gen0Collections}/{value.Gen1Collections}/{value.Gen2Collections} | {FormatTriplet(value.WorkingSetBeforeBytes, value.PeakWorkingSetBytes, value.WorkingSetAfterDrainBytes)} | {FormatTriplet(value.PrivateBytesBefore, value.PeakPrivateBytes, value.PrivateBytesAfterDrain)} | {FormatTriplet(value.ManagedHeapBeforeBytes, value.PeakManagedHeapBytes, value.ManagedHeapAfterDrainBytes)} | {FormatTriplet(value.LohBeforeBytes, value.PeakObservedLohBytes, value.LohAfterDrainBytes)} |");
+                $"| `{Escape(value.Candidate)}` | `{Escape(value.Name)}` | {FormatMilliseconds(value.CpuMicroseconds)} | {value.Gen0Collections}/{value.Gen1Collections}/{value.Gen2Collections} | {FormatTriplet(value.WorkingSetBeforeBytes, value.PeakWorkingSetBytes, value.WorkingSetAfterDrainBytes)} | {FormatTriplet(value.PrivateBytesBefore, value.PeakPrivateBytes, value.PrivateBytesAfterDrain)} | {FormatTriplet(value.ManagedHeapBeforeBytes, value.PeakManagedHeapBytes, value.ManagedHeapAfterDrainBytes)} | {FormatTriplet(value.LohBeforeBytes, value.PeakObservedLohBytes, value.LohAfterDrainBytes)} |");
         }
         builder.AppendLine();
         builder.AppendLine("## Environment");

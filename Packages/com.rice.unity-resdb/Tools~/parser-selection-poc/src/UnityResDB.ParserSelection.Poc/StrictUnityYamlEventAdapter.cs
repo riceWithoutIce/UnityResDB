@@ -8,6 +8,9 @@ internal sealed class StrictUnityYamlEventAdapter : IYamlEventAdapter
 
     public string CandidateName => "StrictUnityYamlV1";
 
+    public int MaximumRetainedScalarCharacters =>
+        StreamingScalarAccumulator.MaximumMaterializedCharacters;
+
     public ParseOutcome Parse(
         string path,
         CancellationToken cancellationToken,

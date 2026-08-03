@@ -1,8 +1,9 @@
 # Unity ResDB Parser Selection POC
 
-This test-only `.NET 10` `win-x64` POC measures YamlDotNet `18.1.0` behind a
-ResDB-owned normalized event boundary. It is Project #15 discovery evidence,
-not a production Parser, Worker, Provider, index, or Package dependency.
+This test-only `.NET 10` `win-x64` POC compares YamlDotNet `18.1.0` with an
+in-tree, no-new-dependency strict Unity YAML challenger behind a ResDB-owned
+normalized event boundary. It is selection evidence, not a production Parser,
+Worker, Provider, index, or Package dependency.
 
 ## Technology gate
 
@@ -14,20 +15,21 @@ not a production Parser, Worker, Provider, index, or Package dependency.
 | Ignore/isolation | Pass | Unity project's rooted `/Library/` rule |
 | Runtime side effects | Pass by design | No runtime network, credentials, Unity, or AssetDatabase |
 | Repeatable setup/removal | Pass | Locked restore and ownership-checked cleanup |
-| Integration boundary | Pass | YamlDotNet types remain inside the adapter |
+| Integration boundary | Pass | Both candidates implement the same adapter; YamlDotNet types remain isolated |
 | Baseline advantage | Evidence required | Numeric budgets remain acceptance inputs |
 
-The alternatives remain the no-new-dependency text baseline, which cannot
-provide the accepted YAML structural contract, and the strict Unity Parser in
-Project #16, which is considered only when measured evidence triggers it.
+The strict challenger is intentionally limited to the accepted Unity YAML v1
+contract. A passing POC can authorize only the next read-only comparison stage;
+it cannot replace the managed baseline or enter production on its own.
 
 ## Synthetic discovery
 
-The discovery corpus covers golden and malformed YAML, bounded generated Scalar
-sizes, cancellation, allocation, process memory, and deterministic output. A
-controlled bad-golden probe must fail closed before large-input measurement.
-Run-specific counts, timings, hashes, and machine data belong only in the
-generated report, not in this tracked README.
+The discovery corpus covers frozen golden and malformed YAML, strict UTF-8 and
+input limits, bounded generated Scalar sizes, cancellation, allocation, process
+memory, GC/LOH snapshots, process I/O, and deterministic output. Both candidates
+parse identical files and must produce identical normalized event digests.
+Measurement order alternates by input. Run-specific counts, timings, hashes, and
+machine data belong only in the generated report, not in this tracked README.
 
 From the repository root:
 

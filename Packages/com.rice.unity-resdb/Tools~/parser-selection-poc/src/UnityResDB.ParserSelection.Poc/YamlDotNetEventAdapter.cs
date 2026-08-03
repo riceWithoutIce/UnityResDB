@@ -11,6 +11,8 @@ internal sealed class YamlDotNetEventAdapter : IYamlEventAdapter
 
     public string CandidateName => "YamlDotNet";
 
+    public int MaximumRetainedScalarCharacters => int.MaxValue;
+
     public static ParserCandidateAssembly CaptureCandidateAssembly()
     {
         var assembly = typeof(Parser).Assembly;

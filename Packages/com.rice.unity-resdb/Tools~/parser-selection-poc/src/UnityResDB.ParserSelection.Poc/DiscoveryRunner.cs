@@ -2,7 +2,7 @@ namespace Rice.UnityResDB.ParserSelection;
 
 internal sealed class DiscoveryRunner
 {
-    private const string SuiteRevision = "parser-selection-v1-discovery-1";
+    private const string SuiteRevision = "parser-selection-v1-discovery-2";
 
     public int Run(PocOptions options)
     {
@@ -24,26 +24,53 @@ internal sealed class DiscoveryRunner
             .Select(value => value.Name + " differential: " + value.Difference));
         var correctnessPassed = differences.Count == 0;
 
-        ParseMeasurement[] largeMeasurements = Array.Empty<ParseMeasurement>();
-        ParseMeasurement? cancellationMeasurement = null;
+        var largeMeasurements = new List<ParseMeasurement>();
+        var cancellationMeasurements = new List<ParseMeasurement>();
         if (correctnessPassed)
         {
             var largeInputs = corpus.CreateLargeScalarInputs(options.LargeScalarMiB);
             var cancellationInput = corpus.CreateCancellationInput(options.CancellationScalarMiB);
-            var measurementRunner = new ParserMeasurementRunner(adapter);
-            largeMeasurements = largeInputs
-                .Select(value => measurementRunner.Measure(value))
-                .ToArray();
-            cancellationMeasurement = measurementRunner.Measure(
-                cancellationInput,
-                TimeSpan.FromMilliseconds(10d));
+            IYamlEventAdapter[] candidates = { adapter, challenger };
+            var measurementOrder = 0;
+            for (var inputIndex = 0; inputIndex < largeInputs.Count; inputIndex++)
+            {
+                var orderedCandidates = inputIndex % 2 == 0
+                    ? candidates
+                    : candidates.Reverse().ToArray();
+                foreach (var candidate in orderedCandidates)
+                {
+                    largeMeasurements.Add(new ParserMeasurementRunner(candidate).Measure(
+                        largeInputs[inputIndex],
+                        ++measurementOrder));
+                }
+            }
+            foreach (var candidate in candidates.Reverse())
+            {
+                cancellationMeasurements.Add(new ParserMeasurementRunner(candidate).Measure(
+                    cancellationInput,
+                    ++measurementOrder,
+                    TimeSpan.FromMilliseconds(10d)));
+            }
             differences.AddRange(largeMeasurements
                 .Where(value => !value.Success)
-                .Select(value => value.Name + ": " + value.FailureCode));
-            if (!cancellationMeasurement.CancellationObserved)
+                .Select(value => value.Candidate + "/" + value.Name + ": " + value.FailureCode));
+            foreach (var group in largeMeasurements.GroupBy(value => value.Name, StringComparer.Ordinal))
             {
-                differences.Add(
-                    cancellationMeasurement.Name + ": cancellation was not observed at the event boundary.");
+                var values = group.ToArray();
+                if (values.Length != candidates.Length ||
+                    values.Any(value => !value.Success) ||
+                    values.Select(value => value.EventSha256).Distinct(StringComparer.Ordinal).Count() != 1)
+                {
+                    differences.Add(group.Key + ": candidate large-Scalar event summaries differ.");
+                }
+            }
+            differences.AddRange(cancellationMeasurements
+                .Where(value => !value.CancellationObserved)
+                .Select(value => value.Candidate + "/" + value.Name +
+                    ": cancellation was not observed at the bounded character checkpoint."));
+            if (cancellationMeasurements.Count != candidates.Length)
+            {
+                differences.Add("Cancellation measurements did not cover every candidate.");
             }
         }
 
@@ -51,19 +78,30 @@ internal sealed class DiscoveryRunner
         var anomalies = ClassifyAnomalies(
             environment,
             largeMeasurements,
-            cancellationMeasurement,
+            cancellationMeasurements,
             differences);
         var decision = differences.Count == 0
-            ? "continue_managed_baseline"
-            : "trigger_strict_unity_parser_challenger";
+            ? "continue_to_locked_representative_sample"
+            : "stop_before_representative_sample";
         var report = new DiscoveryReport(
-            "parser-selection-discovery-v1",
+            "parser-challenger-discovery-v2",
             SuiteRevision,
             options.RunId,
             startedUtc,
             DateTimeOffset.UtcNow,
-            "YamlDotNet",
-            "18.1.0",
+            new[]
+            {
+                new ParserCandidateDescription(
+                    "baseline",
+                    adapter.CandidateName,
+                    "18.1.0",
+                    adapter.MaximumRetainedScalarCharacters),
+                new ParserCandidateDescription(
+                    "challenger",
+                    challenger.CandidateName,
+                    SuiteRevision,
+                    challenger.MaximumRetainedScalarCharacters)
+            },
             "net10.0",
             "win-x64",
             Environment.GetEnvironmentVariable("PARSER_SELECTION_RESDB_COMMIT") ?? "unknown",
@@ -76,12 +114,12 @@ internal sealed class DiscoveryRunner
             decision,
             environment,
             CreateTechnologyGates(layout),
-            correctness,
+            differential,
             largeMeasurements,
-            cancellationMeasurement,
+            cancellationMeasurements,
             anomalies,
             differences,
-            "Parser-only generated fixtures under project Library/ResDB. No Unity, AssetDatabase, representative project data, SQLite, MCP, project resources, Package manifests, VCS metadata, user NuGet configuration, or production Worker state was read or modified by the POC runtime.");
+            "Parser-only generated fixtures under project Library/ResDB. No Unity, AssetDatabase, representative project data, SQLite, MCP, project resources, Package manifests, VCS metadata, user NuGet configuration, or production Worker state was read or modified by the POC runtime. Passing this synthetic comparison only permits a read-only run against the already locked representative sample; it does not approve production integration or replacement.");
         DiscoveryReportWriter.Write(layout, report);
 
         Console.WriteLine($"decision={decision}");
@@ -91,10 +129,13 @@ internal sealed class DiscoveryRunner
             $"{challengerCorrectness.Length}");
         Console.WriteLine(!correctnessPassed
             ? "large_scalar_pass=skipped"
-            : $"large_scalar_pass={largeMeasurements.Count(value => value.Success)}/{largeMeasurements.Length}");
-        Console.WriteLine(cancellationMeasurement == null
+            : $"large_scalar_pass={largeMeasurements.Count(value => value.Success)}/{largeMeasurements.Count}");
+        Console.WriteLine(cancellationMeasurements.Count == 0
             ? "cancellation_observed=skipped"
-            : $"cancellation_observed={cancellationMeasurement.CancellationObserved}");
+            : "cancellation_observed=" + string.Join(
+                ",",
+                cancellationMeasurements.Select(value =>
+                    value.Candidate + ":" + value.CancellationObserved)));
         Console.WriteLine($"report={Path.Combine(layout.ReportRunRoot, "report.md")}");
         return differences.Count == 0 ? 0 : 3;
     }
@@ -104,12 +145,12 @@ internal sealed class DiscoveryRunner
         return new[]
         {
             new SelectionGate("Target environment support", "pass", ".NET 10 win-x64 external process"),
-            new SelectionGate("Official distribution or build path", "pass", "Listed NuGet YamlDotNet 18.1.0 with locked restore"),
+            new SelectionGate("Official distribution or build path", "pass", "Listed NuGet YamlDotNet 18.1.0 baseline plus an in-tree no-dependency strict challenger"),
             new SelectionGate("Scoped generated data", "pass", layout.PocRoot + " and " + layout.ReportsRoot),
             new SelectionGate("Explicit ignore and isolation", "pass", "Selected Unity project's rooted Library ignore boundary"),
             new SelectionGate("Security and runtime side effects", "pass", "Restore-only NuGet access; runtime has no network or credential capability"),
             new SelectionGate("Repeatable setup and removal", "pass", "Locked restore, deterministic run ID, exact-path cleanup scripts"),
-            new SelectionGate("Clear integration boundary", "pass", "YamlDotNet types remain inside YamlDotNetEventAdapter"),
+            new SelectionGate("Clear integration boundary", "pass", "Both candidates implement the ResDB-owned event adapter; YamlDotNet types remain inside YamlDotNetEventAdapter"),
             new SelectionGate("Advantage over current baseline", "defer", "Correctness and multidimensional resource evidence require budget review")
         };
     }
@@ -117,7 +158,7 @@ internal sealed class DiscoveryRunner
     private static IReadOnlyList<AnomalyRecord> ClassifyAnomalies(
         EnvironmentSnapshot environment,
         IReadOnlyList<ParseMeasurement> large,
-        ParseMeasurement? cancellation,
+        IReadOnlyList<ParseMeasurement> cancellation,
         IReadOnlyList<string> differences)
     {
         var anomalies = new List<AnomalyRecord>();
@@ -130,23 +171,23 @@ internal sealed class DiscoveryRunner
                 null));
         }
 
-        foreach (var value in large.Where(item => item.MaxScalarChars >= 85_000))
+        foreach (var value in large.Where(item => item.RetainedScalarUtf16PayloadBytes >= 170_000))
         {
             anomalies.Add(new AnomalyRecord(
                 "warning",
                 "candidate_materializes_large_scalar",
-                "YamlDotNet exposes the complete Scalar string. Its UTF-16 payload lower bound, process allocation, peak memory, after-GC LOH snapshots, and drain values require reviewed budget comparison.",
-                value.Name));
+                value.Candidate + " retains a large Scalar payload. Its UTF-16 payload boundary, process allocation, peak memory, after-GC LOH snapshots, and drain values require reviewed budget comparison.",
+                value.Candidate + "/" + value.Name));
         }
 
-        if (cancellation?.CancellationObserved == true &&
-            cancellation.CancellationLatencyMicroseconds.HasValue)
+        foreach (var value in cancellation.Where(item =>
+                     item.CancellationObserved && item.CancellationLatencyMicroseconds.HasValue))
         {
             anomalies.Add(new AnomalyRecord(
                 "outlier",
                 "candidate_cancellation_event_boundary",
-                "Cancellation is observed only after YamlDotNet MoveNext returns; the measured latency must be reviewed before budgets are locked.",
-                cancellation.Name));
+                value.Candidate + " observed cancellation after its candidate-specific checkpoint; the measured latency must be reviewed before budgets are locked.",
+                value.Candidate + "/" + value.Name));
         }
 
         if (environment.AvailablePhysicalMemoryBytes.HasValue &&

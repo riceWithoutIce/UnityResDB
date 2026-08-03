@@ -5,6 +5,8 @@ namespace Rice.UnityResDB.ParserSelection;
 
 internal sealed record ParseMeasurement(
     string Name,
+    string Candidate,
+    int MeasurementOrder,
     string Style,
     int RequestedMiB,
     long InputBytes,
@@ -23,7 +25,7 @@ internal sealed record ParseMeasurement(
     long PeakManagedHeapBytes,
     long ManagedHeapAfterDrainBytes,
     long ManagedAllocatedBytes,
-    long MaterializedScalarUtf16PayloadBytes,
+    long RetainedScalarUtf16PayloadBytes,
     long LohBeforeBytes,
     long PeakObservedLohBytes,
     long LohAfterDrainBytes,
@@ -52,6 +54,7 @@ internal sealed class ParserMeasurementRunner
 
     public ParseMeasurement Measure(
         LargeScalarInput input,
+        int measurementOrder,
         TimeSpan? cancellationDelay = null)
     {
         ForceDrain();
@@ -110,11 +113,16 @@ internal sealed class ParserMeasurementRunner
         var elapsedSeconds = Math.Max(stopwatch.Elapsed.TotalSeconds, 0.000001d);
         var inputBytes = new FileInfo(input.Path).Length;
         var summary = outcome.Summary;
-        var materializedScalarCharacters = summary?.MaxScalarChars ?? input.ScalarCharacters;
-        var materializedScalarUtf16PayloadBytes = checked(
-            (long)materializedScalarCharacters * sizeof(char));
+        var scalarCharacters = summary?.MaxScalarChars ?? input.ScalarCharacters;
+        var retainedScalarCharacters = Math.Min(
+            scalarCharacters,
+            adapter.MaximumRetainedScalarCharacters);
+        var retainedScalarUtf16PayloadBytes = checked(
+            (long)retainedScalarCharacters * sizeof(char));
         return new ParseMeasurement(
             input.Name,
+            adapter.CandidateName,
+            measurementOrder,
             input.Style,
             input.RequestedMiB,
             inputBytes,
@@ -133,7 +141,7 @@ internal sealed class ParserMeasurementRunner
             Math.Max(sampler.PeakManagedHeapBytes, managedBefore),
             managedAfterDrain,
             Math.Max(0L, allocatedAfter - allocatedBefore),
-            materializedScalarUtf16PayloadBytes,
+            retainedScalarUtf16PayloadBytes,
             lohBefore,
             Math.Max(sampler.PeakObservedLohBytes, lohBefore),
             lohAfterDrain,
