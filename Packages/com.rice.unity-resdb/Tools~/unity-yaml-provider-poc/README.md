@@ -170,7 +170,7 @@ the shared deadline and rejected the v2 configuration with zero committed
 Facts. It must not be rerun, tuned, or bypassed. Both historical v1 and v2
 maximum-Scene commands are now evidence-only.
 
-## Isolated document-range v3 synthetic contract POC
+## Isolated document-range v3 POC
 
 The disabled-by-default v3 route evaluates a distinct worker-ownership model
 under `unity-yaml-document-range-parallelism/v3`. It reuses the reviewed
@@ -203,9 +203,42 @@ cleanup. Evidence remains below:
 <output-unity-project>/Library/ResDB/reports/unity-yaml-provider-v1/document-range-v3/runs/<run-id>/
 ```
 
-A synthetic pass permits only a separately reviewed generated one-worker versus
-four-worker benchmark. It does not authorize another representative Scene
-attempt, production integration, automatic fallback, or source modification.
+The separately reviewed v3 real-sample entry contract uses generated inputs and
+does not claim the formal maximum-Scene marker:
+
+```powershell
+& 'Packages/com.rice.unity-resdb/Tools~/unity-yaml-provider-poc/scripts/Run-Contract-Tests.ps1' `
+  -ProjectRoot '<output-unity-project>' `
+  -Suite DocumentRangeV3RealSample
+```
+
+It verifies deterministic largest-eligible selection, fail-closed evidence
+admission, four non-empty worker receipts on four distinct threads, concurrent
+worker and Parser counts of four, zero peer/shared-queue wait, exact byte and
+document coverage, absence of shared data-path resources, all-or-zero commit,
+resource balance, source/meta immutability, atomic marker ownership, and spill
+cleanup.
+
+After that entry contract passes, an explicitly authorized locked attempt uses
+an independent v3 marker and may run exactly once:
+
+```powershell
+& 'Packages/com.rice.unity-resdb/Tools~/unity-yaml-provider-poc/scripts/Run-DocumentRangeV3RealSample.ps1' `
+  -SourceProjectRoot '<read-only-source-unity-project>' `
+  -ManifestPath '<output-unity-project>/Library/ResDB/.../real-sample-manifest.json' `
+  -VerificationPath '<output-unity-project>/Library/ResDB/.../real-sample-verification.json' `
+  -ComparisonAddendumPath '<output-unity-project>/Library/ResDB/.../comparison-addendum.json' `
+  -OutputProjectRoot '<output-unity-project>' `
+  -ConfirmLockedMaximumScene
+```
+
+The marker is permanently owned by
+`Library/ResDB/reports/unity-yaml-provider-v1/document-range-v3/real-sample/locked-attempt.json`.
+The command never modifies or copies the source Scene, never consumes or alters
+the rejected v2 marker, and permits no retry, tuning, fallback, Unity, or
+AssetDatabase operation. A pass permits only separate integration planning; a
+failure rejects the locked v3 configuration. Neither outcome enables production
+integration or automatic fallback.
 
 ## Bounded representative-sample adjudication
 

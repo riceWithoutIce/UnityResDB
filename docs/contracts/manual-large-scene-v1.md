@@ -38,8 +38,8 @@ It does not claim complete Scene coverage while work is deferred.
 
 Manual mode became eligible when the locked v1 document-range parallelism POC
 recorded its rejection. Eligibility does not activate it. Evaluation or outcome
-of the separate v2 POC does not automatically enable, disable, or reconfigure
-manual mode.
+of any later document-range POC does not automatically enable, disable, or
+reconfigure manual mode.
 
 An activated policy binds at least:
 
@@ -259,7 +259,7 @@ document-range v1 POC is rejected
   -> manual-large-scene/v1 becomes eligible
   -> explicit policy enablement is still required
 
-document-range v2 POC passes or fails
+document-range v2 or v3 POC passes or fails
   -> manual-large-scene/v1 eligibility is unchanged
   -> policy remains inactive unless explicitly enabled
 ```

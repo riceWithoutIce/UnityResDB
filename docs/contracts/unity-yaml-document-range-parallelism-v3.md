@@ -1,9 +1,10 @@
 # Unity YAML Isolated Document-Range Parallelism v3 Contract
 
-Status: accepted for a synthetic POC only. The synthetic contract must pass
-before any representative benchmark is prepared. This contract does not
-approve production integration, a maximum-Scene attempt, automatic fallback,
-or a change to source coverage policy.
+Status: accepted for a synthetic POC and one separately authorized locked
+maximum-Scene adjudication. The synthetic and generated real-sample entry
+contracts must pass before the one-attempt marker may be claimed. This contract
+does not approve production integration, automatic fallback, or a change to
+source coverage policy.
 
 Contract identity:
 
@@ -256,20 +257,64 @@ Reports and generated corpus evidence remain under:
 <output-unity-project>/Library/ResDB/reports/unity-yaml-provider-v1/document-range-v3/runs/<run-id>/
 ```
 
-## 11. Next decision gate
+## 11. Locked representative adjudication
 
-A complete synthetic pass permits only a separately reviewed generated
-benchmark comparing the one-worker and four-worker routes under identical
-input, plan, Parser, Provider, deadline, and resource limits.
+The v3 synthetic contract must first pass in full. A separate generated entry
+contract then validates the complete admission, selection, report, failure,
+marker, resource, and cleanup path without reading a representative project or
+claiming the formal marker:
 
-The benchmark must report end-to-end wall time, Parser bytes, Fact and
-diagnostic throughput, overlap, CPU, Working Set, managed heap, spill, and
-semantic equality. It cannot use a representative project source and cannot
-consume or alter a historical one-attempt marker.
+```powershell
+& 'Packages/com.rice.unity-resdb/Tools~/unity-yaml-provider-poc/scripts/Run-Contract-Tests.ps1' `
+  -ProjectRoot '<output-unity-project>' `
+  -Suite DocumentRangeV3RealSample
+```
 
-Only after that generated comparison shows a material and repeatable advantage
-may a new representative-attempt contract be proposed. A synthetic speedup is
-not permission to rerun a rejected v2 attempt under a new implementation.
+That entry contract must prove:
+
+- deterministic selection of the largest eligible locked `unity_yaml_scene`;
+- fail-closed manifest, independent-verification, addendum, project, source,
+  meta, and acknowledgement admission;
+- exactly four non-empty worker receipts on four distinct dedicated threads;
+- maximum concurrent worker and Parser counts of exactly four with positive
+  four-lane overlap;
+- zero peer-wait and shared-queue-wait receipts;
+- no shared queue, Aggregator, Parser, source handle, or runtime range queue;
+- complete byte, document, worklist, coordinate, Fact, and diagnostic evidence;
+- all-or-zero commitment, balanced resources, terminal disposal, and no spill;
+  and
+- source and meta bytes unchanged on success and failure.
+
+After the entry contract passes, the explicitly authorized representative
+adjudication may run once with the unchanged locked configuration:
+
+```powershell
+& 'Packages/com.rice.unity-resdb/Tools~/unity-yaml-provider-poc/scripts/Run-DocumentRangeV3RealSample.ps1' `
+  -SourceProjectRoot '<read-only-source-unity-project>' `
+  -ManifestPath '<output-unity-project>/Library/ResDB/.../real-sample-manifest.json' `
+  -VerificationPath '<output-unity-project>/Library/ResDB/.../real-sample-verification.json' `
+  -ComparisonAddendumPath '<output-unity-project>/Library/ResDB/.../comparison-addendum.json' `
+  -OutputProjectRoot '<output-unity-project>' `
+  -ConfirmLockedMaximumScene
+```
+
+The runner selects only the largest eligible Scene from the complete locked
+manifest and atomically creates this permanent marker before source/meta
+admission:
+
+```text
+<output-unity-project>/Library/ResDB/reports/unity-yaml-provider-v1/document-range-v3/real-sample/locked-attempt.json
+```
+
+The v3 marker is independent of every v1 or v2 marker. The attempt cannot be
+retried, tuned, extended, redirected to another source, or converted into a
+fallback after the marker exists. The source Scene and `.meta` remain read-only;
+the run creates no source copy or YAML fragment. Reports, logs, staging, and
+spill remain below output `Library/ResDB` and contain no source content.
+
+A pass permits only separate integration planning. A timeout or any other gate
+failure rejects this exact v3 configuration with zero committed Facts. Neither
+outcome enables production integration, automatic fallback, or manual policy.
 
 ## 12. Non-goals
 
@@ -284,6 +329,6 @@ This contract does not approve:
 - partial Fact publication or success without complete integrity;
 - automatic retry, timeout extension, manual fallback, or degraded coverage;
 - Prefab or another Provider kind;
-- a representative or maximum-Scene attempt;
+- an additional, retried, tuned, or unlocked representative attempt;
 - production integration or activation; or
 - consumer-specific names, paths, thresholds, evidence, or overrides.
