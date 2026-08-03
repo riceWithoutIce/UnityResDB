@@ -378,12 +378,12 @@ internal sealed class StrictUnityYamlParser
 
         if (current == '{')
         {
-            ParseFlowMapping();
+            ParseFlowMapping(parentIndent);
             return false;
         }
         if (current == '[')
         {
-            ParseFlowSequence();
+            ParseFlowSequence(parentIndent);
             return false;
         }
         if (!inFlow && (current == '|' || current == '>'))
@@ -405,12 +405,12 @@ internal sealed class StrictUnityYamlParser
         return false;
     }
 
-    private void ParseFlowMapping()
+    private void ParseFlowMapping(int parentIndent)
     {
         source.Read();
         EmitContainerStart(NormalizedEventKind.MappingStart, "Flow");
         var keys = new HashSet<string>(StringComparer.Ordinal);
-        SkipFlowWhitespace();
+        SkipFlowWhitespace(parentIndent);
         if (source.Peek() == '}')
         {
             source.Read();
@@ -445,22 +445,22 @@ internal sealed class StrictUnityYamlParser
             var key = ParseScalar(isKey: true, inFlow: true);
             ValidateMappingKey(keys, key);
             EmitScalar(key, style, isKey: true);
-            SkipFlowWhitespace();
+            SkipFlowWhitespace(parentIndent);
             if (source.Peek() != ':')
             {
                 throw Syntax("yaml_syntax_error", "Flow mapping key has no colon.");
             }
             source.Read();
-            SkipFlowWhitespace();
+            SkipFlowWhitespace(parentIndent);
             if (source.Peek() is ',' or '}')
             {
                 EmitEmptyScalar(isKey: false);
             }
             else
             {
-                ParseInlineNode(isKey: false, inFlow: true, parentIndent: 0);
+                ParseInlineNode(isKey: false, inFlow: true, parentIndent);
             }
-            SkipFlowWhitespace();
+            SkipFlowWhitespace(parentIndent);
             if (source.Peek() == '}')
             {
                 source.Read();
@@ -472,7 +472,7 @@ internal sealed class StrictUnityYamlParser
                 throw Syntax("yaml_syntax_error", "Flow mapping entries must be comma-separated.");
             }
             source.Read();
-            SkipFlowWhitespace();
+            SkipFlowWhitespace(parentIndent);
             if (source.Peek() == '}')
             {
                 throw Syntax("yaml_syntax_error", "Trailing flow mapping commas are not supported.");
@@ -480,11 +480,11 @@ internal sealed class StrictUnityYamlParser
         }
     }
 
-    private void ParseFlowSequence()
+    private void ParseFlowSequence(int parentIndent)
     {
         source.Read();
         EmitContainerStart(NormalizedEventKind.SequenceStart, "Flow");
-        SkipFlowWhitespace();
+        SkipFlowWhitespace(parentIndent);
         if (source.Peek() == ']')
         {
             source.Read();
@@ -494,8 +494,8 @@ internal sealed class StrictUnityYamlParser
 
         while (true)
         {
-            ParseInlineNode(isKey: false, inFlow: true, parentIndent: 0);
-            SkipFlowWhitespace();
+            ParseInlineNode(isKey: false, inFlow: true, parentIndent);
+            SkipFlowWhitespace(parentIndent);
             if (source.Peek() == ']')
             {
                 source.Read();
@@ -507,7 +507,7 @@ internal sealed class StrictUnityYamlParser
                 throw Syntax("yaml_syntax_error", "Flow sequence entries must be comma-separated.");
             }
             source.Read();
-            SkipFlowWhitespace();
+            SkipFlowWhitespace(parentIndent);
             if (source.Peek() == ']')
             {
                 throw Syntax("yaml_syntax_error", "Trailing flow sequence commas are not supported.");
@@ -1255,15 +1255,44 @@ internal sealed class StrictUnityYamlParser
         }
     }
 
-    private void SkipFlowWhitespace()
+    private void SkipFlowWhitespace(int parentIndent)
     {
-        while (source.Peek() == ' ')
+        while (true)
         {
-            source.Read();
-        }
-        if (IsLineBreak(source.Peek()) || source.Peek() == '\t')
-        {
-            throw Syntax("yaml_syntax_error", "Multiline flow collections are outside strict Parser v1.");
+            while (source.Peek() == ' ')
+            {
+                source.Read();
+            }
+            if (source.Peek() == '\t')
+            {
+                throw Syntax("yaml_syntax_error", "Tabs are outside strict Parser v1.");
+            }
+            if (source.Peek() == '#')
+            {
+                SkipToLineEnd();
+            }
+            if (!ConsumeLineBreak())
+            {
+                return;
+            }
+
+            var line = source.Line;
+            var indent = ReadIndentation();
+            if (source.Peek() < 0)
+            {
+                return;
+            }
+            if (IsLineBreak(source.Peek()) || source.Peek() == '#')
+            {
+                continue;
+            }
+            if (indent <= parentIndent)
+            {
+                throw Syntax(
+                    "yaml_syntax_error",
+                    $"Flow continuation at line {line} must be indented beyond its parent node.");
+            }
+            return;
         }
     }
 

@@ -202,6 +202,17 @@ internal sealed class FixtureCorpus
               after: done
             """;
 
+        const string multilineFlowCollections = """
+            %YAML 1.1
+            %TAG !u! tag:unity3d.com,2011:
+            --- !u!114 &1
+            Root:
+              reference: {fileID: 42, guid: 0123456789abcdef0123456789abcdef,
+                type: 3}
+              values: [one,
+                two]
+            """;
+
         var crlf = string.Join("\r\n", new[]
         {
             "%YAML 1.1",
@@ -269,6 +280,19 @@ internal sealed class FixtureCorpus
                     ForbiddenScalars: Array.Empty<string>()),
                 "unity_yaml",
                 "Unity indentationless block sequence used as a mapping value"),
+            FixtureDefinition.Valid(
+                "multiline_flow_collections",
+                "multiline-flow-collections.yaml",
+                path => File.WriteAllText(path, multilineFlowCollections, StrictUtf8),
+                new FixtureExpectation(
+                    ExpectedEventSha256: "f8ef5bf8ff4336c1322d8932886e361cdb6712302c9470f76f4c33303fd90f9a",
+                    Documents: 1,
+                    StrippedDocuments: 0,
+                    RequiredStyles: new[] { "Plain" },
+                    RequiredScalars: new[] { "reference", "fileID", "guid", "type", "values", "one", "two" },
+                    ForbiddenScalars: Array.Empty<string>()),
+                "unity_yaml",
+                "Flow mappings and sequences continued on a more deeply indented line"),
             FixtureDefinition.Invalid(
                 "duplicate_key",
                 "duplicate-key.yaml",
