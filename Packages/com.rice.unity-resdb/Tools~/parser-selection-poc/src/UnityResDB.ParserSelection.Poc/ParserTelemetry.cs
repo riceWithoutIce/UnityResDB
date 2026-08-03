@@ -43,9 +43,9 @@ internal sealed record ParseMeasurement(
 
 internal sealed class ParserMeasurementRunner
 {
-    private readonly YamlDotNetEventAdapter adapter;
+    private readonly IYamlEventAdapter adapter;
 
-    public ParserMeasurementRunner(YamlDotNetEventAdapter adapter)
+    public ParserMeasurementRunner(IYamlEventAdapter adapter)
     {
         this.adapter = adapter;
     }

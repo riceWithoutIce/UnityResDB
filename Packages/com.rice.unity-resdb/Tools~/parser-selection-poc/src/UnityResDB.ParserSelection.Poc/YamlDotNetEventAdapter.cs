@@ -5,9 +5,11 @@ using YamlDotNet.Core.Events;
 
 namespace Rice.UnityResDB.ParserSelection;
 
-internal sealed class YamlDotNetEventAdapter
+internal sealed class YamlDotNetEventAdapter : IYamlEventAdapter
 {
     private const int MaximumMaterializedScalarCharacters = 256;
+
+    public string CandidateName => "YamlDotNet";
 
     public static ParserCandidateAssembly CaptureCandidateAssembly()
     {

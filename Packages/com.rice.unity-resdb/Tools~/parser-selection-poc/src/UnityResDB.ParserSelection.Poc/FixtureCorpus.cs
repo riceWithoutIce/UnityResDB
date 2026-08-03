@@ -36,7 +36,7 @@ internal sealed class FixtureCorpus
 
     public IReadOnlyList<FixtureManifestEntry> Manifest => manifest;
 
-    public IReadOnlyList<FixtureResult> RunCorrectnessFixtures(YamlDotNetEventAdapter adapter)
+    public IReadOnlyList<FixtureResult> RunCorrectnessFixtures(IYamlEventAdapter adapter)
     {
         var definitions = CreateDefinitions();
         var results = new List<FixtureResult>(definitions.Count);
