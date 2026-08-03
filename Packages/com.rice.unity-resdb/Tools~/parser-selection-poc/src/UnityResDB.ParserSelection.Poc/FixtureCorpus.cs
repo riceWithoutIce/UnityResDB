@@ -213,6 +213,16 @@ internal sealed class FixtureCorpus
                 two]
             """;
 
+        const string multilinePlainScalar = """
+            %YAML 1.1
+            %TAG !u! tag:unity3d.com,2011:
+            --- !u!114 &1
+            Root:
+              label: first segment
+                second segment
+              after: done
+            """;
+
         var crlf = string.Join("\r\n", new[]
         {
             "%YAML 1.1",
@@ -293,6 +303,19 @@ internal sealed class FixtureCorpus
                     ForbiddenScalars: Array.Empty<string>()),
                 "unity_yaml",
                 "Flow mappings and sequences continued on a more deeply indented line"),
+            FixtureDefinition.Valid(
+                "multiline_plain_scalar_folding",
+                "multiline-plain-scalar-folding.yaml",
+                path => File.WriteAllText(path, multilinePlainScalar, StrictUtf8),
+                new FixtureExpectation(
+                    ExpectedEventSha256: "397ebd740975c72d89a04638dcfece4fa84ea2702c2df6da4e54b98a4244137f",
+                    Documents: 1,
+                    StrippedDocuments: 0,
+                    RequiredStyles: new[] { "Plain" },
+                    RequiredScalars: new[] { "label", "first segment second segment", "after", "done" },
+                    ForbiddenScalars: new[] { "first segment" }),
+                "unity_yaml",
+                "A non-empty block plain Scalar continued on a more deeply indented line"),
             FixtureDefinition.Invalid(
                 "duplicate_key",
                 "duplicate-key.yaml",

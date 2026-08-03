@@ -295,7 +295,7 @@ internal sealed class StrictUnityYamlParser
             '"' => "DoubleQuoted",
             _ => "Plain"
         };
-        var key = ParseScalar(isKey: true, inFlow: false);
+        var key = ParseScalar(isKey: true, inFlow: false, line.Indent);
         if (source.Peek() != ':')
         {
             throw Syntax("yaml_syntax_error", $"Mapping key at line {line.Line} has no colon.");
@@ -400,7 +400,7 @@ internal sealed class StrictUnityYamlParser
             '"' => "DoubleQuoted",
             _ => "Plain"
         };
-        var scalar = ParseScalar(isKey, inFlow);
+        var scalar = ParseScalar(isKey, inFlow, parentIndent);
         EmitScalar(scalar, style, isKey);
         return false;
     }
@@ -442,7 +442,7 @@ internal sealed class StrictUnityYamlParser
                 '"' => "DoubleQuoted",
                 _ => "Plain"
             };
-            var key = ParseScalar(isKey: true, inFlow: true);
+            var key = ParseScalar(isKey: true, inFlow: true, parentIndent);
             ValidateMappingKey(keys, key);
             EmitScalar(key, style, isKey: true);
             SkipFlowWhitespace(parentIndent);
@@ -515,17 +515,17 @@ internal sealed class StrictUnityYamlParser
         }
     }
 
-    private StreamingScalarValue ParseScalar(bool isKey, bool inFlow)
+    private StreamingScalarValue ParseScalar(bool isKey, bool inFlow, int parentIndent)
     {
         return source.Peek() switch
         {
             '\'' => ParseSingleQuotedScalar(),
             '"' => ParseDoubleQuotedScalar(),
-            _ => ParsePlainScalar(isKey, inFlow)
+            _ => ParsePlainScalar(isKey, inFlow, parentIndent)
         };
     }
 
-    private StreamingScalarValue ParsePlainScalar(bool isKey, bool inFlow)
+    private StreamingScalarValue ParsePlainScalar(bool isKey, bool inFlow, int parentIndent)
     {
         using var value = new StreamingScalarAccumulator();
         var pendingSpaces = 0;
@@ -575,8 +575,16 @@ internal sealed class StrictUnityYamlParser
             {
                 throw Syntax("yaml_syntax_error", "Tabs are not supported in plain Scalars.");
             }
-            if (IsLineBreak(current) ||
-                (isKey && current == ':' && (inFlow || IsSeparation(source.Peek(1)))) ||
+            if (IsLineBreak(current))
+            {
+                if (!isKey && !inFlow && TryConsumePlainScalarContinuation(parentIndent))
+                {
+                    pendingSpaces = 1;
+                    continue;
+                }
+                break;
+            }
+            if ((isKey && current == ':' && (inFlow || IsSeparation(source.Peek(1)))) ||
                 (inFlow && current is ',' or ']' or '}'))
             {
                 break;
@@ -600,6 +608,39 @@ internal sealed class StrictUnityYamlParser
             throw Syntax("complex_mapping_key_not_supported", "Empty mapping keys are not supported.");
         }
         return result;
+    }
+
+    private bool TryConsumePlainScalarContinuation(int parentIndent)
+    {
+        var lookahead = source.Peek() == '\r' && source.Peek(1) == '\n' ? 2 : 1;
+        var indent = 0;
+        while (source.Peek(lookahead) == ' ')
+        {
+            lookahead++;
+            indent++;
+            if (indent > MaximumIndentation)
+            {
+                throw Syntax("indentation_limit", $"Indentation exceeds {MaximumIndentation} spaces.");
+            }
+        }
+        if (indent <= parentIndent)
+        {
+            return false;
+        }
+
+        var next = source.Peek(lookahead);
+        if (next < 0 || IsLineBreak(next) || next == '#')
+        {
+            return false;
+        }
+        if (next == '\t')
+        {
+            throw Syntax("yaml_syntax_error", $"Tab indentation is not supported at line {source.Line + 1}.");
+        }
+
+        ConsumeLineBreak();
+        ReadIndentation();
+        return true;
     }
 
     private StreamingScalarValue ParseSingleQuotedScalar()
