@@ -192,7 +192,23 @@ replacement build 期间继续读取旧完整 generation。`require_fresh=true` 
 - 当前不集成场景专用或大型文件专用第二 Parser，不提供 runtime Parser fallback。
 - 只有当同一 Parser 基线违反已锁定的正确性、资源、取消或共存边界时，才评估严格
   Unity streaming Parser challenger；评估与集成必须是独立决策切片。
-- POC 和生产代码都不切分、重写、重导、预处理或修改大型源资源来制造通过结果。
+- POC 和生产代码都不物理切分、复制、重写、重导、预处理或修改大型源资源来制造通过
+  结果。
+
+已接受一个默认关闭的
+[Unity YAML Document-Range Parallelism v1](contracts/unity-yaml-document-range-parallelism-v1.md)
+有限 POC，但尚未批准集成。它先使用一个锁定的只读 handle 顺序完成 SHA-256、UTF-8
+校验和完整 Unity YAML document boundary index，再把相邻完整 document 组成虚拟 range。
+它不创建物理 YAML 分片；每个 lane 使用同一 Parser engine 的独立 Parser/Provider 实例，
+共享一个 120 秒完整文件 deadline 和同一组资源门禁。POC 只运行 `1/2/4` lanes，同一时刻
+最多处理一个大型 Scene，并要求所有 Fact/Evidence、全局 document ordinal、行号、class
+ID、anchor 与 source byte 坐标完整汇总。
+
+任一 lane 失败都会取消、drain、await 并释放全部 sibling，整文件提交零 Facts；同一次
+attempt 不自动回退到单流。可完成样本的 `1/2/4` lanes 必须产生完全相同的规范化
+Facts/Evidence digest，锁定的最大 Scene 必须在 4 lanes 下连同索引、聚合、身份复核和清理
+一起落在共享 120 秒内。否则拒绝该路线，不提高 deadline、不继续增加 lanes，也不拆分
+单个 document 或 Scalar。
 
 `.unity` 仍属于 v1 强制覆盖范围。普通场景使用 30 秒单文件预算；经校准并激活的
 `unity_yaml_scene` profile 可以按锁定文件大小阈值选择更大的固定预算。场景达到其有效
@@ -204,6 +220,17 @@ per-file timeout 时，应记录为明确的项目覆盖边界：该文件提交
 预算机制按 Provider 类型保持通用，但 v1 只授权 Scene profile 在校准后启用。
 `unity_yaml_prefab` 和其他类型预留 profile 形状但默认关闭；启用它们需要独立的锁定证据
 和版本化决策，也不能自动扩大 timeout degradation allowlist。
+
+并行 POC 的决策树已经冻结：`PASS` 只进入独立的 integration planning；`FAIL` 才使
+[Manual Large Scene v1](contracts/manual-large-scene-v1.md) fallback 获得启用资格。fallback
+仍需显式、版本化启用，默认 `large_scene_mode = automatic`，一次 timeout 或失败不能自动
+切换模式。`manual` 模式只把达到锁定阈值的 Scene 在 Parser admission 前标记为
+`manual_required`；它不是 `file_timeout`，不会自动重试。普通资产继续维护，旧 Scene Facts
+标 stale，新 Scene outgoing coverage 标 unknown。该模式必须与只允许
+`manual_required` 的窄范围 degraded publication policy 原子绑定，否则 `require_complete`
+仍会阻止候选发布。手动解析只能由 Unity Window 或 Project Service control 显式触发，
+只读 MCP 不获得控制能力；成功结果只在下一 generation 中恢复 freshness，Scene 再次变化
+后重新回到 `manual_required`。
 
 ## 7. 分阶段路线
 
@@ -221,6 +248,9 @@ per-file timeout 时，应记录为明确的项目覆盖边界：该文件提交
 - 冻结 `.meta` 和 Unity YAML 的语法、字段、关系、Evidence 与 coverage 语义。
 - 使用 managed Parser 基线完成合成 corpus、异常、取消和资源发现 POC。
 - 建立同一 Parser 的大型结构化 YAML 独立处理通道。
+- 按 `1/2/4` lanes 执行完整 document-boundary parallelism POC，验证共享 deadline、资源
+  归零、完整聚合和语义等价。
+- POC 通过后只进入集成规划；POC 拒绝后才评估显式启用 manual fallback。
 - 仅在已锁定多维预算失败时触发 strict Parser challenger 评估。
 
 退出条件：声明范围内正确率 100%，所有失败可观察，临时 Facts 不会越过失败边界，
@@ -261,6 +291,8 @@ per-file timeout 时，应记录为明确的项目覆盖边界：该文件提交
 - 分开验证首次完整索引、启动 reconcile、Watcher 自动维护、Service/Worker 恢复和查询
   连续性。
 - 记录大型场景或其他文件级异常为产品覆盖边界，不修改消费者资源来追求指标。
+- 若 manual fallback 已按合同启用，任何仍为 `manual_required` 的 Scene 覆盖记为
+  `DEFERRED`，不能写成完整 Scene coverage PASS。
 - filter、degraded publication、严格 Parser 或搜索索引变更必须另行版本化设计。
 
 退出条件：所有硬门和锁定预算通过，且遗留覆盖边界已明确接受；否则保持
@@ -299,7 +331,8 @@ headroom；通过后不能为一次失败提高上限、删除样本或隐式缩
 出现以下任一情况时停止当前切片并重新评估：
 
 - 声明覆盖内正确率不足 100%，或不支持/失败输入被静默遗漏。
-- 为通过验收而修改、切分、重导、缩小或替换消费者资源。
+- 为通过验收而修改、物理切分、复制、重导、缩小或替换消费者资源；已批准 POC 的只读
+  虚拟 document range 不属于物理切分。
 - 生成物、runtime、cache、lock 或报告无法完全约束在当前 checkout 的
   `Library/ResDB`。
 - 工作流必须改写用户级 MCP/认证配置、运行全局 daemon、监听网络端口或访问凭据。
@@ -320,13 +353,16 @@ headroom；通过后不能为一次失败提高上限、删除样本或隐式缩
 SQLite publication，由 Project Service 管理单 Worker 和共享 Query Manager。旧
 AssetDatabase producer 不再作为大型项目生产路线。
 
-大型结构化 YAML 采用同一 Parser 的独立处理通道；不批准第二 Parser 直接集成。已接受
-`large-unity-yaml-budget/v1` 的语义基线：机制使用按 Provider 类型的通用预算表，首个
-证据门控 profile 是 `unity_yaml_scene`，Prefab 与其他类型保持关闭。Scene 文件大小阈值、
-大型档 timeout 和 finalize reserve 仍待锁定校准；在此之前生产继续使用普通 30 秒边界。
-预算必须固定、有界且不放宽其他资源门禁，不能为一次失败临时提高。场景最终 timeout
-仍作为覆盖边界记录，不修改场景本身。场景过滤、降级发布或其他 Provider profile 必须
-依据通用证据进入独立、版本化决策。
+大型结构化 YAML 采用同一 Parser engine 的独立处理通道；不批准第二 Parser engine 直接
+集成。`large-unity-yaml-budget/v1` 保持已接受语义基线：普通 Scene 使用 30 秒，只有经锁定
+校准的 `unity_yaml_scene` profile 可以获得更大的固定预算；Prefab 与其他类型保持关闭。
+预算必须固定、有界且不放宽其他资源门禁，不能为一次失败临时提高。
 
-下一阶段重点是完成代表性大型项目的覆盖、资源、自动维护与恢复验收，并把功能通过、
+下一决策切片是执行默认关闭的 `unity-yaml-document-range-parallelism/v1` POC。它只允许在
+完整 Unity YAML document boundary 上建立虚拟 range，不修改或物理拆分 Scene。最大 Scene
+在 4 lanes 下必须于共享 120 秒内完整通过，否则路线被拒绝。通过只进入独立集成规划；
+拒绝后 `manual-large-scene/v1` 才获得显式启用资格。manual fallback 默认关闭，持续暴露
+`manual_required`、stale/unknown 和最后手动结果，并把未完成 Scene 覆盖记为 `DEFERRED`。
+
+完成该决策后再继续代表性大型项目的覆盖、资源、自动维护与恢复验收，并把功能通过、
 性能通过和已接受的覆盖边界分别记录。合成或仓库 fixture 结果不能替代该阶段结论。

@@ -131,6 +131,10 @@ Stable Reader
   filter may exclude scenes only through an explicit, versioned project policy
   that is visible in status and completeness reporting. A timeout cannot
   silently or retroactively enable that filter for the current candidate.
+- An activated `manual-large-scene/v1` policy may defer a locked-threshold Scene
+  before Parser admission. This is visible incomplete coverage with
+  `coverage_state = manual_required`, not a coverage exclusion or timeout, and
+  one failed attempt cannot enable it.
 - Additional Unity native YAML extensions require reviewed fixtures and an
   explicit registry entry. Content sniffing does not silently widen coverage.
 - `.cs` and `.shader` source contents do not enter this Provider. Their
@@ -286,6 +290,12 @@ identity, cancellation, duplicate GUID, `hot_file`, and
 `unstable_workspace`. Counts, timings, and memory observations remain in the
 generated report and do not become production defaults automatically.
 
+The Stable Reader baseline does not itself authorize multiple views over one
+file. The disabled-by-default `unity-yaml-document-range-parallelism/v1` POC is
+the only v1 exception: it permits virtual ranges at complete document
+boundaries, while retaining one locked source handle, one complete hash,
+shared limits, complete-file rollback, and exact global Evidence coordinates.
+
 ## 8. Failure, old facts, and publication
 
 ### 8.1 Independent state axes
@@ -310,6 +320,12 @@ One boolean cannot replace these axes.
   the old source's outgoing facts in the next committed revision.
 - A file-local read, syntax, semantic, or supported-limit failure does not
   block unrelated stable file changes from committing.
+- Under an explicitly active `manual-large-scene/v1` policy, a qualifying
+  `.unity` input deferred before Parser admission records
+  `coverage_state = manual_required`, `attempted = false`, and zero committed
+  Facts. Existing Facts remain stale; a new identity has unknown outgoing
+  coverage. The candidate is `valid_degraded`. This outcome is not
+  `file_timeout` and is never selected automatically after a failure.
 - A locked `.unity` input that reaches its effective per-file timeout is
   recorded as a file-local `file_timeout` with zero partial facts. The effective
   timeout is the standard 30-second budget unless an activated
@@ -321,7 +337,8 @@ One boolean cannot replace these axes.
   classify the source asset as defective or require the project team to split,
   reserialize, preprocess, or otherwise modify that asset.
 - Queries return last-known-good stale facts by default with explicit markers.
-  `require_fresh` fails quickly when the selected result cannot meet it.
+  `require_fresh` fails quickly when the selected result cannot meet it,
+  including `manual_required`, and never triggers a manual attempt.
 
 ### 8.3 Candidate-generation outcomes
 

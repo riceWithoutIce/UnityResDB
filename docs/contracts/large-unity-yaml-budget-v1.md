@@ -11,8 +11,9 @@ large-unity-yaml-budget/v1
 ```
 
 This contract defines deterministic, bounded per-file time-budget selection for
-large Unity YAML inputs. It preserves mandatory coverage, one managed Parser,
-provisional Fact handling, hard resource limits, and fail-closed publication.
+large Unity YAML inputs. It preserves mandatory coverage, one selected managed
+Parser engine, provisional Fact handling, hard resource limits, and fail-closed
+publication.
 
 ## 1. Decision
 
@@ -39,6 +40,10 @@ This contract refines, but does not widen, the following contracts:
   hard limits, cancellation, staging, and publication.
 - `external-source-reference-index-v1.md` controls mandatory source coverage
   and graph semantics.
+- `unity-yaml-document-range-parallelism-v1.md` controls the separate,
+  disabled-by-default virtual document-range POC.
+- `manual-large-scene-v1.md` controls the conditional manual fallback and its
+  distinct `manual_required` outcome.
 
 When this contract is inactive, every Unity YAML input retains the standard
 30-second per-file budget. Activating it requires locked numeric values, a
@@ -148,8 +153,15 @@ unmetered read, hash, Parser, Provider, drain, or finalization phase may be used
 to move large-input work outside the effective file deadline.
 
 The same strong-identity source handle supplies bytes to hashing and Parser
-consumption. The larger deadline does not permit copying, splitting,
+consumption. The larger deadline does not permit physical copying or splitting,
 reserializing, importing, or modifying the source asset.
+
+This budget contract does not activate in-file parallelism. Only the limited
+`unity-yaml-document-range-parallelism/v1` POC may form logical ranges at
+validated, complete YAML document boundaries. Those ranges remain views over
+one immutable source handle, share this contract's complete-file deadline and
+resource envelope, and cannot publish partial-file results. Production use
+after a POC pass requires a separate integration decision.
 
 The Worker job elapsed limit must be at least the largest enabled file timeout
 plus the locked finalization reserve and all required bounded overhead. An
@@ -204,6 +216,11 @@ A Prefab or other Provider kind that reaches its deadline is not admitted by
 the Scene degradation rule. It follows the existing fail-closed Worker and
 publication behavior.
 
+An explicitly activated `manual-large-scene/v1` policy may instead classify a
+locked-threshold Scene as `manual_required` before Parser admission. That state
+is not `file_timeout`, because no attempt or deadline elapsed. It is not enabled
+by this budget contract or by an observed timeout.
+
 ## 9. Publication independence
 
 Size-aware budgeting may become the default parsing policy after its numeric
@@ -221,6 +238,8 @@ requires `valid_complete` by default.
 
 Enabling a larger budget never implies enabling degraded publication. Enabling
 a new budget profile never adds that Provider kind to a degradation allowlist.
+The manual-required-only degraded policy defined by `manual-large-scene/v1` is
+also independent and must be activated atomically with that explicit mode.
 
 ## 10. Status and query visibility
 
@@ -278,7 +297,9 @@ Activation requires all of the following:
 
 If the representative large Scene cannot complete within the maximum acceptable
 bounded wait, the result remains an explicit coverage boundary. The deadline is
-not raised repeatedly until the sample passes.
+not raised repeatedly until the sample passes. A separately approved
+document-range POC may evaluate the same selected Parser engine under its own
+fixed acceptance boundary; the budget profile alone cannot enable that route.
 
 Thresholds cannot be changed after acceptance results are observed. A new value
 requires a new policy version and another locked acceptance run. Values are
@@ -319,10 +340,14 @@ rebuild or compatibility transition. Existing generations remain immutable.
 This contract does not approve:
 
 - excluding or silently skipping Scene, Prefab, or other mandatory inputs;
+  explicit `manual_required` deferral is governed only by its separate
+  versioned contract and remains visible as incomplete coverage;
 - changing source assets to satisfy an acceptance boundary;
 - a size-proportional or unbounded timeout formula;
 - automatic machine-specific tuning;
-- a second Parser, Parser fallback, or asset-type-specific Parser engine;
+- a second Parser engine, Parser-engine fallback, or asset-type-specific Parser
+  engine;
+- production document-range parallelism without its own integration decision;
 - relaxed memory, disk, CPU, cancellation, identity, or correctness limits;
 - degraded publication by default; or
 - any project-scale acceptance execution without separate authorization.
