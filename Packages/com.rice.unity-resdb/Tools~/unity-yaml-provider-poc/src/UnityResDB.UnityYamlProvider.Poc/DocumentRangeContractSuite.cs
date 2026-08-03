@@ -6,7 +6,7 @@ namespace Rice.UnityResDB.UnityYamlProvider;
 
 internal sealed class DocumentRangeContractRunner
 {
-    private const string SuiteRevision = "unity-yaml-document-range-parallelism-v1-slice-1";
+    private const string SuiteRevision = "unity-yaml-document-range-parallelism-v1-slice-2";
     private const string SourceGuid = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
     private const int SharedDeadlineSeconds = 120;
     private const int MaximumDominantDocumentPercent = 50;
@@ -14,11 +14,13 @@ internal sealed class DocumentRangeContractRunner
 
     private readonly List<DocumentRangeAttemptObservation> attempts = new();
     private string corpusRoot = string.Empty;
+    private string outputProjectRoot = string.Empty;
 
     public int Run(PocOptions options)
     {
         ArgumentNullException.ThrowIfNull(options);
         var started = DateTimeOffset.UtcNow;
+        outputProjectRoot = options.ProjectRoot;
         corpusRoot = options.CreateDocumentRangeCorpusRunRoot();
         var fixtures = RunFixtures();
         var decision = fixtures.All(value => value.Passed)
@@ -39,7 +41,7 @@ internal sealed class DocumentRangeContractRunner
             decision,
             fixtures,
             attempts.ToArray(),
-            "This explicit, disabled-by-default POC uses generated Unity Scene fixtures below the selected project's Library/ResDB. It validates one locked read handle, one sequential hash and boundary-index pass, complete-document virtual ranges, independent instances of the same YamlDotNet Provider, bounded channels, global coordinate remapping, exact range receipts, all-or-zero Fact commitment, deterministic failure, cancellation, source-change rejection, and balanced session leases. It does not run Unity, read Assets or Packages, modify a source project, activate production parallelism, or approve integration.");
+            "This explicit, disabled-by-default POC uses generated Unity Scene fixtures below the selected project's Library/ResDB. It validates one locked read handle, one sequential hash and boundary-index pass, complete-document virtual ranges, independent instances of the same YamlDotNet Provider, bounded channels, bounded canonical-digest spills, global coordinate remapping, exact range receipts, all-or-zero Fact commitment, deterministic failure, cancellation, source-change rejection, and balanced session leases. It does not run Unity, read Assets or Packages, modify a source project, activate production parallelism, or approve integration.");
         var reportRoot = options.CreateDocumentRangeReportRunRoot();
         DocumentRangeContractReportWriter.Write(reportRoot, report);
 
@@ -59,6 +61,8 @@ internal sealed class DocumentRangeContractRunner
             ("lane_matrix_fact_evidence_equivalence", LaneMatrixFactEvidenceEquivalenceAsync),
             ("lf_without_bom_boundary_mapping", LfWithoutBomBoundaryMappingAsync),
             ("range_receipts_cover_source_exactly_once", RangeReceiptsCoverSourceExactlyOnceAsync),
+            ("lanes_drain_concurrently_under_backpressure", LanesDrainConcurrentlyAsync),
+            ("spill_limit_cancels_and_cleans", SpillLimitCancelsAndCleansAsync),
             ("dominant_document_is_rejected", DominantDocumentIsRejectedAsync),
             ("invalid_document_header_fails_before_lanes", InvalidDocumentHeaderFailsBeforeLanesAsync),
             ("range_failure_cancels_siblings_and_commits_zero", RangeFailureCancelsSiblingsAsync),
@@ -186,6 +190,76 @@ internal sealed class DocumentRangeContractRunner
             "Dominant-document rejection committed Facts or retained leases.");
     }
 
+    private async Task LanesDrainConcurrentlyAsync()
+    {
+        var source = CreateScene(
+            "concurrent-backpressure.unity",
+            BuildBackpressureScene(),
+            emitBom: false);
+        using var laterRangeAdvanced = new ManualResetEventSlim(false);
+        var firstRangeBlocked = 0;
+        var hooks = new DocumentRangePocHooks(
+            OnRangeBytesRead: (range, bytesRead) =>
+            {
+                if (range.RangeIndex == 1 && bytesRead >= 64 * 1024)
+                {
+                    laterRangeAdvanced.Set();
+                }
+                if (range.RangeIndex == 0 && bytesRead > 0 &&
+                    Interlocked.Exchange(ref firstRangeBlocked, 1) == 0 &&
+                    !laterRangeAdvanced.Wait(TimeSpan.FromSeconds(10)))
+                {
+                    throw new DocumentRangePocException(
+                        "concurrent_drain_required",
+                        "A later range could not advance while the first range was paused.");
+                }
+            });
+        var result = await RunSessionAsync(
+            "concurrent_backpressure",
+            source,
+            4,
+            hooks);
+        Require(result.Success && laterRangeAdvanced.IsSet,
+            "Bounded range channels were not drained concurrently.");
+        Require(result.Resources.Balanced && result.Resources.Outstanding == 0,
+            "Concurrent backpressure retained a session resource.");
+    }
+
+    private async Task SpillLimitCancelsAndCleansAsync()
+    {
+        const string fixture = "spill_limit";
+        const int laneCount = 4;
+        var source = CreateScene(
+            "spill-limit.unity",
+            BuildReferenceScene(8, "\n"),
+            emitBom: false);
+        var result = await RunSessionAsync(
+            fixture,
+            source,
+            laneCount,
+            maximumSpillBytes: CanonicalItemDigest.ItemDigestBytes);
+        Require(!result.Success &&
+            string.Equals(result.FailureCode, "spill_limit", StringComparison.Ordinal),
+            "Shared spill-budget exhaustion was not reported deterministically.");
+        Require(result.CommittedFactCount == 0 && result.RetainedFacts.Count == 0 &&
+            result.Resources.Balanced && result.Resources.Outstanding == 0,
+            "Spill-budget exhaustion committed Facts or retained a session resource.");
+        Require(result.SpilledBytes == CanonicalItemDigest.ItemDigestBytes,
+            "Spill-budget accounting did not stop at the shared hard limit.");
+        Require(result.Resources.Resources.Any(value =>
+                value.Name == "spill_file" && value.Acquired > 0 && value.Balanced) &&
+            result.Resources.Resources.Any(value =>
+                value.Name == "spill_handle" && value.Acquired > 0 && value.Balanced),
+            "Spill-budget exhaustion omitted balanced file or handle receipts.");
+
+        var spillRoot = Path.Combine(corpusRoot, "staging", fixture + "-" + laneCount);
+        Require(!Directory.EnumerateFiles(
+                spillRoot,
+                "*.bin",
+                SearchOption.AllDirectories).Any(),
+            "Spill-budget exhaustion left a canonical digest file behind.");
+    }
+
     private async Task InvalidDocumentHeaderFailsBeforeLanesAsync()
     {
         var source = CreateScene(
@@ -303,6 +377,29 @@ internal sealed class DocumentRangeContractRunner
             Require(result.Resources.Resources.Single(value => value.Name == "task") is
                 { Acquired: 4, Released: 4 },
                 "A repeated four-lane session did not join exactly four child tasks.");
+            var requiredResources = new[]
+            {
+                "boundary_index",
+                "buffer",
+                "cancellation_registration",
+                "cancellation_source",
+                "channel",
+                "coordinator",
+                "coordinator_task",
+                "fact_batch",
+                "parser_provider",
+                "session_lease",
+                "source_handle",
+                "source_identity_lease",
+                "spill_file",
+                "spill_handle",
+                "staging_lease",
+                "task",
+                "view"
+            };
+            Require(requiredResources.All(name => result.Resources.Resources.Any(
+                    value => value.Name == name && value.Acquired > 0 && value.Balanced)),
+                "A repeated session omitted a required balanced resource receipt.");
         }
     }
 
@@ -311,21 +408,26 @@ internal sealed class DocumentRangeContractRunner
         string source,
         int laneCount,
         DocumentRangePocHooks? hooks = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        long? maximumSpillBytes = null)
     {
         var info = new FileInfo(source);
         var request = new DocumentRangeParseRequest(
             source,
             "Assets/GeneratedFixture.unity",
+            outputProjectRoot,
+            Path.Combine(corpusRoot, "staging", fixture + "-" + laneCount),
             SourceGuid,
             info.Length,
             HashFile(source),
+            info.LastWriteTimeUtc.ToFileTimeUtc(),
             new DocumentRangeParallelismLimits(
                 laneCount,
                 TimeSpan.FromSeconds(SharedDeadlineSeconds),
                 MaximumSourceBytes: 16L * 1024 * 1024,
                 MaximumDocumentCount: 100_000,
                 MaximumBoundaryIndexBytes: 8L * 1024 * 1024,
+                MaximumSpillBytes: maximumSpillBytes ?? 64L * 1024 * 1024,
                 ReadBufferBytes: 16 * 1024,
                 MaximumRetainedFacts: 1024,
                 MaximumWorkingSetBytes,
@@ -343,12 +445,14 @@ internal sealed class DocumentRangeContractRunner
             result.ProvisionalFactCount,
             result.CommittedFactCount,
             result.DiagnosticCount,
+            result.SpilledBytes,
             result.FactEvidenceSha256,
             result.DiagnosticSha256,
             result.ElapsedMilliseconds,
             result.PeakWorkingSetBytes,
             result.Resources.Balanced,
-            result.Resources.Outstanding));
+            result.Resources.Outstanding,
+            result.Resources));
         return result;
     }
 
@@ -402,6 +506,25 @@ internal sealed class DocumentRangeContractRunner
             "--- !u!114 &1\nMonoBehaviour:\n  m_Text: |\n    " +
             new string('x', 64 * 1024) + "\n" +
             "--- !u!114 &2\nMonoBehaviour:\n  m_Name: Small\n";
+    }
+
+    private static string BuildBackpressureScene()
+    {
+        var builder = new StringBuilder();
+        builder.Append("%YAML 1.1\n%TAG !u! tag:unity3d.com,2011:\n");
+        for (var document = 0; document < 4; document++)
+        {
+            builder.Append("--- !u!114 &").Append(7000 + document).Append('\n');
+            builder.Append("MonoBehaviour:\n");
+            for (var index = 0; index < 2000; index++)
+            {
+                builder.Append("  m_Target").Append(index).Append(": {fileID: ")
+                    .Append(8000 + index).Append(", guid: ")
+                    .Append((document * 2000 + index + 1).ToString("x32"))
+                    .Append(", type: 3}\n");
+            }
+        }
+        return builder.ToString();
     }
 
     private static string BuildLargeScalarScene(int documentCount, int scalarCharacters)

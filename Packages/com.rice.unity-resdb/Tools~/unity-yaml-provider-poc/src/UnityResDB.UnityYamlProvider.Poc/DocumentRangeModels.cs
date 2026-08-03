@@ -53,6 +53,7 @@ internal sealed record DocumentRangeParallelismLimits(
     long MaximumSourceBytes,
     int MaximumDocumentCount,
     long MaximumBoundaryIndexBytes,
+    long MaximumSpillBytes,
     int ReadBufferBytes,
     int MaximumRetainedFacts,
     long MaximumWorkingSetBytes,
@@ -77,7 +78,8 @@ internal sealed record DocumentRangeParallelismLimits(
                 "The document-range POC deadline must be positive and at most 120 seconds.");
         }
         if (MaximumSourceBytes < 1 || MaximumDocumentCount < 1 ||
-            MaximumBoundaryIndexBytes < BoundaryIndexBytesPerDocument)
+            MaximumBoundaryIndexBytes < BoundaryIndexBytesPerDocument ||
+            MaximumSpillBytes < CanonicalItemDigest.ItemDigestBytes)
         {
             throw new ArgumentOutOfRangeException(
                 nameof(MaximumSourceBytes),
@@ -113,9 +115,12 @@ internal sealed record DocumentRangeParallelismLimits(
 internal sealed record DocumentRangeParseRequest(
     string SourcePath,
     string LogicalPath,
+    string OutputProjectRoot,
+    string SpillRoot,
     string SourceGuid,
     long ExpectedLength,
     string ExpectedSha256,
+    long ExpectedLastWriteTimeUtcTicks,
     DocumentRangeParallelismLimits Limits,
     DocumentRangePocHooks? Hooks = null)
 {
@@ -123,11 +128,34 @@ internal sealed record DocumentRangeParseRequest(
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(SourcePath);
         ArgumentException.ThrowIfNullOrWhiteSpace(LogicalPath);
+        ArgumentException.ThrowIfNullOrWhiteSpace(OutputProjectRoot);
+        ArgumentException.ThrowIfNullOrWhiteSpace(SpillRoot);
         ArgumentException.ThrowIfNullOrWhiteSpace(SourceGuid);
         if (!Path.IsPathFullyQualified(SourcePath))
         {
             throw new ArgumentException("The document-range source path must be absolute.");
         }
+        if (!Path.IsPathFullyQualified(OutputProjectRoot) ||
+            !Path.IsPathFullyQualified(SpillRoot))
+        {
+            throw new ArgumentException(
+                "The output project and spill root must use absolute paths.");
+        }
+        var outputRoot = Path.GetFullPath(OutputProjectRoot).TrimEnd(
+            Path.DirectorySeparatorChar,
+            Path.AltDirectorySeparatorChar);
+        var generatedRoot = Path.GetFullPath(Path.Combine(outputRoot, "Library", "ResDB"));
+        var spillPath = Path.GetFullPath(SpillRoot);
+        if (!spillPath.StartsWith(
+            generatedRoot.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar,
+            StringComparison.OrdinalIgnoreCase))
+        {
+            throw new ArgumentException(
+                "Document-range spills must remain below output Library/ResDB.");
+        }
+        RealSampleArguments.AssertNoReparsePoint(outputRoot, spillPath);
+        Directory.CreateDirectory(spillPath);
+        RealSampleArguments.AssertNoReparsePoint(outputRoot, spillPath);
         if (Path.IsPathFullyQualified(LogicalPath))
         {
             throw new ArgumentException("The document-range logical path must be project-relative.");
@@ -145,6 +173,10 @@ internal sealed record DocumentRangeParseRequest(
             throw new ArgumentException(
                 "ExpectedSha256 must contain exactly 64 hexadecimal characters.");
         }
+        if (ExpectedLastWriteTimeUtcTicks < 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(ExpectedLastWriteTimeUtcTicks));
+        }
 
         _ = UnityGuid.NormalizeNonZero(SourceGuid, nameof(SourceGuid));
         Limits.Validate();
@@ -161,7 +193,8 @@ internal sealed record DocumentRangeParseRequest(
 internal sealed record DocumentRangePocHooks(
     Action<UnityYamlBoundaryIndex>? AfterBoundaryIndexed = null,
     Func<UnityYamlDocumentRange, Exception?>? CreateRangeFailure = null,
-    Action<UnityYamlDocumentRange, long>? OnRangeBytesRead = null);
+    Action<UnityYamlDocumentRange, long>? OnRangeBytesRead = null,
+    Func<SessionResourceLedger, CancellationToken, Task>? BeforeCommitAsync = null);
 
 internal sealed record DocumentRangeReceipt(
     int RangeIndex,
@@ -207,6 +240,7 @@ internal sealed record DocumentRangeParseResult(
     int ProvisionalFactCount,
     int CommittedFactCount,
     int DiagnosticCount,
+    long SpilledBytes,
     string? FactEvidenceSha256,
     string? DiagnosticSha256,
     long ElapsedMilliseconds,

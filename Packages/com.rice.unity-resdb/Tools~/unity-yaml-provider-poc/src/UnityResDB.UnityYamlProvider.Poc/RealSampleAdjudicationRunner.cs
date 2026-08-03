@@ -1009,7 +1009,7 @@ internal sealed class RealSampleAdjudicationRunner
         return candidates.Values.ToArray();
     }
 
-    private static void ValidateManifest(ParserSelectionManifest manifest)
+    internal static void ValidateManifest(ParserSelectionManifest manifest)
     {
         if (manifest.Schema != "parser-selection-real-sample-manifest-v1" ||
             manifest.Entries.Count < 1 || manifest.Entries.Count > MaximumManifestEntries ||
@@ -1063,7 +1063,7 @@ internal sealed class RealSampleAdjudicationRunner
         }
     }
 
-    private static void ValidateVerification(
+    internal static void ValidateVerification(
         ParserSelectionManifest manifest,
         string manifestSha256,
         ParserSelectionVerification verification)
@@ -1084,7 +1084,7 @@ internal sealed class RealSampleAdjudicationRunner
         }
     }
 
-    private static void ValidateAddendum(ComparisonAddendum addendum)
+    internal static void ValidateAddendum(ComparisonAddendum addendum)
     {
         if (addendum.Schema != "unity-yaml-provider-comparison-addendum-v1" ||
             addendum.StabilityState != "captured_stable_pair_pending_independent_adjudication" ||
@@ -1110,7 +1110,7 @@ internal sealed class RealSampleAdjudicationRunner
         }
     }
 
-    private static void ValidateProjectIdentity(
+    internal static void ValidateProjectIdentity(
         string sourceProjectRoot,
         ParserSelectionManifest manifest,
         ComparisonAddendum addendum)
@@ -1142,7 +1142,7 @@ internal sealed class RealSampleAdjudicationRunner
                 seal.Signature.LastWriteTimeUtcTicks)));
     }
 
-    private static bool DigestMatches(LockedFileDigest expected, FileSeal actual)
+    internal static bool DigestMatches(LockedFileDigest expected, FileSeal actual)
     {
         return expected.Bytes == actual.Length &&
             string.Equals(expected.Sha256, actual.Sha256, StringComparison.Ordinal) &&
@@ -1172,7 +1172,7 @@ internal sealed class RealSampleAdjudicationRunner
         }
     }
 
-    private static string ResolveSourcePath(string projectRoot, string logicalPath)
+    internal static string ResolveSourcePath(string projectRoot, string logicalPath)
     {
         ValidateLogicalPath(logicalPath);
         var path = Path.GetFullPath(Path.Combine(

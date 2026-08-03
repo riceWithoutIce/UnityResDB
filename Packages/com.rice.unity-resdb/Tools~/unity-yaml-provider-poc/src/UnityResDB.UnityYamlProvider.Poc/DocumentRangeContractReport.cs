@@ -15,12 +15,14 @@ internal sealed record DocumentRangeAttemptObservation(
     int ProvisionalFactCount,
     int CommittedFactCount,
     int DiagnosticCount,
+    long SpilledBytes,
     string? FactEvidenceSha256,
     string? DiagnosticSha256,
     long ElapsedMilliseconds,
     long PeakWorkingSetBytes,
     bool ResourcesBalanced,
-    int OutstandingResources);
+    int OutstandingResources,
+    SessionResourceReceipt Resources);
 
 internal sealed record DocumentRangeContractReport(
     string Schema,
@@ -84,8 +86,8 @@ internal static class DocumentRangeContractReportWriter
         builder.AppendLine();
         builder.AppendLine("## Attempts");
         builder.AppendLine();
-        builder.AppendLine("| Fixture | Lanes | Status | Failure | Documents/ranges | Facts provisional/committed | Diagnostics | Elapsed ms | Peak WS MiB | Leases |");
-        builder.AppendLine("| --- | ---: | --- | --- | ---: | ---: | ---: | ---: | ---: | --- |");
+        builder.AppendLine("| Fixture | Lanes | Status | Failure | Documents/ranges | Facts provisional/committed | Diagnostics | Spill MiB | Elapsed ms | Peak WS MiB | Leases |");
+        builder.AppendLine("| --- | ---: | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |");
         foreach (var attempt in report.Attempts)
         {
             builder.AppendLine(
@@ -93,7 +95,8 @@ internal static class DocumentRangeContractReportWriter
                 $"`{Escape(attempt.FailureCode ?? string.Empty)}` | " +
                 $"{attempt.DocumentCount}/{attempt.RangeCount} | " +
                 $"{attempt.ProvisionalFactCount}/{attempt.CommittedFactCount} | " +
-                $"{attempt.DiagnosticCount} | {attempt.ElapsedMilliseconds} | " +
+                $"{attempt.DiagnosticCount} | {FormatMiB(attempt.SpilledBytes)} | " +
+                $"{attempt.ElapsedMilliseconds} | " +
                 $"{FormatMiB(attempt.PeakWorkingSetBytes)} | " +
                 $"`{(attempt.ResourcesBalanced ? "balanced" : "outstanding:" + attempt.OutstandingResources)}` |");
         }

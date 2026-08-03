@@ -1,4 +1,3 @@
-using System.Buffers.Binary;
 using System.ComponentModel;
 using System.Security.Cryptography;
 using System.Text.Json;
@@ -15,6 +14,7 @@ internal sealed class ParallelParseSession
     private readonly SessionResourceLedger resources = new();
     private readonly SessionStateTracker states = new();
     private long peakWorkingSetBytes;
+    private long spilledBytes;
 
     public async Task<DocumentRangeParseResult> ExecuteAsync(
         DocumentRangeParseRequest request,
@@ -131,18 +131,21 @@ internal sealed class ParallelParseSession
                 "changed_during_read",
                 "The opened source handle does not match the current path identity.");
         }
-        if (handleBefore.DeletePending || handleBefore.Length != request.ExpectedLength)
+        if (handleBefore.DeletePending || handleBefore.Length != request.ExpectedLength ||
+            handleBefore.LastWriteTimeUtcTicks != request.ExpectedLastWriteTimeUtcTicks)
         {
             throw new DocumentRangePocException(
-                "locked_length_mismatch",
-                "The opened source length or delete state differs from locked evidence.");
+                "locked_identity_mismatch",
+                "The opened source length, timestamp, or delete state differs from locked evidence.");
         }
-
         using var deadlineCancellation = new CancellationTokenSource(request.Limits.FileDeadline);
         using var sessionCancellation = CancellationTokenSource.CreateLinkedTokenSource(
             callerCancellation,
             deadlineCancellation.Token);
         resources.Acquire("cancellation_source", 2);
+        resources.Acquire("cancellation_registration", 2);
+        var boundaryIndexAcquired = false;
+        resources.Acquire("source_identity_lease");
         try
         {
             var index = UnityYamlBoundaryIndexer.Build(
@@ -151,6 +154,8 @@ internal sealed class ParallelParseSession
                 resources,
                 value => ObserveWorkingSet(request.Limits.MaximumWorkingSetBytes, value),
                 sessionCancellation.Token);
+            resources.Acquire("boundary_index");
+            boundaryIndexAcquired = true;
             states.Transition(ParallelParseSessionState.BoundaryIndexed);
             request.Hooks?.AfterBoundaryIndexed?.Invoke(index);
             sessionCancellation.Token.ThrowIfCancellationRequested();
@@ -166,6 +171,37 @@ internal sealed class ParallelParseSession
                     AllowSynchronousContinuations = false
                 })).ToArray();
             resources.Acquire("channel", channels.Length);
+            var rangeObservations = ranges.Select(range =>
+                new RangeAggregateObservation(
+                    request.SpillRoot,
+                    range.RangeIndex,
+                    request.Limits.MaximumRetainedFacts,
+                    resources)).ToArray();
+            var coordinatorTasks = new Task[channels.Length];
+            for (var indexValue = 0; indexValue < channels.Length; indexValue++)
+            {
+                var channel = channels[indexValue];
+                var observation = rangeObservations[indexValue];
+                resources.Acquire("coordinator_task");
+                coordinatorTasks[indexValue] = Task.Run(async () =>
+                {
+                    try
+                    {
+                        await DrainRangeAsync(channel.Reader, observation, request.Limits)
+                            .ConfigureAwait(false);
+                    }
+                    catch
+                    {
+                        sessionCancellation.Cancel();
+                        throw;
+                    }
+                    finally
+                    {
+                        resources.Release("coordinator_task");
+                    }
+                });
+            }
+
             var tasks = new Task<RangeLaneResult>[ranges.Count];
             for (var indexValue = 0; indexValue < ranges.Count; indexValue++)
             {
@@ -197,48 +233,13 @@ internal sealed class ParallelParseSession
             using var globalDiagnostics = new CanonicalItemDigest();
             var retainedFacts = new List<NormalizedReferenceFact>(
                 request.Limits.MaximumRetainedFacts);
-            var rangeObservations = new RangeAggregateObservation[ranges.Count];
+            resources.Acquire("coordinator");
+            resources.Acquire("staging_lease");
             try
             {
                 try
                 {
-                    for (var rangeIndex = 0; rangeIndex < channels.Length; rangeIndex++)
-                    {
-                        var observation = new RangeAggregateObservation();
-                        rangeObservations[rangeIndex] = observation;
-                        await foreach (var message in channels[rangeIndex].Reader.ReadAllAsync())
-                        {
-                            switch (message)
-                            {
-                                case RangeFactMessage factMessage:
-                                    foreach (var fact in factMessage.Batch.Facts)
-                                    {
-                                        var bytes = ProviderFactJson.SerializeFact(fact);
-                                        globalFacts.Append(bytes);
-                                        observation.Facts.Append(bytes);
-                                        observation.FactCount++;
-                                        if (retainedFacts.Count < request.Limits.MaximumRetainedFacts)
-                                        {
-                                            retainedFacts.Add(fact);
-                                        }
-                                    }
-                                    break;
-                                case RangeDiagnosticMessage diagnosticMessage:
-                                    var diagnosticBytes = JsonSerializer.SerializeToUtf8Bytes(
-                                        diagnosticMessage.Diagnostic,
-                                        ProviderFactJson.Options);
-                                    globalDiagnostics.Append(diagnosticBytes);
-                                    observation.Diagnostics.Append(diagnosticBytes);
-                                    observation.DiagnosticCount++;
-                                    break;
-                                default:
-                                    throw new DocumentRangePocException(
-                                        "unknown_range_message",
-                                        "The range Aggregator received an unknown message.");
-                            }
-                            ObserveWorkingSet(request.Limits.MaximumWorkingSetBytes);
-                        }
-                    }
+                    await Task.WhenAll(coordinatorTasks).ConfigureAwait(false);
                 }
                 catch
                 {
@@ -253,6 +254,7 @@ internal sealed class ParallelParseSession
                     }
                     finally
                     {
+                        DrainUnconsumedMessages(channels);
                         resources.Release("channel", channels.Length);
                     }
                 }
@@ -295,6 +297,7 @@ internal sealed class ParallelParseSession
                         provisionalFactCount,
                         0,
                         diagnosticCount,
+                        Interlocked.Read(ref spilledBytes),
                         null,
                         null,
                         started.ElapsedMilliseconds,
@@ -305,7 +308,35 @@ internal sealed class ParallelParseSession
                         resources.Snapshot());
                 }
 
-                sessionCancellation.Token.ThrowIfCancellationRequested();
+                foreach (var observation in rangeObservations.OrderBy(
+                    value => value.RangeIndex))
+                {
+                    ReplayItemDigests(
+                        observation.FactSpillPath,
+                        globalFacts,
+                        sessionCancellation.Token);
+                    ReplayItemDigests(
+                        observation.DiagnosticSpillPath,
+                        globalDiagnostics,
+                        sessionCancellation.Token);
+                    foreach (var fact in observation.RetainedFacts)
+                    {
+                        if (retainedFacts.Count >= request.Limits.MaximumRetainedFacts)
+                        {
+                            break;
+                        }
+                        retainedFacts.Add(fact);
+                    }
+                    ObserveWorkingSet(request.Limits.MaximumWorkingSetBytes);
+                    sessionCancellation.Token.ThrowIfCancellationRequested();
+                }
+
+                if (request.Hooks?.BeforeCommitAsync != null)
+                {
+                    await request.Hooks.BeforeCommitAsync(resources, sessionCancellation.Token)
+                        .ConfigureAwait(false);
+                    sessionCancellation.Token.ThrowIfCancellationRequested();
+                }
                 ValidateFinalIdentity(source, request.SourcePath, handleBefore, pathBefore);
                 ObserveWorkingSet(request.Limits.MaximumWorkingSetBytes);
                 states.Transition(ParallelParseSessionState.Completed);
@@ -324,6 +355,7 @@ internal sealed class ParallelParseSession
                     provisionalFactCount,
                     provisionalFactCount,
                     diagnosticCount,
+                    Interlocked.Read(ref spilledBytes),
                     globalFacts.Complete(),
                     globalDiagnostics.Complete(),
                     started.ElapsedMilliseconds,
@@ -335,9 +367,23 @@ internal sealed class ParallelParseSession
             }
             finally
             {
+                Exception? cleanupFailure = null;
                 foreach (var observation in rangeObservations)
                 {
-                    observation?.Dispose();
+                    try
+                    {
+                        observation.Dispose();
+                    }
+                    catch (Exception exception)
+                    {
+                        cleanupFailure ??= exception;
+                    }
+                }
+                resources.Release("staging_lease");
+                resources.Release("coordinator");
+                if (cleanupFailure != null)
+                {
+                    throw cleanupFailure;
                 }
             }
         }
@@ -352,7 +398,13 @@ internal sealed class ParallelParseSession
         }
         finally
         {
+            if (boundaryIndexAcquired)
+            {
+                resources.Release("boundary_index");
+            }
+            resources.Release("cancellation_registration", 2);
             resources.Release("cancellation_source", 2);
+            resources.Release("source_identity_lease");
         }
     }
 
@@ -373,6 +425,7 @@ internal sealed class ParallelParseSession
         TextReader? reader = null;
         resources.Acquire("view");
         resources.Acquire("buffer");
+        resources.Acquire("parser_provider");
         try
         {
             var injectedFailure = request.Hooks?.CreateRangeFailure?.Invoke(range);
@@ -419,18 +472,27 @@ internal sealed class ParallelParseSession
                     }
                 }
 
+                resources.Acquire("fact_batch");
+                try
+                {
+                    writer.WriteAsync(
+                        new RangeFactMessage(produced.Batch),
+                        sessionCancellation.Token).AsTask().GetAwaiter().GetResult();
+                }
+                catch
+                {
+                    resources.Release("fact_batch");
+                    throw;
+                }
                 factCount = checked(factCount + produced.Batch.Facts.Count);
-                writer.WriteAsync(
-                    new RangeFactMessage(produced.Batch),
-                    sessionCancellation.Token).AsTask().GetAwaiter().GetResult();
             }
 
             void AcceptDiagnostic(ReferenceDiagnostic diagnostic)
             {
-                diagnosticCount++;
                 writer.WriteAsync(
                     new RangeDiagnosticMessage(diagnostic),
                     sessionCancellation.Token).AsTask().GetAwaiter().GetResult();
+                diagnosticCount++;
             }
 
             var providerResult = provider.Execute(
@@ -520,8 +582,157 @@ internal sealed class ParallelParseSession
         {
             reader?.Dispose();
             rangeStream?.Dispose();
+            resources.Release("parser_provider");
             resources.Release("buffer");
             resources.Release("view");
+        }
+    }
+
+    private void DrainUnconsumedMessages(IReadOnlyList<Channel<RangeMessage>> channels)
+    {
+        foreach (var channel in channels)
+        {
+            while (channel.Reader.TryRead(out var message))
+            {
+                if (message is RangeFactMessage)
+                {
+                    resources.Release("fact_batch");
+                }
+            }
+        }
+    }
+
+    private async Task DrainRangeAsync(
+        ChannelReader<RangeMessage> reader,
+        RangeAggregateObservation observation,
+        DocumentRangeParallelismLimits limits)
+    {
+        var itemDigest = new byte[CanonicalItemDigest.ItemDigestBytes];
+        using var spill = new RangeSpillWriter(observation, resources);
+        await foreach (var message in reader.ReadAllAsync())
+        {
+            switch (message)
+            {
+                case RangeFactMessage factMessage:
+                    try
+                    {
+                        foreach (var fact in factMessage.Batch.Facts)
+                        {
+                            var bytes = ProviderFactJson.SerializeFact(fact);
+                            _ = SHA256.HashData(bytes, itemDigest);
+                            ReserveSpillBytes(limits.MaximumSpillBytes, itemDigest.Length);
+                            spill.WriteFactDigest(itemDigest);
+                            observation.Facts.AppendDigest(itemDigest);
+                            observation.FactCount++;
+                            if (observation.RetainedFacts.Count <
+                                observation.MaximumRetainedFacts)
+                            {
+                                observation.RetainedFacts.Add(fact);
+                            }
+                        }
+                    }
+                    finally
+                    {
+                        resources.Release("fact_batch");
+                    }
+                    break;
+                case RangeDiagnosticMessage diagnosticMessage:
+                    var diagnosticBytes = JsonSerializer.SerializeToUtf8Bytes(
+                        diagnosticMessage.Diagnostic,
+                        ProviderFactJson.Options);
+                    _ = SHA256.HashData(diagnosticBytes, itemDigest);
+                    ReserveSpillBytes(limits.MaximumSpillBytes, itemDigest.Length);
+                    spill.WriteDiagnosticDigest(itemDigest);
+                    observation.Diagnostics.AppendDigest(itemDigest);
+                    observation.DiagnosticCount++;
+                    break;
+                default:
+                    throw new DocumentRangePocException(
+                        "unknown_range_message",
+                        "A range coordinator received an unknown message.");
+            }
+            ObserveWorkingSet(limits.MaximumWorkingSetBytes);
+        }
+        spill.Complete();
+    }
+
+    private void ReplayItemDigests(
+        string path,
+        CanonicalItemDigest destination,
+        CancellationToken cancellationToken)
+    {
+        const int replayBufferBytes = 256 * 1024;
+        var buffer = new byte[replayBufferBytes];
+        resources.Acquire("buffer");
+        resources.Acquire("spill_handle");
+        try
+        {
+            using var stream = new FileStream(
+                path,
+                FileMode.Open,
+                FileAccess.Read,
+                FileShare.Read,
+                replayBufferBytes,
+                FileOptions.SequentialScan);
+            var carry = 0;
+            while (true)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var count = stream.Read(buffer, carry, buffer.Length - carry);
+                if (count == 0)
+                {
+                    if (carry != 0)
+                    {
+                        throw new DocumentRangePocException(
+                            "spill_corrupt",
+                            "A canonical digest spill ended with a partial item hash.");
+                    }
+                    break;
+                }
+
+                var available = checked(carry + count);
+                var completeBytes = available -
+                    (available % CanonicalItemDigest.ItemDigestBytes);
+                for (var offset = 0;
+                    offset < completeBytes;
+                    offset += CanonicalItemDigest.ItemDigestBytes)
+                {
+                    destination.AppendDigest(buffer.AsSpan(
+                        offset,
+                        CanonicalItemDigest.ItemDigestBytes));
+                }
+                carry = available - completeBytes;
+                if (carry != 0)
+                {
+                    buffer.AsSpan(completeBytes, carry).CopyTo(buffer);
+                }
+            }
+        }
+        finally
+        {
+            resources.Release("spill_handle");
+            resources.Release("buffer");
+        }
+    }
+
+    private void ReserveSpillBytes(long maximum, int count)
+    {
+        while (true)
+        {
+            var current = Interlocked.Read(ref spilledBytes);
+            if (current > maximum - count)
+            {
+                throw new DocumentRangePocException(
+                    "spill_limit",
+                    "Canonical digest spills exceeded the shared hard limit.");
+            }
+            if (Interlocked.CompareExchange(
+                    ref spilledBytes,
+                    checked(current + count),
+                    current) == current)
+            {
+                return;
+            }
         }
     }
 
@@ -694,6 +905,7 @@ internal sealed class ParallelParseSession
             0,
             0,
             0,
+            Interlocked.Read(ref spilledBytes),
             null,
             null,
             started.ElapsedMilliseconds,
@@ -764,24 +976,196 @@ internal sealed class ParallelParseSession
 
     private sealed class RangeAggregateObservation : IDisposable
     {
+        private readonly SessionResourceLedger resources;
+        private readonly List<string> createdFiles = new(2);
+        private bool disposed;
+
+        public RangeAggregateObservation(
+            string spillRoot,
+            int rangeIndex,
+            int maximumRetainedFacts,
+            SessionResourceLedger resources)
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(spillRoot);
+            if (rangeIndex < 0 || maximumRetainedFacts < 0)
+            {
+                throw new ArgumentOutOfRangeException(nameof(rangeIndex));
+            }
+            this.resources = resources ?? throw new ArgumentNullException(nameof(resources));
+            RangeIndex = rangeIndex;
+            MaximumRetainedFacts = maximumRetainedFacts;
+            FactSpillPath = Path.Combine(spillRoot, $"range-{rangeIndex:D3}.facts.bin");
+            DiagnosticSpillPath = Path.Combine(
+                spillRoot,
+                $"range-{rangeIndex:D3}.diagnostics.bin");
+        }
+
+        public int RangeIndex { get; }
+
+        public int MaximumRetainedFacts { get; }
+
+        public string FactSpillPath { get; }
+
+        public string DiagnosticSpillPath { get; }
+
         public CanonicalItemDigest Facts { get; } = new();
 
         public CanonicalItemDigest Diagnostics { get; } = new();
+
+        public List<NormalizedReferenceFact> RetainedFacts { get; } = new();
 
         public int FactCount { get; set; }
 
         public int DiagnosticCount { get; set; }
 
+        public void RegisterFile(string path)
+        {
+            if (disposed || createdFiles.Contains(path, StringComparer.OrdinalIgnoreCase))
+            {
+                throw new InvalidOperationException(
+                    "A canonical digest spill file was registered more than once.");
+            }
+            createdFiles.Add(path);
+            resources.Acquire("spill_file");
+        }
+
         public void Dispose()
         {
+            if (disposed)
+            {
+                return;
+            }
+            disposed = true;
             Facts.Dispose();
             Diagnostics.Dispose();
+            Exception? cleanupFailure = null;
+            foreach (var path in createdFiles)
+            {
+                try
+                {
+                    File.Delete(path);
+                    resources.Release("spill_file");
+                }
+                catch (Exception exception) when (
+                    exception is IOException or UnauthorizedAccessException)
+                {
+                    cleanupFailure ??= exception;
+                }
+            }
+            if (cleanupFailure != null)
+            {
+                throw new DocumentRangePocException(
+                    "spill_cleanup_failed",
+                    "A canonical digest spill could not be removed.",
+                    innerException: cleanupFailure);
+            }
+        }
+    }
+
+    private sealed class RangeSpillWriter : IDisposable
+    {
+        private readonly RangeAggregateObservation observation;
+        private readonly SessionResourceLedger resources;
+        private FileStream? facts;
+        private FileStream? diagnostics;
+        private bool disposed;
+
+        public RangeSpillWriter(
+            RangeAggregateObservation observation,
+            SessionResourceLedger resources)
+        {
+            this.observation = observation ??
+                throw new ArgumentNullException(nameof(observation));
+            this.resources = resources ?? throw new ArgumentNullException(nameof(resources));
+            try
+            {
+                facts = Open(observation.FactSpillPath);
+                diagnostics = Open(observation.DiagnosticSpillPath);
+            }
+            catch
+            {
+                Dispose();
+                throw;
+            }
+        }
+
+        public void WriteFactDigest(ReadOnlySpan<byte> digest)
+        {
+            ValidateDigest(digest);
+            facts!.Write(digest);
+        }
+
+        public void WriteDiagnosticDigest(ReadOnlySpan<byte> digest)
+        {
+            ValidateDigest(digest);
+            diagnostics!.Write(digest);
+        }
+
+        public void Complete()
+        {
+            facts!.Flush();
+            diagnostics!.Flush();
+        }
+
+        public void Dispose()
+        {
+            if (disposed)
+            {
+                return;
+            }
+            disposed = true;
+            Close(ref diagnostics);
+            Close(ref facts);
+        }
+
+        private FileStream Open(string path)
+        {
+            var stream = new FileStream(
+                path,
+                FileMode.CreateNew,
+                FileAccess.Write,
+                FileShare.Read,
+                64 * 1024,
+                FileOptions.SequentialScan);
+            resources.Acquire("spill_handle");
+            try
+            {
+                observation.RegisterFile(path);
+                return stream;
+            }
+            catch
+            {
+                stream.Dispose();
+                resources.Release("spill_handle");
+                throw;
+            }
+        }
+
+        private void Close(ref FileStream? stream)
+        {
+            if (stream == null)
+            {
+                return;
+            }
+            stream.Dispose();
+            stream = null;
+            resources.Release("spill_handle");
+        }
+
+        private static void ValidateDigest(ReadOnlySpan<byte> digest)
+        {
+            if (digest.Length != CanonicalItemDigest.ItemDigestBytes)
+            {
+                throw new ArgumentException("Canonical item hash length is invalid.");
+            }
         }
     }
 }
 
 internal sealed class CanonicalItemDigest : IDisposable
 {
+    public const int ItemDigestBytes = 32;
+
     private readonly IncrementalHash hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
     private bool completed;
     private string? value;
@@ -789,10 +1173,19 @@ internal sealed class CanonicalItemDigest : IDisposable
     public void Append(ReadOnlySpan<byte> item)
     {
         ObjectDisposedException.ThrowIf(completed, this);
-        Span<byte> length = stackalloc byte[sizeof(int)];
-        BinaryPrimitives.WriteInt32BigEndian(length, item.Length);
-        hash.AppendData(length);
-        hash.AppendData(item);
+        Span<byte> itemDigest = stackalloc byte[ItemDigestBytes];
+        _ = SHA256.HashData(item, itemDigest);
+        AppendDigest(itemDigest);
+    }
+
+    public void AppendDigest(ReadOnlySpan<byte> itemDigest)
+    {
+        ObjectDisposedException.ThrowIf(completed, this);
+        if (itemDigest.Length != ItemDigestBytes)
+        {
+            throw new ArgumentException("Canonical item hash length is invalid.");
+        }
+        hash.AppendData(itemDigest);
     }
 
     public string Complete()

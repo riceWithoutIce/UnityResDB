@@ -74,11 +74,30 @@ and Provider with `1`, `2`, and `4` lanes:
 
 The suite covers BOM, LF/CRLF, `%TAG`, `stripped`, global document and line
 coordinates, uneven ranges, exact range receipts, a dominant indivisible
-document, invalid headers, sibling cancellation, caller cancellation,
-same-length source change, zero partial commitment, and balanced handle, view,
-buffer, channel, task, cancellation, and session leases. A pass permits only a
-separate locked read-only Scene POC; it does not approve production integration
-or activate a fallback mode.
+document, invalid headers, concurrent channel backpressure, spill-budget
+exhaustion and cleanup, sibling cancellation, caller cancellation, same-length
+source change, zero partial commitment, and balanced handle, view, buffer,
+channel, task, cancellation, and session leases. A pass permits only a separate
+locked read-only Scene POC; it does not approve production integration or
+activate a fallback mode.
+
+After that contract suite passes, the locked maximum-Scene adjudication remains
+an independent explicit command. It selects the largest Scene from a complete
+verified manifest, fixes the attempt at four lanes and one shared 120-second
+deadline, and writes its receipt only below `Library/ResDB`:
+
+```powershell
+& 'Packages/com.rice.unity-resdb/Tools~/unity-yaml-provider-poc/scripts/Run-DocumentRangeRealSample.ps1' `
+  -SourceProjectRoot '<read-only-source-unity-project>' `
+  -ManifestPath '<output-unity-project>/Library/ResDB/.../real-sample-manifest.json' `
+  -VerificationPath '<output-unity-project>/Library/ResDB/.../real-sample-verification.json' `
+  -ComparisonAddendumPath '<output-unity-project>/Library/ResDB/.../comparison-addendum.json' `
+  -OutputProjectRoot '<output-unity-project>'
+```
+
+The command has no lane, deadline, retry, or fallback option. A pass permits
+integration planning; any timeout, drift, dominant document, semantic,
+coverage, or resource failure rejects this route without changing production.
 
 ## Bounded representative-sample adjudication
 

@@ -246,7 +246,7 @@ internal static class RealSampleAdjudicationReportWriter
         return (value, Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant());
     }
 
-    private static void WriteNewFile(string path, byte[] bytes)
+    internal static void WriteNewFile(string path, byte[] bytes)
     {
         using var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
         stream.Write(bytes);
