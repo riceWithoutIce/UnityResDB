@@ -2,7 +2,7 @@ namespace Rice.UnityResDB.ParserSelection;
 
 internal sealed class DiscoveryRunner
 {
-    private const string SuiteRevision = "parser-selection-v1-discovery-2";
+    private const string SuiteRevision = "parser-selection-v1-discovery-3";
 
     public int Run(PocOptions options)
     {

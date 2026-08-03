@@ -189,6 +189,19 @@ internal sealed class FixtureCorpus
                 not a reference guid: eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
             """;
 
+        const string indentationlessSequence = """
+            %YAML 1.1
+            %TAG !u! tag:unity3d.com,2011:
+            --- !u!114 &1
+            Root:
+              values:
+              - item:
+                  nested: 1
+              - item:
+                  nested: 2
+              after: done
+            """;
+
         var crlf = string.Join("\r\n", new[]
         {
             "%YAML 1.1",
@@ -243,6 +256,19 @@ internal sealed class FixtureCorpus
                     ForbiddenScalars: new[] { "comment_only_guid" }),
                 "unity_yaml",
                 "Inline/block PPtr shape remains structural while GUID-like text stays ordinary Scalar content"),
+            FixtureDefinition.Valid(
+                "unity_indentationless_sequence",
+                "unity-indentationless-sequence.yaml",
+                path => File.WriteAllText(path, indentationlessSequence, StrictUtf8),
+                new FixtureExpectation(
+                    ExpectedEventSha256: "589afdefed14d9b73ac3f993f11859b611da9ff34dc873fd46f8f32a667a23e2",
+                    Documents: 1,
+                    StrippedDocuments: 0,
+                    RequiredStyles: new[] { "Plain" },
+                    RequiredScalars: new[] { "Root", "values", "item", "nested", "after", "done" },
+                    ForbiddenScalars: Array.Empty<string>()),
+                "unity_yaml",
+                "Unity indentationless block sequence used as a mapping value"),
             FixtureDefinition.Invalid(
                 "duplicate_key",
                 "duplicate-key.yaml",

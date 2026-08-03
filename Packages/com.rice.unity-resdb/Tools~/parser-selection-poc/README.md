@@ -90,8 +90,27 @@ refreshing the manifest:
   -VerifyManifestPath '<output-unity-project>/Library/ResDB/reports/parser-selection-v1/runs/<run-id>/real-sample-manifest.json'
 ```
 
+After the synthetic challenger gate passes and the locked manifest has an
+independent hash verification, compare both Parsers against every selected
+Unity YAML entry without refreshing or expanding the sample:
+
+```powershell
+& 'Packages/com.rice.unity-resdb/Tools~/parser-selection-poc/scripts/Run-RealSample.ps1' `
+  -SourceProjectRoot '<read-only-source-unity-project>' `
+  -OutputProjectRoot '<output-unity-project>' `
+  -VerifyManifestPath '<output-unity-project>/Library/ResDB/reports/parser-selection-v1/runs/<run-id>/real-sample-manifest.json' `
+  -CompareParsers
+```
+
+Each file/candidate pair runs in an isolated worker with a fixed 30-second
+boundary and a 4 GiB private-memory host-protection limit. The latter is a
+safety control, not an acceptance budget. Source/meta hashes are checked before
+and after parsing. Comparison reports use opaque sample IDs and never persist
+the source-project root or source content. A baseline timeout or memory boundary
+leaves that sample's semantic equivalence unverified.
+
 The manifest and detailed verification remain in the selected output project's
 ignored `Library/ResDB`. Tracked summaries must not embed consumer asset paths,
 GUIDs, hashes, run identifiers, machine identities, or live performance data.
-Capture and verification do not activate a producer, modify the source project,
-or authorize a whole-project run.
+Capture, verification, and comparison do not activate a producer, modify the
+source project, or authorize a whole-project run.

@@ -1,6 +1,9 @@
 using System.Buffers;
+using System.Diagnostics;
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 
 namespace Rice.UnityResDB.ParserSelection;
 
@@ -10,6 +13,14 @@ internal sealed class RealSampleRunner
     private const int MaximumScreeningFailureSamples = 4;
     private const int HashBufferBytes = 128 * 1024;
     private const int MetaGuidProbeCharacters = 64 * 1024;
+    private const int ParserWorkerTimeoutSeconds = 30;
+    private const long ParserWorkerPrivateMemorySafetyBytes = 4L * 1024L * 1024L * 1024L;
+
+    private static readonly JsonSerializerOptions WorkerJsonOptions = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower,
+        PropertyNameCaseInsensitive = true
+    };
 
     private static readonly (string Name, double Quantile)[] Quantiles =
     {
@@ -156,6 +167,362 @@ internal sealed class RealSampleRunner
         Console.WriteLine($"mismatches={mismatches.Count}");
         Console.WriteLine($"manifest_sha256={manifestSha256}");
         return mismatches.Count == 0 ? 0 : 4;
+    }
+
+    public int Compare(RealSampleVerifyOptions options)
+    {
+        var startedUtc = DateTimeOffset.UtcNow;
+        var layout = RealSampleLayout.Create(options.OutputProjectRoot, options.RunId);
+        var (manifest, manifestSha256) = RealSampleReportWriter.ReadManifest(
+            layout,
+            options.ManifestPath);
+        ValidateManifestIdentity(options, manifest);
+        var yamlEntries = manifest.Entries
+            .Where(value => value.ResourceClass.StartsWith("unity_yaml_", StringComparison.Ordinal))
+            .OrderBy(value => value.LogicalPath, StringComparer.Ordinal)
+            .ToArray();
+        if (yamlEntries.Length == 0)
+        {
+            throw new InvalidOperationException("The locked sample contains no Unity YAML entries.");
+        }
+
+        var executable = Environment.ProcessPath;
+        if (string.IsNullOrWhiteSpace(executable) || !File.Exists(executable))
+        {
+            throw new InvalidOperationException("The published Parser POC executable path is unavailable.");
+        }
+        var workerRoot = layout.AssertOwnedPath(Path.Combine(
+            layout.ReportRunRoot,
+            "parser-comparison-workers"));
+        Directory.CreateDirectory(workerRoot);
+
+        var runs = new List<RealSampleParserRun>(yamlEntries.Length * 2);
+        var comparisons = new List<RealSampleParserComparison>(yamlEntries.Length);
+        var measurementOrder = 0;
+        var challengerSuccessCount = 0;
+        var comparableMatchCount = 0;
+        var baselineBoundaryCount = 0;
+        var differenceCount = 0;
+        var stabilityFailureCount = 0;
+        for (var index = 0; index < yamlEntries.Length; index++)
+        {
+            var entry = yamlEntries[index];
+            var sampleOrdinal = index + 1;
+            var sampleId = $"sample-{sampleOrdinal:D3}";
+            var candidate = ResolveCandidate(options.SourceProjectRoot, entry);
+            var before = HashPair(candidate);
+            if (!DigestMatches(entry.Source, before.Source) ||
+                !DigestMatches(entry.Meta, before.Meta))
+            {
+                stabilityFailureCount++;
+                comparisons.Add(new RealSampleParserComparison(
+                    sampleOrdinal,
+                    sampleId,
+                    entry.ResourceClass,
+                    entry.Source.Bytes,
+                    "locked_input_drift_before_parse"));
+                continue;
+            }
+
+            var orderedCandidates = index % 2 == 0
+                ? new[] { "baseline", "challenger" }
+                : new[] { "challenger", "baseline" };
+            var executions = new Dictionary<string, ParserWorkerExecution>(StringComparer.Ordinal);
+            foreach (var candidateKey in orderedCandidates)
+            {
+                var resultPath = layout.AssertOwnedPath(Path.Combine(
+                    workerRoot,
+                    $"{sampleId}-{candidateKey}.json"));
+                var execution = RunParserWorker(
+                    executable,
+                    candidateKey,
+                    candidate.SourcePath,
+                    options.OutputProjectRoot,
+                    resultPath,
+                    entry.Source.Bytes);
+                executions.Add(candidateKey, execution);
+                runs.Add(CreateParserRun(
+                    sampleOrdinal,
+                    sampleId,
+                    entry.ResourceClass,
+                    entry.Source.Bytes,
+                    ++measurementOrder,
+                    candidateKey,
+                    execution));
+            }
+
+            var after = HashPair(candidate);
+            if (!DigestMatches(entry.Source, after.Source) ||
+                !DigestMatches(entry.Meta, after.Meta))
+            {
+                stabilityFailureCount++;
+                comparisons.Add(new RealSampleParserComparison(
+                    sampleOrdinal,
+                    sampleId,
+                    entry.ResourceClass,
+                    entry.Source.Bytes,
+                    "locked_input_drift_after_parse"));
+                continue;
+            }
+
+            var baseline = executions["baseline"];
+            var challenger = executions["challenger"];
+            string comparisonResult;
+            if (challenger.Status == "completed" && challenger.Result?.Success == true)
+            {
+                challengerSuccessCount++;
+                if (baseline.Status == "completed" && baseline.Result?.Success == true)
+                {
+                    if (string.Equals(
+                        baseline.Result.EventSha256,
+                        challenger.Result.EventSha256,
+                        StringComparison.Ordinal))
+                    {
+                        comparableMatchCount++;
+                        comparisonResult = "exact_event_match";
+                    }
+                    else
+                    {
+                        differenceCount++;
+                        comparisonResult = "event_digest_difference";
+                    }
+                }
+                else if (baseline.Status is "timeout" or "memory_safety_limit" or "crashed")
+                {
+                    baselineBoundaryCount++;
+                    comparisonResult = "baseline_boundary_challenger_success";
+                }
+                else
+                {
+                    differenceCount++;
+                    comparisonResult = "baseline_failure_challenger_success";
+                }
+            }
+            else
+            {
+                differenceCount++;
+                comparisonResult = challenger.Status == "completed"
+                    ? "challenger_parser_failure"
+                    : "challenger_worker_" + challenger.Status;
+            }
+
+            comparisons.Add(new RealSampleParserComparison(
+                sampleOrdinal,
+                sampleId,
+                entry.ResourceClass,
+                entry.Source.Bytes,
+                comparisonResult));
+        }
+
+        var complete = challengerSuccessCount == yamlEntries.Length &&
+            differenceCount == 0 &&
+            stabilityFailureCount == 0;
+        var decision = !complete
+            ? "stop_challenger"
+            : baselineBoundaryCount > 0
+                ? "challenger_completed_with_baseline_boundary"
+                : "representative_differential_pass";
+        var report = new RealSampleParserComparisonReport(
+            "parser-selection-real-sample-comparison-v1",
+            options.RunId,
+            startedUtc,
+            DateTimeOffset.UtcNow,
+            Environment.GetEnvironmentVariable("PARSER_SELECTION_RESDB_COMMIT") ?? "unknown",
+            Environment.GetEnvironmentVariable("PARSER_SELECTION_SOURCE_STATE") ?? "unknown",
+            manifestSha256,
+            yamlEntries.Length,
+            yamlEntries.Sum(value => value.Source.Bytes),
+            ParserWorkerTimeoutSeconds,
+            ParserWorkerPrivateMemorySafetyBytes,
+            challengerSuccessCount,
+            comparableMatchCount,
+            baselineBoundaryCount,
+            differenceCount,
+            stabilityFailureCount,
+            ProductionIntegrationApproved: false,
+            decision,
+            comparisons,
+            runs,
+            "Read-only Parser comparison against the already locked sample. Each candidate ran in an isolated worker with the same input byte limit and a fixed 30-second boundary. Source/meta hashes were checked before and after parsing. The private-memory limit protects the host and is not an acceptance budget. The report contains opaque sample IDs, resource classes, sizes, event summaries, and telemetry; it contains no source-project path or source content. A baseline boundary leaves semantic equivalence for that sample unverified and cannot approve production integration.");
+        RealSampleReportWriter.WriteParserComparison(layout, report);
+        Console.WriteLine($"challenger_success={challengerSuccessCount}/{yamlEntries.Length}");
+        Console.WriteLine($"exact_matches={comparableMatchCount}");
+        Console.WriteLine($"baseline_boundaries={baselineBoundaryCount}");
+        Console.WriteLine($"differences={differenceCount}");
+        Console.WriteLine($"stability_failures={stabilityFailureCount}");
+        Console.WriteLine($"decision={decision}");
+        Console.WriteLine($"report={Path.Combine(layout.ReportRunRoot, "real-sample-parser-comparison.md")}");
+        return complete ? 0 : 5;
+    }
+
+    private static ParserWorkerExecution RunParserWorker(
+        string executable,
+        string candidate,
+        string inputPath,
+        string outputProjectRoot,
+        string resultPath,
+        long maximumInputBytes)
+    {
+        var startInfo = new ProcessStartInfo
+        {
+            FileName = executable,
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            CreateNoWindow = true
+        };
+        foreach (var argument in new[]
+                 {
+                     "--mode", "parser-worker",
+                     "--candidate", candidate,
+                     "--input-path", inputPath,
+                     "--output-project-root", outputProjectRoot,
+                     "--result-path", resultPath,
+                     "--maximum-input-bytes", maximumInputBytes.ToString(CultureInfo.InvariantCulture)
+                 })
+        {
+            startInfo.ArgumentList.Add(argument);
+        }
+
+        using var process = new Process { StartInfo = startInfo };
+        var stopwatch = Stopwatch.StartNew();
+        if (!process.Start())
+        {
+            throw new InvalidOperationException("Parser worker did not start.");
+        }
+        var stdoutTask = process.StandardOutput.ReadToEndAsync();
+        var stderrTask = process.StandardError.ReadToEndAsync();
+        var startIo = ProcessIo.TryCapture(process.Handle, out var ioBefore) ? ioBefore : default;
+        var peakWorkingSet = 0L;
+        var peakPrivateBytes = 0L;
+        var status = "completed";
+        while (!process.WaitForExit(10))
+        {
+            try
+            {
+                process.Refresh();
+                peakWorkingSet = Math.Max(peakWorkingSet, process.WorkingSet64);
+                peakPrivateBytes = Math.Max(peakPrivateBytes, process.PrivateMemorySize64);
+            }
+            catch (InvalidOperationException) when (process.HasExited)
+            {
+                break;
+            }
+            if (peakPrivateBytes > ParserWorkerPrivateMemorySafetyBytes)
+            {
+                status = "memory_safety_limit";
+                process.Kill(entireProcessTree: true);
+                break;
+            }
+            if (stopwatch.Elapsed >= TimeSpan.FromSeconds(ParserWorkerTimeoutSeconds))
+            {
+                status = "timeout";
+                process.Kill(entireProcessTree: true);
+                break;
+            }
+        }
+        process.WaitForExit();
+        stopwatch.Stop();
+        var endIo = ProcessIo.TryCapture(process.Handle, out var ioAfter) ? ioAfter : default;
+        _ = stdoutTask.GetAwaiter().GetResult();
+        _ = stderrTask.GetAwaiter().GetResult();
+
+        var exitCode = process.ExitCode;
+        ParserWorkerResult? result = null;
+        if (status == "completed" && exitCode != 0)
+        {
+            status = "crashed";
+        }
+        else if (status == "completed")
+        {
+            try
+            {
+                var bytes = File.ReadAllBytes(resultPath);
+                result = JsonSerializer.Deserialize<ParserWorkerResult>(bytes, WorkerJsonOptions);
+                if (result == null ||
+                    !string.Equals(result.Schema, "parser-worker-result-v1", StringComparison.Ordinal))
+                {
+                    status = "invalid_result";
+                    result = null;
+                }
+            }
+            catch (IOException)
+            {
+                status = "missing_result";
+            }
+            catch (JsonException)
+            {
+                status = "invalid_result";
+            }
+        }
+        if (result != null)
+        {
+            peakWorkingSet = Math.Max(peakWorkingSet, result.PeakWorkingSetBytes);
+            peakPrivateBytes = Math.Max(peakPrivateBytes, result.PeakPrivateBytes);
+        }
+
+        return new ParserWorkerExecution(
+            status,
+            exitCode,
+            ToMicroseconds(stopwatch.ElapsedTicks),
+            peakWorkingSet,
+            peakPrivateBytes,
+            endIo.ReadTransferCount >= startIo.ReadTransferCount
+                ? endIo.ReadTransferCount - startIo.ReadTransferCount
+                : 0UL,
+            endIo.WriteTransferCount >= startIo.WriteTransferCount
+                ? endIo.WriteTransferCount - startIo.WriteTransferCount
+                : 0UL,
+            result);
+    }
+
+    private static RealSampleParserRun CreateParserRun(
+        int sampleOrdinal,
+        string sampleId,
+        string resourceClass,
+        long inputBytes,
+        int measurementOrder,
+        string candidate,
+        ParserWorkerExecution execution)
+    {
+        var result = execution.Result;
+        return new RealSampleParserRun(
+            sampleOrdinal,
+            sampleId,
+            resourceClass,
+            inputBytes,
+            result?.Candidate ?? (candidate == "baseline" ? "YamlDotNet" : "StrictUnityYamlV1"),
+            measurementOrder,
+            execution.Status,
+            execution.ExitCode,
+            execution.WallMicroseconds,
+            execution.PeakWorkingSetBytes,
+            execution.PeakPrivateBytes,
+            execution.ProcessReadBytes,
+            execution.ProcessWriteBytes,
+            result?.Success,
+            result?.FailureCode,
+            result?.ElapsedMicroseconds,
+            result?.CpuMicroseconds,
+            result?.ManagedAllocatedBytes,
+            result?.PeakManagedHeapBytes,
+            result?.PeakObservedLohBytes,
+            result?.Gen0Collections,
+            result?.Gen1Collections,
+            result?.Gen2Collections,
+            result?.RetainedScalarUtf16PayloadBytes,
+            result?.EventCount,
+            result?.DocumentCount,
+            result?.MaxDepth,
+            result?.MaxScalarChars,
+            result?.EventSha256);
+    }
+
+    private static long ToMicroseconds(long stopwatchTicks)
+    {
+        return checked((long)Math.Round(
+            stopwatchTicks * 1_000_000d / Stopwatch.Frequency,
+            MidpointRounding.AwayFromZero));
     }
 
     private static EnumeratedProject EnumerateProject(string sourceProjectRoot)
@@ -784,6 +1151,16 @@ internal sealed class RealSampleRunner
         RealSampleFileDigest Source,
         RealSampleFileDigest Meta,
         string? MetaGuid);
+
+    private sealed record ParserWorkerExecution(
+        string Status,
+        int ExitCode,
+        long WallMicroseconds,
+        long PeakWorkingSetBytes,
+        long PeakPrivateBytes,
+        ulong ProcessReadBytes,
+        ulong ProcessWriteBytes,
+        ParserWorkerResult? Result);
 
     private readonly record struct FileSignature(
         long Bytes,

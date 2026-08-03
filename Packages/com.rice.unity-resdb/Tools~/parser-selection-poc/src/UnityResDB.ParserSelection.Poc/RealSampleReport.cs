@@ -94,6 +94,67 @@ internal sealed record RealSampleVerification(
     IReadOnlyList<RealSampleVerificationMismatch> Mismatches,
     string Scope);
 
+internal sealed record RealSampleParserRun(
+    int SampleOrdinal,
+    string SampleId,
+    string ResourceClass,
+    long InputBytes,
+    string Candidate,
+    int MeasurementOrder,
+    string WorkerStatus,
+    int? ExitCode,
+    long WallMicroseconds,
+    long ExternalPeakWorkingSetBytes,
+    long ExternalPeakPrivateBytes,
+    ulong ExternalProcessReadBytes,
+    ulong ExternalProcessWriteBytes,
+    bool? ParserSuccess,
+    string? FailureCode,
+    long? ParserElapsedMicroseconds,
+    long? CpuMicroseconds,
+    long? ManagedAllocatedBytes,
+    long? PeakManagedHeapBytes,
+    long? PeakObservedLohBytes,
+    int? Gen0Collections,
+    int? Gen1Collections,
+    int? Gen2Collections,
+    long? RetainedScalarUtf16PayloadBytes,
+    int? EventCount,
+    int? DocumentCount,
+    int? MaxDepth,
+    int? MaxScalarChars,
+    string? EventSha256);
+
+internal sealed record RealSampleParserComparison(
+    int SampleOrdinal,
+    string SampleId,
+    string ResourceClass,
+    long InputBytes,
+    string Result);
+
+internal sealed record RealSampleParserComparisonReport(
+    string Schema,
+    string RunId,
+    DateTimeOffset StartedUtc,
+    DateTimeOffset FinishedUtc,
+    string BaseCommit,
+    string SourceState,
+    string DatasetManifestSha256,
+    int YamlSampleCount,
+    long YamlSampleBytes,
+    int WorkerTimeoutSeconds,
+    long WorkerPrivateMemorySafetyBytes,
+    int ChallengerSuccessCount,
+    int ComparableMatchCount,
+    int BaselineBoundaryCount,
+    int DifferenceCount,
+    int StabilityFailureCount,
+    bool ProductionIntegrationApproved,
+    string Decision,
+    IReadOnlyList<RealSampleParserComparison> Comparisons,
+    IReadOnlyList<RealSampleParserRun> Runs,
+    string Scope);
+
 internal static class RealSampleReportWriter
 {
     private const string ManifestFileName = "real-sample-manifest.json";
@@ -172,6 +233,24 @@ internal static class RealSampleReportWriter
             new UTF8Encoding(false, true).GetBytes(BuildVerificationMarkdown(verification)));
     }
 
+    public static void WriteParserComparison(
+        RealSampleLayout layout,
+        RealSampleParserComparisonReport comparison)
+    {
+        var jsonPath = layout.AssertOwnedPath(Path.Combine(
+            layout.ReportRunRoot,
+            "real-sample-parser-comparison.json"));
+        var markdownPath = layout.AssertOwnedPath(Path.Combine(
+            layout.ReportRunRoot,
+            "real-sample-parser-comparison.md"));
+        WriteNewFile(
+            jsonPath,
+            JsonSerializer.SerializeToUtf8Bytes(comparison, JsonOptions));
+        WriteNewFile(
+            markdownPath,
+            new UTF8Encoding(false, true).GetBytes(BuildParserComparisonMarkdown(comparison)));
+    }
+
     private static string BuildMarkdown(RealSampleReport report)
     {
         var builder = new StringBuilder();
@@ -190,6 +269,53 @@ internal static class RealSampleReportWriter
         AppendClassTable(builder, report.SelectedResourceClasses);
         AppendCountTable(builder, "Selection reasons", "Reason", report.SelectionReasons);
         AppendCountTable(builder, "Parser screening failures", "Failure", report.ScreeningFailures);
+        builder.AppendLine("## Scope boundary");
+        builder.AppendLine();
+        builder.AppendLine(report.Scope);
+        return builder.ToString();
+    }
+
+    private static string BuildParserComparisonMarkdown(RealSampleParserComparisonReport report)
+    {
+        var builder = new StringBuilder();
+        builder.AppendLine("# Unity ResDB Real-Sample Parser Comparison");
+        builder.AppendLine();
+        builder.AppendLine($"- Run: `{report.RunId}`");
+        builder.AppendLine($"- Decision: `{report.Decision}`");
+        builder.AppendLine($"- Base commit: `{report.BaseCommit}` ({report.SourceState})");
+        builder.AppendLine($"- Dataset manifest SHA-256: `{report.DatasetManifestSha256}`");
+        builder.AppendLine($"- YAML sample: {report.YamlSampleCount} files / {FormatMiB(report.YamlSampleBytes)} MiB");
+        builder.AppendLine($"- Worker boundary: {report.WorkerTimeoutSeconds} seconds / {FormatMiB(report.WorkerPrivateMemorySafetyBytes)} MiB private-memory safety limit");
+        builder.AppendLine($"- Challenger success: {report.ChallengerSuccessCount}/{report.YamlSampleCount}");
+        builder.AppendLine($"- Comparable exact matches: {report.ComparableMatchCount}");
+        builder.AppendLine($"- Baseline boundary cases: {report.BaselineBoundaryCount}");
+        builder.AppendLine($"- Differences: {report.DifferenceCount}");
+        builder.AppendLine($"- Stability failures: {report.StabilityFailureCount}");
+        builder.AppendLine("- Production integration approved: no");
+
+        builder.AppendLine();
+        builder.AppendLine("## Sample outcomes");
+        builder.AppendLine();
+        builder.AppendLine("| Sample | Class | Input MiB | Result |");
+        builder.AppendLine("| --- | --- | ---: | --- |");
+        foreach (var value in report.Comparisons)
+        {
+            builder.AppendLine(
+                $"| `{Escape(value.SampleId)}` | {Escape(value.ResourceClass)} | {FormatMiB(value.InputBytes)} | `{Escape(value.Result)}` |");
+        }
+
+        builder.AppendLine();
+        builder.AppendLine("## Worker telemetry");
+        builder.AppendLine();
+        builder.AppendLine("| Order | Sample | Candidate | Status | Parser result | Wall ms | Parser ms | Peak WS MiB | Peak private MiB | Allocated MiB | Retained Scalar MiB | GC 0/1/2 | Read MiB | Write MiB |");
+        builder.AppendLine("| ---: | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- | ---: | ---: |");
+        foreach (var value in report.Runs.OrderBy(item => item.MeasurementOrder))
+        {
+            builder.AppendLine(
+                $"| {value.MeasurementOrder} | `{Escape(value.SampleId)}` | `{Escape(value.Candidate)}` | `{Escape(value.WorkerStatus)}` | `{Escape(value.ParserSuccess == true ? "success" : value.FailureCode ?? "unavailable")}` | {FormatMilliseconds(value.WallMicroseconds)} | {FormatOptionalMilliseconds(value.ParserElapsedMicroseconds)} | {FormatMiB(value.ExternalPeakWorkingSetBytes)} | {FormatMiB(value.ExternalPeakPrivateBytes)} | {FormatOptionalMiB(value.ManagedAllocatedBytes)} | {FormatOptionalMiB(value.RetainedScalarUtf16PayloadBytes)} | {FormatOptionalGc(value)} | {FormatMiB(value.ExternalProcessReadBytes)} | {FormatMiB(value.ExternalProcessWriteBytes)} |");
+        }
+
+        builder.AppendLine();
         builder.AppendLine("## Scope boundary");
         builder.AppendLine();
         builder.AppendLine(report.Scope);
@@ -284,5 +410,34 @@ internal static class RealSampleReportWriter
     private static string FormatMiB(long bytes)
     {
         return (bytes / 1024d / 1024d).ToString("F2", CultureInfo.InvariantCulture);
+    }
+
+    private static string FormatMiB(ulong bytes)
+    {
+        return (bytes / 1024d / 1024d).ToString("F2", CultureInfo.InvariantCulture);
+    }
+
+    private static string FormatOptionalMiB(long? bytes)
+    {
+        return bytes.HasValue ? FormatMiB(bytes.Value) : "n/a";
+    }
+
+    private static string FormatMilliseconds(long microseconds)
+    {
+        return (microseconds / 1000d).ToString("F3", CultureInfo.InvariantCulture);
+    }
+
+    private static string FormatOptionalMilliseconds(long? microseconds)
+    {
+        return microseconds.HasValue ? FormatMilliseconds(microseconds.Value) : "n/a";
+    }
+
+    private static string FormatOptionalGc(RealSampleParserRun value)
+    {
+        return value.Gen0Collections.HasValue &&
+            value.Gen1Collections.HasValue &&
+            value.Gen2Collections.HasValue
+            ? $"{value.Gen0Collections}/{value.Gen1Collections}/{value.Gen2Collections}"
+            : "n/a";
     }
 }

@@ -55,6 +55,52 @@ internal sealed record RealSampleVerifyOptions(
     }
 }
 
+internal sealed record ParserWorkerOptions(
+    string Candidate,
+    string InputPath,
+    string OutputProjectRoot,
+    string ResultPath,
+    long MaximumInputBytes)
+{
+    public static ParserWorkerOptions Parse(string[] args)
+    {
+        var values = RealSampleArguments.Parse(
+            args,
+            "--candidate",
+            "--input-path",
+            "--output-project-root",
+            "--result-path",
+            "--maximum-input-bytes");
+        var candidate = RealSampleArguments.Required(values, "--candidate");
+        if (candidate is not ("baseline" or "challenger"))
+        {
+            throw new ArgumentException("Worker candidate must be baseline or challenger.");
+        }
+
+        var outputProjectRoot = RealSampleArguments.ProjectRoot(values, "--output-project-root");
+        var resultPath = Path.GetFullPath(RealSampleArguments.Required(values, "--result-path"));
+        var generatedRoot = Path.GetFullPath(Path.Combine(outputProjectRoot, "Library", "ResDB"))
+            .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        if (!resultPath.StartsWith(
+                generatedRoot + Path.DirectorySeparatorChar,
+                StringComparison.OrdinalIgnoreCase))
+        {
+            throw new ArgumentException("Worker result path escapes the output project Library/ResDB.");
+        }
+
+        return new ParserWorkerOptions(
+            candidate,
+            Path.GetFullPath(RealSampleArguments.Required(values, "--input-path")),
+            outputProjectRoot,
+            resultPath,
+            RealSampleArguments.Long(
+                values,
+                "--maximum-input-bytes",
+                1,
+                4L * 1024L * 1024L * 1024L));
+    }
+}
+
 internal static class RealSampleArguments
 {
     private static readonly Regex RunIdPattern = new(
@@ -136,6 +182,23 @@ internal static class RealSampleArguments
     {
         var raw = Required(values, name);
         if (!int.TryParse(raw, NumberStyles.None, CultureInfo.InvariantCulture, out var value) ||
+            value < minimum ||
+            value > maximum)
+        {
+            throw new ArgumentException(
+                $"{name} must be between {minimum} and {maximum}.");
+        }
+        return value;
+    }
+
+    public static long Long(
+        IReadOnlyDictionary<string, string> values,
+        string name,
+        long minimum,
+        long maximum)
+    {
+        var raw = Required(values, name);
+        if (!long.TryParse(raw, NumberStyles.None, CultureInfo.InvariantCulture, out var value) ||
             value < minimum ||
             value > maximum)
         {

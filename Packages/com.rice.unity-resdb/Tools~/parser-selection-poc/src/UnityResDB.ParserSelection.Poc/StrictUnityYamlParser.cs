@@ -191,6 +191,16 @@ internal sealed class StrictUnityYamlParser
             }
 
             var frame = blocks.Peek();
+            if (frame.Kind == BlockKind.Mapping &&
+                frame.PendingNode &&
+                line.Indent == frame.Indent &&
+                IsSequenceIndicator())
+            {
+                frame.PendingNode = false;
+                EmitContainerStart(NormalizedEventKind.SequenceStart, "Block");
+                blocks.Push(new BlockFrame(BlockKind.Sequence, line.Indent));
+                continue;
+            }
             var belongs = line.Indent == frame.Indent && LineBelongsTo(frame.Kind);
             if (line.Indent < frame.Indent || (line.Indent == frame.Indent && !belongs))
             {
