@@ -74,19 +74,21 @@ $sourceState = if ($LASTEXITCODE -eq 0 -and $sourceStatus.Count -eq 0) {
 
 $previousCommit = $env:PARSER_SELECTION_RESDB_COMMIT
 $previousSourceState = $env:PARSER_SELECTION_SOURCE_STATE
+$startInfo = New-Object System.Diagnostics.ProcessStartInfo
+$startInfo.FileName = $executable
+$startInfo.Arguments = $arguments -join ' '
+$startInfo.UseShellExecute = $false
+$startInfo.RedirectStandardOutput = $true
+$startInfo.RedirectStandardError = $true
+$startInfo.CreateNoWindow = $true
+$process = New-Object System.Diagnostics.Process
+$process.StartInfo = $startInfo
 try {
     $env:PARSER_SELECTION_RESDB_COMMIT = $baseCommit
     $env:PARSER_SELECTION_SOURCE_STATE = $sourceState
-    $process = Start-Process `
-        -FilePath $executable `
-        -ArgumentList $arguments `
-        -RedirectStandardOutput $stdoutPath `
-        -RedirectStandardError $stderrPath `
-        -WindowStyle Hidden `
-        -PassThru
-    # PowerShell 5.1 otherwise releases the native process handle when both
-    # output streams are redirected, leaving ExitCode as null after exit.
-    $null = $process.Handle
+    $null = $process.Start()
+    $stdoutTask = $process.StandardOutput.ReadToEndAsync()
+    $stderrTask = $process.StandardError.ReadToEndAsync()
 } finally {
     $env:PARSER_SELECTION_RESDB_COMMIT = $previousCommit
     $env:PARSER_SELECTION_SOURCE_STATE = $previousSourceState
@@ -96,16 +98,21 @@ $exited = $process.WaitForExit($HardTimeoutSeconds * 1000)
 if (-not $exited) {
     $process.Kill()
     $process.WaitForExit()
+    $stdout = $stdoutTask.GetAwaiter().GetResult()
+    $stderr = $stderrTask.GetAwaiter().GetResult()
+    [System.IO.File]::WriteAllText($stdoutPath, $stdout, [System.Text.UTF8Encoding]::new($false))
+    [System.IO.File]::WriteAllText($stderrPath, $stderr, [System.Text.UTF8Encoding]::new($false))
+    $process.Dispose()
     throw "Parser selection POC exceeded the $HardTimeoutSeconds-second liveness limit."
 }
 
-# The parameterless wait completes redirected stream handling before refresh.
 $process.WaitForExit()
-$process.Refresh()
+$stdout = $stdoutTask.GetAwaiter().GetResult()
+$stderr = $stderrTask.GetAwaiter().GetResult()
+[System.IO.File]::WriteAllText($stdoutPath, $stdout, [System.Text.UTF8Encoding]::new($false))
+[System.IO.File]::WriteAllText($stderrPath, $stderr, [System.Text.UTF8Encoding]::new($false))
 $exitCode = $process.ExitCode
-if ($null -eq $exitCode) {
-    throw 'Parser selection POC exited, but its exit code was unavailable.'
-}
+$process.Dispose()
 
 if (Test-Path -LiteralPath $stdoutPath) {
     Get-Content -LiteralPath $stdoutPath -Encoding UTF8 | Write-Host
