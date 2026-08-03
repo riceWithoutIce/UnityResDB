@@ -110,6 +110,13 @@ and after parsing. Comparison reports use opaque sample IDs and never persist
 the source-project root or source content. A baseline timeout or memory boundary
 leaves that sample's semantic equivalence unverified.
 
+When both candidates reach the unchanged timeout on the same Unity scene, the
+comparison records one `shared_scene_timeout_boundary`. This is a completed
+`valid_degraded` coverage decision, not an exact match or a Parser success. It
+stops the challenger because it did not improve the locked boundary; non-scene,
+single-candidate, memory, crash, syntax, digest, and stability failures remain
+hard stops.
+
 Each comparison creates a new immutable evidence directory at
 `runs/<run-id>/comparison-attempts/<library-commit>/<attempt-id>/`. The wrapper
 generates the attempt ID when it is omitted and refuses to reuse an existing

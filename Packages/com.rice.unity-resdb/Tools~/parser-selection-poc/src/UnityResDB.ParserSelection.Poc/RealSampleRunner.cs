@@ -211,6 +211,7 @@ internal sealed class RealSampleRunner
         var baselineBoundaryCount = 0;
         var differenceCount = 0;
         var stabilityFailureCount = 0;
+        var sharedSceneTimeoutCount = 0;
         for (var index = 0; index < yamlEntries.Length; index++)
         {
             var entry = yamlEntries[index];
@@ -275,7 +276,12 @@ internal sealed class RealSampleRunner
             var baseline = executions["baseline"];
             var challenger = executions["challenger"];
             string comparisonResult;
-            if (challenger.Status == "completed" && challenger.Result?.Success == true)
+            if (IsSharedSceneTimeout(entry.ResourceClass, baseline, challenger))
+            {
+                sharedSceneTimeoutCount++;
+                comparisonResult = "shared_scene_timeout_boundary";
+            }
+            else if (challenger.Status == "completed" && challenger.Result?.Success == true)
             {
                 challengerSuccessCount++;
                 if (baseline.Status == "completed" && baseline.Result?.Success == true)
@@ -321,16 +327,23 @@ internal sealed class RealSampleRunner
                 comparisonResult));
         }
 
-        var complete = challengerSuccessCount == yamlEntries.Length &&
+        var evaluationCompleted =
+            challengerSuccessCount + sharedSceneTimeoutCount == yamlEntries.Length &&
             differenceCount == 0 &&
             stabilityFailureCount == 0;
-        var decision = !complete
-            ? "stop_challenger"
-            : baselineBoundaryCount > 0
-                ? "challenger_completed_with_baseline_boundary"
-                : "representative_differential_pass";
+        var decision = stabilityFailureCount > 0
+            ? "stop_input_stability_failure"
+            : differenceCount > 0
+                ? "stop_comparison_difference"
+                : !evaluationCompleted
+                    ? "stop_incomplete_comparison"
+                    : sharedSceneTimeoutCount > 0
+                        ? "stop_challenger_shared_scene_timeout"
+                        : baselineBoundaryCount > 0
+                            ? "challenger_completed_with_baseline_boundary"
+                            : "representative_differential_pass";
         var report = new RealSampleParserComparisonReport(
-            "parser-selection-real-sample-comparison-v2",
+            "parser-selection-real-sample-comparison-v3",
             options.RunId,
             options.AttemptId,
             startedUtc,
@@ -347,20 +360,34 @@ internal sealed class RealSampleRunner
             baselineBoundaryCount,
             differenceCount,
             stabilityFailureCount,
+            sharedSceneTimeoutCount,
+            evaluationCompleted,
             ProductionIntegrationApproved: false,
             decision,
             comparisons,
             runs,
-            "Read-only Parser comparison against the already locked sample. Each candidate ran in an isolated worker with the same input byte limit and a fixed 30-second boundary. Source/meta hashes were checked before and after parsing. The private-memory limit protects the host and is not an acceptance budget. The report contains opaque sample IDs, resource classes, sizes, event summaries, and telemetry; it contains no source-project path or source content. A baseline boundary leaves semantic equivalence for that sample unverified and cannot approve production integration.");
+            "Read-only Parser comparison against the already locked sample. Each candidate ran in an isolated worker with the same input byte limit and a fixed 30-second boundary. Source/meta hashes were checked before and after parsing. The private-memory limit protects the host and is not an acceptance budget. The report contains opaque sample IDs, resource classes, sizes, event summaries, and telemetry; it contains no source-project path or source content. A shared scene timeout is an explicit valid-degraded coverage boundary: it leaves semantic equivalence for that sample unverified, stops the challenger for lack of advantage at the locked boundary, and cannot approve production integration.");
         RealSampleReportWriter.WriteParserComparison(layout, attemptRoot, report);
         Console.WriteLine($"challenger_success={challengerSuccessCount}/{yamlEntries.Length}");
         Console.WriteLine($"exact_matches={comparableMatchCount}");
         Console.WriteLine($"baseline_boundaries={baselineBoundaryCount}");
         Console.WriteLine($"differences={differenceCount}");
         Console.WriteLine($"stability_failures={stabilityFailureCount}");
+        Console.WriteLine($"shared_scene_timeouts={sharedSceneTimeoutCount}");
+        Console.WriteLine($"evaluation_completed={evaluationCompleted}");
         Console.WriteLine($"decision={decision}");
         Console.WriteLine($"report={Path.Combine(attemptRoot, "real-sample-parser-comparison.md")}");
-        return complete ? 0 : 5;
+        return evaluationCompleted ? 0 : 5;
+    }
+
+    private static bool IsSharedSceneTimeout(
+        string resourceClass,
+        ParserWorkerExecution baseline,
+        ParserWorkerExecution challenger)
+    {
+        return string.Equals(resourceClass, "unity_yaml_scene", StringComparison.Ordinal) &&
+            string.Equals(baseline.Status, "timeout", StringComparison.Ordinal) &&
+            string.Equals(challenger.Status, "timeout", StringComparison.Ordinal);
     }
 
     private static ParserWorkerExecution RunParserWorker(

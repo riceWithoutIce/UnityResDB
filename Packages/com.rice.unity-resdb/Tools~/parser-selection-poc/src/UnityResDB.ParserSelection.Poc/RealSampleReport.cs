@@ -150,6 +150,8 @@ internal sealed record RealSampleParserComparisonReport(
     int BaselineBoundaryCount,
     int DifferenceCount,
     int StabilityFailureCount,
+    int SharedSceneTimeoutCount,
+    bool EvaluationCompleted,
     bool ProductionIntegrationApproved,
     string Decision,
     IReadOnlyList<RealSampleParserComparison> Comparisons,
@@ -294,6 +296,8 @@ internal static class RealSampleReportWriter
         builder.AppendLine($"- Baseline boundary cases: {report.BaselineBoundaryCount}");
         builder.AppendLine($"- Differences: {report.DifferenceCount}");
         builder.AppendLine($"- Stability failures: {report.StabilityFailureCount}");
+        builder.AppendLine($"- Shared scene timeout boundaries: {report.SharedSceneTimeoutCount}");
+        builder.AppendLine($"- Evaluation completed: {(report.EvaluationCompleted ? "yes" : "no")}");
         builder.AppendLine("- Production integration approved: no");
 
         builder.AppendLine();
