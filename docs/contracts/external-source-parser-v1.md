@@ -310,11 +310,13 @@ One boolean cannot replace these axes.
   the old source's outgoing facts in the next committed revision.
 - A file-local read, syntax, semantic, or supported-limit failure does not
   block unrelated stable file changes from committing.
-- A locked `.unity` input that reaches the unchanged per-file timeout is
-  recorded as a file-local `file_timeout` with zero partial facts. Real-sample
-  adjudication may continue with unrelated files while memory, stage, identity,
-  and rollback guards remain unchanged; the candidate is `valid_degraded`, not
-  `valid_complete`.
+- A locked `.unity` input that reaches its effective per-file timeout is
+  recorded as a file-local `file_timeout` with zero partial facts. The effective
+  timeout is the standard 30-second budget unless an activated
+  `large-unity-yaml-budget/v1` profile selects a larger finite Scene budget.
+  Real-sample adjudication may continue with unrelated files while memory,
+  stage, identity, and rollback guards remain unchanged; the candidate is
+  `valid_degraded`, not `valid_complete`.
 - This scene outcome records a project-scale coverage limitation. It does not
   classify the source asset as defective or require the project team to split,
   reserialize, preprocess, or otherwise modify that asset.

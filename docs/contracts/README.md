@@ -6,6 +6,7 @@ These contracts freeze protocol and query behavior before later storage and MCP 
 
 - [External Source Reference Index v1 decision](external-source-reference-index-v1.md)
 - [External Source Parser v1 contract](external-source-parser-v1.md)
+- [Large Unity YAML Budget v1 contract](large-unity-yaml-budget-v1.md)
 - [Project Service Lifecycle v1 contract](project-service-lifecycle-v1.md)
 - [Watcher Aggregation v1 contract](watcher-aggregation-v1.md)
 - [Manifest Reconcile v1 contract](manifest-reconcile-v1.md)

@@ -64,7 +64,8 @@ AI client
 
 完整边界见 [External Source Reference Index v1](contracts/external-source-reference-index-v1.md)、
 [Index Worker Control v1](contracts/index-worker-control-v1.md) 和
-[Production Project Runtime v1](contracts/production-project-runtime-v1.md)。
+[Production Project Runtime v1](contracts/production-project-runtime-v1.md)。大型 Unity YAML
+的分级时间预算见 [Large Unity YAML Budget v1](contracts/large-unity-yaml-budget-v1.md)。
 
 ### 2.2 项目与 checkout 隔离
 
@@ -181,8 +182,11 @@ replacement build 期间继续读取旧完整 generation。`require_fresh=true` 
 
 - 普通通道和大型文件通道使用同一个 YamlDotNet Parser、同一 Provider、Fact/Evidence
   契约和临时提交边界。
-- 大文件阈值只选择稳定读取和文本供给方式，不提高内存、CPU、磁盘、阶段或单文件
-  资源预算。
+- 大文件读取阈值只选择稳定读取和文本供给方式，不自动改变解析预算。只有独立、通用、
+  版本化的 `large-unity-yaml-budget/v1` profile 可以为合格 Provider 类型选择更大的有界
+  单文件时间预算。
+- 分级预算只调整合格文件的时间边界；内存、CPU、磁盘、阶段、取消、正确性和共存预算
+  仍是独立硬门禁。
 - 大型通道通过一个强身份 handle 同时向 SHA-256 和 Parser 解码供给字节，并在 EOF
   复核长度、哈希及 handle/path identity。
 - 当前不集成场景专用或大型文件专用第二 Parser，不提供 runtime Parser fallback。
@@ -190,10 +194,16 @@ replacement build 期间继续读取旧完整 generation。`require_fresh=true` 
   Unity streaming Parser challenger；评估与集成必须是独立决策切片。
 - POC 和生产代码都不切分、重写、重导、预处理或修改大型源资源来制造通过结果。
 
-`.unity` 仍属于 v1 强制覆盖范围。场景达到不变的 per-file timeout 时，应记录为明确的
-项目覆盖边界：该文件提交零临时 Facts，不把资源归类为缺陷，也不要求项目组缩小或修改
-场景。生产默认仍要求 `valid_complete`；若未来需要排除场景或允许降级发布，必须设计
-独立、通用、版本化且在 status/completeness 中可见的 filter/policy，不能由超时自动开启。
+`.unity` 仍属于 v1 强制覆盖范围。普通场景使用 30 秒单文件预算；经校准并激活的
+`unity_yaml_scene` profile 可以按锁定文件大小阈值选择更大的固定预算。场景达到其有效
+per-file timeout 时，应记录为明确的项目覆盖边界：该文件提交零临时 Facts，不把资源归类
+为缺陷，也不要求项目组缩小或修改场景。生产默认仍要求 `valid_complete`；预算扩展不
+自动授权降级发布。任何 coverage filter 或 degraded publication 都必须来自独立、通用、
+版本化且在 status/completeness 中可见的 policy。
+
+预算机制按 Provider 类型保持通用，但 v1 只授权 Scene profile 在校准后启用。
+`unity_yaml_prefab` 和其他类型预留 profile 形状但默认关闭；启用它们需要独立的锁定证据
+和版本化决策，也不能自动扩大 timeout degradation allowlist。
 
 ## 7. 分阶段路线
 
@@ -310,10 +320,13 @@ headroom；通过后不能为一次失败提高上限、删除样本或隐式缩
 SQLite publication，由 Project Service 管理单 Worker 和共享 Query Manager。旧
 AssetDatabase producer 不再作为大型项目生产路线。
 
-大型结构化 YAML 的有限 POC 采用同一 Parser 的独立处理通道；不批准第二 Parser 直接
-集成。大型场景 timeout 作为覆盖边界记录，不修改场景本身，也不强行通过提高资源预算
-压低耗时。是否提供场景过滤、降级发布或 strict Parser challenger，必须依据通用证据
-进入独立、版本化决策。
+大型结构化 YAML 采用同一 Parser 的独立处理通道；不批准第二 Parser 直接集成。已接受
+`large-unity-yaml-budget/v1` 的语义基线：机制使用按 Provider 类型的通用预算表，首个
+证据门控 profile 是 `unity_yaml_scene`，Prefab 与其他类型保持关闭。Scene 文件大小阈值、
+大型档 timeout 和 finalize reserve 仍待锁定校准；在此之前生产继续使用普通 30 秒边界。
+预算必须固定、有界且不放宽其他资源门禁，不能为一次失败临时提高。场景最终 timeout
+仍作为覆盖边界记录，不修改场景本身。场景过滤、降级发布或其他 Provider profile 必须
+依据通用证据进入独立、版本化决策。
 
 下一阶段重点是完成代表性大型项目的覆盖、资源、自动维护与恢复验收，并把功能通过、
 性能通过和已接受的覆盖边界分别记录。合成或仓库 fixture 结果不能替代该阶段结论。
