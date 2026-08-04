@@ -162,9 +162,49 @@ The initial capability matrix is:
 | --- | --- | --- |
 | `unity_yaml_scene` | First implementation candidate | May be enabled only by an accepted calibrated profile. |
 | `unity_yaml_prefab` | Reserved and disabled | Next independent evidence candidate; Scene evidence cannot activate it. |
-| material, asset, animation, controller YAML | Disabled | Requires separate eligibility and workload evidence. |
-| code and shader identity targets | Unsupported | They do not enter the Unity YAML source Provider. |
-| opaque, binary, or unknown Provider kinds | Unsupported | Unknown capabilities default deny. |
+| `unity_yaml_material`, `unity_yaml_asset`, `unity_yaml_animation`, `unity_yaml_controller` | Disabled | Requires separate eligibility and workload evidence. |
+| `identity_code`, `identity_shader` | Unsupported | They do not enter the Unity YAML source Provider. |
+| `opaque_binary`, `unknown` | Unsupported | Unknown capabilities default deny. |
+
+The initial registry identity is
+`unity-yaml-document-range-provider-capabilities-v1`. The ordinary route is
+selected first. The capability filter then evaluates, in order: capability,
+active engine profile, Provider profile, source/meta identity, exact absolute
+threshold, and bounded prefix classification. Equality with
+`parallel_activation_threshold_bytes` passes the size gate. Any earlier
+rejection performs no later prefix inspection.
+
+The prefix classifier accepts at most 4096 bytes and requires the exact Unity
+YAML 1.1 directive, Unity tag directive, and first valid `!u!` class/anchor
+envelope, with LF or CRLF and an optional UTF-8 BOM. This is only an admission
+classification; complete strict UTF-8, all document envelopes, and semantic
+validity remain concurrent integrity and commit gates.
+
+Admission receipts expose no logical path, source hash, or source content. They
+record Provider kind and capability state, ordinary route category, decision
+and reason, source/meta/pair identity gate results, stable length and threshold,
+examined prefix bytes and prefix classification reason, configuration hash and
+epoch, and zero Parser/source-attempt/fallback counters. Initial reason codes
+are:
+
+```text
+provider_capability_denied
+parallel_profile_inactive
+parallel_profile_disabled
+parallel_provider_profile_missing
+parallel_provider_profile_disabled
+source_meta_identity_not_admitted
+source_below_activation_threshold
+source_classification_rejected
+parallel_admitted
+```
+
+An admitted result includes an immutable
+`fail_closed_without_parser_fallback` disposition bound to the active
+contract and capability-registry identities, configuration hash, profile epoch,
+Provider kind, stable length, and threshold. It authorizes only later range
+planning under that identity; it does not start a Parser, create a worker,
+activate a production profile, or run a source.
 
 A source rejected by this filter follows the previously selected ordinary
 Provider route because no v4 attempt was admitted. This selection is not a

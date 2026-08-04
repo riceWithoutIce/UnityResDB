@@ -298,6 +298,38 @@ or Unity operation. Its scaled values are validation fixtures, not defaults or
 calibration proposals. A pass permits only the separate Provider capability
 admission slice; it does not enable Scene or Prefab.
 
+## Automatic document-range v4 Provider admission
+
+The next generated-only slice keeps the ordinary Provider route authoritative,
+then applies the independent
+`unity-yaml-document-range-provider-capabilities-v1` registry. Only Scene is a
+capability candidate. An active enabled profile, an enabled Scene entry,
+successful source/meta identity, an exact absolute size threshold, and a
+bounded Unity YAML directive/tag/envelope prefix must all pass before the
+filter issues a parallel admission ticket.
+
+Run the admission contract explicitly:
+
+```powershell
+& 'Packages/com.rice.unity-resdb/Tools~/unity-yaml-provider-poc/scripts/Run-Contract-Tests.ps1' `
+  -ProjectRoot '<output-unity-project>' `
+  -Suite DocumentRangeV4Admission
+```
+
+Reports remain under:
+
+```text
+<output-unity-project>/Library/ResDB/reports/unity-yaml-provider-v1/document-range-v4/provider-admission/runs/<run-id>/
+```
+
+Prefab is reserved-disabled; material, asset, animation, and controller YAML
+are disabled; code, shader, opaque binary, and unknown routes are unsupported.
+Rejection selects the existing ordinary route and is not a fallback. An issued
+ticket locks `fail_closed_without_parser_fallback` for any later v4 attempt
+failure. The fixtures use in-memory generic prefixes and scaled profiles only;
+they perform no file read, Parser start, worker creation, production profile
+activation, Unity operation, or representative-project run.
+
 ## Bounded representative-sample adjudication
 
 The real-sample mode consumes an independently verified parser-selection
