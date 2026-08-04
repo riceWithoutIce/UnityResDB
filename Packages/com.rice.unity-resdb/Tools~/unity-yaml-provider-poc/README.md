@@ -514,6 +514,34 @@ spill, and commit-boundary cases. A passing performance crossover may emit
 activate the profile. No representative source, Unity, AssetDatabase,
 publication, Scene enablement, or Prefab enablement is part of this stage.
 
+## Document-range v4 Scene profile v2 calibration matrix contract
+
+After the first locked Scene profile rejection, the profile v2 matrix contract
+freezes the larger generated source classes, target/window/tail candidates,
+staged promotion rules, and 31/32/33 capacity boundary without changing the v4
+engine. Run the generated-only contract explicitly:
+
+```powershell
+& 'Packages/com.rice.unity-resdb/Tools~/unity-yaml-provider-poc/scripts/Run-Contract-Tests.ps1' `
+  -ProjectRoot '<output-unity-project>' `
+  -Suite DocumentRangeV4SceneProfileV2Calibration `
+  -HardTimeoutSeconds 1800
+```
+
+The contract runs a ratio-preserving scaled version of every planning workload
+and axis, verifies one-at-a-time generated-source cleanup, and emits no profile
+candidate. Generated corpus and reports remain under:
+
+```text
+<output-unity-project>/Library/ResDB/poc/unity-yaml-provider-v1/document-range-v4/scene-profile-v2-calibration-contract/runs/<run-id>/
+<output-unity-project>/Library/ResDB/reports/unity-yaml-provider-v1/document-range-v4/scene-profile-v2-calibration-contract/runs/<run-id>/
+```
+
+A pass permits only implementation of the formal staged 256 MiB through 2047
+MiB generated matrix. It does not lock or promote profile v2, read a
+representative source, authorize another large Scene attempt, start Unity, or
+enable Scene, Prefab, fallback, or publication changes.
+
 ## Document-range v4 locked Scene entry
 
 The reviewed generated candidate is frozen at:

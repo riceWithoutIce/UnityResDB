@@ -14,6 +14,7 @@ param(
         'DocumentRangeV4Rollback',
         'DocumentRangeV4IntegrityReduction',
         'DocumentRangeV4Calibration',
+        'DocumentRangeV4SceneProfileV2Calibration',
         'DocumentRangeV4RealSample',
         'DocumentRangeV3Closure',
         'DocumentRangeV2RealSample',
@@ -92,6 +93,9 @@ if ($Suite -eq 'DocumentRange') {
 } elseif ($Suite -eq 'DocumentRangeV4Calibration') {
     $arguments.Add('--mode')
     $arguments.Add('document-range-v4-generated-calibration')
+} elseif ($Suite -eq 'DocumentRangeV4SceneProfileV2Calibration') {
+    $arguments.Add('--mode')
+    $arguments.Add('document-range-v4-scene-profile-v2-calibration-contract')
 } elseif ($Suite -eq 'DocumentRangeV4RealSample') {
     $arguments.Add('--mode')
     $arguments.Add('document-range-v4-real-sample-contract')
@@ -130,6 +134,9 @@ $logSuffix = switch ($Suite) {
     'DocumentRangeV4Rollback' { '.document-range-v4-rollback' }
     'DocumentRangeV4IntegrityReduction' { '.document-range-v4-integrity-reduction' }
     'DocumentRangeV4Calibration' { '.document-range-v4-generated-calibration' }
+    'DocumentRangeV4SceneProfileV2Calibration' {
+        '.document-range-v4-scene-profile-v2-calibration-contract'
+    }
     'DocumentRangeV4RealSample' { '.document-range-v4-real-sample-contract' }
     'DocumentRangeV3Closure' { '.document-range-v3-four-worker-closure' }
     'DocumentRangeV2RealSample' { '.document-range-v2-real-sample-contract' }
@@ -218,6 +225,9 @@ $reportRelative = switch ($Suite) {
     }
     'DocumentRangeV4Calibration' {
         "document-range-v4\generated-calibration\runs\$RunId"
+    }
+    'DocumentRangeV4SceneProfileV2Calibration' {
+        "document-range-v4\scene-profile-v2-calibration-contract\runs\$RunId"
     }
     'DocumentRangeV4RealSample' {
         "document-range-v4\representative-scene-entry-contract\runs\$RunId"

@@ -55,6 +55,8 @@ internal static class DocumentRangeV4CalibrationGeneratedData
             workload.SourceBytes - prefix.LongLength,
             workload.DocumentTargetBytes,
             minimumDocumentBytes);
+        var paddingBuffer = new byte[WriteBufferBytes];
+        Array.Fill(paddingBuffer, (byte)'x');
         long newlineCount = 2;
         using (var stream = new FileStream(
             sourcePath,
@@ -71,7 +73,8 @@ internal static class DocumentRangeV4CalibrationGeneratedData
                     stream,
                     workload,
                     documentIndex,
-                    lengths[documentIndex]));
+                    lengths[documentIndex],
+                    paddingBuffer));
             }
             stream.Flush(flushToDisk: false);
             if (stream.Length != workload.SourceBytes)
@@ -107,14 +110,16 @@ internal static class DocumentRangeV4CalibrationGeneratedData
         DocumentRangeV4CalibrationAxes axes,
         long activationThresholdBytes = 1,
         long maximumSessionSpillBytes = 1024L * 1024 * 1024,
-        long deadlineMilliseconds = 120_000)
+        long deadlineMilliseconds = 120_000,
+        string profileId = "generated-scene-calibration-probe-v1",
+        int profileVersion = 1)
     {
         ArgumentNullException.ThrowIfNull(axes);
         var candidate = new DocumentRangeV4ProfileCandidate(
             DocumentRangeV4ProfileCodec.ProfileSchema,
             DocumentRangeV4ProfileCodec.ContractIdentity,
-            "generated-scene-calibration-probe-v1",
-            ProfileVersion: 1,
+            profileId,
+            profileVersion,
             Enabled: true,
             axes.TargetRangeBytes,
             axes.BoundarySearchBeforeBytes,
@@ -380,7 +385,8 @@ internal static class DocumentRangeV4CalibrationGeneratedData
         Stream stream,
         DocumentRangeV4CalibrationWorkload workload,
         int documentIndex,
-        long intervalBytes)
+        long intervalBytes,
+        byte[] paddingBuffer)
     {
         var body = Encoding.UTF8.GetBytes(BuildDocumentBody(workload, documentIndex));
         if (body.LongLength + 2 > intervalBytes)
@@ -390,7 +396,7 @@ internal static class DocumentRangeV4CalibrationGeneratedData
         }
         stream.Write(body);
         var remaining = checked(intervalBytes - body.LongLength);
-        WritePadding(stream, remaining);
+        WritePadding(stream, remaining, paddingBuffer);
         return CountNewlines(body) + 1;
     }
 
@@ -424,7 +430,7 @@ internal static class DocumentRangeV4CalibrationGeneratedData
         return builder.ToString();
     }
 
-    private static void WritePadding(Stream stream, long length)
+    private static void WritePadding(Stream stream, long length, byte[] buffer)
     {
         if (length < 2)
         {
@@ -432,8 +438,6 @@ internal static class DocumentRangeV4CalibrationGeneratedData
         }
         stream.WriteByte((byte)'#');
         var remaining = length - 2;
-        var buffer = new byte[Math.Min(WriteBufferBytes, checked((int)Math.Max(1, remaining)))];
-        Array.Fill(buffer, (byte)'x');
         while (remaining > 0)
         {
             var count = (int)Math.Min(buffer.Length, remaining);
