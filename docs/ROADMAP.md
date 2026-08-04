@@ -225,8 +225,10 @@ handle、batch 与 spill，全部结束后才按 range 顺序汇总。锁定代�
 
 已接受新的设计合同
 [Unity YAML Automatic Document-Range Parallelism v4](contracts/unity-yaml-document-range-parallelism-v4.md)，
-其生成数据实现已完成 profile、Provider admission、自动 planning、capacity/start gate、回滚收据
-以及独立完整性与确定性汇总切片，但尚未校准或启用。v4 只配置
+其生成数据实现已完成 profile、Provider admission、自动 planning、capacity/start gate、回滚收据、
+独立完整性与确定性汇总、校准及 fault injection。首个锁定 Scene profile 的一次性代表性尝试
+在 bounded planning 阶段被拒绝，未启动 worker、Parser 或完整性通道，也未改变生产策略。
+v4 只配置
 `parallel_activation_threshold_bytes`、`target_range_bytes`、
 绝对 boundary/tail/merged-range 限制及资源预算；不配置 worker 或 Parser 数量。最终完整
 document range 数直接决定 worker 与 Parser 数，保持 `1 range = 1 worker = 1 Parser`。
@@ -244,7 +246,14 @@ peer wait。独立完整性通道与 Parser 并发执行标准 SHA-256、严格 
 该机制按 Provider capability 默认拒绝：首个候选仅为经校准 profile 显式启用的 Scene；
 Prefab 预留为下一项独立证据候选但保持关闭，其他结构化 YAML、代码、shader、opaque、binary
 和未知类型均不得自动进入。初始 Scene 阈值、target range、内存预留公式及共享资源预算保持
-`OPEN`，必须先由生成数据校准和 fault injection 锁定，不能直接继承 v3 数值或按消费者调参。
+`OPEN`，必须先由生成数据校准和 fault injection 锁定，不能直接继承旧版本或按消费者调参。
+
+当前已接受
+[Unity YAML Document-Range v4 Scene Profile v2 Calibration](contracts/unity-yaml-document-range-v4-scene-profile-v2-calibration.md)
+生成数据切片。它保留 v4 引擎和 32 lane 硬边界，按绝对 256 MiB 至 2047 MiB 来源大小、
+64/96/128 MiB target、4/8/16/32 MiB boundary 窗口、稀疏 document、31/32/33 lane、
+高 Fact/diagnostic 密度及 spill/取消/清理门禁分阶段筛选新的 `profile_version = 2` 候选。
+它不读取代表性来源、不启用 Scene、不扩展 Prefab；生成通过只允许单独 profile 评审。
 
 `.unity` 仍属于 v1 强制覆盖范围。普通场景使用 30 秒单文件预算；经校准并激活的
 `unity_yaml_scene` profile 可以按锁定文件大小阈值选择更大的固定预算。场景达到其有效
@@ -400,14 +409,16 @@ AssetDatabase producer 不再作为大型项目生产路线。
 `unity-yaml-document-range-parallelism/v1`、`v2` 与锁定代表性 `v3` 均已拒绝；v3 的
 生成数据 closure 只确认独立 worker/Parser 架构成立。v4 已实现自动 range/worker 规划、
 Provider capability filter、32 lane 硬上限、资源 admission、一次性 start gate、独立完整性
-通道、确定性汇总、回滚与高风险收据的生成数据合同。当前下一决策切片是仅用生成数据完成
-完整 fault injection，并按冻结的
-`unity-yaml-document-range-calibration-matrix/v1` 校准仍为 `OPEN` 的阈值、target range
-和资源预留。该矩阵最大只生成 16 MiB 输入，明确覆盖大小、文档分布、引用/诊断密度、
-边界稀疏、range 数、短尾和 worker skew；没有生成性能交叉时必须 defer，不能强行生成
-profile。
-在实现、fault injection、语义 parity 与生成校准全部通过前，不启用 Scene、不扩展 Prefab，
-也不执行新的代表性项目尝试。`manual-large-scene/v1` 已具备资格但仍默认关闭，持续暴露
+通道、确定性汇总、回滚与高风险收据。首个 2-16 MiB 生成矩阵、fault injection 和 profile
+review 已完成，但锁定 profile 在一次性代表性 planning 中同时暴露稀疏 document boundary
+与 GiB 来源容量不兼容，因此保持拒绝且不得重试。
+
+当前下一决策切片是仅用生成数据实现
+`unity-yaml-document-range-v4-scene-profile-v2-calibration-matrix/v1`。该矩阵分阶段覆盖
+256 MiB 至 2047 MiB 来源、绝对 target/window 候选、稀疏 document、31/32/33 lane、
+高密度输出和完整资源故障路径；通过只产生新的未激活 profile v2 review candidate。
+在新矩阵、语义 parity 和资源门禁全部通过前，不启用 Scene、不扩展 Prefab，也不读取新的
+代表性来源。`manual-large-scene/v1` 已具备资格但仍默认关闭，持续暴露
 `manual_required`、stale/unknown 和最后手动结果，并把未完成 Scene 覆盖记为 `DEFERRED`。
 
 完成该决策后再继续代表性大型项目的覆盖、资源、自动维护与恢复验收，并把功能通过、

@@ -955,6 +955,21 @@ sparse document boundaries and the intended source-size class, and a new
 explicit representative authorization. The current Scene profile is not
 eligible for production activation.
 
+### 14.4 Scene profile v2 generated calibration
+
+The next accepted implementation slice is the generated-only
+[Scene profile v2 calibration contract](unity-yaml-document-range-v4-scene-profile-v2-calibration.md).
+It retains the v4 engine, one-range/one-worker/one-Parser invariant, and the
+immutable 32-lane limit while expanding generated planning and execution
+evidence to absolute 256 MiB through 2047 MiB source classes, sparse complete
+document boundaries, and high-density spill/resource workloads.
+
+The slice may produce only a new unpromoted `profile_version = 2` review
+candidate and configuration hash. It cannot mutate or retry the rejected
+profile, read a representative source, activate Scene, expand another Provider,
+or change publication policy. A generated pass still requires separate profile
+review and a new explicit representative authorization.
+
 ## 15. Prefab and later Provider expansion
 
 Prefab is the next independent candidate because it is structured Unity YAML,
