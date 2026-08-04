@@ -433,6 +433,50 @@ with zero committed Facts. It does not perform the complete integrity scan,
 coordinate rebasing, read-amplification reconciliation, semantic reduction,
 staging/publication, Unity work, or representative-project acceptance.
 
+## Automatic document-range v4 integrity and deterministic reduction
+
+The integrity/reduction slice attaches real data-path work to the reviewed v4
+admission and one-shot start gate. One independent sequential lane computes the
+authoritative standard SHA-256, validates strict UTF-8 and the complete Unity
+YAML envelope, counts documents and physical lines, and records the global
+coordinate base for every final range. It starts behind the same gate as all
+Parser workers and never publishes progressive coordinates to them.
+
+Run the generated-only integrity/reduction contract explicitly:
+
+```powershell
+& 'Packages/com.rice.unity-resdb/Tools~/unity-yaml-provider-poc/scripts/Run-Contract-Tests.ps1' `
+  -ProjectRoot '<output-unity-project>' `
+  -Suite DocumentRangeV4IntegrityReduction
+```
+
+Generated corpus and reports remain under:
+
+```text
+<output-unity-project>/Library/ResDB/poc/unity-yaml-provider-v1/document-range-v4/integrity-reduction/runs/<run-id>/
+<output-unity-project>/Library/ResDB/reports/unity-yaml-provider-v1/document-range-v4/integrity-reduction/runs/<run-id>/
+```
+
+Each final range owns one independent Provider and retains only local document
+and line coordinates while parsing. After every worker and integrity task has
+joined, reduction processes terminal results in canonical byte order, replays
+worker-local Fact and diagnostic digest spill, validates local batch/count and
+digest receipts, rebases complete Facts and diagnostics, and revalidates the
+source and meta identities. Only a complete parity result is exposed; invalid
+UTF-8, source/meta drift, or reduction failure returns zero Facts and discards
+any provisional result.
+
+Receipts account separately for planning probes, all Parser ranges, integrity,
+identity metadata operations, spill writes, and spill replay. Logical source
+read amplification is reported independently from process or operating-system
+physical I/O, which is explicitly unavailable in this slice. A worker-
+composable source digest remains unused and cannot replace standard SHA-256.
+Passing decision
+`ready_for_document_range_v4_generated_calibration_and_fault_injection`
+permits only the generated calibration and exhaustive fault-injection stage.
+It does not activate a profile, publish a generation, call Unity, use a
+representative source, or approve production integration.
+
 ## Bounded representative-sample adjudication
 
 The real-sample mode consumes an independently verified parser-selection

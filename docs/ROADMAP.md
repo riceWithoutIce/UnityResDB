@@ -225,7 +225,9 @@ handle、batch 与 spill，全部结束后才按 range 顺序汇总。锁定代�
 
 已接受新的设计合同
 [Unity YAML Automatic Document-Range Parallelism v4](contracts/unity-yaml-document-range-parallelism-v4.md)，
-但尚未实现或启用。v4 只配置 `parallel_activation_threshold_bytes`、`target_range_bytes`、
+其生成数据实现已完成 profile、Provider admission、自动 planning、capacity/start gate、回滚收据
+以及独立完整性与确定性汇总切片，但尚未校准或启用。v4 只配置
+`parallel_activation_threshold_bytes`、`target_range_bytes`、
 绝对 boundary/tail/merged-range 限制及资源预算；不配置 worker 或 Parser 数量。最终完整
 document range 数直接决定 worker 与 Parser 数，保持 `1 range = 1 worker = 1 Parser`。
 `ceil(size / target)` 只用于预估，最终计划来自锁定 source 长度与 YAML document 边界，
@@ -396,10 +398,10 @@ AssetDatabase producer 不再作为大型项目生产路线。
 预算必须固定、有界且不放宽其他资源门禁，不能为一次失败临时提高。
 
 `unity-yaml-document-range-parallelism/v1`、`v2` 与锁定代表性 `v3` 均已拒绝；v3 的
-生成数据 closure 只确认独立 worker/Parser 架构成立。当前下一决策切片是按
-`unity-yaml-document-range-parallelism/v4` 实现自动 range/worker 规划、Provider capability
-filter、32 lane 硬上限、资源 admission、一次性 start gate、独立完整性通道、确定性汇总、
-回滚与高风险收据，然后仅用生成数据校准仍为 `OPEN` 的阈值、target range 和资源预留。
+生成数据 closure 只确认独立 worker/Parser 架构成立。v4 已实现自动 range/worker 规划、
+Provider capability filter、32 lane 硬上限、资源 admission、一次性 start gate、独立完整性
+通道、确定性汇总、回滚与高风险收据的生成数据合同。当前下一决策切片是仅用生成数据完成
+完整 fault injection，并校准仍为 `OPEN` 的阈值、target range 和资源预留。
 在实现、fault injection、语义 parity 与生成校准全部通过前，不启用 Scene、不扩展 Prefab，
 也不执行新的代表性项目尝试。`manual-large-scene/v1` 已具备资格但仍默认关闭，持续暴露
 `manual_required`、stale/unknown 和最后手动结果，并把未完成 Scene 覆盖记为 `DEFERRED`。

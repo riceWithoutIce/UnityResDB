@@ -1452,6 +1452,7 @@ internal sealed class DocumentRangeV2Stream : Stream
     private readonly Action<DocumentRangeV2PlannedRange, long>? progress;
     private readonly CancellationToken cancellationToken;
     private long position;
+    private long newlineCount;
     private bool disposed;
 
     public DocumentRangeV2Stream(
@@ -1473,6 +1474,8 @@ internal sealed class DocumentRangeV2Stream : Stream
     }
 
     public long BytesRead => position;
+
+    public long NewlineCount => newlineCount;
 
     public override bool CanRead => !disposed;
 
@@ -1513,6 +1516,13 @@ internal sealed class DocumentRangeV2Stream : Stream
         {
             throw new EndOfStreamException(
                 "A v2 range reached EOF before its assigned boundary.");
+        }
+        for (var index = 0; index < count; index++)
+        {
+            if (buffer[index] == (byte)'\n')
+            {
+                newlineCount++;
+            }
         }
         position = checked(position + count);
         progress?.Invoke(range, position);

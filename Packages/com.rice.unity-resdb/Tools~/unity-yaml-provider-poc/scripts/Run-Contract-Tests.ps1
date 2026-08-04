@@ -12,6 +12,7 @@ param(
         'DocumentRangeV4Planning',
         'DocumentRangeV4Capacity',
         'DocumentRangeV4Rollback',
+        'DocumentRangeV4IntegrityReduction',
         'DocumentRangeV3Closure',
         'DocumentRangeV2RealSample',
         'DocumentRangeV3RealSample')]
@@ -83,6 +84,9 @@ if ($Suite -eq 'DocumentRange') {
 } elseif ($Suite -eq 'DocumentRangeV4Rollback') {
     $arguments.Add('--mode')
     $arguments.Add('document-range-v4-rollback-contract')
+} elseif ($Suite -eq 'DocumentRangeV4IntegrityReduction') {
+    $arguments.Add('--mode')
+    $arguments.Add('document-range-v4-integrity-reduction-contract')
 } elseif ($Suite -eq 'DocumentRangeV3Closure') {
     $arguments.Add('--mode')
     $arguments.Add('document-range-v3-four-worker-closure')
@@ -107,6 +111,7 @@ $logSuffix = switch ($Suite) {
     'DocumentRangeV4Planning' { '.document-range-v4-planning' }
     'DocumentRangeV4Capacity' { '.document-range-v4-capacity' }
     'DocumentRangeV4Rollback' { '.document-range-v4-rollback' }
+    'DocumentRangeV4IntegrityReduction' { '.document-range-v4-integrity-reduction' }
     'DocumentRangeV3Closure' { '.document-range-v3-four-worker-closure' }
     'DocumentRangeV2RealSample' { '.document-range-v2-real-sample-contract' }
     'DocumentRangeV3RealSample' { '.document-range-v3-real-sample-contract' }
@@ -188,6 +193,9 @@ $reportRelative = switch ($Suite) {
     }
     'DocumentRangeV4Rollback' {
         "document-range-v4\rollback-admission-receipt\runs\$RunId"
+    }
+    'DocumentRangeV4IntegrityReduction' {
+        "document-range-v4\integrity-reduction\runs\$RunId"
     }
     'DocumentRangeV3Closure' {
         "document-range-v3\four-worker-closure\runs\$RunId"

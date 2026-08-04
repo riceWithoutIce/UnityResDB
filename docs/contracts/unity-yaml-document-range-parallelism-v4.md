@@ -690,6 +690,41 @@ scan, document and physical-line coordinate rebasing, read-amplification
 reconciliation, deterministic semantic reduction, actual staging/publication,
 or representative-project acceptance.
 
+The independent integrity and deterministic-reduction slice is exercised by
+suite `DocumentRangeV4IntegrityReduction` in mode
+`document-range-v4-integrity-reduction-contract`. Its generated reports are
+written below:
+
+```text
+Library/ResDB/reports/unity-yaml-provider-v1/
+  document-range-v4/integrity-reduction/runs/<run-id>/
+```
+
+A passing report decision is
+`ready_for_document_range_v4_generated_calibration_and_fault_injection`. The
+suite proves that the standard sequential SHA-256/strict UTF-8/envelope lane
+can reach EOF while selected workers remain delayed, workers consume only
+their immutable intervals with local coordinates, and canonical post-join
+reduction matches a complete single-stream semantic oracle for byte,
+document, physical-line, Fact, Evidence, diagnostic, batch, spill, coordinate,
+and digest evidence. Different worker completion orders produce the same
+global result.
+
+The generated transaction receipt separates planning, Parser, integrity,
+identity/revalidation, spill-write, and spill-replay logical bytes. It reports
+logical source-read amplification independently from explicitly unavailable
+process/operating-system physical-I/O counters. Source/meta drift, integrity
+failure, or reduction failure exposes zero committed Facts, discards any
+provisional result, joins and disposes every context, removes owned generated
+session artifacts, and preserves the previous active generation. No source
+copy or YAML fragment is created. The authoritative digest remains standard
+SHA-256; a worker-composable whole-file digest is neither calculated nor used.
+
+This passing decision permits only the following generated calibration and
+exhaustive fault-injection stage. It does not select numeric profile values,
+activate Scene or any other Provider, implement SQLite staging/publication,
+authorize representative-project evidence, or approve production use.
+
 ## 14. Calibration gates and open values
 
 The following values remain `OPEN`:
