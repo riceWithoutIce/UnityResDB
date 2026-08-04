@@ -14,6 +14,7 @@ param(
         'DocumentRangeV4Rollback',
         'DocumentRangeV4IntegrityReduction',
         'DocumentRangeV4Calibration',
+        'DocumentRangeV4RealSample',
         'DocumentRangeV3Closure',
         'DocumentRangeV2RealSample',
         'DocumentRangeV3RealSample')]
@@ -91,6 +92,9 @@ if ($Suite -eq 'DocumentRange') {
 } elseif ($Suite -eq 'DocumentRangeV4Calibration') {
     $arguments.Add('--mode')
     $arguments.Add('document-range-v4-generated-calibration')
+} elseif ($Suite -eq 'DocumentRangeV4RealSample') {
+    $arguments.Add('--mode')
+    $arguments.Add('document-range-v4-real-sample-contract')
 } elseif ($Suite -eq 'DocumentRangeV3Closure') {
     $arguments.Add('--mode')
     $arguments.Add('document-range-v3-four-worker-closure')
@@ -105,6 +109,15 @@ $arguments.Add('--project-root')
 $arguments.Add(('"' + $script:ProviderProjectRoot + '"'))
 $arguments.Add('--run-id')
 $arguments.Add($RunId)
+if ($Suite -eq 'DocumentRangeV4RealSample') {
+    $profilePath = Join-Path $script:ProviderRepositoryRoot (
+        'docs\contracts\profiles\unity-yaml-document-range-v4-scene-review-v1.json')
+    if (-not (Test-Path -LiteralPath $profilePath -PathType Leaf)) {
+        throw "The locked document-range v4 Scene profile is missing: $profilePath"
+    }
+    $arguments.Add('--profile-path')
+    $arguments.Add(('"' + $profilePath + '"'))
+}
 
 $logSuffix = switch ($Suite) {
     'DocumentRange' { '.document-range' }
@@ -117,6 +130,7 @@ $logSuffix = switch ($Suite) {
     'DocumentRangeV4Rollback' { '.document-range-v4-rollback' }
     'DocumentRangeV4IntegrityReduction' { '.document-range-v4-integrity-reduction' }
     'DocumentRangeV4Calibration' { '.document-range-v4-generated-calibration' }
+    'DocumentRangeV4RealSample' { '.document-range-v4-real-sample-contract' }
     'DocumentRangeV3Closure' { '.document-range-v3-four-worker-closure' }
     'DocumentRangeV2RealSample' { '.document-range-v2-real-sample-contract' }
     'DocumentRangeV3RealSample' { '.document-range-v3-real-sample-contract' }
@@ -204,6 +218,9 @@ $reportRelative = switch ($Suite) {
     }
     'DocumentRangeV4Calibration' {
         "document-range-v4\generated-calibration\runs\$RunId"
+    }
+    'DocumentRangeV4RealSample' {
+        "document-range-v4\representative-scene-entry-contract\runs\$RunId"
     }
     'DocumentRangeV3Closure' {
         "document-range-v3\four-worker-closure\runs\$RunId"

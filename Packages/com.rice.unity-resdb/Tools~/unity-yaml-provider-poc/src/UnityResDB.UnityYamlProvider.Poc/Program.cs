@@ -45,6 +45,12 @@ internal static class Program
                     "document-range-v4-generated-calibration" =>
                         new DocumentRangeV4GeneratedCalibrationRunner().Run(
                             PocOptions.Parse(modeArguments)),
+                    "document-range-v4-real-sample-contract" =>
+                        new DocumentRangeV4RealSampleContractRunner().Run(
+                            DocumentRangeV4RealSampleContractOptions.Parse(modeArguments)),
+                    "document-range-v4-real-sample" =>
+                        new DocumentRangeV4RealSampleRunner().Run(
+                            DocumentRangeV4RealSampleOptions.Parse(modeArguments)),
                     "document-range-v3-four-worker-closure" =>
                         new DocumentRangeV3ClosureBenchmarkRunner().Run(
                             PocOptions.Parse(modeArguments)),

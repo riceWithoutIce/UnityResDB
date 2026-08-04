@@ -514,6 +514,62 @@ spill, and commit-boundary cases. A passing performance crossover may emit
 activate the profile. No representative source, Unity, AssetDatabase,
 publication, Scene enablement, or Prefab enablement is part of this stage.
 
+## Document-range v4 locked Scene entry
+
+The reviewed generated candidate is frozen at:
+
+```text
+docs/contracts/profiles/unity-yaml-document-range-v4-scene-review-v1.json
+```
+
+It is accepted only by its exact profile id, version, and canonical
+configuration hash. Loading it promotes the candidate into a fresh
+process-local store for this adjudication; it does not configure or activate a
+production Provider route.
+
+Run the generated entry contract first:
+
+```powershell
+& 'Packages/com.rice.unity-resdb/Tools~/unity-yaml-provider-poc/scripts/Run-Contract-Tests.ps1' `
+  -ProjectRoot '<output-unity-project>' `
+  -Suite DocumentRangeV4RealSample
+```
+
+Generated corpus and reports remain under:
+
+```text
+<output-unity-project>/Library/ResDB/poc/unity-yaml-provider-v1/document-range-v4/representative-scene-entry-contract/runs/<run-id>/
+<output-unity-project>/Library/ResDB/reports/unity-yaml-provider-v1/document-range-v4/representative-scene-entry-contract/runs/<run-id>/
+```
+
+After a separate explicit authorization, the one-shot representative entry is:
+
+```powershell
+& 'Packages/com.rice.unity-resdb/Tools~/unity-yaml-provider-poc/scripts/Run-DocumentRangeV4RealSample.ps1' `
+  -SourceProjectRoot '<read-only-source-unity-project>' `
+  -OutputProjectRoot '<output-unity-project>' `
+  -ManifestPath '<output-unity-project>/Library/ResDB/<manifest>.json' `
+  -VerificationPath '<output-unity-project>/Library/ResDB/<verification>.json' `
+  -ComparisonAddendumPath '<output-unity-project>/Library/ResDB/<comparison-addendum>.json' `
+  -ConfirmLockedMaximumScene
+```
+
+The runner deterministically selects the largest eligible locked Scene, claims
+one atomic attempt marker, and begins the 30-second complete-file deadline
+before opening source/meta handles. Before Parser start it reads only a bounded
+4096-byte classification prefix and bounded local boundary probes. Each final
+range owns one worker and one independent Parser; the integrity lane performs
+the complete strict UTF-8/envelope read and validates the independently locked
+standard SHA-256 before commit. More than 32 final ranges, unavailable
+resources, timeout, drift, integrity or reduction failure, and incomplete
+cleanup all fail with zero committed Facts and no retry, lane clamp, source
+copy, YAML fragment, or ordinary-Parser fallback.
+
+The source and `.meta` are opened read-only and revalidated after the attempt.
+All reports, staging, spill, logs, and the marker remain below the output
+project's `Library/ResDB`. The entry does not start Unity or AssetDatabase. A
+pass permits only a separate production-integration review.
+
 ## Bounded representative-sample adjudication
 
 The real-sample mode consumes an independently verified parser-selection

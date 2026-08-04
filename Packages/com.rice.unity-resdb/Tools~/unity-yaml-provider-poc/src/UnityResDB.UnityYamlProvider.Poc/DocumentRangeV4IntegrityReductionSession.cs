@@ -51,6 +51,15 @@ internal sealed class DocumentRangeV4IntegrityReductionSession
                 "Planning evidence cannot cover the complete source before Parser start.",
                 nameof(request));
         }
+        if (request.ExpectedSourceSha256 != null &&
+            (request.ExpectedSourceSha256.Length != 64 ||
+             request.ExpectedSourceSha256.Any(value =>
+                 value is not (>= '0' and <= '9') and not (>= 'a' and <= 'f'))))
+        {
+            throw new ArgumentException(
+                "The expected source SHA-256 must be a lowercase canonical digest.",
+                nameof(request));
+        }
     }
 
     private sealed class Operation
@@ -352,6 +361,16 @@ internal sealed class DocumentRangeV4IntegrityReductionSession
                 request.MetaPath,
                 request.LockedMetaIdentity,
                 "meta");
+            if (request.ExpectedSourceSha256 != null &&
+                !string.Equals(
+                    integrityResult.Sha256,
+                    request.ExpectedSourceSha256,
+                    StringComparison.Ordinal))
+            {
+                throw Failure(
+                    DocumentRangeV4IntegrityReductionCodes.LockedSourceDigestMismatch,
+                    "The authoritative source digest differs from locked evidence.");
+            }
             var reduced = ReduceCanonical(integrityResult, cancellationToken);
             provisionalReduction = reduced;
             request.Hooks?.BeforeGeneratedCommit?.Invoke();

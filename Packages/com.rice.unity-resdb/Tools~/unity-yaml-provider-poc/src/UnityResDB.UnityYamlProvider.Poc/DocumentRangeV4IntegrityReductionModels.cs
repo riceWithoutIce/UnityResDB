@@ -22,6 +22,7 @@ internal static class DocumentRangeV4IntegrityReductionCodes
         "invalid_unity_document_header";
     public const string UnityHeaderLimit = "unity_header_limit";
     public const string CoordinateBaseMissing = "coordinate_base_missing";
+    public const string LockedSourceDigestMismatch = "locked_source_digest_mismatch";
 }
 
 internal sealed record DocumentRangeV4IntegrityReductionHooks(
@@ -47,7 +48,8 @@ internal sealed record DocumentRangeV4IntegrityReductionRequest(
     DocumentRangeV4IntegrityReductionHooks? Hooks = null,
     IDocumentRangeV4CapacityResourceProbe? ResourceProbe = null,
     DocumentRangeV4CapacityFaultInjection? CapacityFault = null,
-    IReadOnlyList<DocumentRangeV4CapacityFaultInjection>? CapacityFaults = null);
+    IReadOnlyList<DocumentRangeV4CapacityFaultInjection>? CapacityFaults = null,
+    string? ExpectedSourceSha256 = null);
 
 internal sealed record DocumentRangeV4CoordinateBase(
     int RangeIndex,

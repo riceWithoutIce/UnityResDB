@@ -1,8 +1,9 @@
 # Unity YAML Automatic Document-Range Parallelism v4 Contract
 
-Status: design accepted for implementation planning and generated-only
-calibration. No runtime implementation, production activation, representative
-project run, or Provider expansion is approved by this contract.
+Status: generated implementation and calibration are complete. The reviewed
+Scene profile is locked only for one explicit representative-sample
+adjudication, and its generated entry contract has passed. No production
+activation, representative-project result, or Provider expansion is approved.
 
 Contract identity:
 
@@ -30,9 +31,10 @@ Version 4 evaluates a new, separately versioned policy:
 > configured worker count, determines concurrency after capacity and resource
 > admission.
 
-Version 4 does not reinterpret or reopen a v1, v2, or v3 marker. It authorizes
-contract and task decomposition only. Implementation, generated calibration,
-Provider activation, and any representative run remain separate gates.
+Version 4 does not reinterpret or reopen a v1, v2, or v3 marker. Generated
+implementation, generated calibration, the representative entry contract, the
+one-shot representative result, production activation, and later Provider
+expansion remain separate gates.
 
 ## 2. Core invariants
 
@@ -466,6 +468,8 @@ independent of worker start, scheduling, or completion order. It verifies:
 - local document and physical-line coordinates rebase to the integrity bases;
 - summed document counts equal the independent integrity count;
 - Fact, Evidence, diagnostic, batch, and spill counts and digests match;
+- the authoritative standard SHA-256 matches any independently locked source
+  digest supplied by a representative-sample entry;
 - source and meta identity still match admission; and
 - all resource ledgers are balanced or have registered cleanup work.
 
@@ -495,6 +499,7 @@ The v4-specific terminal codes include:
 | `parallel_worker_execution_failed` | A generated worker lifecycle probe failed after the gate opened. |
 | `parallel_integrity_execution_failed` | The independent generated integrity lifecycle probe failed after the gate opened. |
 | `parallel_reduction_failed` | The generated reduction lifecycle probe failed after join and before commit. |
+| `locked_source_digest_mismatch` | The complete authoritative SHA-256 differed from independently locked representative evidence before commit. |
 | `cancelled` | The caller cancelled the attempt. |
 | `file_timeout` | The shared complete-file deadline expired. |
 | `sibling_cancelled` | A child observed bounded cancellation after another root; this is secondary only. |
@@ -863,6 +868,58 @@ tracked runtime profile, Provider capability, Scene routing, publication path,
 or fallback policy changes at this checkpoint. No representative source or
 Unity execution contributed to the result. Locking the candidate and running
 representative Scene acceptance each require a separate explicit decision.
+
+### 14.2 Locked Scene profile and representative entry
+
+The reviewed candidate is now frozen as the machine-checkable profile at:
+
+```text
+docs/contracts/profiles/
+  unity-yaml-document-range-v4-scene-review-v1.json
+```
+
+Its immutable identity is profile `generated-scene-profile-review-v1`, version
+`1`, with configuration hash
+`390e6e9569006059dbe7ea508eab1e8c1493063bd3bfcbe23c7e241b34e54aa7`.
+The representative runner reads this exact profile, validates and promotes it
+into a new process-local profile store at epoch `1`, and rejects any semantic
+change. That process-local promotion exists only to exercise the accepted v4
+components. It does not install a tracked production active profile, change
+ordinary routing, publish a generation, or enable another Provider.
+
+The generated entry suite is `DocumentRangeV4RealSample` in mode
+`document-range-v4-real-sample-contract`. It uses generated sources only and
+must prove strict profile identity, explicit acknowledgement, complete
+independent manifest/verification/addendum evidence, deterministic selection
+of the largest eligible Scene, atomic attempt-marker ownership, bounded prefix
+classification and local planning, one range/worker/Parser ownership, complete
+locked SHA-256 verification before commit, zero-commit digest drift, source and
+meta immutability, terminal resource balance, and spill cleanup. Its passing
+decision is `ready_for_locked_document_range_v4_maximum_scene`.
+
+The formal representative entry is separately explicit and one-shot:
+
+- it requires acknowledgement
+  `run_locked_document_range_v4_maximum_scene_once`;
+- it selects only the largest locked `unity_yaml_scene` at or above the exact
+  Scene threshold, ordering equal sizes by ordinal logical path;
+- it claims an atomic profile- and evidence-bound marker before source/meta
+  handle acquisition;
+- its 30-second complete-file deadline begins before source/meta acquisition;
+- before Parser start it reads only the bounded classification prefix and
+  bounded local planning probes, never a complete source pre-read;
+- it supplies the independently locked source SHA-256 to the integrity lane and
+  rejects a mismatch before commit with zero exposed Facts;
+- `N > 32`, resource pressure, timeout, drift, integrity failure, reduction
+  failure, or incomplete cleanup terminates without lane clamping, retry, or
+  ordinary-Parser fallback; and
+- source and meta remain read-only, while reports, staging, spill, and the
+  attempt marker remain below the selected output project's `Library/ResDB`.
+
+The entry starts neither Unity nor AssetDatabase. No representative source has
+been executed at this checkpoint. A pass from the one-shot representative run
+would permit only a separate production-integration review; a failure rejects
+this Scene profile without changing existing production or manual policy.
 
 ## 15. Prefab and later Provider expansion
 

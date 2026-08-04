@@ -1,0 +1,28 @@
+{
+  "profile_schema": "unity-yaml-document-range-profile/v4",
+  "contract_id": "unity-yaml-document-range-parallelism/v4",
+  "profile_id": "generated-scene-profile-review-v1",
+  "profile_version": 1,
+  "enabled": true,
+  "target_range_bytes": 4194304,
+  "boundary_search_before_bytes": 262144,
+  "boundary_search_after_bytes": 262144,
+  "small_tail_bytes": 262144,
+  "maximum_merged_range_bytes": 4456448,
+  "deadline_milliseconds": 30000,
+  "maximum_process_working_set_bytes": 1744830464,
+  "maximum_session_spill_bytes": 16777216,
+  "worker_batch_target_bytes": 16384,
+  "worker_batch_item_limit": 256,
+  "per_lane_memory_reservation_bytes": 50331648,
+  "coordinator_memory_reservation_bytes": 1048576,
+  "integrity_memory_reservation_bytes": 1048576,
+  "reduction_memory_reservation_bytes": 4194304,
+  "provider_profiles": [
+    {
+      "provider_kind": "unity_yaml_scene",
+      "enabled": true,
+      "parallel_activation_threshold_bytes": 16777216
+    }
+  ]
+}
