@@ -401,7 +401,11 @@ AssetDatabase producer 不再作为大型项目生产路线。
 生成数据 closure 只确认独立 worker/Parser 架构成立。v4 已实现自动 range/worker 规划、
 Provider capability filter、32 lane 硬上限、资源 admission、一次性 start gate、独立完整性
 通道、确定性汇总、回滚与高风险收据的生成数据合同。当前下一决策切片是仅用生成数据完成
-完整 fault injection，并校准仍为 `OPEN` 的阈值、target range 和资源预留。
+完整 fault injection，并按冻结的
+`unity-yaml-document-range-calibration-matrix/v1` 校准仍为 `OPEN` 的阈值、target range
+和资源预留。该矩阵最大只生成 16 MiB 输入，明确覆盖大小、文档分布、引用/诊断密度、
+边界稀疏、range 数、短尾和 worker skew；没有生成性能交叉时必须 defer，不能强行生成
+profile。
 在实现、fault injection、语义 parity 与生成校准全部通过前，不启用 Scene、不扩展 Prefab，
 也不执行新的代表性项目尝试。`manual-large-scene/v1` 已具备资格但仍默认关闭，持续暴露
 `manual_required`、stale/unknown 和最后手动结果，并把未完成 Scene 覆盖记为 `DEFERRED`。
