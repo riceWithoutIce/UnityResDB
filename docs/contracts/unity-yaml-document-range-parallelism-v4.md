@@ -1,0 +1,556 @@
+# Unity YAML Automatic Document-Range Parallelism v4 Contract
+
+Status: design accepted for implementation planning and generated-only
+calibration. No runtime implementation, production activation, representative
+project run, or Provider expansion is approved by this contract.
+
+Contract identity:
+
+```text
+unity-yaml-document-range-parallelism/v4
+```
+
+## 1. Decision and predecessor boundary
+
+The first three document-range experiments remain frozen evidence:
+
+- v1 rejected a complete sequential boundary index before Parser start;
+- v2 rejected a shared runtime range queue and single Aggregator path; and
+- v3 proved four independent Parser data paths and deterministic post-join
+  reduction, but its one authorized representative attempt rejected the fixed
+  four-worker configuration at the shared deadline. Its later generated-only
+  closure pass proves the isolated architecture, not representative
+  performance or production readiness.
+
+Version 4 evaluates a new, separately versioned policy:
+
+> A stable eligible Unity YAML source is divided near absolute byte targets at
+> complete document boundaries. Every final range owns exactly one independent
+> worker and one independent Parser. The final range count, rather than a
+> configured worker count, determines concurrency after capacity and resource
+> admission.
+
+Version 4 does not reinterpret or reopen a v1, v2, or v3 marker. It authorizes
+contract and task decomposition only. Implementation, generated calibration,
+Provider activation, and any representative run remain separate gates.
+
+## 2. Core invariants
+
+The implementation must preserve all of these invariants:
+
+```text
+1 range = 1 worker = 1 Parser
+worker_count = parser_count = final_range_count
+final_range_count <= 32
+```
+
+- `range` in this invariant means one final planned complete-document range.
+- `worker_count` and `parser_count` are not configuration fields.
+- Source percentages never define a range boundary.
+- `ceil(source_length_bytes / target_range_bytes)` is a planning estimate only.
+- The final count is derived from the locked source length, the active profile,
+  and complete Unity YAML document boundaries.
+- A short final range is valid. The planner does not pad it, split a document,
+  or rebalance bytes across a document boundary merely to equalize workers.
+- Every final range appears exactly once and covers one contiguous half-open
+  byte interval. All ranges together cover `[0, source_length_bytes)` with no
+  gap, overlap, or duplicate.
+- The range plan is immutable after admission. Any identity change is a
+  terminal `parallel_plan_identity_changed` failure.
+
+The absolute structural lane limit is `32`. It is an engine safety invariant,
+not a user setting, profile value, command-line option, or machine-specific
+override.
+
+## 3. Versioned profile shape
+
+The v4 profile controls workload size and bounded resources, not concurrency
+cardinality. Its reviewed schema must represent at least:
+
+```text
+contract_id
+profile_id
+profile_version
+enabled
+target_range_bytes
+boundary_search_before_bytes
+boundary_search_after_bytes
+small_tail_bytes
+maximum_merged_range_bytes
+deadline_milliseconds
+maximum_process_working_set_bytes
+maximum_session_spill_bytes
+worker_batch_target_bytes
+worker_batch_item_limit
+per_lane_memory_reservation
+coordinator_memory_reservation
+integrity_memory_reservation
+reduction_memory_reservation
+provider_profiles[provider_kind].enabled
+provider_profiles[provider_kind].parallel_activation_threshold_bytes
+configuration_hash
+```
+
+Every byte, count, and duration value is an absolute positive integer with an
+explicit unit. The schema must reject percentages, automatic values, negative
+or zero budgets, unrecognized fields, and any `worker_count`, `parser_count`,
+or configurable lane-cap field.
+
+Cross-field validation must prove that boundary windows, small-tail handling,
+maximum merged range size, batch limits, deadline, Working Set, spill, and
+reservation formulas can produce a bounded plan. A malformed, incompatible,
+or out-of-range candidate profile returns `parallel_profile_invalid` before a
+new profile epoch or Parser attempt begins.
+
+Configuration uses candidate/active semantics:
+
+1. Parse and validate a candidate without changing the active profile.
+2. Produce its canonical configuration hash.
+3. Atomically promote it only after every schema and semantic check passes.
+4. Preserve the previous active profile when validation or promotion fails.
+
+A rejected update does not mutate a running attempt, retry the current source,
+or rerun it under either the rejected candidate or the preserved active
+profile. A later explicit maintenance decision may schedule new work through
+the ordinary control contract.
+
+The initial numeric values are intentionally not defined here. They require
+the generated-only calibration in section 14 and a separately reviewed profile
+identity.
+
+## 4. Provider admission filter
+
+The engine is generic, but activation is Provider-specific and fail-closed.
+Parallel admission requires all of the following:
+
+```text
+engine profile is active and enabled
+Provider capability supports document-range parallelism
+Provider profile is present and enabled
+stable source length >= Provider activation threshold
+source is classified as structured text Unity YAML
+source and meta identity admission succeeded
+```
+
+Extension text alone is insufficient. Provider routing, the reviewed
+capability registry, stable source/meta identity, and a bounded Unity YAML
+prefix/envelope check establish the candidate classification. Complete strict
+UTF-8 and envelope validity remain concurrent integrity and commit conditions;
+admission must not perform a complete validation read.
+
+The initial capability matrix is:
+
+| Provider kind | v4 state | Decision |
+| --- | --- | --- |
+| `unity_yaml_scene` | First implementation candidate | May be enabled only by an accepted calibrated profile. |
+| `unity_yaml_prefab` | Reserved and disabled | Next independent evidence candidate; Scene evidence cannot activate it. |
+| material, asset, animation, controller YAML | Disabled | Requires separate eligibility and workload evidence. |
+| code and shader identity targets | Unsupported | They do not enter the Unity YAML source Provider. |
+| opaque, binary, or unknown Provider kinds | Unsupported | Unknown capabilities default deny. |
+
+A source rejected by this filter follows the previously selected ordinary
+Provider route because no v4 attempt was admitted. This selection is not a
+runtime fallback. Once a v4 attempt is admitted, failure cannot switch that
+source to the ordinary Parser path, another Parser, manual mode, a smaller
+range target, or a different profile.
+
+## 5. Source immutability and range planning
+
+The source and its `.meta` sidecar are immutable inputs.
+
+- Open every source and meta handle read-only with reviewed sharing semantics.
+- Lock source length, timestamp, strong handle identity, current path identity,
+  and meta identity before range admission.
+- Never rewrite, truncate, rename, reserialize, import, or modify the source or
+  meta.
+- Never create a source mirror, copied source, or temporary YAML fragment.
+- Keep reports, staging, receipts, and spill under project-local generated
+  storage.
+- Revalidate source and meta identity before commit. Drift commits zero Facts.
+
+Planning begins from absolute byte targets `k * target_range_bytes`. Each
+candidate cut is moved only within the configured absolute before/after search
+window to a complete Unity YAML document boundary. Small-tail merge and maximum
+merged-range rules are deterministic profile rules. They cannot use source
+percentages or observed worker timing.
+
+Planning may perform bounded local probes but cannot read the complete source
+before Parser start. Logical planning bytes, including repeated or overlapping
+probe bytes, are measured separately.
+
+After boundary and tail handling, the coordinator freezes:
+
+- every half-open byte interval in canonical order;
+- local document starts known from bounded probes;
+- the final range count;
+- the source and meta strong identities;
+- the active configuration hash and engine binary hash; and
+- a canonical `plan_identity` over those values.
+
+No worker, integrity lane, reducer, retry path, or control request may change
+the plan. Failure to find a legal complete-document plan inside the active
+absolute limits returns `parallel_range_plan_failed`. It does not cut through a
+document, widen the search window, exceed the merged-range limit, or select a
+serial fallback.
+
+## 6. Capacity and resource admission
+
+Only one large parallel session may own admission in a process. A second
+candidate returns `parallel_session_busy`; it does not wait in an unbounded
+queue or start another coordinator.
+
+Capacity is checked against the final plan:
+
+```text
+N = final_range_count
+if N > 32: parallel_capacity_exceeded
+```
+
+The engine must never silently clamp `N`, combine legal ranges solely to fit
+the cap, start only a subset, change `target_range_bytes`, or fall back to the
+ordinary Parser. This preserves the meaning of the selected profile.
+
+After capacity succeeds and before any Parser starts, the coordinator performs
+one all-or-zero resource admission for:
+
+- `N` worker execution contexts, source handles, Parsers, Providers, buffers,
+  local batches, spill ledgers, and cancellation registrations;
+- the integrity lane and its independent source handle and buffers;
+- coordinator, plan, telemetry, join, and reduction state;
+- the complete logical memory reservation calculated from the reviewed
+  per-lane and shared formulas;
+- Working Set headroom, session spill capacity, deadline ownership, and
+  generated-storage availability; and
+- every cleanup registration required to reverse the admission.
+
+Logical budget reservation is not evidence that the operating system has
+physically committed memory. Buffers must be bounded or preallocated where
+practical, and runtime Working Set remains an independent hard gate.
+
+An unavailable budget or resource returns
+`parallel_resource_admission_failed`. Partial admission is rolled back before
+return. No Parser starts, the old active generation remains queryable, the
+source failure is visible in freshness/coverage, and there is no automatic
+retry, profile mutation, or mode change.
+
+## 7. Ready barrier and one-shot start gate
+
+Every worker context must be fully constructed and enter `ready` before the
+coordinator releases one one-shot start gate. Readiness includes its immutable
+range, independent source handle, Parser, Provider, buffers, local result
+ownership, spill ledger, cancellation registration, and terminal receipt slot.
+The integrity context must also be ready before release.
+
+If any context fails to reach ready:
+
+- return `parallel_worker_start_failed` with the initiating failure retained;
+- start zero Parsers;
+- never release the start gate;
+- cancel and join every created context; and
+- release every admission reservation and generated artifact.
+
+After one atomic gate release, each worker parses only its own range. The
+Parser data paths contain no shared runtime range queue, work stealing,
+Aggregator, Parser, Provider, source stream, mutable buffer, batch, spill file,
+lock, semaphore, peer signal, or peer-completion wait. A worker cannot consume,
+drain, mutate, or publish another worker's output.
+
+The post-release control plane is limited to immutable request/plan data, one
+shared deadline and cancellation signal, bounded atomic telemetry, root-failure
+capture, and the coordinator's final join. Operating-system scheduling and
+storage contention are measured environmental effects, not software
+coordination between Parser lanes.
+
+## 8. Worker ownership
+
+Each final range owns one worker for the complete attempt lifetime. Each worker
+owns:
+
+- exactly one immutable byte interval;
+- one independently opened source handle matching the locked identity;
+- one range reader and bounded buffer set;
+- one independent Parser and Provider instance;
+- worker-local Facts, diagnostics, batches, and canonical digest state;
+- worker-local bounded spill and generated paths; and
+- one resource ledger and one terminal receipt.
+
+A worker never receives a second range. There is no dynamic reassignment,
+worklist, shared queue, work stealing, or replacement worker after start.
+Document boundaries can make ranges unequal, especially the final range. That
+imbalance is expected evidence and is not corrected by violating document
+integrity.
+
+Every acquired resource is registered before use. Success, failure,
+cancellation, timeout, and startup failure all close handles, dispose Parser
+and Provider instances, release buffers and registrations, finalize or remove
+spill, and balance the worker ledger.
+
+## 9. Independent integrity lane
+
+The first v4 implementation retains one independent concurrent integrity lane.
+It owns a complete sequential read that:
+
+- computes the authoritative standard SHA-256;
+- validates strict UTF-8 and the complete Unity YAML envelope;
+- counts every document and physical line; and
+- produces the global document and physical-line base for each final range.
+
+It does not consume Parser output, share a Parser source stream, publish bytes
+through a shared ordered hasher, or block a worker on progressive coordinate
+publication. Workers retain local coordinates while parsing. Global coordinate
+rebase occurs only after every worker and the integrity lane terminate.
+
+No complete integrity read may finish as a prerequisite to Parser start. An
+integrity failure cancels the attempt and commits zero Facts.
+
+Reports distinguish logical bytes consumed by:
+
+```text
+planning probes
+all Parser ranges
+the integrity lane
+identity and revalidation reads
+spill write and replay
+```
+
+They report total logical source-read amplification relative to locked source
+length. Logical bytes are not mislabeled as physical disk I/O; any available
+process or operating-system I/O counters are reported separately.
+
+A worker-composable whole-file digest may be evaluated only as a future,
+independent challenger. It cannot replace standard SHA-256 or the integrity
+lane under the first v4 profile.
+
+## 10. Join, deterministic reduction, and commit
+
+The coordinator performs one final join over every created worker and the
+integrity task. Reduction cannot begin while any child remains running.
+
+Reduction processes terminal range artifacts in canonical byte order,
+independent of worker start, scheduling, or completion order. It verifies:
+
+- plan identity and active configuration identity did not change;
+- every planned range produced exactly one matching terminal receipt;
+- byte intervals cover the complete source exactly once;
+- every worker consumed its complete assigned interval;
+- local document and physical-line coordinates rebase to the integrity bases;
+- summed document counts equal the independent integrity count;
+- Fact, Evidence, diagnostic, batch, and spill counts and digests match;
+- source and meta identity still match admission; and
+- all resource ledgers are balanced or have registered cleanup work.
+
+The reducer emits one deterministic whole-file result containing complete
+Facts, Evidence, diagnostics, global coordinates, integrity, and range
+receipts. No partial worker result is queryable or publishable.
+
+Commit is all-or-zero. It occurs only after reduction, identity revalidation,
+resource checks, and staging checks pass. Failure preserves the previous active
+generation and commits zero new Facts for the source.
+
+## 11. Failure and rollback semantics
+
+The v4-specific terminal codes include:
+
+| Code | Meaning |
+| --- | --- |
+| `parallel_profile_invalid` | A candidate profile failed schema or semantic validation before activation. |
+| `parallel_session_busy` | Another large parallel session owns process-wide admission. |
+| `parallel_range_plan_failed` | Complete-document ranges could not satisfy the active absolute planning limits. |
+| `parallel_capacity_exceeded` | The final plan requires more than 32 ranges/workers/Parsers. |
+| `parallel_resource_admission_failed` | Required bounded resources or headroom could not be reserved before start. |
+| `parallel_worker_start_failed` | A worker or integrity context failed before all contexts reached ready. |
+| `parallel_admission_invariant_violation` | Admission ordering or ownership contradicted the contract. |
+| `parallel_start_gate_violation` | A Parser started early, the gate released more than once, or a non-ready context ran. |
+| `parallel_plan_identity_changed` | The immutable plan, source identity, profile, or binary identity changed after admission. |
+| `rollback_incomplete` | One or more owned resources or generated artifacts remained after rollback. |
+
+Existing Parser, Provider, integrity, source/meta drift, cancellation, deadline,
+Working Set, spill, staging, and publication failures retain their specific
+codes. The first non-cancellation initiating failure remains the primary root
+cause. Sibling cancellation and cleanup symptoms cannot replace it.
+
+Rollback records secondary cleanup errors separately. If cleanup is incomplete,
+`rollback_incomplete` is always visible; it becomes the primary code only when
+there was no earlier initiating failure.
+
+Every failure path must:
+
+1. close the start gate if it has not been released;
+2. signal bounded cancellation when children may be running;
+3. join every created child;
+4. prevent reduction or discard provisional reduction output;
+5. roll back staging and commit zero Facts;
+6. remove owned spill and temporary generated artifacts;
+7. release session, budget, handle, Parser, task, and registration ownership;
+8. verify outstanding resource counts; and
+9. expose the failed source through freshness and coverage status while the old
+   active generation remains queryable.
+
+There is no automatic retry, serial fallback, Parser fallback, manual-mode
+switch, timeout extension, target-size change, lane clamp, or profile repair.
+
+## 12. High-risk observability boundary
+
+Capacity/resource admission and start-gate release are a high-risk concurrency
+boundary. The implementation must place one central safety comment immediately
+above the function that commits admission and releases the gate. The comment
+must preserve this invariant in equivalent wording:
+
+```text
+HIGH-RISK INVARIANT: Do not release the Parser start gate until the immutable
+plan is within the 32-lane cap, every resource reservation has succeeded, and
+every worker plus the integrity context is ready. Any failure must join and
+dispose all created contexts, commit zero Facts, and preserve the active
+generation.
+```
+
+The comment belongs at the single ownership boundary, not copied across worker
+code where it can drift.
+
+Each attempt writes a structured admission receipt. It records at least:
+
+- contract, profile, configuration hash, and engine binary hash;
+- source class and locked source size without embedding source content;
+- target size, planning estimate, final range count, and the fixed lane cap;
+- canonical range boundaries and plan identity;
+- configured budgets and calculated per-lane/shared reservations;
+- ready, started, completed, cancelled, failed, joined, and disposed counts;
+- integrity readiness and completion;
+- planning, Parser, integrity, identity, spill, and total logical bytes;
+- admission decision, primary error, secondary cleanup errors, and rollback
+  result;
+- committed Fact count and active-generation preservation result; and
+- outstanding handles, Parsers, tasks, buffers, registrations, staging entries,
+  and spill files at terminal disposal.
+
+State transitions are monotonic and observable:
+
+```text
+created
+  -> planned
+  -> capacity_checked
+  -> resources_reserved
+  -> workers_ready
+  -> start_gate_released
+  -> running
+  -> joined
+  -> reducing
+  -> committed | rollback
+  -> disposed
+```
+
+A failure may branch to `rollback` from any applicable state, but it cannot skip
+required join or disposal work. Impossible transitions, counter contradictions,
+plan mutations, double gate release, early Parser start, or nonzero terminal
+ownership are invariant failures rather than warnings.
+
+## 13. Generated contract and fault injection
+
+Before numeric calibration or Provider activation, generated contract tests
+must prove:
+
+- profile schema rejects worker/parser/lane-cap configuration and invalid
+  absolute values;
+- candidate/active promotion is atomic and preserves the old active profile on
+  failure;
+- selection is exact below, at, and above each Provider threshold;
+- unknown, disabled, opaque, binary, code, and shader routes default deny;
+- deterministic planning uses absolute targets and complete documents;
+- planning estimates do not replace final range counts;
+- one range creates exactly one worker and one Parser;
+- final short-range imbalance does not cause padding, reassignment, or stealing;
+- `N = 32` can enter resource admission and `N = 33` returns
+  `parallel_capacity_exceeded` with zero Parser starts;
+- process-wide competing admission returns `parallel_session_busy`;
+- every injected resource and readiness failure starts zero Parsers;
+- exactly one gate release starts all and only ready Parser contexts;
+- all Parser lanes can overlap with no shared data-path queue, semaphore, peer
+  wait, Parser, Provider, source stream, buffer, batch, or spill;
+- integrity reaches EOF independently while selected workers are delayed;
+- planning, Parser, integrity, and total read-amplification counters reconcile;
+- deterministic reduction produces complete Fact, diagnostic, document, line,
+  byte, and digest parity with the accepted single-stream semantic oracle;
+- worker failure, integrity failure, cancellation, deadline, source drift, meta
+  drift, plan mutation, spill exhaustion, reduction failure, and staging failure
+  commit zero Facts and preserve the initiating root cause;
+- injected cleanup failure exposes `rollback_incomplete` without hiding the
+  initiating failure; and
+- repeated success and failure attempts end with zero outstanding resources and
+  no owned spill or staging artifacts.
+
+Fault injection must include failures before reservation, during each worker
+construction position, immediately before and after gate release, during every
+worker lifecycle phase, during integrity, during join/reduction, and during
+rollback. Test receipts must make the violated or preserved invariant directly
+locatable.
+
+Generated sources and evidence remain below an explicitly selected output
+project's `Library/ResDB`. They contain no representative source content and do
+not require Unity, AssetDatabase, a consumer checkout, or network access.
+
+## 14. Calibration gates and open values
+
+The following values remain `OPEN`:
+
+- initial Scene `parallel_activation_threshold_bytes`;
+- initial `target_range_bytes`;
+- per-lane memory reservation formula and value;
+- coordinator, integrity, and reduction reservation formulas and values;
+- boundary-search, tail, merged-range, deadline, Working Set, spill, and batch
+  values associated with the first profile; and
+- the exact generated-only calibration matrix used to select them.
+
+The matrix must vary generated source size, document-size distribution,
+document count, reference density, diagnostic density, boundary sparsity,
+range count, and injected worker skew. It reports cold and warm wall time,
+Parser overlap, process CPU, Working Set, managed allocation, GC/LOH, logical
+read amplification, process I/O, spill, cancellation latency, reduction time,
+and terminal cleanup.
+
+Calibration must compare the v4 candidate with the accepted single-stream
+semantic baseline under the same generated inputs and complete-file deadline.
+Historical v3 values are evidence points only; they do not become v4 defaults.
+
+A calibration pass may propose one generic immutable profile identity for
+review. It does not activate Scene automatically, authorize a representative
+run, or prove performance in a consumer environment.
+
+## 15. Prefab and later Provider expansion
+
+Prefab is the next independent candidate because it is structured Unity YAML,
+but it remains disabled in the first Scene profile. Enabling it requires:
+
+- a reviewed Provider capability change;
+- a Prefab-specific activation threshold and workload evidence;
+- generated semantic, concurrency, resource, cancellation, and cleanup parity;
+- a new profile identity and configuration hash; and
+- an explicit activation decision.
+
+Scene thresholds, timing, document distributions, or a Scene pass cannot be
+copied into Prefab admission without that evidence. Material, asset, animation,
+controller, and future structured providers follow the same fail-closed rule.
+
+## 16. Non-goals
+
+This contract does not approve:
+
+- a configurable worker count, Parser count, or lane cap;
+- percentage-based range slicing or a cut inside a YAML document;
+- source modification, physical splitting, copied YAML, or temporary source
+  fragments;
+- unlimited threads, silent lane clamping, partial range execution, or worker
+  replacement;
+- a complete source pre-read before Parser start;
+- a shared runtime Parser queue, work stealing, shared Aggregator, shared
+  Parser/Provider/stream, or peer wait;
+- a worker-composable replacement for standard SHA-256 in the first profile;
+- partial Fact publication, reduced integrity, or success with incomplete
+  information;
+- automatic retry, serial fallback, Parser fallback, manual fallback, timeout
+  extension, or profile mutation after admission;
+- automatic activation for Prefab or any other Provider kind;
+- consumer-specific names, paths, source content, thresholds, overrides, or
+  tracked evidence;
+- production integration or activation; or
+- a representative project run without a separately accepted implementation,
+  generated calibration, locked profile, and explicit authorization.

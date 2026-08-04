@@ -201,9 +201,9 @@ SHA-256、UTF-8 校验和全部 document boundary index；锁定尝试在完成�
 deadline，未完成 range 解析并提交零 Facts。该结果不重试、不提高 deadline，也不通过改变
 lane 数重新解释。
 
-当前已接受默认关闭的
+历史上默认关闭的
 [Unity YAML Size-Targeted Document-Range Parallelism v2](contracts/unity-yaml-document-range-parallelism-v2.md)
-有限 POC，但尚未批准实现或集成。v2 把逻辑 range 数与并发 worker 数分离：达到 `256 MiB`
+有限 POC 已被其锁定代表性尝试拒绝。v2 把逻辑 range 数与并发 worker 数分离：达到 `256 MiB`
 的 `unity_yaml_scene` 按 `128 MiB` 目标大小规划 range，每个候选切点只在前后各 `16 MiB`
 窗口内校准到完整 Unity YAML document header。小于 `64 MiB` 的尾段仅在合并后不超过
 `192 MiB` 时并入前段；逻辑 range 最多 `32` 个，同时运行的 worker 和 range 最多 `4` 个。
@@ -215,6 +215,34 @@ document ordinal 和物理行号基值；range 获得基值后即可进入有界
 诊断、range receipt、source/meta 身份和资源账本仍必须完整汇总，任一失败整文件提交零
 Facts。source 上限、Working Set 上限和 spill 上限分别锁定为 `2047 MiB`、`1 GiB` 和
 `1 GiB`，不按 range 或 worker 数倍增。
+
+[Unity YAML Isolated Document-Range Parallelism v3](contracts/unity-yaml-document-range-parallelism-v3.md)
+移除了 v2 的共享 runtime queue 与单 Aggregator：四个独立 worker 各自持有 Parser、source
+handle、batch 与 spill，全部结束后才按 range 顺序汇总。锁定代表性尝试证明四路 Parser
+真实重叠且无 peer/shared-queue wait，但未在共享 deadline 内完成全部 ranges，因此固定四路
+配置被拒绝。随后生成数据 closure 通过，只证明隔离架构和确定性汇总成立，不改变代表性
+失败，也不批准生产集成。
+
+已接受新的设计合同
+[Unity YAML Automatic Document-Range Parallelism v4](contracts/unity-yaml-document-range-parallelism-v4.md)，
+但尚未实现或启用。v4 只配置 `parallel_activation_threshold_bytes`、`target_range_bytes`、
+绝对 boundary/tail/merged-range 限制及资源预算；不配置 worker 或 Parser 数量。最终完整
+document range 数直接决定 worker 与 Parser 数，保持 `1 range = 1 worker = 1 Parser`。
+`ceil(size / target)` 只用于预估，最终计划来自锁定 source 长度与 YAML document 边界，
+不按百分比切片，也不修改、复制或物理拆分源文件。
+
+v4 引擎保留不可配置的 `32` lane 结构上限；最终 range 数超过上限时明确返回
+`parallel_capacity_exceeded`，不得静默压缩并发、改配置或退回普通 Parser。进程内一次只
+允许一个大型并行 session，全部资源和 worker context 必须在一次性 start gate 释放前完成
+admission/ready；释放后各 Parser 数据通道不得共享队列、Parser、stream、锁、semaphore 或
+peer wait。独立完整性通道与 Parser 并发执行标准 SHA-256、严格 UTF-8/envelope 及全局坐标
+校验，最终按原始 range 顺序完整汇总。任一失败提交零 Facts、保留旧 active generation、
+完整 join/cleanup，并通过结构化 admission receipt 暴露根因、回滚和未释放资源。
+
+该机制按 Provider capability 默认拒绝：首个候选仅为经校准 profile 显式启用的 Scene；
+Prefab 预留为下一项独立证据候选但保持关闭，其他结构化 YAML、代码、shader、opaque、binary
+和未知类型均不得自动进入。初始 Scene 阈值、target range、内存预留公式及共享资源预算保持
+`OPEN`，必须先由生成数据校准和 fault injection 锁定，不能直接继承 v3 数值或按消费者调参。
 
 `.unity` 仍属于 v1 强制覆盖范围。普通场景使用 30 秒单文件预算；经校准并激活的
 `unity_yaml_scene` profile 可以按锁定文件大小阈值选择更大的固定预算。场景达到其有效
@@ -367,12 +395,13 @@ AssetDatabase producer 不再作为大型项目生产路线。
 校准的 `unity_yaml_scene` profile 可以获得更大的固定预算；Prefab 与其他类型保持关闭。
 预算必须固定、有界且不放宽其他资源门禁，不能为一次失败临时提高。
 
-`unity-yaml-document-range-parallelism/v1` 已因完整前置索引在锁定 deadline 内阻塞实际 range
-完成而被拒绝。下一决策切片是实现并执行默认关闭的
-`unity-yaml-document-range-parallelism/v2` POC：按固定 `128 MiB` 目标大小建立多个完整
-document ranges，以最多 4 个 worker 动态消费，并让完整 hash/坐标任务与 Parser 渐进并发。
-最大 Scene 必须在共享 120 秒内完整通过；通过只进入独立集成规划，失败则拒绝 v2，且不
-调参或重试。`manual-large-scene/v1` 已具备资格但仍默认关闭，持续暴露
+`unity-yaml-document-range-parallelism/v1`、`v2` 与锁定代表性 `v3` 均已拒绝；v3 的
+生成数据 closure 只确认独立 worker/Parser 架构成立。当前下一决策切片是按
+`unity-yaml-document-range-parallelism/v4` 实现自动 range/worker 规划、Provider capability
+filter、32 lane 硬上限、资源 admission、一次性 start gate、独立完整性通道、确定性汇总、
+回滚与高风险收据，然后仅用生成数据校准仍为 `OPEN` 的阈值、target range 和资源预留。
+在实现、fault injection、语义 parity 与生成校准全部通过前，不启用 Scene、不扩展 Prefab，
+也不执行新的代表性项目尝试。`manual-large-scene/v1` 已具备资格但仍默认关闭，持续暴露
 `manual_required`、stale/unknown 和最后手动结果，并把未完成 Scene 覆盖记为 `DEFERRED`。
 
 完成该决策后再继续代表性大型项目的覆盖、资源、自动维护与恢复验收，并把功能通过、

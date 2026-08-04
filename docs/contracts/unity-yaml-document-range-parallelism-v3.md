@@ -371,6 +371,12 @@ new reviewed contract version, configuration identity, limits, and separately
 authorized generated-only evidence plan; the frozen v3 identity cannot be
 modified into that experiment.
 
+The accepted design successor is
+[Unity YAML Automatic Document-Range Parallelism v4](unity-yaml-document-range-parallelism-v4.md).
+It derives one worker and one Parser from every final size-targeted range under
+an absolute 32-lane safety cap. The successor does not change this contract's
+locked configuration, evidence, formal rejection, or generated-only closure.
+
 ## 13. Non-goals
 
 This contract does not approve:
