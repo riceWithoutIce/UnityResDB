@@ -11,6 +11,7 @@ These contracts freeze protocol and query behavior before later storage and MCP 
 - [Unity YAML Size-Targeted Document-Range Parallelism v2 contract](unity-yaml-document-range-parallelism-v2.md)
 - [Unity YAML Isolated Document-Range Parallelism v3 contract](unity-yaml-document-range-parallelism-v3.md)
 - [Unity YAML Automatic Document-Range Parallelism v4 contract](unity-yaml-document-range-parallelism-v4.md)
+- [Unity YAML Document-Range v4 profile candidate JSON Schema](unity-yaml-document-range-profile-v4.schema.json)
 - [Manual Large Scene v1 contract](manual-large-scene-v1.md)
 - [Project Service Lifecycle v1 contract](project-service-lifecycle-v1.md)
 - [Watcher Aggregation v1 contract](watcher-aggregation-v1.md)

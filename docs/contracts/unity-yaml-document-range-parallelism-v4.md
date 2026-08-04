@@ -65,7 +65,9 @@ override.
 ## 3. Versioned profile shape
 
 The v4 profile controls workload size and bounded resources, not concurrency
-cardinality. Its reviewed schema must represent at least:
+cardinality. Candidate input is machine-checkable through
+[the v4 profile JSON Schema](unity-yaml-document-range-profile-v4.schema.json)
+and must represent:
 
 ```text
 contract_id
@@ -82,14 +84,30 @@ maximum_process_working_set_bytes
 maximum_session_spill_bytes
 worker_batch_target_bytes
 worker_batch_item_limit
-per_lane_memory_reservation
-coordinator_memory_reservation
-integrity_memory_reservation
-reduction_memory_reservation
-provider_profiles[provider_kind].enabled
-provider_profiles[provider_kind].parallel_activation_threshold_bytes
-configuration_hash
+per_lane_memory_reservation_bytes
+coordinator_memory_reservation_bytes
+integrity_memory_reservation_bytes
+reduction_memory_reservation_bytes
+provider_profiles[].provider_kind
+provider_profiles[].enabled
+provider_profiles[].parallel_activation_threshold_bytes
 ```
+
+`configuration_hash` and `profile_epoch` are derived active-profile metadata.
+They are not accepted as candidate fields. The hash is lowercase SHA-256 over
+the complete normalized candidate JSON, including ordinally sorted Provider
+entries. The epoch advances only when a distinct validated candidate is
+atomically promoted; a semantic no-op preserves it.
+
+For one `profile_id`, changed canonical content must use a strictly greater
+`profile_version`. Reusing or lowering the version with a different hash returns
+`parallel_profile_invalid` and preserves the active profile and epoch. A
+byte-order-only or Provider-order-only difference normalizes to the same hash
+and is an unchanged no-op.
+
+`provider_profiles` is serialized as a bounded array but has semantic map
+behavior keyed by `provider_kind`. Duplicate kinds are invalid, and canonical
+serialization sorts entries by ordinal Provider kind before hashing.
 
 Every byte, count, and duration value is an absolute positive integer with an
 explicit unit. The schema must reject percentages, automatic values, negative

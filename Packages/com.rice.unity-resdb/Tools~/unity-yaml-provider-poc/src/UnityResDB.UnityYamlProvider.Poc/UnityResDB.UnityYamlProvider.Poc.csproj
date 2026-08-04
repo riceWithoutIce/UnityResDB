@@ -15,6 +15,12 @@
     <ProjectReference Include="..\..\..\stable-reader-poc\src\UnityResDB.StableReader.Poc\UnityResDB.StableReader.Poc.csproj" />
   </ItemGroup>
   <ItemGroup>
+    <None Include="..\..\..\..\..\..\docs\contracts\unity-yaml-document-range-profile-v4.schema.json"
+          Link="contracts\unity-yaml-document-range-profile-v4.schema.json"
+          CopyToOutputDirectory="PreserveNewest"
+          CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+  <ItemGroup>
     <InternalsVisibleTo Include="UnityResDB.FactAggregator.Poc" />
     <InternalsVisibleTo Include="UnityResDB.ProjectService.Poc" />
   </ItemGroup>

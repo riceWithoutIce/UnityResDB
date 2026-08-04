@@ -7,6 +7,7 @@ param(
         'DocumentRange',
         'DocumentRangeV2',
         'DocumentRangeV3',
+        'DocumentRangeV4Profile',
         'DocumentRangeV3Closure',
         'DocumentRangeV2RealSample',
         'DocumentRangeV3RealSample')]
@@ -63,6 +64,9 @@ if ($Suite -eq 'DocumentRange') {
 } elseif ($Suite -eq 'DocumentRangeV3') {
     $arguments.Add('--mode')
     $arguments.Add('document-range-v3-contract')
+} elseif ($Suite -eq 'DocumentRangeV4Profile') {
+    $arguments.Add('--mode')
+    $arguments.Add('document-range-v4-profile-contract')
 } elseif ($Suite -eq 'DocumentRangeV3Closure') {
     $arguments.Add('--mode')
     $arguments.Add('document-range-v3-four-worker-closure')
@@ -82,6 +86,7 @@ $logSuffix = switch ($Suite) {
     'DocumentRange' { '.document-range' }
     'DocumentRangeV2' { '.document-range-v2' }
     'DocumentRangeV3' { '.document-range-v3' }
+    'DocumentRangeV4Profile' { '.document-range-v4-profile' }
     'DocumentRangeV3Closure' { '.document-range-v3-four-worker-closure' }
     'DocumentRangeV2RealSample' { '.document-range-v2-real-sample-contract' }
     'DocumentRangeV3RealSample' { '.document-range-v3-real-sample-contract' }
@@ -149,6 +154,9 @@ $reportRelative = switch ($Suite) {
     'DocumentRange' { "document-range\runs\$RunId" }
     'DocumentRangeV2' { "document-range-v2\runs\$RunId" }
     'DocumentRangeV3' { "document-range-v3\runs\$RunId" }
+    'DocumentRangeV4Profile' {
+        "document-range-v4\profile-schema\runs\$RunId"
+    }
     'DocumentRangeV3Closure' {
         "document-range-v3\four-worker-closure\runs\$RunId"
     }

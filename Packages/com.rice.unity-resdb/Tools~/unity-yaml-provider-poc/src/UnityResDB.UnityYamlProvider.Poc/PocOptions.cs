@@ -148,6 +148,16 @@ internal sealed record PocOptions(string ProjectRoot, string RunId)
             "runs");
     }
 
+    public string CreateDocumentRangeV4ProfileReportRunRoot()
+    {
+        return CreateOwnedRunRoot(
+            "reports",
+            "unity-yaml-provider-v1",
+            "document-range-v4",
+            "profile-schema",
+            "runs");
+    }
+
     public string CreateDocumentRangeV2RealSampleContractCorpusRunRoot()
     {
         return CreateOwnedRunRoot(

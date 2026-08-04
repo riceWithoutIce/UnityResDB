@@ -270,6 +270,34 @@ production integration, or authorize a fifth Parser. Any five-lane experiment
 must use five workers and five Parsers under a new reviewed contract version and
 configuration identity.
 
+## Automatic document-range v4 profile contract
+
+The v4 successor begins with a profile-only contract. It accepts a strict
+candidate containing absolute workload and resource values, rejects unknown
+fields and configurable worker/Parser/lane counts, canonicalizes Provider
+entries, and derives a lowercase SHA-256 configuration hash. A synchronized
+candidate/active store promotes only validated immutable versions; invalid or
+same-version drift preserves the previous active profile and epoch.
+
+Run this generated-only contract explicitly:
+
+```powershell
+& 'Packages/com.rice.unity-resdb/Tools~/unity-yaml-provider-poc/scripts/Run-Contract-Tests.ps1' `
+  -ProjectRoot '<output-unity-project>' `
+  -Suite DocumentRangeV4Profile
+```
+
+Reports remain under:
+
+```text
+<output-unity-project>/Library/ResDB/reports/unity-yaml-provider-v1/document-range-v4/profile-schema/runs/<run-id>/
+```
+
+The suite executes no source read, Parser, Provider selection, worker, fallback,
+or Unity operation. Its scaled values are validation fixtures, not defaults or
+calibration proposals. A pass permits only the separate Provider capability
+admission slice; it does not enable Scene or Prefab.
+
 ## Bounded representative-sample adjudication
 
 The real-sample mode consumes an independently verified parser-selection

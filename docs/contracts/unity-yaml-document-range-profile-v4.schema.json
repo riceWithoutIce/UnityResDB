@@ -1,0 +1,138 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:unity-resdb:schema:unity-yaml-document-range-profile:4",
+  "title": "Unity YAML document-range parallelism v4 profile candidate",
+  "description": "Strict candidate input for unity-yaml-document-range-parallelism/v4. configuration_hash and profile_epoch are derived only after validation and are not accepted as candidate fields. Numeric calibration values intentionally have no defaults.",
+  "$comment": "The runtime validator additionally enforces cross-field ordering, reservation arithmetic, duplicate Provider rejection, and immutable profile-version semantics that standard JSON Schema cannot express without nonstandard extensions.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "profile_schema",
+    "contract_id",
+    "profile_id",
+    "profile_version",
+    "enabled",
+    "target_range_bytes",
+    "boundary_search_before_bytes",
+    "boundary_search_after_bytes",
+    "small_tail_bytes",
+    "maximum_merged_range_bytes",
+    "deadline_milliseconds",
+    "maximum_process_working_set_bytes",
+    "maximum_session_spill_bytes",
+    "worker_batch_target_bytes",
+    "worker_batch_item_limit",
+    "per_lane_memory_reservation_bytes",
+    "coordinator_memory_reservation_bytes",
+    "integrity_memory_reservation_bytes",
+    "reduction_memory_reservation_bytes",
+    "provider_profiles"
+  ],
+  "properties": {
+    "profile_schema": {
+      "const": "unity-yaml-document-range-profile/v4"
+    },
+    "contract_id": {
+      "const": "unity-yaml-document-range-parallelism/v4"
+    },
+    "profile_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[a-z0-9][a-z0-9._/-]*$"
+    },
+    "profile_version": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 2147483647
+    },
+    "enabled": {
+      "type": "boolean"
+    },
+    "target_range_bytes": {
+      "$ref": "#/$defs/positive_int64"
+    },
+    "boundary_search_before_bytes": {
+      "$ref": "#/$defs/positive_int64"
+    },
+    "boundary_search_after_bytes": {
+      "$ref": "#/$defs/positive_int64"
+    },
+    "small_tail_bytes": {
+      "$ref": "#/$defs/positive_int64"
+    },
+    "maximum_merged_range_bytes": {
+      "$ref": "#/$defs/positive_int64"
+    },
+    "deadline_milliseconds": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 922337203685477
+    },
+    "maximum_process_working_set_bytes": {
+      "$ref": "#/$defs/positive_int64"
+    },
+    "maximum_session_spill_bytes": {
+      "$ref": "#/$defs/positive_int64"
+    },
+    "worker_batch_target_bytes": {
+      "$ref": "#/$defs/positive_int64"
+    },
+    "worker_batch_item_limit": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 2147483647
+    },
+    "per_lane_memory_reservation_bytes": {
+      "$ref": "#/$defs/positive_int64"
+    },
+    "coordinator_memory_reservation_bytes": {
+      "$ref": "#/$defs/positive_int64"
+    },
+    "integrity_memory_reservation_bytes": {
+      "$ref": "#/$defs/positive_int64"
+    },
+    "reduction_memory_reservation_bytes": {
+      "$ref": "#/$defs/positive_int64"
+    },
+    "provider_profiles": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 64,
+      "description": "Provider entries are a semantic map keyed by provider_kind. Duplicate kinds are rejected by runtime validation and canonical output sorts them ordinally.",
+      "items": {
+        "$ref": "#/$defs/provider_profile"
+      }
+    }
+  },
+  "$defs": {
+    "positive_int64": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9223372036854775807
+    },
+    "provider_profile": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "provider_kind",
+        "enabled",
+        "parallel_activation_threshold_bytes"
+      ],
+      "properties": {
+        "provider_kind": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-z][a-z0-9_]*$"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "parallel_activation_threshold_bytes": {
+          "$ref": "#/$defs/positive_int64"
+        }
+      }
+    }
+  }
+}
