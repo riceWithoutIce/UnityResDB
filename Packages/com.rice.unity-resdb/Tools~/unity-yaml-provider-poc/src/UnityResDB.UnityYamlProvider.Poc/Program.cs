@@ -24,6 +24,9 @@ internal static class Program
                         new DocumentRangeV2ContractRunner().Run(PocOptions.Parse(modeArguments)),
                     "document-range-v3-contract" =>
                         new DocumentRangeV3ContractRunner().Run(PocOptions.Parse(modeArguments)),
+                    "document-range-v3-four-worker-closure" =>
+                        new DocumentRangeV3ClosureBenchmarkRunner().Run(
+                            PocOptions.Parse(modeArguments)),
                     "document-range-v3-real-sample-contract" =>
                         new DocumentRangeV3RealSampleContractRunner().Run(
                             PocOptions.Parse(modeArguments)),

@@ -188,6 +188,26 @@ internal sealed record PocOptions(string ProjectRoot, string RunId)
             "runs");
     }
 
+    public string CreateDocumentRangeV3ClosureCorpusRunRoot()
+    {
+        return CreateOwnedRunRoot(
+            "poc",
+            "unity-yaml-provider-v1",
+            "document-range-v3",
+            "four-worker-closure",
+            "runs");
+    }
+
+    public string CreateDocumentRangeV3ClosureReportRunRoot()
+    {
+        return CreateOwnedRunRoot(
+            "reports",
+            "unity-yaml-provider-v1",
+            "document-range-v3",
+            "four-worker-closure",
+            "runs");
+    }
+
     private static string Required(IReadOnlyDictionary<string, string> values, string name)
     {
         if (!values.TryGetValue(name, out var value) || string.IsNullOrWhiteSpace(value))

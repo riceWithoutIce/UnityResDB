@@ -219,8 +219,8 @@ document coverage, absence of shared data-path resources, all-or-zero commit,
 resource balance, source/meta immutability, atomic marker ownership, and spill
 cleanup.
 
-After that entry contract passes, an explicitly authorized locked attempt uses
-an independent v3 marker and may run exactly once:
+The historical locked v3 adjudication command remains available only for
+evidence compatibility:
 
 ```powershell
 & 'Packages/com.rice.unity-resdb/Tools~/unity-yaml-provider-poc/scripts/Run-DocumentRangeV3RealSample.ps1' `
@@ -236,9 +236,39 @@ The marker is permanently owned by
 `Library/ResDB/reports/unity-yaml-provider-v1/document-range-v3/real-sample/locked-attempt.json`.
 The command never modifies or copies the source Scene, never consumes or alters
 the rejected v2 marker, and permits no retry, tuning, fallback, Unity, or
-AssetDatabase operation. A pass permits only separate integration planning; a
-failure rejects the locked v3 configuration. Neither outcome enables production
-integration or automatic fallback.
+AssetDatabase operation. The one authorized attempt reached the shared deadline
+with zero committed Facts and rejected the exact four-worker v3 configuration.
+It recorded genuine four-worker and four-Parser overlap with zero peer or shared
+queue wait, but end-to-end completion remained the acceptance boundary. The
+attempt must not be rerun, tuned, extended, or bypassed.
+
+Use the generated-only closure benchmark to verify the frozen four-worker data
+path without reading project Assets or Packages or claiming a formal marker:
+
+```powershell
+& 'Packages/com.rice.unity-resdb/Tools~/unity-yaml-provider-poc/scripts/Run-Contract-Tests.ps1' `
+  -ProjectRoot '<output-unity-project>' `
+  -Suite DocumentRangeV3Closure
+```
+
+The benchmark runs three identical attempts over exactly fifteen complete YAML
+document ranges distributed as `4/4/4/3`. It records planning, Parser, join,
+deterministic reduction, final drain, process CPU, Working Set, overlap, digest
+spill, semantic digests, and complete resource receipts. Passing requires an
+identical range plan and semantic result across all attempts, complete source
+coverage, source/meta immutability, balanced resources, and no remaining spill.
+Generated corpus and reports remain below:
+
+```text
+<output-unity-project>/Library/ResDB/poc/unity-yaml-provider-v1/document-range-v3/four-worker-closure/runs/<run-id>/
+<output-unity-project>/Library/ResDB/reports/unity-yaml-provider-v1/document-range-v3/four-worker-closure/runs/<run-id>/
+```
+
+The four-worker closure baseline has passed. It closes the frozen v3
+architecture evaluation but does not reverse the formal rejection, approve
+production integration, or authorize a fifth Parser. Any five-lane experiment
+must use five workers and five Parsers under a new reviewed contract version and
+configuration identity.
 
 ## Bounded representative-sample adjudication
 

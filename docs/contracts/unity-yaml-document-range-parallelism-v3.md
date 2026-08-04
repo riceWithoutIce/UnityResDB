@@ -1,10 +1,10 @@
 # Unity YAML Isolated Document-Range Parallelism v3 Contract
 
-Status: accepted for a synthetic POC and one separately authorized locked
-maximum-Scene adjudication. The synthetic and generated real-sample entry
-contracts must pass before the one-attempt marker may be claimed. This contract
-does not approve production integration, automatic fallback, or a change to
-source coverage policy.
+Status: synthetic POC accepted; the one authorized locked maximum-Scene
+adjudication rejected the frozen four-worker configuration and is evidence-only.
+The generated-only four-worker closure baseline is accepted. This contract does
+not approve production integration, automatic fallback, or a change to source
+coverage policy.
 
 Contract identity:
 
@@ -35,7 +35,8 @@ Version 3 evaluates a narrower hypothesis:
 The v3 POC reuses the reviewed v2 size-targeted range planner and complete-file
 integrity rules. It changes worker ownership and aggregation only. A synthetic
 pass proves architecture and semantic parity; it does not prove performance on
-a representative large Scene.
+a representative large Scene. The formal representative result and the later
+generated-only closure result are frozen separately below.
 
 ## 2. Locked limits
 
@@ -285,8 +286,9 @@ That entry contract must prove:
   and
 - source and meta bytes unchanged on success and failure.
 
-After the entry contract passes, the explicitly authorized representative
-adjudication may run once with the unchanged locked configuration:
+After the entry contract passed, one explicitly authorized representative
+adjudication ran with the unchanged locked configuration. Its historical
+command remains available only for evidence compatibility:
 
 ```powershell
 & 'Packages/com.rice.unity-resdb/Tools~/unity-yaml-provider-poc/scripts/Run-DocumentRangeV3RealSample.ps1' `
@@ -312,11 +314,64 @@ fallback after the marker exists. The source Scene and `.meta` remain read-only;
 the run creates no source copy or YAML fragment. Reports, logs, staging, and
 spill remain below output `Library/ResDB` and contain no source content.
 
-A pass permits only separate integration planning. A timeout or any other gate
-failure rejects this exact v3 configuration with zero committed Facts. Neither
-outcome enables production integration, automatic fallback, or manual policy.
+A pass would have permitted only separate integration planning. The locked
+attempt instead reached the shared deadline with zero committed Facts and
+selected `FAIL`, rejecting this exact v3 configuration. It recorded genuine
+four-worker and four-Parser overlap with zero peer or shared queue wait, but not
+all ranges completed before the end-to-end deadline. The attempt cannot be
+rerun, tuned, extended, redirected, or bypassed. Run-specific timestamps,
+paths, identities, hashes, and performance evidence remain only in generated
+acceptance artifacts.
 
-## 12. Non-goals
+Neither the formal outcome nor later generated-only work enables production
+integration, automatic fallback, or manual policy.
+
+## 12. Generated-only four-worker closure
+
+The closure benchmark isolates the frozen four-worker data path without reading
+a representative project, reopening the formal marker, or changing the locked
+v3 identity:
+
+```powershell
+& 'Packages/com.rice.unity-resdb/Tools~/unity-yaml-provider-poc/scripts/Run-Contract-Tests.ps1' `
+  -ProjectRoot '<output-unity-project>' `
+  -Suite DocumentRangeV3Closure
+```
+
+It creates one generated source below output `Library/ResDB` and runs three
+identical attempts. Each attempt must prove:
+
+- exactly fifteen complete-document ranges assigned as four immutable
+  contiguous worklists with the fixed `4/4/4/3` shape;
+- four dedicated worker threads and four independent Parser instances with
+  positive four-lane overlap and zero peer or shared queue wait;
+- complete byte, document, coordinate, Fact, diagnostic, and integrity
+  coverage;
+- positive Parser and deterministic-reduction timing plus explicit planning,
+  join, final-drain, process-CPU, Working Set, and spill receipts;
+- the same range plan, worklists, semantic counts, Fact digest, and diagnostic
+  digest across all three attempts;
+- source and meta immutability, balanced resources, terminal disposal, and zero
+  remaining spill files; and
+- no representative or maximum Scene, formal marker, Unity, AssetDatabase,
+  production fallback, or fifth worker or Parser operation.
+
+Generated closure evidence remains under:
+
+```text
+<output-unity-project>/Library/ResDB/poc/unity-yaml-provider-v1/document-range-v3/four-worker-closure/runs/<run-id>/
+<output-unity-project>/Library/ResDB/reports/unity-yaml-provider-v1/document-range-v3/four-worker-closure/runs/<run-id>/
+```
+
+The four-worker closure baseline selected `PASS`. It closes the v3 architecture
+evaluation but does not reverse the formal rejection or authorize production
+integration. It is a prerequisite for proposing a five-lane experiment. Such
+an experiment must pair five workers with five independent Parsers and use a
+new reviewed contract version, configuration identity, limits, and separately
+authorized generated-only evidence plan; the frozen v3 identity cannot be
+modified into that experiment.
+
+## 13. Non-goals
 
 This contract does not approve:
 
@@ -325,7 +380,8 @@ This contract does not approve:
 - a shared runtime Parser queue, shared Aggregator, or per-item cross-worker
   transport;
 - work stealing, peer waits, runtime worklist mutation, or partial reduction;
-- more than four workers or another Parser engine;
+- more than four workers, a fifth Parser, or another Parser engine under the
+  frozen v3 identity;
 - partial Fact publication or success without complete integrity;
 - automatic retry, timeout extension, manual fallback, or degraded coverage;
 - Prefab or another Provider kind;
