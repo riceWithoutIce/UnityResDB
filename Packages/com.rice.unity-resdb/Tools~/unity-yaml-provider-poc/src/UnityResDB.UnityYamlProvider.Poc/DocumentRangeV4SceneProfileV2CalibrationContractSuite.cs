@@ -11,6 +11,8 @@ internal sealed class DocumentRangeV4SceneProfileV2CalibrationContractRunner
 
     private readonly List<DocumentRangeV4SceneProfileV2ScaledPlanningReceipt> receipts =
         new();
+    private readonly List<DocumentRangeV4GeneratedSourceReleaseReceipt> releaseReceipts =
+        new();
     private string corpusRoot = string.Empty;
 
     public int Run(PocOptions options)
@@ -86,6 +88,8 @@ internal sealed class DocumentRangeV4SceneProfileV2CalibrationContractRunner
             ("scaled_planning_matrix_is_bounded_and_fail_closed", RunScaledPlanningMatrix),
             ("large_generated_sources_have_single_owner_lifecycle",
                 GeneratedSourcesHaveSingleOwner),
+            ("partial_generated_source_creation_is_released",
+                PartialGeneratedSourceCreationIsReleased),
             ("matrix_receipts_exclude_source_identity_and_content", ReceiptsAreGeneric),
             ("contract_emits_no_profile_or_representative_authorization",
                 NoProfileOrRepresentativeAuthorization)
@@ -248,7 +252,8 @@ internal sealed class DocumentRangeV4SceneProfileV2CalibrationContractRunner
             DocumentRangeV4SceneProfileV2CalibrationMatrix.PlanningWorkloads)
         {
             var scaled = DocumentRangeV4SceneProfileV2CalibrationMatrix.ScaleWorkload(workload);
-            var source = DocumentRangeV4CalibrationGeneratedData.Create(corpusRoot, scaled);
+            var lease = DocumentRangeV4GeneratedSourceLease.Acquire(corpusRoot, scaled);
+            var source = lease.Source;
             try
             {
                 foreach (var axes in axesGrid)
@@ -315,7 +320,11 @@ internal sealed class DocumentRangeV4SceneProfileV2CalibrationContractRunner
             }
             finally
             {
-                DeleteOwnedSource(source.DirectoryPath);
+                var released = lease.Release();
+                releaseReceipts.Add(released);
+                Require(released.SourceUnchanged && released.MetaUnchanged &&
+                    released.DirectoryReleased && released.ErrorCode == null,
+                    "A scaled generated source did not release cleanly.");
             }
         }
     }
@@ -328,6 +337,50 @@ internal sealed class DocumentRangeV4SceneProfileV2CalibrationContractRunner
             DocumentRangeV4SceneProfileV2CalibrationMatrix.PlanningWorkloads.Count *
             DocumentRangeV4SceneProfileV2CalibrationMatrix.PlanningAxes().Count,
             "The scaled planning matrix silently skipped a workload or axis.");
+        Require(releaseReceipts.Count ==
+                DocumentRangeV4SceneProfileV2CalibrationMatrix.PlanningWorkloads.Count &&
+            releaseReceipts.All(value => value.SourceCreated &&
+                value.SourceUnchanged && value.MetaUnchanged &&
+                value.DirectoryReleased && value.ErrorCode == null),
+            "A scaled source lease has an incomplete terminal receipt.");
+    }
+
+    private void PartialGeneratedSourceCreationIsReleased()
+    {
+        var workload = new DocumentRangeV4CalibrationWorkload(
+            "partial_cleanup",
+            "partial_cleanup_fixture",
+            SourceBytes: 256 * 1024,
+            DocumentTargetBytes: new[] { 64 * 1024 },
+            ExternalReferencesPerDocument: 0,
+            DiagnosticsPerDocument: 0,
+            WorkerSkewMilliseconds: 0,
+            SizeGrid: false,
+            Specialized: true,
+            BaselineFirst: true);
+        var expectedDirectory = Path.Combine(corpusRoot, workload.VariantId);
+        var failed = false;
+        try
+        {
+            _ = DocumentRangeV4GeneratedSourceLease.Acquire(
+                corpusRoot,
+                workload,
+                (root, value) =>
+                {
+                    var directory = Path.Combine(root, value.VariantId);
+                    Directory.CreateDirectory(directory);
+                    File.WriteAllText(
+                        Path.Combine(directory, "partial-source.unity"),
+                        "partial");
+                    throw new IOException("Injected generated source creation failure.");
+                });
+        }
+        catch (IOException)
+        {
+            failed = true;
+        }
+        Require(failed && !Directory.Exists(expectedDirectory),
+            "A partial generated source survived a failed lease acquisition.");
     }
 
     private static void ReceiptsAreGeneric()
@@ -353,18 +406,6 @@ internal sealed class DocumentRangeV4SceneProfileV2CalibrationContractRunner
                 "/v1",
                 StringComparison.Ordinal),
             "The profile v2 review identity changed.");
-    }
-
-    private void DeleteOwnedSource(string sourceDirectory)
-    {
-        var root = Path.GetFullPath(corpusRoot).TrimEnd(Path.DirectorySeparatorChar) +
-            Path.DirectorySeparatorChar;
-        var target = Path.GetFullPath(sourceDirectory);
-        Require(target.StartsWith(root, StringComparison.OrdinalIgnoreCase),
-            "A generated source cleanup target escaped the profile v2 corpus root.");
-        Require((File.GetAttributes(target) & FileAttributes.ReparsePoint) == 0,
-            "A generated source cleanup target is a reparse point.");
-        Directory.Delete(target, recursive: true);
     }
 
     private static long[] MiB(params int[] values)
