@@ -1,9 +1,9 @@
 # Unity YAML Document-Range v4 Scene Profile v2 Calibration Contract
 
-Status: generated-only runner implemented; formal calibration evidence is
-pending. No profile candidate, configuration hash, production activation,
-representative-source read, or Provider expansion is approved until the formal
-matrix completes and emits the exact review artifact defined below.
+Status: formal generated calibration completed; one unpromoted profile v2
+candidate is ready for separate review. This result does not approve a profile
+or configuration hash for locking, production activation, representative-source
+read, or Provider expansion.
 
 Contract identity:
 `unity-yaml-document-range-v4-scene-profile-v2-calibration/v1`
