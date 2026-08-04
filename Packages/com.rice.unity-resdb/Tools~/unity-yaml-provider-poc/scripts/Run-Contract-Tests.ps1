@@ -10,6 +10,7 @@ param(
         'DocumentRangeV4Profile',
         'DocumentRangeV4Admission',
         'DocumentRangeV4Planning',
+        'DocumentRangeV4Capacity',
         'DocumentRangeV3Closure',
         'DocumentRangeV2RealSample',
         'DocumentRangeV3RealSample')]
@@ -75,6 +76,9 @@ if ($Suite -eq 'DocumentRange') {
 } elseif ($Suite -eq 'DocumentRangeV4Planning') {
     $arguments.Add('--mode')
     $arguments.Add('document-range-v4-planning-contract')
+} elseif ($Suite -eq 'DocumentRangeV4Capacity') {
+    $arguments.Add('--mode')
+    $arguments.Add('document-range-v4-capacity-contract')
 } elseif ($Suite -eq 'DocumentRangeV3Closure') {
     $arguments.Add('--mode')
     $arguments.Add('document-range-v3-four-worker-closure')
@@ -97,6 +101,7 @@ $logSuffix = switch ($Suite) {
     'DocumentRangeV4Profile' { '.document-range-v4-profile' }
     'DocumentRangeV4Admission' { '.document-range-v4-admission' }
     'DocumentRangeV4Planning' { '.document-range-v4-planning' }
+    'DocumentRangeV4Capacity' { '.document-range-v4-capacity' }
     'DocumentRangeV3Closure' { '.document-range-v3-four-worker-closure' }
     'DocumentRangeV2RealSample' { '.document-range-v2-real-sample-contract' }
     'DocumentRangeV3RealSample' { '.document-range-v3-real-sample-contract' }
@@ -172,6 +177,9 @@ $reportRelative = switch ($Suite) {
     }
     'DocumentRangeV4Planning' {
         "document-range-v4\automatic-planning\runs\$RunId"
+    }
+    'DocumentRangeV4Capacity' {
+        "document-range-v4\capacity-admission\runs\$RunId"
     }
     'DocumentRangeV3Closure' {
         "document-range-v3\four-worker-closure\runs\$RunId"

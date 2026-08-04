@@ -188,6 +188,26 @@ internal sealed record PocOptions(string ProjectRoot, string RunId)
             "runs");
     }
 
+    public string CreateDocumentRangeV4CapacityAdmissionCorpusRunRoot()
+    {
+        return CreateOwnedRunRoot(
+            "poc",
+            "unity-yaml-provider-v1",
+            "document-range-v4",
+            "capacity-admission",
+            "runs");
+    }
+
+    public string CreateDocumentRangeV4CapacityAdmissionReportRunRoot()
+    {
+        return CreateOwnedRunRoot(
+            "reports",
+            "unity-yaml-provider-v1",
+            "document-range-v4",
+            "capacity-admission",
+            "runs");
+    }
+
     public string CreateDocumentRangeV2RealSampleContractCorpusRunRoot()
     {
         return CreateOwnedRunRoot(

@@ -364,6 +364,40 @@ to the structural lane limit; capacity admission is the next separate gate.
 Failure returns `parallel_range_plan_failed` without widening a window or
 selecting a Parser fallback.
 
+## Automatic document-range v4 capacity admission
+
+The capacity slice consumes one immutable final plan. It acquires a
+process-wide fail-fast session lease, rejects more than 32 ranges without
+clamping or fallback, admits the complete logical memory, Working Set, spill,
+and generated-storage budget, and constructs one independent worker ownership
+graph per final range plus an independent integrity ownership graph.
+
+Run the generated-only capacity contract explicitly:
+
+```powershell
+& 'Packages/com.rice.unity-resdb/Tools~/unity-yaml-provider-poc/scripts/Run-Contract-Tests.ps1' `
+  -ProjectRoot '<output-unity-project>' `
+  -Suite DocumentRangeV4Capacity
+```
+
+Generated corpus and reports remain under:
+
+```text
+<output-unity-project>/Library/ResDB/poc/unity-yaml-provider-v1/document-range-v4/capacity-admission/runs/<run-id>/
+<output-unity-project>/Library/ResDB/reports/unity-yaml-provider-v1/document-range-v4/capacity-admission/runs/<run-id>/
+```
+
+The suite covers `N = 32`, hard rejection at `N = 33`, a competing process
+session, every construction and readiness fault point, Working Set and storage
+rejection, exact one-shot gate release, and four genuinely overlapping
+`LongRunning` worker lanes. Receipts prove distinct stream, handle, reader,
+Parser, Provider, buffer, batch, spill, result, registration, terminal receipt,
+and resource-ledger ownership. Every attempt joins created tasks, disposes
+created contexts, balances ledgers, removes its generated session directory,
+commits zero Facts, and preserves the active generation. Parser and integrity
+hooks are lifecycle probes only; actual integrity, deterministic reduction,
+rollback root-cause precedence, staging, and commit remain separate slices.
+
 ## Bounded representative-sample adjudication
 
 The real-sample mode consumes an independently verified parser-selection

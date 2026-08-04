@@ -328,6 +328,29 @@ Logical budget reservation is not evidence that the operating system has
 physically committed memory. Buffers must be bounded or preallocated where
 practical, and runtime Working Set remains an independent hard gate.
 
+The initial capacity-admission slice uses this exact checked arithmetic:
+
+```text
+lane_reservation_bytes = N * per_lane_memory_reservation_bytes
+shared_reservation_bytes = coordinator_memory_reservation_bytes
+                         + integrity_memory_reservation_bytes
+                         + reduction_memory_reservation_bytes
+total_logical_reservation_bytes = lane_reservation_bytes
+                                + shared_reservation_bytes
+projected_working_set_bytes = observed_working_set_bytes
+                            + total_logical_reservation_bytes
+```
+
+Admission requires `projected_working_set_bytes <=
+maximum_process_working_set_bytes` and generated-storage availability at least
+`maximum_session_spill_bytes`. Worker and integrity buffers are independently
+allocated and bounded by fixed 64 KiB engine maxima; a smaller applicable
+profile reservation lowers the corresponding buffer size. The complete session
+spill reservation is divided deterministically across worker-local ledgers by
+quotient and lower-index remainder. These formulas prove bounded ownership;
+they are not calibrated production values or evidence of physical memory or
+disk commitment.
+
 An unavailable budget or resource returns
 `parallel_resource_admission_failed`. Partial admission is rolled back before
 return. No Parser starts, the old active generation remains queryable, the
@@ -341,6 +364,12 @@ coordinator releases one one-shot start gate. Readiness includes its immutable
 range, independent source handle, Parser, Provider, buffers, local result
 ownership, spill ledger, cancellation registration, and terminal receipt slot.
 The integrity context must also be ready before release.
+
+The initial slice gives every worker and the integrity lane its own
+`LongRunning` task and independently opened read handle. Each handle must match
+the locked strong identity before that context can become ready. The shared gate
+and cancellation/deadline signal are control-plane ownership only; the lane view
+passed after release contains only lane-local resources.
 
 If any context fails to reach ready:
 
@@ -588,6 +617,21 @@ locatable.
 Generated sources and evidence remain below an explicitly selected output
 project's `Library/ResDB`. They contain no representative source content and do
 not require Unity, AssetDatabase, a consumer checkout, or network access.
+
+The capacity-admission slice is exercised explicitly by suite
+`DocumentRangeV4Capacity` in mode
+`document-range-v4-capacity-contract`. Its generated reports are written below:
+
+```text
+Library/ResDB/reports/unity-yaml-provider-v1/
+  document-range-v4/capacity-admission/runs/<run-id>/
+```
+
+A passing report decision is
+`ready_for_rollback_and_admission_receipt`. This approves only the bounded
+admission/start-gate slice. It does not approve the full integrity scan,
+deterministic reduction, rollback root-cause precedence, staging/commit,
+production profile activation, or a representative-project run.
 
 ## 14. Calibration gates and open values
 

@@ -13,7 +13,18 @@ internal sealed record UnityYamlProviderRunResult(
 
 internal sealed class UnityYamlReferenceProvider
 {
-    private readonly YamlDotNetUnitySyntaxParser syntaxParser = new();
+    private readonly YamlDotNetUnitySyntaxParser syntaxParser;
+
+    public UnityYamlReferenceProvider()
+        : this(new YamlDotNetUnitySyntaxParser())
+    {
+    }
+
+    internal UnityYamlReferenceProvider(YamlDotNetUnitySyntaxParser syntaxParser)
+    {
+        this.syntaxParser = syntaxParser ?? throw new ArgumentNullException(
+            nameof(syntaxParser));
+    }
 
     public UnityYamlProviderRunResult Execute(
         TextReader source,

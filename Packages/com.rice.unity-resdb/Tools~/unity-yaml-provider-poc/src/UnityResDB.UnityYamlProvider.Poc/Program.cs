@@ -33,6 +33,9 @@ internal static class Program
                     "document-range-v4-planning-contract" =>
                         new DocumentRangeV4PlanningContractRunner().Run(
                             PocOptions.Parse(modeArguments)),
+                    "document-range-v4-capacity-contract" =>
+                        new DocumentRangeV4CapacityAdmissionContractRunner().Run(
+                            PocOptions.Parse(modeArguments)),
                     "document-range-v3-four-worker-closure" =>
                         new DocumentRangeV3ClosureBenchmarkRunner().Run(
                             PocOptions.Parse(modeArguments)),
