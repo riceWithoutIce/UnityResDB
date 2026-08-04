@@ -1,9 +1,9 @@
 # Unity YAML Automatic Document-Range Parallelism v4 Contract
 
-Status: generated implementation and calibration are complete. The reviewed
-Scene profile is locked only for one explicit representative-sample
-adjudication, and its generated entry contract has passed. No production
-activation, representative-project result, or Provider expansion is approved.
+Status: generated implementation, calibration, and the representative entry
+contract are complete. The one authorized representative attempt rejected the
+reviewed Scene profile during bounded planning. No production activation,
+retry, or Provider expansion is approved.
 
 Contract identity:
 
@@ -916,10 +916,44 @@ The formal representative entry is separately explicit and one-shot:
 - source and meta remain read-only, while reports, staging, spill, and the
   attempt marker remain below the selected output project's `Library/ResDB`.
 
-The entry starts neither Unity nor AssetDatabase. No representative source has
-been executed at this checkpoint. A pass from the one-shot representative run
-would permit only a separate production-integration review; a failure rejects
-this Scene profile without changing existing production or manual policy.
+The entry starts neither Unity nor AssetDatabase. A pass from the one-shot
+representative run would permit only a separate production-integration review;
+a failure rejects this Scene profile without changing existing production or
+manual policy.
+
+### 14.3 One-shot representative result
+
+The one authorized representative attempt completed with status `failed` and
+decision `reject_document_range_v4_scene_profile`. Evidence identity, profile
+identity, source/meta metadata locks, and Provider admission all passed. The
+bounded prefix classifier examined 54 bytes and admitted the Scene without a
+Parser start.
+
+Planning then rejected at candidate ordinal 38 with
+`parallel_range_plan_failed`: the configured 256 KiB before/after window around
+that absolute 4 MiB nominal contained no complete Unity YAML document start.
+The planner stopped immediately after 38 probes. It reported 19,929,138 logical
+and unique probe bytes, one probe-buffer rent and one return, and zero source
+copies, YAML fragments, workers, Parsers, source attempts, or fallbacks.
+
+The planning estimate was 470 ranges. Independently, the locked source length
+and the 4,456,448-byte maximum merged range require at least 443 positive ranges
+for any complete plan, so a successful plan under this profile would still
+exceed the immutable 32-lane capacity limit. Boundary sparsity and capacity are
+therefore separate profile incompatibilities; widening only the search window
+cannot make this profile admissible.
+
+The attempt ended after 375 ms with a 39,206,912-byte internally sampled peak
+Working Set and a 42,659,840-byte external peak. Source and meta strong
+identities remained stable. No integrity lane, reduction, commit, staging file,
+or spill file was created, and the atomic attempt marker remains bound to the
+locked configuration hash.
+
+The marker forbids an unchanged retry. Any continuation requires a separately
+reviewed profile version and configuration hash, generated evidence that covers
+sparse document boundaries and the intended source-size class, and a new
+explicit representative authorization. The current Scene profile is not
+eligible for production activation.
 
 ## 15. Prefab and later Provider expansion
 

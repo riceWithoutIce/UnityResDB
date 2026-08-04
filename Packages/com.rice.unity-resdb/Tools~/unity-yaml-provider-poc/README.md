@@ -570,6 +570,17 @@ All reports, staging, spill, logs, and the marker remain below the output
 project's `Library/ResDB`. The entry does not start Unity or AssetDatabase. A
 pass permits only a separate production-integration review.
 
+The one authorized representative attempt rejected this locked profile during
+bounded planning. At candidate ordinal 38, the configured 256 KiB before/after
+window contained no complete document boundary, so the runner returned
+`parallel_range_plan_failed` before starting a worker, Parser, or integrity
+lane. The same receipt estimated 470 ranges, while the locked source length and
+maximum merged-range limit require at least 443, independently exceeding the
+32-lane cap. No source copy, fragment, fallback, commit, spill, staging file, or
+identity change occurred. The consumed marker forbids an unchanged retry; a
+continuation requires a new reviewed profile identity and explicit
+authorization.
+
 ## Bounded representative-sample adjudication
 
 The real-sample mode consumes an independently verified parser-selection
