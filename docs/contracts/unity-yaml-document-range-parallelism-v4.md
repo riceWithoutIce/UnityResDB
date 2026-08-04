@@ -836,6 +836,34 @@ A calibration pass may propose one generic immutable profile identity for
 review. It does not activate Scene automatically, authorize a representative
 run, or prove performance in a consumer environment.
 
+### 14.1 Generated-only review checkpoint
+
+The frozen generated matrix has produced a reviewable result with all 88 fault
+cases passing, all 12 size-grid cells retaining their correctness gates, all
+9 specialized cells passing, and no calibration gate failure. The selected
+review candidate is:
+
+- `target_range_bytes = 4194304`;
+- `parallel_activation_threshold_bytes = 16777216` for
+  `unity_yaml_scene` only;
+- 256 KiB before/after boundary searches, a 256 KiB small tail, and a
+  4456448-byte maximum merged range;
+- 16 KiB/256-item worker batches;
+- 48 MiB per lane, 1 MiB coordinator, 1 MiB integrity, and 4 MiB reduction
+  memory reservations;
+- a 1664 MiB process Working Set ceiling, 16 MiB session spill ceiling, and
+  30-second complete-file deadline; and
+- configuration hash
+  `390e6e9569006059dbe7ea508eab1e8c1493063bd3bfcbe23c7e241b34e54aa7`.
+
+The generated decision is
+`ready_for_document_range_v4_scene_profile_review`. It is not an activation
+decision. The candidate payload's `enabled` value is proposed data only: no
+tracked runtime profile, Provider capability, Scene routing, publication path,
+or fallback policy changes at this checkpoint. No representative source or
+Unity execution contributed to the result. Locking the candidate and running
+representative Scene acceptance each require a separate explicit decision.
+
 ## 15. Prefab and later Provider expansion
 
 Prefab is the next independent candidate because it is structured Unity YAML,

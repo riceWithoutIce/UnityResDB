@@ -13,6 +13,7 @@ param(
         'DocumentRangeV4Capacity',
         'DocumentRangeV4Rollback',
         'DocumentRangeV4IntegrityReduction',
+        'DocumentRangeV4Calibration',
         'DocumentRangeV3Closure',
         'DocumentRangeV2RealSample',
         'DocumentRangeV3RealSample')]
@@ -87,6 +88,9 @@ if ($Suite -eq 'DocumentRange') {
 } elseif ($Suite -eq 'DocumentRangeV4IntegrityReduction') {
     $arguments.Add('--mode')
     $arguments.Add('document-range-v4-integrity-reduction-contract')
+} elseif ($Suite -eq 'DocumentRangeV4Calibration') {
+    $arguments.Add('--mode')
+    $arguments.Add('document-range-v4-generated-calibration')
 } elseif ($Suite -eq 'DocumentRangeV3Closure') {
     $arguments.Add('--mode')
     $arguments.Add('document-range-v3-four-worker-closure')
@@ -112,6 +116,7 @@ $logSuffix = switch ($Suite) {
     'DocumentRangeV4Capacity' { '.document-range-v4-capacity' }
     'DocumentRangeV4Rollback' { '.document-range-v4-rollback' }
     'DocumentRangeV4IntegrityReduction' { '.document-range-v4-integrity-reduction' }
+    'DocumentRangeV4Calibration' { '.document-range-v4-generated-calibration' }
     'DocumentRangeV3Closure' { '.document-range-v3-four-worker-closure' }
     'DocumentRangeV2RealSample' { '.document-range-v2-real-sample-contract' }
     'DocumentRangeV3RealSample' { '.document-range-v3-real-sample-contract' }
@@ -196,6 +201,9 @@ $reportRelative = switch ($Suite) {
     }
     'DocumentRangeV4IntegrityReduction' {
         "document-range-v4\integrity-reduction\runs\$RunId"
+    }
+    'DocumentRangeV4Calibration' {
+        "document-range-v4\generated-calibration\runs\$RunId"
     }
     'DocumentRangeV3Closure' {
         "document-range-v3\four-worker-closure\runs\$RunId"

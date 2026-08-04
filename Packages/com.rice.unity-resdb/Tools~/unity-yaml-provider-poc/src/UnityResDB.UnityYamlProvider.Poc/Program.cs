@@ -42,6 +42,9 @@ internal static class Program
                     "document-range-v4-integrity-reduction-contract" =>
                         new DocumentRangeV4IntegrityReductionContractRunner().Run(
                             PocOptions.Parse(modeArguments)),
+                    "document-range-v4-generated-calibration" =>
+                        new DocumentRangeV4GeneratedCalibrationRunner().Run(
+                            PocOptions.Parse(modeArguments)),
                     "document-range-v3-four-worker-closure" =>
                         new DocumentRangeV3ClosureBenchmarkRunner().Run(
                             PocOptions.Parse(modeArguments)),
