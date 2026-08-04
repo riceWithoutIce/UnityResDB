@@ -542,6 +542,50 @@ MiB generated matrix. It does not lock or promote profile v2, read a
 representative source, authorize another large Scene attempt, start Unity, or
 enable Scene, Prefab, fallback, or publication changes.
 
+## Document-range v4 Scene profile v2 generated calibration
+
+The formal generated runner materializes the absolute 256 MiB, 512 MiB,
+1 GiB, and 2047 MiB planning workloads one at a time. Before each source it
+reserves the exact source size, an 8 GiB spill ceiling, and 8 GiB of fixed free-
+space headroom. A failed reservation returns a blocked run without shrinking
+the source, axes, or attempt count. Source creation failure removes partial
+output, and each completed source receives an unchanged source/meta and
+directory-release receipt before the next source can start.
+
+Run the generated calibration explicitly:
+
+```powershell
+& 'Packages/com.rice.unity-resdb/Tools~/unity-yaml-provider-poc/scripts/Run-DocumentRangeV4SceneProfileV2Calibration.ps1' `
+  -ProjectRoot '<output-unity-project>' `
+  -HardTimeoutSeconds 7200
+```
+
+Generated corpus and reports remain under:
+
+```text
+<output-unity-project>/Library/ResDB/poc/unity-yaml-provider-v1/document-range-v4/scene-profile-v2-generated-calibration/runs/<run-id>/
+<output-unity-project>/Library/ResDB/reports/unity-yaml-provider-v1/document-range-v4/scene-profile-v2-generated-calibration/runs/<run-id>/
+```
+
+Planning evaluates every frozen workload and target/window/tail axis before any
+Parser starts. Surviving axes expand across both frozen batch candidates. The
+256 MiB semantic stage runs one first-touch and two warm attempts per route and
+retains one passing near-best candidate per target; the 1 GiB stage retains one
+passing near-best candidate overall; only that candidate reaches 2047 MiB.
+Every stage uses low-density alternating documents and high-density documents
+with deterministic worker skew, and the bounded fault matrix covers
+cancellation, deadline, spill, reduction, drift, cleanup, and the 31/32/33 lane
+boundary. Ranking occurs only after all candidate-local hard gates pass.
+
+Only a stable generated crossover across the applicable activation threshold
+and every later stage may emit `scene-profile-review-v2-candidate.json` with
+profile id `generated-scene-profile-review-v2`, version `2`, and a new canonical
+configuration hash. The artifact remains unpromoted. A hard external timeout
+kills the runner, removes only that run's owned corpus, and writes an external
+timeout cleanup receipt. No representative source, Unity, AssetDatabase,
+profile activation, Scene routing, Prefab routing, or publication is part of
+this command.
+
 ## Document-range v4 locked Scene entry
 
 The reviewed generated candidate is frozen at:

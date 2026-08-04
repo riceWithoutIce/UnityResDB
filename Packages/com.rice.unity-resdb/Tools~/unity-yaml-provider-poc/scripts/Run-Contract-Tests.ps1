@@ -15,12 +15,13 @@ param(
         'DocumentRangeV4IntegrityReduction',
         'DocumentRangeV4Calibration',
         'DocumentRangeV4SceneProfileV2Calibration',
+        'DocumentRangeV4SceneProfileV2GeneratedCalibration',
         'DocumentRangeV4RealSample',
         'DocumentRangeV3Closure',
         'DocumentRangeV2RealSample',
         'DocumentRangeV3RealSample')]
     [string] $Suite = 'Provider',
-    [ValidateRange(30, 1800)]
+    [ValidateRange(30, 14400)]
     [int] $HardTimeoutSeconds = 300
 )
 
@@ -96,6 +97,9 @@ if ($Suite -eq 'DocumentRange') {
 } elseif ($Suite -eq 'DocumentRangeV4SceneProfileV2Calibration') {
     $arguments.Add('--mode')
     $arguments.Add('document-range-v4-scene-profile-v2-calibration-contract')
+} elseif ($Suite -eq 'DocumentRangeV4SceneProfileV2GeneratedCalibration') {
+    $arguments.Add('--mode')
+    $arguments.Add('document-range-v4-scene-profile-v2-generated-calibration')
 } elseif ($Suite -eq 'DocumentRangeV4RealSample') {
     $arguments.Add('--mode')
     $arguments.Add('document-range-v4-real-sample-contract')
@@ -136,6 +140,9 @@ $logSuffix = switch ($Suite) {
     'DocumentRangeV4Calibration' { '.document-range-v4-generated-calibration' }
     'DocumentRangeV4SceneProfileV2Calibration' {
         '.document-range-v4-scene-profile-v2-calibration-contract'
+    }
+    'DocumentRangeV4SceneProfileV2GeneratedCalibration' {
+        '.document-range-v4-scene-profile-v2-generated-calibration'
     }
     'DocumentRangeV4RealSample' { '.document-range-v4-real-sample-contract' }
     'DocumentRangeV3Closure' { '.document-range-v3-four-worker-closure' }
@@ -182,6 +189,28 @@ $exited = $process.WaitForExit($HardTimeoutSeconds * 1000)
 if (-not $exited) {
     $process.Kill()
     $process.WaitForExit()
+    if ($Suite -eq 'DocumentRangeV4SceneProfileV2GeneratedCalibration') {
+        $timedOutCorpus = Assert-ProviderOwnedPath -Path (
+            (Join-Path $state.Layout.PocRoot (
+                "document-range-v4\scene-profile-v2-generated-calibration\runs\$RunId")))
+        Remove-ProviderOwnedDirectory -Path $timedOutCorpus
+        $corpusReleased = -not (Test-Path -LiteralPath $timedOutCorpus)
+        $timedOutReport = Assert-ProviderOwnedPath -Path (
+            (Join-Path $state.Layout.ReportsRoot (
+                "document-range-v4\scene-profile-v2-generated-calibration\runs\$RunId")))
+        New-Item -ItemType Directory -Force -Path $timedOutReport | Out-Null
+        [ordered]@{
+            schema = 'unity-yaml-document-range-v4-scene-profile-v2-external-timeout-v1'
+            run_id = $RunId
+            run_status = 'blocked'
+            error_code = 'external_hard_timeout'
+            hard_timeout_seconds = $HardTimeoutSeconds
+            generated_corpus_released = $corpusReleased
+            representative_source_executed = $false
+            unity_executed = $false
+        } | ConvertTo-Json | Set-Content -LiteralPath (
+            (Join-Path $timedOutReport 'external-timeout-receipt.json')) -Encoding UTF8
+    }
     throw "Unity YAML Provider contract tests exceeded the $HardTimeoutSeconds-second liveness limit."
 }
 $process.WaitForExit()
@@ -228,6 +257,9 @@ $reportRelative = switch ($Suite) {
     }
     'DocumentRangeV4SceneProfileV2Calibration' {
         "document-range-v4\scene-profile-v2-calibration-contract\runs\$RunId"
+    }
+    'DocumentRangeV4SceneProfileV2GeneratedCalibration' {
+        "document-range-v4\scene-profile-v2-generated-calibration\runs\$RunId"
     }
     'DocumentRangeV4RealSample' {
         "document-range-v4\representative-scene-entry-contract\runs\$RunId"

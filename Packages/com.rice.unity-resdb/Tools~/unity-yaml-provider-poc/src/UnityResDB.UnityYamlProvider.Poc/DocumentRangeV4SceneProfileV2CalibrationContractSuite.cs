@@ -90,6 +90,11 @@ internal sealed class DocumentRangeV4SceneProfileV2CalibrationContractRunner
                 GeneratedSourcesHaveSingleOwner),
             ("partial_generated_source_creation_is_released",
                 PartialGeneratedSourceCreationIsReleased),
+            ("formal_storage_reservation_fails_closed", FormalStorageFailsClosed),
+            ("formal_proposal_uses_exact_profile_v2_identity",
+                FormalProposalUsesProfileV2Identity),
+            ("formal_report_receipts_exclude_source_paths_and_content",
+                FormalReportReceiptsAreGeneric),
             ("matrix_receipts_exclude_source_identity_and_content", ReceiptsAreGeneric),
             ("contract_emits_no_profile_or_representative_authorization",
                 NoProfileOrRepresentativeAuthorization)
@@ -381,6 +386,176 @@ internal sealed class DocumentRangeV4SceneProfileV2CalibrationContractRunner
         }
         Require(failed && !Directory.Exists(expectedDirectory),
             "A partial generated source survived a failed lease acquisition.");
+    }
+
+    private void FormalStorageFailsClosed()
+    {
+        var blocked = new DocumentRangeV4SceneProfileV2StorageGuard(
+            corpusRoot,
+            spillReservationBytes: 100,
+            fixedHeadroomBytes: 200,
+            _ => 399);
+        var failedClosed = false;
+        try
+        {
+            blocked.Reserve("fixture", "blocked", sourceBytes: 100);
+        }
+        catch (DocumentRangeV4SceneProfileV2StorageBlockedException)
+        {
+            failedClosed = true;
+        }
+        Require(failedClosed && blocked.Receipts is
+            [
+                {
+                    Passed: false,
+                    RequiredAvailableBytes: 400,
+                    ErrorCode:
+                        DocumentRangeV4SceneProfileV2CalibrationCodes.StorageBlocked
+                }
+            ],
+            "The formal storage reservation did not fail closed at its exact budget.");
+
+        var admitted = new DocumentRangeV4SceneProfileV2StorageGuard(
+            corpusRoot,
+            spillReservationBytes: 100,
+            fixedHeadroomBytes: 200,
+            _ => 400);
+        var receipt = admitted.Reserve("fixture", "admitted", sourceBytes: 100);
+        Require(receipt.Passed && receipt.RequiredAvailableBytes == 400,
+            "The formal storage reservation rejected an exact-fit budget.");
+    }
+
+    private static void FormalProposalUsesProfileV2Identity()
+    {
+        var mibibyte = DocumentRangeV4SceneProfileV2CalibrationMatrix.Mebibyte;
+        var axes = new DocumentRangeV4CalibrationAxes(
+            TargetRangeBytes: 64 * mibibyte,
+            BoundarySearchBeforeBytes: 16 * mibibyte,
+            BoundarySearchAfterBytes: 16 * mibibyte,
+            SmallTailBytes: 32 * mibibyte,
+            MaximumMergedRangeBytes: 96 * mibibyte,
+            WorkerBatchTargetBytes: 64 * 1024,
+            WorkerBatchItemLimit: 1024);
+        var semantics = new DocumentRangeV4CalibrationSemanticReceipt(
+            Success: true,
+            DocumentCount: 4,
+            PhysicalLineCount: 16,
+            FactCount: 4,
+            DiagnosticCount: 4,
+            SourceSha256: new string('a', 64),
+            FactSha256: new string('b', 64),
+            DiagnosticSha256: new string('c', 64),
+            ErrorCode: null,
+            ErrorMessage: null);
+        var phases = new DocumentRangeV4CalibrationPhaseReceipt(
+            PlanningMicroseconds: 100,
+            ParserSpanMicroseconds: 1000,
+            ParserOverlapMicroseconds: 500,
+            MaximumConcurrentParsers: 2,
+            IntegrityMicroseconds: 100,
+            ReductionMicroseconds: 100,
+            MaximumWorkerThreadAllocatedBytes: 1 * mibibyte,
+            TotalWorkerThreadAllocatedBytes: 2 * mibibyte,
+            IntegrityThreadAllocatedBytes: 1 * mibibyte,
+            ReductionThreadAllocatedBytes: 1 * mibibyte);
+        var process = new DocumentRangeV4CalibrationProcessReceipt(
+            WallMicroseconds: 10_000_000,
+            ProcessCpuMilliseconds: 100,
+            StartingWorkingSetBytes: 64 * mibibyte,
+            PeakWorkingSetBytes: 128 * mibibyte,
+            ManagedAllocatedBytes: 8 * mibibyte,
+            Gen0Collections: 1,
+            Gen1Collections: 0,
+            Gen2Collections: 0,
+            LohSizeBeforeBytes: 0,
+            LohSizeAfterBytes: 0,
+            ProcessIoAvailable: false,
+            ProcessReadBytes: null,
+            ProcessWriteBytes: null,
+            ProcessReadOperations: null,
+            ProcessWriteOperations: null,
+            WorkingSetSampleCount: 1);
+        var attempt = new DocumentRangeV4CalibrationAttempt(
+            "document_range_v4",
+            "first_touch",
+            "cold",
+            AttemptNumber: 1,
+            CompleteFileDeadlineMilliseconds: 900_000,
+            Success: true,
+            ErrorCode: null,
+            ErrorMessage: null,
+            FinalRangeCount: 4,
+            LogicalProbeBytes: 1024,
+            LogicalSourceReadAmplification: 2,
+            SpillWriteBytes: 0,
+            SpillReplayBytes: 0,
+            SourceUnchanged: true,
+            MetaUnchanged: true,
+            TerminalOwnershipBalanced: true,
+            NoSharedDataPathWait: true,
+            semantics,
+            phases,
+            process);
+        var workload = new DocumentRangeV4CalibrationWorkload(
+            "profile_v2_proposal_fixture",
+            "profile_v2_proposal_fixture",
+            SourceBytes: 256 * mibibyte,
+            DocumentTargetBytes: new[] { 64 * 1024 },
+            ExternalReferencesPerDocument: 1,
+            DiagnosticsPerDocument: 1,
+            WorkerSkewMilliseconds: 0,
+            SizeGrid: false,
+            Specialized: true,
+            BaselineFirst: true);
+        var cell = new DocumentRangeV4CalibrationCell(
+            workload,
+            axes,
+            PlanSucceeded: true,
+            PlanErrorCode: null,
+            PlanErrorMessage: null,
+            PlannedRangeCount: 4,
+            UniqueProbeBytes: 1024,
+            BaselineAttempts: new[] { attempt with { Route = "single_stream" } },
+            V4Attempts: new[] { attempt },
+            WarmWallRatio: 0.8,
+            GateFailures: Array.Empty<string>());
+        var proposal = DocumentRangeV4CalibrationProposalFactory.Build(
+            DocumentRangeV4SceneProfileV2CalibrationCodes.ReadyForReview,
+            DocumentRangeV4SceneProfileV2CalibrationCodes.DeferNoCandidate,
+            DocumentRangeV4SceneProfileV2CalibrationMatrix.CandidateProfileId,
+            DocumentRangeV4SceneProfileV2CalibrationMatrix.CandidateProfileVersion,
+            activationThresholdBytes: 256 * mibibyte,
+            axes,
+            new[] { cell },
+            Array.Empty<string>());
+        Require(proposal.Candidate is
+            {
+                ProfileId:
+                    DocumentRangeV4SceneProfileV2CalibrationMatrix.CandidateProfileId,
+                ProfileVersion:
+                    DocumentRangeV4SceneProfileV2CalibrationMatrix.CandidateProfileVersion
+            } &&
+            proposal.ConfigurationHash is { Length: 64 } &&
+            proposal.CanonicalJson != null,
+            "The formal proposal factory did not emit the exact v2 review identity.");
+    }
+
+    private static void FormalReportReceiptsAreGeneric()
+    {
+        var names = new[]
+        {
+            typeof(DocumentRangeV4SceneProfileV2PlanningCell),
+            typeof(DocumentRangeV4SceneProfileV2Candidate),
+            typeof(DocumentRangeV4SceneProfileV2CandidateResult),
+            typeof(DocumentRangeV4SceneProfileV2StorageReceipt)
+        }.SelectMany(value => value.GetProperties())
+            .Select(value => value.Name)
+            .ToArray();
+        Require(names.All(value =>
+                !value.Contains("Path", StringComparison.Ordinal) &&
+                !value.Contains("Content", StringComparison.Ordinal) &&
+                !value.Contains("Guid", StringComparison.Ordinal)),
+            "A formal profile v2 receipt exposes a source path or source content.");
     }
 
     private static void ReceiptsAreGeneric()
