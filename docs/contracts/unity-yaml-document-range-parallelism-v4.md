@@ -492,6 +492,12 @@ The v4-specific terminal codes include:
 | `parallel_admission_invariant_violation` | Admission ordering or ownership contradicted the contract. |
 | `parallel_start_gate_violation` | A Parser started early, the gate released more than once, or a non-ready context ran. |
 | `parallel_plan_identity_changed` | The immutable plan, source identity, profile, or binary identity changed after admission. |
+| `parallel_worker_execution_failed` | A generated worker lifecycle probe failed after the gate opened. |
+| `parallel_integrity_execution_failed` | The independent generated integrity lifecycle probe failed after the gate opened. |
+| `parallel_reduction_failed` | The generated reduction lifecycle probe failed after join and before commit. |
+| `cancelled` | The caller cancelled the attempt. |
+| `file_timeout` | The shared complete-file deadline expired. |
+| `sibling_cancelled` | A child observed bounded cancellation after another root; this is secondary only. |
 | `rollback_incomplete` | One or more owned resources or generated artifacts remained after rollback. |
 
 Existing Parser, Provider, integrity, source/meta drift, cancellation, deadline,
@@ -499,9 +505,24 @@ Working Set, spill, staging, and publication failures retain their specific
 codes. The first non-cancellation initiating failure remains the primary root
 cause. Sibling cancellation and cleanup symptoms cannot replace it.
 
+The admission receipt contains one structured `primary_failure` and an ordered
+`secondary_failures` journal. Each entry records a monotonic sequence, code,
+message, origin, lifecycle state, and one of `initiating`, `cancellation`, or
+`cleanup`. Compatibility `error_code` and `error_message` fields must equal the
+structured primary entry. A non-sibling caller cancellation or `file_timeout`
+is selected ahead of sibling cancellation when no initiating failure exists.
+
 Rollback records secondary cleanup errors separately. If cleanup is incomplete,
 `rollback_incomplete` is always visible; it becomes the primary code only when
 there was no earlier initiating failure.
+
+`rollback` and `commit` are separate structured receipt objects. The rollback
+receipt records whether rollback was attempted and completed, whether the gate
+remained closed, cancellation was signalled, every created task joined,
+provisional reduction and staging were discarded, generated artifacts were
+removed, zero Facts were committed, and the previous active generation was
+preserved. The commit receipt cannot report completion until terminal ownership
+is verified as zero.
 
 Every failure path must:
 
@@ -574,6 +595,20 @@ required join or disposal work. Impossible transitions, counter contradictions,
 plan mutations, double gate release, early Parser start, or nonzero terminal
 ownership are invariant failures rather than warnings.
 
+The implementation uses a checked lifecycle tracker rather than appending raw
+state labels. Success follows the complete chain through `committed` and never
+records `rollback`. A failure joins every created child before entering
+`rollback` whenever child tasks exist. `disposed` is legal only after
+`committed` or `rollback`.
+
+The terminal ownership receipt reconciles coordinator, worker, and integrity
+resource ledgers and separately exposes outstanding handles, Parsers, tasks,
+buffers, cancellation registrations, staging entries, spill files, and other
+generated artifacts. `success = true` is forbidden when the terminal total is
+nonzero. Fault injection may leave a synthetic logical ledger entry to prove
+this failure contract, but it must not leak a real handle, task, thread, or
+generated file into a later attempt.
+
 ## 13. Generated contract and fault injection
 
 Before numeric calibration or Provider activation, generated contract tests
@@ -605,8 +640,10 @@ must prove:
   commit zero Facts and preserve the initiating root cause;
 - injected cleanup failure exposes `rollback_incomplete` without hiding the
   initiating failure; and
-- repeated success and failure attempts end with zero outstanding resources and
-  no owned spill or staging artifacts.
+- repeated success and clean-rollback failure attempts end with zero outstanding
+  resources and no owned spill or staging artifacts; an explicit
+  rollback-incomplete fixture must report nonzero logical ownership and failure
+  while releasing every real handle, task, thread, spill file, and staging file.
 
 Fault injection must include failures before reservation, during each worker
 construction position, immediately before and after gate release, during every
@@ -630,8 +667,28 @@ Library/ResDB/reports/unity-yaml-provider-v1/
 A passing report decision is
 `ready_for_rollback_and_admission_receipt`. This approves only the bounded
 admission/start-gate slice. It does not approve the full integrity scan,
-deterministic reduction, rollback root-cause precedence, staging/commit,
-production profile activation, or a representative-project run.
+deterministic semantic reduction, staging/publication, production profile
+activation, or a representative-project run.
+
+The rollback and admission-receipt slice is exercised explicitly by suite
+`DocumentRangeV4Rollback` in mode
+`document-range-v4-rollback-contract`. Its generated reports are written below:
+
+```text
+Library/ResDB/reports/unity-yaml-provider-v1/
+  document-range-v4/rollback-admission-receipt/runs/<run-id>/
+```
+
+A passing rollback report decision is
+`ready_for_document_range_v4_integrity_and_reduction_slice`. The suite proves
+the checked lifecycle, structured root/secondary journal, independent
+invariant injection, clean success and failure disposal, and the
+`rollback_incomplete` ownership gate for generated lifecycle probes. Its
+`reducing` and `committed` states are zero-Fact control-boundary probes only.
+They do not implement or approve the complete SHA-256/UTF-8/envelope integrity
+scan, document and physical-line coordinate rebasing, read-amplification
+reconciliation, deterministic semantic reduction, actual staging/publication,
+or representative-project acceptance.
 
 ## 14. Calibration gates and open values
 

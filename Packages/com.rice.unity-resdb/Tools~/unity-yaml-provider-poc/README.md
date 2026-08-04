@@ -395,8 +395,43 @@ Parser, Provider, buffer, batch, spill, result, registration, terminal receipt,
 and resource-ledger ownership. Every attempt joins created tasks, disposes
 created contexts, balances ledgers, removes its generated session directory,
 commits zero Facts, and preserves the active generation. Parser and integrity
-hooks are lifecycle probes only; actual integrity, deterministic reduction,
-rollback root-cause precedence, staging, and commit remain separate slices.
+hooks are lifecycle probes only. Structured rollback and terminal ownership are
+covered by the next suite; actual integrity, deterministic semantic reduction,
+staging, and publication remain separate slices.
+
+## Automatic document-range v4 rollback and admission receipt
+
+The rollback slice extends capacity admission with a checked monotonic
+lifecycle, a structured primary/secondary failure journal, explicit rollback
+and zero-Fact commit receipts, and a reconciled terminal ownership receipt.
+Success is impossible when terminal ownership is nonzero. The first
+non-cancellation initiating failure remains primary; sibling cancellation and
+`rollback_incomplete` cleanup evidence remain secondary when an earlier root
+exists.
+
+Run the generated-only rollback contract explicitly:
+
+```powershell
+& 'Packages/com.rice.unity-resdb/Tools~/unity-yaml-provider-poc/scripts/Run-Contract-Tests.ps1' `
+  -ProjectRoot '<output-unity-project>' `
+  -Suite DocumentRangeV4Rollback
+```
+
+Generated corpus and reports remain under:
+
+```text
+<output-unity-project>/Library/ResDB/poc/unity-yaml-provider-v1/document-range-v4/rollback-admission-receipt/runs/<run-id>/
+<output-unity-project>/Library/ResDB/reports/unity-yaml-provider-v1/document-range-v4/rollback-admission-receipt/runs/<run-id>/
+```
+
+The suite covers success, startup failure, worker failure, integrity failure,
+caller cancellation, deadline expiry, reduction failure, rollback failure, and
+independent injection of `parallel_admission_invariant_violation`,
+`parallel_start_gate_violation`, `parallel_plan_identity_changed`, and
+`rollback_incomplete`. Its `reducing` and `committed` states are lifecycle probes
+with zero committed Facts. It does not perform the complete integrity scan,
+coordinate rebasing, read-amplification reconciliation, semantic reduction,
+staging/publication, Unity work, or representative-project acceptance.
 
 ## Bounded representative-sample adjudication
 

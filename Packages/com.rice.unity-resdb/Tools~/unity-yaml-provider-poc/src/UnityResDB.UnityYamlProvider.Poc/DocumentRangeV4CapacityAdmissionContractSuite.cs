@@ -7,7 +7,7 @@ using Rice.UnityResDB.StableReader;
 
 namespace Rice.UnityResDB.UnityYamlProvider;
 
-internal sealed class DocumentRangeV4CapacityAdmissionContractRunner
+internal sealed partial class DocumentRangeV4CapacityAdmissionContractRunner
 {
     private const string SuiteRevision =
         "unity-yaml-automatic-document-range-parallelism-v4-capacity-slice-4";
@@ -54,11 +54,13 @@ internal sealed class DocumentRangeV4CapacityAdmissionContractRunner
             "the one-shot start gate, real LongRunning lane overlap, and rollback of " +
             "every construction and readiness fault. Parser and integrity hooks are " +
             "bounded lifecycle probes only; they do not parse source content, perform " +
-            "the v4 integrity scan, reduce or commit Facts, activate a Provider profile, " +
+            "the v4 integrity scan, semantically reduce or publish Facts, activate a " +
+            "Provider profile, " +
             "call Unity or AssetDatabase, or use representative project evidence. " +
             "Generated generic inputs and reports remain below the selected output " +
             "project's Library/ResDB. Receipts contain no input path, source content, " +
-            "or source/meta identity value.");
+            "or source/meta identity value. Structured root-cause precedence, rollback, " +
+            "and terminal ownership are exercised separately by DocumentRangeV4Rollback.");
         var reportRoot = options.CreateDocumentRangeV4CapacityAdmissionReportRunRoot();
         DocumentRangeV4CapacityAdmissionContractReportWriter.Write(reportRoot, report);
 
@@ -191,6 +193,8 @@ internal sealed class DocumentRangeV4CapacityAdmissionContractRunner
     {
         var setup = CreateSetup("resource-faults", 4);
         var points = Enum.GetValues<DocumentRangeV4CapacityFaultPoint>()
+            .Where(value => (int)value <=
+                (int)DocumentRangeV4CapacityFaultPoint.BeforeStartGateRelease)
             .Where(value => value is not (
                 DocumentRangeV4CapacityFaultPoint.None or
                 DocumentRangeV4CapacityFaultPoint.WorkerReadiness or
@@ -484,7 +488,9 @@ internal sealed class DocumentRangeV4CapacityAdmissionContractRunner
         CapacitySetup setup,
         DocumentRangeV4CapacityHooks? hooks = null,
         DocumentRangeV4CapacityFaultInjection? fault = null,
-        IDocumentRangeV4CapacityResourceProbe? resourceProbe = null)
+        IDocumentRangeV4CapacityResourceProbe? resourceProbe = null,
+        IReadOnlyList<DocumentRangeV4CapacityFaultInjection>? faults = null,
+        CancellationToken cancellationToken = default)
     {
         var sessionId = $"generated-{Interlocked.Increment(ref sessionOrdinal):D4}";
         var request = new DocumentRangeV4CapacityRequest(
@@ -495,12 +501,13 @@ internal sealed class DocumentRangeV4CapacityAdmissionContractRunner
             outputProjectRoot,
             sessionId,
             hooks,
-            fault);
+            fault,
+            faults);
         var admission = new DocumentRangeV4CapacityAdmission(
             resourceProbe ?? new FixedResourceProbe(
                 ObservedWorkingSetBytes: 0,
                 AvailableStorageBytes));
-        return admission.Execute(request, CancellationToken.None);
+        return admission.Execute(request, cancellationToken);
     }
 
     private DocumentRangeV4CapacityAdmissionReceipt Record(

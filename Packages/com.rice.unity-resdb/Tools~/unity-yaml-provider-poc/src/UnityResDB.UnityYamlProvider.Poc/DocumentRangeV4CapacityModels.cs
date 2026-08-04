@@ -10,9 +10,56 @@ internal static class DocumentRangeV4CapacityCodes
     public const string CapacityExceeded = "parallel_capacity_exceeded";
     public const string ResourceAdmissionFailed = "parallel_resource_admission_failed";
     public const string WorkerStartFailed = "parallel_worker_start_failed";
+    public const string AdmissionInvariantViolation =
+        "parallel_admission_invariant_violation";
     public const string StartGateViolation = "parallel_start_gate_violation";
+    public const string PlanIdentityChanged = "parallel_plan_identity_changed";
     public const string WorkerExecutionFailed = "parallel_worker_execution_failed";
+    public const string IntegrityExecutionFailed = "parallel_integrity_execution_failed";
+    public const string ReductionFailed = "parallel_reduction_failed";
+    public const string RollbackIncomplete = "rollback_incomplete";
     public const string Cancelled = "cancelled";
+    public const string FileTimeout = "file_timeout";
+    public const string SiblingCancelled = "sibling_cancelled";
+}
+
+internal enum DocumentRangeV4LifecycleState
+{
+    Created,
+    Planned,
+    CapacityChecked,
+    ResourcesReserved,
+    WorkersReady,
+    StartGateReleased,
+    Running,
+    Joined,
+    Reducing,
+    Committed,
+    Rollback,
+    Disposed
+}
+
+internal static class DocumentRangeV4LifecycleStateCodec
+{
+    public static string ToContractValue(this DocumentRangeV4LifecycleState state)
+    {
+        return state switch
+        {
+            DocumentRangeV4LifecycleState.Created => "created",
+            DocumentRangeV4LifecycleState.Planned => "planned",
+            DocumentRangeV4LifecycleState.CapacityChecked => "capacity_checked",
+            DocumentRangeV4LifecycleState.ResourcesReserved => "resources_reserved",
+            DocumentRangeV4LifecycleState.WorkersReady => "workers_ready",
+            DocumentRangeV4LifecycleState.StartGateReleased => "start_gate_released",
+            DocumentRangeV4LifecycleState.Running => "running",
+            DocumentRangeV4LifecycleState.Joined => "joined",
+            DocumentRangeV4LifecycleState.Reducing => "reducing",
+            DocumentRangeV4LifecycleState.Committed => "committed",
+            DocumentRangeV4LifecycleState.Rollback => "rollback",
+            DocumentRangeV4LifecycleState.Disposed => "disposed",
+            _ => throw new ArgumentOutOfRangeException(nameof(state), state, null)
+        };
+    }
 }
 
 internal enum DocumentRangeV4CapacityFaultPoint
@@ -42,7 +89,16 @@ internal enum DocumentRangeV4CapacityFaultPoint
     IntegrityTerminalReceipt,
     IntegrityTask,
     IntegrityReadiness,
-    BeforeStartGateRelease
+    BeforeStartGateRelease,
+    AdmissionInvariantViolation,
+    StartGateViolation,
+    WorkerExecution,
+    IntegrityExecution,
+    CancellationAfterStart,
+    DeadlineAfterStart,
+    PlanIdentityChanged,
+    Reduction,
+    RollbackCleanup
 }
 
 internal sealed record DocumentRangeV4CapacityFaultInjection(
@@ -55,6 +111,58 @@ internal sealed record DocumentRangeV4CapacityFaultInjection(
             (WorkerIndex == null || WorkerIndex == workerIndex);
     }
 }
+
+internal enum DocumentRangeV4FailureKind
+{
+    Initiating,
+    Cancellation,
+    Cleanup
+}
+
+internal sealed record DocumentRangeV4FailureReceipt(
+    long Sequence,
+    string Code,
+    string Message,
+    string Origin,
+    string LifecycleState,
+    DocumentRangeV4FailureKind Kind);
+
+internal sealed record DocumentRangeV4RollbackReceipt(
+    bool Attempted,
+    bool Completed,
+    string Result,
+    bool StartGateClosedBeforeRelease,
+    bool CancellationSignalled,
+    bool AllCreatedTasksJoined,
+    bool ProvisionalReductionDiscarded,
+    bool StagingDiscarded,
+    bool GeneratedArtifactsRemoved,
+    bool ActiveGenerationPreserved,
+    int CommittedFactCount,
+    int CleanupErrorCount,
+    int OutstandingOwnershipCount);
+
+internal sealed record DocumentRangeV4CommitReceipt(
+    bool Attempted,
+    bool Completed,
+    string Disposition,
+    int CommittedFactCount,
+    bool ActiveGenerationPreserved);
+
+internal sealed record DocumentRangeV4TerminalOwnershipReceipt(
+    int OutstandingCoordinatorResources,
+    int OutstandingWorkerResources,
+    int OutstandingIntegrityResources,
+    int OutstandingHandles,
+    int OutstandingParsers,
+    int OutstandingTasks,
+    int OutstandingBuffers,
+    int OutstandingRegistrations,
+    int OutstandingStagingEntries,
+    int OutstandingSpillFiles,
+    int OutstandingGeneratedArtifacts,
+    int TotalOutstanding,
+    bool Balanced);
 
 internal interface IDocumentRangeV4CapacityResourceProbe
 {
@@ -89,7 +197,9 @@ internal sealed record DocumentRangeV4CapacityHooks(
     Action<DocumentRangeV4WorkerOwnershipSnapshot>? OnWorkerReady = null,
     Action<DocumentRangeV4WorkerLane, CancellationToken>? RunParser = null,
     Action<DocumentRangeV4IntegrityLane, CancellationToken>? RunIntegrity = null,
-    Action? OnStartGateReleased = null);
+    Action? OnStartGateReleased = null,
+    Action<CancellationToken>? RunReduction = null,
+    Action? OnCommit = null);
 
 internal sealed record DocumentRangeV4CapacityRequest(
     DocumentRangeV4Plan Plan,
@@ -99,7 +209,8 @@ internal sealed record DocumentRangeV4CapacityRequest(
     string OutputProjectRoot,
     string SessionId,
     DocumentRangeV4CapacityHooks? Hooks = null,
-    DocumentRangeV4CapacityFaultInjection? FaultInjection = null);
+    DocumentRangeV4CapacityFaultInjection? FaultInjection = null,
+    IReadOnlyList<DocumentRangeV4CapacityFaultInjection>? FaultInjections = null);
 
 internal sealed record DocumentRangeV4CapacityBudgetReceipt(
     long PerLaneReservationBytes,
@@ -393,7 +504,14 @@ internal sealed record DocumentRangeV4CapacityAdmissionReceipt(
     int CleanupErrorCount,
     IReadOnlyList<string> StateHistory,
     IReadOnlyList<DocumentRangeV4CapacityWorkerReceipt> Workers,
-    SessionResourceReceipt Resources);
+    SessionResourceReceipt Resources,
+    DocumentRangeV4FailureReceipt? PrimaryFailure,
+    IReadOnlyList<DocumentRangeV4FailureReceipt> SecondaryFailures,
+    DocumentRangeV4RollbackReceipt Rollback,
+    DocumentRangeV4CommitReceipt Commit,
+    DocumentRangeV4TerminalOwnershipReceipt TerminalOwnership,
+    string TerminalState,
+    bool LifecycleValid);
 
 internal sealed record DocumentRangeV4CapacityAdmissionResult(
     DocumentRangeV4CapacityAdmissionReceipt Receipt);

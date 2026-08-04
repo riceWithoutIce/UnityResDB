@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace Rice.UnityResDB.UnityYamlProvider;
 
@@ -26,7 +27,11 @@ internal static class DocumentRangeV4CapacityAdmissionContractReportWriter
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower,
-        WriteIndented = true
+        WriteIndented = true,
+        Converters =
+        {
+            new JsonStringEnumConverter(JsonNamingPolicy.SnakeCaseLower)
+        }
     };
 
     public static void Write(

@@ -38,14 +38,14 @@ internal sealed class DocumentRangeV4CapacityAdmission
         private readonly CancellationToken callerCancellation;
         private readonly SessionResourceLedger resources = new();
         private readonly List<WorkerContext> workers = new();
-        private readonly List<string> stateHistory = new() { "created", "planned" };
-        private readonly object rootFailureGate = new();
+        private readonly DocumentRangeV4LifecycleTracker lifecycle = new();
+        private readonly DocumentRangeV4FailureJournal failureJournal = new();
 
         private IntegrityContext? integrity;
+        private PlanSnapshot? frozenPlan;
         private CancellationTokenSource? deadlineCancellation;
         private CancellationTokenSource? sessionCancellation;
         private ManualResetEventSlim? startGate;
-        private Exception? rootFailure;
         private DocumentRangeV4CapacityBudgetReceipt? budget;
         private string? sessionStorageRoot;
         private bool sessionLeaseAcquired;
@@ -63,6 +63,13 @@ internal sealed class DocumentRangeV4CapacityAdmission
         private int activeParserLanes;
         private int maximumConcurrentParserLanes;
         private int cleanupErrorCount;
+        private int planMutationCount;
+        private bool cancellationSignalled;
+        private bool provisionalReductionDiscarded;
+        private bool stagingDiscarded;
+        private bool commitAttempted;
+        private bool commitCompleted;
+        private DocumentRangeV4TerminalOwnershipReceipt? terminalOwnership;
 
         public CapacityOperation(
             IDocumentRangeV4CapacityResourceProbe resourceProbe,
@@ -72,12 +79,12 @@ internal sealed class DocumentRangeV4CapacityAdmission
             this.resourceProbe = resourceProbe;
             this.request = request;
             this.callerCancellation = callerCancellation;
+            lifecycle.Transition(DocumentRangeV4LifecycleState.Planned);
         }
 
         public DocumentRangeV4CapacityAdmissionResult Execute()
         {
-            DocumentRangeV4CapacityException? failure = null;
-            var succeeded = false;
+            var successCandidate = false;
             try
             {
                 ValidateRequest();
@@ -89,65 +96,110 @@ internal sealed class DocumentRangeV4CapacityAdmission
                 CreateWorkerContexts();
                 CreateIntegrityContext();
                 resourcesReserved = true;
-                stateHistory.Add("resources_reserved");
+                lifecycle.Transition(DocumentRangeV4LifecycleState.ResourcesReserved);
                 WaitForReadiness();
-                stateHistory.Add("workers_ready");
+                lifecycle.Transition(DocumentRangeV4LifecycleState.WorkersReady);
                 CommitAdmissionAndReleaseStartGate();
-                stateHistory.Add("running");
+                InjectControlFailureAfterStart();
                 JoinAllTasks();
-                stateHistory.Add("joined");
                 ThrowIfChildFailed();
                 VerifySuccessfulExecution();
-                succeeded = true;
+                ReduceAndPrepareCommit();
+                if (!HasFault(DocumentRangeV4CapacityFaultPoint.RollbackCleanup))
+                {
+                    PrepareCommit();
+                    successCandidate = true;
+                }
             }
-            catch (OperationCanceledException)
+            catch (OperationCanceledException exception)
             {
-                failure = new DocumentRangeV4CapacityException(
-                    DocumentRangeV4CapacityCodes.Cancelled,
-                    "Capacity admission was cancelled.");
+                var failure = CancellationFailure(exception);
+                failureJournal.Record(
+                    failure,
+                    DocumentRangeV4FailureKind.Cancellation,
+                    "coordinator",
+                    lifecycle.Current);
             }
             catch (DocumentRangeV4CapacityException exception)
             {
-                failure = exception;
+                failureJournal.Record(
+                    exception,
+                    DocumentRangeV4FailureKind.Initiating,
+                    "coordinator",
+                    lifecycle.Current);
             }
             catch (Exception exception) when (
                 exception is IOException or UnauthorizedAccessException or
                     InvalidOperationException or ObjectDisposedException or
                     OverflowException or ArgumentException)
             {
-                failure = new DocumentRangeV4CapacityException(
+                failureJournal.Record(new DocumentRangeV4CapacityException(
                     DocumentRangeV4CapacityCodes.ResourceAdmissionFailed,
                     "A required capacity-admission resource could not be reserved.",
-                    exception);
+                    exception),
+                    DocumentRangeV4FailureKind.Initiating,
+                    "coordinator",
+                    lifecycle.Current);
             }
             finally
             {
-                if (!succeeded)
+                var rollbackRequired = !successCandidate;
+                if (rollbackRequired)
                 {
                     TryCancelSession();
                 }
                 if (!tasksJoined)
                 {
                     JoinAllTasks();
-                    if (workers.Any(value => value.Task != null) || integrity?.Task != null)
+                }
+                if (rollbackRequired)
+                {
+                    TransitionToRollback();
+                    provisionalReductionDiscarded =
+                        lifecycle.Snapshot().Contains("reducing", StringComparer.Ordinal);
+                    stagingDiscarded = true;
+                }
+
+                DisposeAllResources(rollbackRequired);
+                terminalOwnership = BuildTerminalOwnership();
+                if (!terminalOwnership.Balanced)
+                {
+                    if (!failureJournal.ContainsCode(
+                            DocumentRangeV4CapacityCodes.RollbackIncomplete))
                     {
-                        stateHistory.Add("joined");
+                        RecordRollbackIncomplete(
+                            "Terminal ownership remained after disposal.",
+                            "terminal_ownership");
+                    }
+                    if (!rollbackRequired)
+                    {
+                        rollbackRequired = true;
+                        TransitionToRollback();
+                        stagingDiscarded = true;
                     }
                 }
-                stateHistory.Add("rollback");
-                DisposeAllResources();
-                stateHistory.Add("disposed");
+                if (!rollbackRequired && failureJournal.PrimaryReceipt() != null)
+                {
+                    rollbackRequired = true;
+                    provisionalReductionDiscarded = true;
+                    stagingDiscarded = true;
+                    TransitionToRollback();
+                }
+
+                if (!rollbackRequired)
+                {
+                    lifecycle.Transition(DocumentRangeV4LifecycleState.Committed);
+                    commitCompleted = true;
+                }
+                lifecycle.Transition(DocumentRangeV4LifecycleState.Disposed);
             }
 
-            if (!succeeded && failure == null)
-            {
-                failure = SelectRootFailure() ?? new DocumentRangeV4CapacityException(
-                    DocumentRangeV4CapacityCodes.ResourceAdmissionFailed,
-                    "Capacity admission failed before the start gate was released.");
-            }
-
+            var primary = failureJournal.PrimaryReceipt();
+            var succeeded = successCandidate && commitCompleted && primary == null &&
+                terminalOwnership is { Balanced: true } &&
+                lifecycle.IsValidTerminalHistory();
             return new DocumentRangeV4CapacityAdmissionResult(
-                BuildReceipt(succeeded, failure));
+                BuildReceipt(succeeded, primary));
         }
 
         private void ValidateRequest()
@@ -212,6 +264,7 @@ internal sealed class DocumentRangeV4CapacityAdmission
                         "The frozen plan contains a non-canonical byte interval.");
                 }
             }
+            frozenPlan = PlanSnapshot.Capture(plan);
         }
 
         private void AcquireSessionLease()
@@ -230,7 +283,7 @@ internal sealed class DocumentRangeV4CapacityAdmission
         private void CheckStructuralCapacity()
         {
             capacityChecked = true;
-            stateHistory.Add("capacity_checked");
+            lifecycle.Transition(DocumentRangeV4LifecycleState.CapacityChecked);
             if (request.Plan.FinalRangeCount >
                 DocumentRangeV4ProfileCodec.StructuralLaneLimit)
             {
@@ -544,6 +597,10 @@ internal sealed class DocumentRangeV4CapacityAdmission
             Inject(
                 DocumentRangeV4CapacityFaultPoint.BeforeStartGateRelease,
                 DocumentRangeV4CapacityCodes.WorkerStartFailed);
+            Inject(
+                DocumentRangeV4CapacityFaultPoint.AdmissionInvariantViolation,
+                DocumentRangeV4CapacityCodes.AdmissionInvariantViolation);
+            VerifyPlanIdentity(includeInjectedChange: false);
             if (!sessionLeaseAcquired || !capacityChecked || !resourcesReserved ||
                 request.Plan.FinalRangeCount >
                     DocumentRangeV4ProfileCodec.StructuralLaneLimit ||
@@ -552,7 +609,7 @@ internal sealed class DocumentRangeV4CapacityAdmission
                 integrity is not { Ready: true })
             {
                 throw new DocumentRangeV4CapacityException(
-                    DocumentRangeV4CapacityCodes.StartGateViolation,
+                    DocumentRangeV4CapacityCodes.AdmissionInvariantViolation,
                     "The start gate release preconditions were not satisfied.");
             }
             if (Interlocked.CompareExchange(ref startGateReleaseCount, 1, 0) != 0)
@@ -562,8 +619,12 @@ internal sealed class DocumentRangeV4CapacityAdmission
                     "The one-shot Parser start gate was released more than once.");
             }
 
-            stateHistory.Add("start_gate_released");
+            lifecycle.Transition(DocumentRangeV4LifecycleState.StartGateReleased);
+            lifecycle.Transition(DocumentRangeV4LifecycleState.Running);
             RequiredStartGate().Set();
+            Inject(
+                DocumentRangeV4CapacityFaultPoint.StartGateViolation,
+                DocumentRangeV4CapacityCodes.StartGateViolation);
             request.Hooks?.OnStartGateReleased?.Invoke();
         }
 
@@ -594,6 +655,10 @@ internal sealed class DocumentRangeV4CapacityAdmission
                 RecordMaximum(ref maximumConcurrentParserLanes, active);
                 try
                 {
+                    Inject(
+                        DocumentRangeV4CapacityFaultPoint.WorkerExecution,
+                        DocumentRangeV4CapacityCodes.WorkerExecutionFailed,
+                        context.WorkerIndex);
                     request.Hooks?.RunParser?.Invoke(
                         context.RequiredLane(),
                         RequiredSessionCancellation().Token);
@@ -608,6 +673,7 @@ internal sealed class DocumentRangeV4CapacityAdmission
             {
                 context.Cancelled = true;
                 context.ReadySignal.TrySetCanceled();
+                RecordSiblingCancellation($"worker:{context.WorkerIndex}");
             }
             catch (Exception exception)
             {
@@ -622,7 +688,7 @@ internal sealed class DocumentRangeV4CapacityAdmission
                             : "A worker failed before the ready barrier.",
                         exception);
                 context.Failure = failure;
-                CaptureRootFailure(failure);
+                CaptureRootFailure(failure, $"worker:{context.WorkerIndex}");
                 context.ReadySignal.TrySetException(failure);
                 TryCancelSession();
             }
@@ -647,6 +713,9 @@ internal sealed class DocumentRangeV4CapacityAdmission
                         "The integrity lane crossed the start gate before admission committed.");
                 }
                 context.Started = true;
+                Inject(
+                    DocumentRangeV4CapacityFaultPoint.IntegrityExecution,
+                    DocumentRangeV4CapacityCodes.IntegrityExecutionFailed);
                 request.Hooks?.RunIntegrity?.Invoke(
                     context.RequiredLane(),
                     RequiredSessionCancellation().Token);
@@ -656,6 +725,7 @@ internal sealed class DocumentRangeV4CapacityAdmission
             {
                 context.Cancelled = true;
                 context.ReadySignal.TrySetCanceled();
+                RecordSiblingCancellation("integrity");
             }
             catch (Exception exception)
             {
@@ -663,14 +733,14 @@ internal sealed class DocumentRangeV4CapacityAdmission
                 var failure = exception as DocumentRangeV4CapacityException ??
                     new DocumentRangeV4CapacityException(
                         context.Started
-                            ? DocumentRangeV4CapacityCodes.WorkerExecutionFailed
+                            ? DocumentRangeV4CapacityCodes.IntegrityExecutionFailed
                             : DocumentRangeV4CapacityCodes.WorkerStartFailed,
                         context.Started
                             ? "The integrity lane failed after the start gate was released."
                             : "The integrity lane failed before the ready barrier.",
                         exception);
                 context.Failure = failure;
-                CaptureRootFailure(failure);
+                CaptureRootFailure(failure, "integrity");
                 context.ReadySignal.TrySetException(failure);
                 TryCancelSession();
             }
@@ -678,6 +748,12 @@ internal sealed class DocumentRangeV4CapacityAdmission
 
         private void JoinAllTasks()
         {
+            if (tasksJoined)
+            {
+                return;
+            }
+            var hasCreatedTask = workers.Any(value => value.Task != null) ||
+                integrity?.Task != null;
             foreach (var worker in workers)
             {
                 Join(worker.Task, () => worker.Joined = true);
@@ -687,6 +763,10 @@ internal sealed class DocumentRangeV4CapacityAdmission
                 Join(integrity.Task, () => integrity.Joined = true);
             }
             tasksJoined = true;
+            if (hasCreatedTask && lifecycle.Current != DocumentRangeV4LifecycleState.Joined)
+            {
+                lifecycle.Transition(DocumentRangeV4LifecycleState.Joined);
+            }
         }
 
         private void Join(Task? task, Action markJoined)
@@ -706,7 +786,8 @@ internal sealed class DocumentRangeV4CapacityAdmission
                 CaptureRootFailure(new DocumentRangeV4CapacityException(
                     DocumentRangeV4CapacityCodes.WorkerExecutionFailed,
                     "An admitted child task could not be joined cleanly.",
-                    exception));
+                    exception),
+                    "join");
             }
         }
 
@@ -743,71 +824,174 @@ internal sealed class DocumentRangeV4CapacityAdmission
             }
         }
 
-        private void DisposeAllResources()
+        private void InjectControlFailureAfterStart()
+        {
+            if (HasFault(DocumentRangeV4CapacityFaultPoint.CancellationAfterStart))
+            {
+                throw new OperationCanceledException(
+                    "Injected caller-cancellation lifecycle fault.");
+            }
+            if (HasFault(DocumentRangeV4CapacityFaultPoint.DeadlineAfterStart))
+            {
+                deadlineCancellation?.Cancel();
+                throw new OperationCanceledException(
+                    "Injected complete-file deadline lifecycle fault.");
+            }
+        }
+
+        private void ReduceAndPrepareCommit()
+        {
+            lifecycle.Transition(DocumentRangeV4LifecycleState.Reducing);
+            VerifyPlanIdentity(includeInjectedChange: true);
+            Inject(
+                DocumentRangeV4CapacityFaultPoint.Reduction,
+                DocumentRangeV4CapacityCodes.ReductionFailed);
+            try
+            {
+                request.Hooks?.RunReduction?.Invoke(
+                    RequiredSessionCancellation().Token);
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (DocumentRangeV4CapacityException)
+            {
+                throw;
+            }
+            catch (Exception exception)
+            {
+                throw new DocumentRangeV4CapacityException(
+                    DocumentRangeV4CapacityCodes.ReductionFailed,
+                    "The generated lifecycle reduction probe failed.",
+                    exception);
+            }
+        }
+
+        private void PrepareCommit()
+        {
+            commitAttempted = true;
+            try
+            {
+                request.Hooks?.OnCommit?.Invoke();
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (DocumentRangeV4CapacityException)
+            {
+                throw;
+            }
+            catch (Exception exception)
+            {
+                throw new DocumentRangeV4CapacityException(
+                    DocumentRangeV4CapacityCodes.ReductionFailed,
+                    "The generated zero-Fact commit boundary probe failed.",
+                    exception);
+            }
+        }
+
+        private void VerifyPlanIdentity(bool includeInjectedChange)
+        {
+            var changed = frozenPlan == null || !frozenPlan.Matches(request.Plan) ||
+                (includeInjectedChange &&
+                    HasFault(DocumentRangeV4CapacityFaultPoint.PlanIdentityChanged));
+            if (!changed)
+            {
+                return;
+            }
+            Interlocked.Increment(ref planMutationCount);
+            throw new DocumentRangeV4CapacityException(
+                DocumentRangeV4CapacityCodes.PlanIdentityChanged,
+                "The immutable plan identity changed after admission.");
+        }
+
+        private void DisposeAllResources(bool rollbackRequired)
         {
             foreach (var worker in workers)
             {
-                TryCleanup(worker.Dispose);
+                TryCleanup(worker.Dispose, $"worker:{worker.WorkerIndex}:dispose");
             }
             if (integrity != null)
             {
-                TryCleanup(integrity.Dispose);
+                TryCleanup(integrity.Dispose, "integrity:dispose");
             }
 
             if (startGate != null)
             {
-                TryCleanup(startGate.Dispose);
+                TryCleanup(startGate.Dispose, "start_gate:dispose");
                 if (startGateAcquired)
                 {
-                    TryRelease(resources, "one_shot_start_gate");
+                    TryRelease(resources, "one_shot_start_gate", "start_gate:release");
                     startGateAcquired = false;
                 }
             }
             if (sessionCancellation != null)
             {
-                TryCleanup(sessionCancellation.Dispose);
+                TryCleanup(sessionCancellation.Dispose, "session_cancellation:dispose");
                 if (cancellationAcquired)
                 {
-                    TryRelease(resources, "shared_cancellation_ownership");
+                    TryRelease(
+                        resources,
+                        "shared_cancellation_ownership",
+                        "session_cancellation:release");
                     cancellationAcquired = false;
                 }
             }
             if (deadlineCancellation != null)
             {
-                TryCleanup(deadlineCancellation.Dispose);
+                TryCleanup(deadlineCancellation.Dispose, "deadline:dispose");
                 if (deadlineAcquired)
                 {
-                    TryRelease(resources, "deadline_ownership");
+                    TryRelease(resources, "deadline_ownership", "deadline:release");
                     deadlineAcquired = false;
                 }
             }
 
             if (sessionStorageRoot != null && Directory.Exists(sessionStorageRoot))
             {
-                TryCleanup(() => Directory.Delete(sessionStorageRoot, recursive: true));
+                TryCleanup(
+                    () => Directory.Delete(sessionStorageRoot, recursive: true),
+                    "session_storage:delete");
             }
             if (sessionStorageAcquired)
             {
-                TryRelease(resources, "session_storage");
+                TryRelease(resources, "session_storage", "session_storage:release");
                 sessionStorageAcquired = false;
             }
             if (budgetAcquired)
             {
-                TryRelease(resources, "session_spill_reservation");
-                TryRelease(resources, "logical_memory_reservation");
+                TryRelease(
+                    resources,
+                    "session_spill_reservation",
+                    "spill_reservation:release");
+                TryRelease(
+                    resources,
+                    "logical_memory_reservation",
+                    "memory_reservation:release");
                 budgetAcquired = false;
             }
             if (sessionLeaseAcquired)
             {
-                TryRelease(resources, "session_lease");
-                SessionLease.Release();
+                TryRelease(resources, "session_lease", "session_lease:ledger_release");
+                TryCleanup(() => SessionLease.Release(), "session_lease:release");
                 sessionLeaseAcquired = false;
+            }
+            if (rollbackRequired &&
+                HasFault(DocumentRangeV4CapacityFaultPoint.RollbackCleanup))
+            {
+                resources.Acquire("injected_rollback_cleanup_ownership");
+                cleanupErrorCount++;
+                RecordRollbackIncomplete(
+                    "Injected rollback cleanup left logical ownership outstanding.",
+                    "rollback_cleanup");
             }
         }
 
         private DocumentRangeV4CapacityAdmissionReceipt BuildReceipt(
             bool success,
-            DocumentRangeV4CapacityException? failure)
+            DocumentRangeV4FailureReceipt? primaryFailure)
         {
             var workerReceipts = workers
                 .OrderBy(value => value.WorkerIndex)
@@ -828,11 +1012,48 @@ internal sealed class DocumentRangeV4CapacityAdmission
                     BufferOwnerId: string.Empty,
                     ResourceLedgerOwnerId: string.Empty,
                     new SessionResourceReceipt(Array.Empty<SessionResourceCount>()));
+            var stateHistory = lifecycle.Snapshot();
+            var ownership = terminalOwnership ?? BuildTerminalOwnership();
+            var rollbackAttempted = stateHistory.Contains(
+                DocumentRangeV4LifecycleState.Rollback.ToContractValue(),
+                StringComparer.Ordinal);
+            var rollback = new DocumentRangeV4RollbackReceipt(
+                rollbackAttempted,
+                rollbackAttempted && ownership.Balanced && cleanupErrorCount == 0,
+                !rollbackAttempted
+                    ? "not_required"
+                    : ownership.Balanced && cleanupErrorCount == 0
+                        ? "completed"
+                        : "incomplete",
+                StartGateClosedBeforeRelease:
+                    rollbackAttempted && startGateReleaseCount == 0,
+                cancellationSignalled,
+                AllCreatedTasksJoined:
+                    workers.Count(value => value.Joined) ==
+                        workers.Count(value => value.Task != null) &&
+                    (integrity?.Task == null || integrity.Joined),
+                provisionalReductionDiscarded,
+                stagingDiscarded,
+                GeneratedArtifactsRemoved:
+                    ownership.OutstandingGeneratedArtifacts == 0 &&
+                    ownership.OutstandingSpillFiles == 0,
+                ActiveGenerationPreserved: true,
+                CommittedFactCount: 0,
+                cleanupErrorCount,
+                ownership.TotalOutstanding);
+            var commit = new DocumentRangeV4CommitReceipt(
+                commitAttempted,
+                commitCompleted,
+                commitCompleted
+                    ? "simulated_zero_fact_commit_boundary"
+                    : "not_committed",
+                CommittedFactCount: 0,
+                ActiveGenerationPreserved: true);
             return new DocumentRangeV4CapacityAdmissionReceipt(
                 success,
                 success ? AdmittedDecision : RejectedDecision,
-                failure?.Code,
-                failure?.Message,
+                primaryFailure?.Code,
+                primaryFailure?.Message,
                 request.Plan.ContractIdentity,
                 request.Plan.CapabilityRegistryVersion,
                 request.Plan.ProviderKind,
@@ -890,15 +1111,22 @@ internal sealed class DocumentRangeV4CapacityAdmission
                 PeerWaitCount: 0,
                 LaneClampCount: 0,
                 FallbackCount: 0,
-                PlanMutationCount: 0,
+                planMutationCount,
                 CommittedFactCount: 0,
                 ActiveGenerationPreserved: true,
                 FreshnessFailureExposed: !success,
                 OutstandingGeneratedArtifactCount: CountOutstandingArtifacts(),
                 cleanupErrorCount,
-                stateHistory.ToArray(),
+                stateHistory,
                 workerReceipts,
-                resources.Snapshot());
+                resources.Snapshot(),
+                primaryFailure,
+                failureJournal.SecondaryReceipts(),
+                rollback,
+                commit,
+                ownership,
+                lifecycle.Current.ToContractValue(),
+                lifecycle.IsValidTerminalHistory());
         }
 
         private string ResolveSessionStorageRoot()
@@ -943,6 +1171,71 @@ internal sealed class DocumentRangeV4CapacityAdmission
             {
                 return 1;
             }
+        }
+
+        private DocumentRangeV4TerminalOwnershipReceipt BuildTerminalOwnership()
+        {
+            var coordinator = resources.Snapshot();
+            var workerResources = workers
+                .Select(value => value.Resources.Snapshot())
+                .ToArray();
+            var integrityResources = integrity?.Resources.Snapshot() ??
+                new SessionResourceReceipt(Array.Empty<SessionResourceCount>());
+            var all = workerResources
+                .Append(integrityResources)
+                .Append(coordinator)
+                .ToArray();
+            var generatedArtifacts = CountOutstandingArtifacts();
+            var spillFiles = CountOutstandingSpillFiles();
+            var coordinatorOutstanding = coordinator.Outstanding;
+            var workerOutstanding = workerResources.Sum(value => value.Outstanding);
+            var integrityOutstanding = integrityResources.Outstanding;
+            var total = checked(
+                coordinatorOutstanding + workerOutstanding + integrityOutstanding +
+                generatedArtifacts);
+            return new DocumentRangeV4TerminalOwnershipReceipt(
+                coordinatorOutstanding,
+                workerOutstanding,
+                integrityOutstanding,
+                Outstanding(all, "source_handle"),
+                Outstanding(all, "parser"),
+                Outstanding(all, "worker_task", "integrity_task"),
+                Outstanding(all, "buffer"),
+                Outstanding(all, "cancellation_registration"),
+                Outstanding(all, "staging_entry"),
+                spillFiles,
+                generatedArtifacts,
+                total,
+                Balanced: total == 0);
+        }
+
+        private int CountOutstandingSpillFiles()
+        {
+            if (sessionStorageRoot == null || !Directory.Exists(sessionStorageRoot))
+            {
+                return 0;
+            }
+            try
+            {
+                return Directory.EnumerateFiles(
+                    sessionStorageRoot,
+                    "*",
+                    SearchOption.AllDirectories).Count();
+            }
+            catch
+            {
+                return 1;
+            }
+        }
+
+        private static int Outstanding(
+            IEnumerable<SessionResourceReceipt> receipts,
+            params string[] names)
+        {
+            var accepted = names.ToHashSet(StringComparer.Ordinal);
+            return receipts.SelectMany(value => value.Resources)
+                .Where(value => accepted.Contains(value.Name))
+                .Sum(value => value.Acquired - value.Released);
         }
 
         private void RequireLockedIdentity(SafeFileHandle handle)
@@ -993,7 +1286,7 @@ internal sealed class DocumentRangeV4CapacityAdmission
             string code,
             int? workerIndex = null)
         {
-            if (request.FaultInjection?.Matches(point, workerIndex) == true)
+            if (HasFault(point, workerIndex))
             {
                 var location = workerIndex == null
                     ? point.ToString()
@@ -1004,54 +1297,145 @@ internal sealed class DocumentRangeV4CapacityAdmission
             }
         }
 
-        private void CaptureRootFailure(DocumentRangeV4CapacityException failure)
+        private bool HasFault(
+            DocumentRangeV4CapacityFaultPoint point,
+            int? workerIndex = null)
         {
-            lock (rootFailureGate)
-            {
-                rootFailure ??= failure;
-            }
+            return (request.FaultInjection?.Matches(point, workerIndex) == true) ||
+                (request.FaultInjections?.Any(value =>
+                    value.Matches(point, workerIndex)) == true);
+        }
+
+        private void CaptureRootFailure(
+            DocumentRangeV4CapacityException failure,
+            string origin)
+        {
+            failureJournal.Record(
+                failure,
+                DocumentRangeV4FailureKind.Initiating,
+                origin,
+                lifecycle.Current);
         }
 
         private DocumentRangeV4CapacityException? SelectRootFailure()
         {
-            lock (rootFailureGate)
-            {
-                return rootFailure as DocumentRangeV4CapacityException;
-            }
+            return failureJournal.FirstInitiatingException();
         }
 
         private void TryCancelSession()
         {
+            if (sessionCancellation == null)
+            {
+                return;
+            }
             try
             {
-                sessionCancellation?.Cancel();
+                sessionCancellation.Cancel();
+                cancellationSignalled = true;
             }
             catch (ObjectDisposedException)
             {
             }
+            catch (Exception exception)
+            {
+                cleanupErrorCount++;
+                RecordRollbackIncomplete(
+                    "Shared cancellation could not be signalled during rollback.",
+                    "session_cancellation",
+                    exception);
+            }
         }
 
-        private void TryCleanup(Action cleanup)
+        private void RecordSiblingCancellation(string origin)
+        {
+            failureJournal.Record(
+                new DocumentRangeV4CapacityException(
+                    DocumentRangeV4CapacityCodes.SiblingCancelled,
+                    "A sibling lane observed bounded session cancellation."),
+                DocumentRangeV4FailureKind.Cancellation,
+                origin,
+                lifecycle.Current);
+        }
+
+        private DocumentRangeV4CapacityException CancellationFailure(
+            OperationCanceledException exception)
+        {
+            if (callerCancellation.IsCancellationRequested)
+            {
+                return new DocumentRangeV4CapacityException(
+                    DocumentRangeV4CapacityCodes.Cancelled,
+                    "Capacity admission was cancelled by its caller.",
+                    exception);
+            }
+            if (deadlineCancellation?.IsCancellationRequested == true)
+            {
+                return new DocumentRangeV4CapacityException(
+                    DocumentRangeV4CapacityCodes.FileTimeout,
+                    "The complete-file capacity deadline expired.",
+                    exception);
+            }
+            return new DocumentRangeV4CapacityException(
+                DocumentRangeV4CapacityCodes.Cancelled,
+                "Capacity admission was cancelled.",
+                exception);
+        }
+
+        private void TransitionToRollback()
+        {
+            if (lifecycle.Current == DocumentRangeV4LifecycleState.Rollback)
+            {
+                return;
+            }
+            lifecycle.Transition(DocumentRangeV4LifecycleState.Rollback);
+        }
+
+        private void RecordRollbackIncomplete(
+            string message,
+            string origin,
+            Exception? exception = null)
+        {
+            failureJournal.Record(
+                new DocumentRangeV4CapacityException(
+                    DocumentRangeV4CapacityCodes.RollbackIncomplete,
+                    message,
+                    exception),
+                DocumentRangeV4FailureKind.Cleanup,
+                origin,
+                lifecycle.Current);
+        }
+
+        private void TryCleanup(Action cleanup, string origin)
         {
             try
             {
                 cleanup();
             }
-            catch
+            catch (Exception exception)
             {
                 cleanupErrorCount++;
+                RecordRollbackIncomplete(
+                    "An owned resource could not be disposed.",
+                    origin,
+                    exception);
             }
         }
 
-        private void TryRelease(SessionResourceLedger ledger, string name)
+        private void TryRelease(
+            SessionResourceLedger ledger,
+            string name,
+            string origin)
         {
             try
             {
                 ledger.Release(name);
             }
-            catch
+            catch (Exception exception)
             {
                 cleanupErrorCount++;
+                RecordRollbackIncomplete(
+                    "An ownership ledger entry could not be released.",
+                    origin,
+                    exception);
             }
         }
 
@@ -1128,6 +1512,113 @@ internal sealed class DocumentRangeV4CapacityAdmission
                     Interlocked.CompareExchange(ref destination, candidate, current) == current)
                 {
                     return;
+                }
+            }
+        }
+
+        private sealed class PlanSnapshot
+        {
+            private readonly string contractIdentity;
+            private readonly string capabilityRegistryVersion;
+            private readonly string providerKind;
+            private readonly long sourceLength;
+            private readonly long firstDocumentStartByteOffset;
+            private readonly long planningRangeEstimate;
+            private readonly string profileId;
+            private readonly int profileVersion;
+            private readonly string configurationHash;
+            private readonly long profileEpoch;
+            private readonly string engineBinaryHash;
+            private readonly DocumentRangeV4PlanningIdentity identity;
+            private readonly string planIdentity;
+            private readonly RangeSnapshot[] ranges;
+
+            private PlanSnapshot(DocumentRangeV4Plan plan)
+            {
+                contractIdentity = plan.ContractIdentity;
+                capabilityRegistryVersion = plan.CapabilityRegistryVersion;
+                providerKind = plan.ProviderKind;
+                sourceLength = plan.SourceLength;
+                firstDocumentStartByteOffset = plan.FirstDocumentStartByteOffset;
+                planningRangeEstimate = plan.PlanningRangeEstimate;
+                profileId = plan.ProfileId;
+                profileVersion = plan.ProfileVersion;
+                configurationHash = plan.ConfigurationHash;
+                profileEpoch = plan.ProfileEpoch;
+                engineBinaryHash = plan.EngineBinaryHash;
+                identity = plan.Identity;
+                planIdentity = plan.PlanIdentity;
+                ranges = plan.Ranges.Select(value => new RangeSnapshot(
+                    value.RangeIndex,
+                    value.StartByteOffset,
+                    value.EndByteOffsetExclusive,
+                    value.OwnsDirectiveEnvelope,
+                    value.KnownDocumentStartByteOffsets.ToArray())).ToArray();
+            }
+
+            public static PlanSnapshot Capture(DocumentRangeV4Plan plan)
+            {
+                ArgumentNullException.ThrowIfNull(plan);
+                return new PlanSnapshot(plan);
+            }
+
+            public bool Matches(DocumentRangeV4Plan plan)
+            {
+                if (!string.Equals(
+                        contractIdentity,
+                        plan.ContractIdentity,
+                        StringComparison.Ordinal) ||
+                    !string.Equals(
+                        capabilityRegistryVersion,
+                        plan.CapabilityRegistryVersion,
+                        StringComparison.Ordinal) ||
+                    !string.Equals(providerKind, plan.ProviderKind, StringComparison.Ordinal) ||
+                    sourceLength != plan.SourceLength ||
+                    firstDocumentStartByteOffset != plan.FirstDocumentStartByteOffset ||
+                    planningRangeEstimate != plan.PlanningRangeEstimate ||
+                    !string.Equals(profileId, plan.ProfileId, StringComparison.Ordinal) ||
+                    profileVersion != plan.ProfileVersion ||
+                    !string.Equals(
+                        configurationHash,
+                        plan.ConfigurationHash,
+                        StringComparison.Ordinal) ||
+                    profileEpoch != plan.ProfileEpoch ||
+                    !string.Equals(
+                        engineBinaryHash,
+                        plan.EngineBinaryHash,
+                        StringComparison.Ordinal) ||
+                    identity != plan.Identity ||
+                    !string.Equals(planIdentity, plan.PlanIdentity, StringComparison.Ordinal) ||
+                    ranges.Length != plan.Ranges.Count)
+                {
+                    return false;
+                }
+
+                for (var index = 0; index < ranges.Length; index++)
+                {
+                    if (!ranges[index].Matches(plan.Ranges[index]))
+                    {
+                        return false;
+                    }
+                }
+                return true;
+            }
+
+            private sealed record RangeSnapshot(
+                int RangeIndex,
+                long StartByteOffset,
+                long EndByteOffsetExclusive,
+                bool OwnsDirectiveEnvelope,
+                IReadOnlyList<long> KnownDocumentStartByteOffsets)
+            {
+                public bool Matches(DocumentRangeV4PlannedRange range)
+                {
+                    return RangeIndex == range.RangeIndex &&
+                        StartByteOffset == range.StartByteOffset &&
+                        EndByteOffsetExclusive == range.EndByteOffsetExclusive &&
+                        OwnsDirectiveEnvelope == range.OwnsDirectiveEnvelope &&
+                        KnownDocumentStartByteOffsets.SequenceEqual(
+                            range.KnownDocumentStartByteOffsets);
                 }
             }
         }
