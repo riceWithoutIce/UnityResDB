@@ -187,7 +187,8 @@ internal static class DocumentRangeV4PrefixReasons
 internal sealed record DocumentRangeV4PrefixClassification(
     bool IsStructuredUnityYaml,
     string ReasonCode,
-    int ExaminedBytes);
+    int ExaminedBytes,
+    long? FirstDocumentStartByteOffset);
 
 internal static class DocumentRangeV4UnityYamlPrefixClassifier
 {
@@ -230,6 +231,7 @@ internal static class DocumentRangeV4UnityYamlPrefixClassifier
                 DocumentRangeV4PrefixReasons.UnityTagDirectiveRequired,
                 offset);
         }
+        var firstDocumentStartByteOffset = offset;
         if (!TryReadLine(source, ref offset, out var envelope) ||
             envelope.Length > UnityYamlV2HeaderGrammar.MaximumHeaderBytes ||
             !UnityYamlV2HeaderGrammar.TryParse(
@@ -246,14 +248,19 @@ internal static class DocumentRangeV4UnityYamlPrefixClassifier
         return new DocumentRangeV4PrefixClassification(
             true,
             DocumentRangeV4PrefixReasons.StructuredUnityYaml,
-            offset);
+            offset,
+            firstDocumentStartByteOffset);
     }
 
     private static DocumentRangeV4PrefixClassification Rejected(
         string reasonCode,
         int examinedBytes)
     {
-        return new DocumentRangeV4PrefixClassification(false, reasonCode, examinedBytes);
+        return new DocumentRangeV4PrefixClassification(
+            false,
+            reasonCode,
+            examinedBytes,
+            FirstDocumentStartByteOffset: null);
     }
 
     private static bool TryReadLine(
@@ -308,6 +315,7 @@ internal sealed record DocumentRangeV4AdmissionTicket(
     long ProfileEpoch,
     long StableSourceLength,
     long ActivationThresholdBytes,
+    long FirstDocumentStartByteOffset,
     string FailureDisposition)
 {
     public const string FailClosedDisposition =
@@ -462,6 +470,8 @@ internal static class DocumentRangeV4AdmissionFilter
             activeProfile.ProfileEpoch,
             sourceLength,
             providerProfile.ParallelActivationThresholdBytes,
+            classification.FirstDocumentStartByteOffset ?? throw new InvalidOperationException(
+                "An admitted Unity YAML prefix must expose its first document start."),
             DocumentRangeV4AdmissionTicket.FailClosedDisposition);
         return new DocumentRangeV4AdmissionResult(
             Receipt(

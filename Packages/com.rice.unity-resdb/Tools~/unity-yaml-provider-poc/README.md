@@ -330,6 +330,40 @@ failure. The fixtures use in-memory generic prefixes and scaled profiles only;
 they perform no file read, Parser start, worker creation, production profile
 activation, Unity operation, or representative-project run.
 
+## Automatic document-range v4 planning
+
+The automatic planner consumes an immutable v4 admission ticket and active
+profile. It generates candidate cuts from absolute `k * target_range_bytes`
+offsets, searches only within the configured asymmetric byte windows, and
+selects complete Unity YAML document starts by nearest distance with a
+lower-offset tie-break. The admitted first document header remains inside the
+directive-owning first range and cannot become a cut.
+
+Run the generated-only planning contract explicitly:
+
+```powershell
+& 'Packages/com.rice.unity-resdb/Tools~/unity-yaml-provider-poc/scripts/Run-Contract-Tests.ps1' `
+  -ProjectRoot '<output-unity-project>' `
+  -Suite DocumentRangeV4Planning
+```
+
+Generated corpus and reports remain under:
+
+```text
+<output-unity-project>/Library/ResDB/poc/unity-yaml-provider-v1/document-range-v4/automatic-planning/runs/<run-id>/
+<output-unity-project>/Library/ResDB/reports/unity-yaml-provider-v1/document-range-v4/automatic-planning/runs/<run-id>/
+```
+
+The planner applies the exact small-tail and maximum-merged-range limits before
+freezing every half-open interval. Final range count alone determines the
+planned worker and Parser counts. A plan identity binds source/meta/pair
+identity, active profile hash and epoch, engine binary hash, and all canonical
+ranges. Planning performs bounded read-only local probes and creates no source
+copy or YAML fragment. It starts no worker or Parser and does not clamp a plan
+to the structural lane limit; capacity admission is the next separate gate.
+Failure returns `parallel_range_plan_failed` without widening a window or
+selecting a Parser fallback.
+
 ## Bounded representative-sample adjudication
 
 The real-sample mode consumes an independently verified parser-selection

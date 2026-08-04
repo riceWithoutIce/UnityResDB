@@ -6,7 +6,7 @@ namespace Rice.UnityResDB.UnityYamlProvider;
 internal sealed class DocumentRangeV4AdmissionContractRunner
 {
     private const string SuiteRevision =
-        "unity-yaml-automatic-document-range-parallelism-v4-admission-slice-2";
+        "unity-yaml-automatic-document-range-parallelism-v4-admission-slice-3";
     private const string ReportSchema =
         "unity-yaml-document-range-v4-admission-contract-report-v1";
 
@@ -383,7 +383,11 @@ internal sealed class DocumentRangeV4AdmissionContractRunner
             StableIdentity(ThresholdFor(DocumentRangeV4ProviderKinds.Scene)),
             ValidPrefix());
         receipts.Add(result.Receipt);
-        Require(result.Ticket is
+        var ticket = result.Ticket ?? throw new InvalidOperationException(
+            "The admitted Scene did not produce a ticket.");
+        var expectedFirstDocumentStart = Encoding.UTF8.GetByteCount(
+            "%YAML 1.1\n%TAG !u! tag:unity3d.com,2011:\n");
+        Require(ticket is
             {
                 ContractIdentity: DocumentRangeV4ProfileCodec.ContractIdentity,
                 CapabilityRegistryVersion:
@@ -391,8 +395,9 @@ internal sealed class DocumentRangeV4AdmissionContractRunner
                 ProviderKind: DocumentRangeV4ProviderKinds.Scene,
                 FailureDisposition: DocumentRangeV4AdmissionTicket.FailClosedDisposition
             } &&
-            result.Ticket.ConfigurationHash == active.ConfigurationHash &&
-            result.Ticket.ProfileEpoch == active.ProfileEpoch &&
+            ticket.ConfigurationHash == active.ConfigurationHash &&
+            ticket.ProfileEpoch == active.ProfileEpoch &&
+            ticket.FirstDocumentStartByteOffset == expectedFirstDocumentStart &&
             !result.Receipt.OrdinaryRouteSelected &&
             !result.Receipt.ParserFallbackAllowed &&
             result.Receipt.FallbackCount == 0,

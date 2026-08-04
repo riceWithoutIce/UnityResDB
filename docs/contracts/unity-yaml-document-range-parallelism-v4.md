@@ -202,9 +202,10 @@ parallel_admitted
 An admitted result includes an immutable
 `fail_closed_without_parser_fallback` disposition bound to the active
 contract and capability-registry identities, configuration hash, profile epoch,
-Provider kind, stable length, and threshold. It authorizes only later range
-planning under that identity; it does not start a Parser, create a worker,
-activate a production profile, or run a source.
+Provider kind, stable length, threshold, and the admission-validated first
+document start. It authorizes only later range planning under that identity; it
+does not start a Parser, create a worker, activate a production profile, or run
+a source.
 
 A source rejected by this filter follows the previously selected ordinary
 Provider route because no v4 attempt was admitted. This selection is not a
@@ -232,6 +233,39 @@ window to a complete Unity YAML document boundary. Small-tail merge and maximum
 merged-range rules are deterministic profile rules. They cannot use source
 percentages or observed worker timing.
 
+Candidate ordinals start at one and continue through
+`floor((source_length_bytes - 1) / target_range_bytes)`. Every nominal is
+calculated directly as `k * target_range_bytes`; a previous selected cut never
+changes a later nominal. Candidate document starts are limited to the inclusive
+absolute interval:
+
+```text
+[nominal - boundary_search_before_bytes,
+ min(source_length_bytes - 1, nominal + boundary_search_after_bytes)]
+```
+
+The planner accepts only exact reviewed Unity document header lines at physical
+line start. It selects the eligible start with the smallest absolute distance
+from the nominal; a tie selects the lower byte offset. The first document start
+already validated by admission is part of the directive-owning first range and
+is never eligible as a cut. Every later selected cut must be greater than the
+previous cut and must keep the resulting range within
+`maximum_merged_range_bytes`; otherwise that nominal has no legal boundary.
+
+A final tail at or below `small_tail_bytes` is merged with the preceding range
+only when the combined interval is at or below
+`maximum_merged_range_bytes`. Otherwise the short tail remains an explicit
+final range. All final ranges, including an independently retained tail, must
+remain positive and at or below the maximum merged-range limit.
+
+Each probe may read one byte before the candidate interval to establish
+physical-line start and at most the reviewed maximum header length plus its line
+ending beyond the interval. Guard bytes never become candidate offsets. Probe
+buffers are fixed engine resources and are released on success, failure, and
+cancellation. Planning rejects before a read that would make the union of its
+probe reads cover the complete source; admission's bounded prefix remains a
+separate classification read.
+
 Planning may perform bounded local probes but cannot read the complete source
 before Parser start. Logical planning bytes, including repeated or overlapping
 probe bytes, are measured separately.
@@ -250,6 +284,15 @@ the plan. Failure to find a legal complete-document plan inside the active
 absolute limits returns `parallel_range_plan_failed`. It does not cut through a
 document, widen the search window, exceed the merged-range limit, or select a
 serial fallback.
+
+The generated planning receipt records the absolute nominals, configured
+windows, selected offsets, applied tail decisions, logical and unique probe
+bytes, maximum single-probe bytes, final intervals, derived worker/Parser
+counts, profile and binary identities, and `plan_identity`. It records no
+logical path, source content, or source/meta identity value. Planning starts
+zero workers and zero Parsers and creates zero source copies or YAML fragments.
+It may therefore freeze a 33-range plan; the following capacity gate, rather
+than the planner, returns `parallel_capacity_exceeded`.
 
 ## 6. Capacity and resource admission
 
