@@ -413,11 +413,15 @@ Provider capability filter、32 lane 硬上限、资源 admission、一次性 st
 review 已完成，但锁定 profile 在一次性代表性 planning 中同时暴露稀疏 document boundary
 与 GiB 来源容量不兼容，因此保持拒绝且不得重试。
 
-`unity-yaml-document-range-v4-scene-profile-v2-calibration-matrix/v1` 已完成正式生成校准。
+`unity-yaml-document-range-v4-scene-profile-v2-calibration-matrix/v1` 已完成首轮正式生成校准。
 该矩阵分阶段覆盖 256 MiB 至 2047 MiB 来源、绝对 target/window 候选、稀疏 document、
-31/32/33 lane、高密度输出和完整资源故障路径，并只产生一个未激活的 profile v2 review
-candidate。当前下一决策切片是独立审查该 candidate 的配置身份、资源公式、deadline 与
-适用边界；审查和锁定完成前，不启用 Scene、不扩展 Prefab，也不读取新的代表性来源。
+31/32/33 lane、高密度输出和完整资源故障路径，并产生一个未激活的 profile v2 review
+candidate。独立审查已拒绝该 hash：其资源公式把 worker 生命周期累计 allocation 当作同时
+驻留内存，32 lane 放大后得到的 process ceiling 超过校准环境 GC 可用内存，而原 admission
+没有独立的进程可用内存门禁。当前实现已分离 allocation churn 与 per-lane Working Set
+份额，并加入不可配置的运行时进程内存硬门禁；下一项是用修订后的公式和 report schema
+重新执行正式 generated calibration。新候选完成审查和锁定前，不启用 Scene、不扩展
+Prefab，也不读取新的代表性来源。
 `manual-large-scene/v1` 已具备资格但仍默认关闭，持续暴露
 `manual_required`、stale/unknown 和最后手动结果，并把未完成 Scene 覆盖记为 `DEFERRED`。
 

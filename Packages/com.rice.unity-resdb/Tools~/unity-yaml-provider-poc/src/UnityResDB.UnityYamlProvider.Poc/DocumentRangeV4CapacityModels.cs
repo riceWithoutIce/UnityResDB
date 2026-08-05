@@ -168,6 +168,8 @@ internal interface IDocumentRangeV4CapacityResourceProbe
 {
     long ObserveWorkingSetBytes();
 
+    long ObserveAvailableProcessMemoryBytes();
+
     long ObserveAvailableStorageBytes(string generatedStorageRoot);
 }
 
@@ -179,6 +181,11 @@ internal sealed class DocumentRangeV4SystemCapacityResourceProbe :
         using var process = Process.GetCurrentProcess();
         process.Refresh();
         return process.WorkingSet64;
+    }
+
+    public long ObserveAvailableProcessMemoryBytes()
+    {
+        return GC.GetGCMemoryInfo().TotalAvailableMemoryBytes;
     }
 
     public long ObserveAvailableStorageBytes(string generatedStorageRoot)
@@ -223,6 +230,7 @@ internal sealed record DocumentRangeV4CapacityBudgetReceipt(
     long ObservedWorkingSetBytes,
     long ProjectedWorkingSetBytes,
     long MaximumProcessWorkingSetBytes,
+    long AvailableProcessMemoryBytes,
     long ReservedSessionSpillBytes,
     long AvailableGeneratedStorageBytes,
     int WorkerBufferBytes,

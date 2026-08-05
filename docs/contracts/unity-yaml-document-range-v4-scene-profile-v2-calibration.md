@@ -1,9 +1,10 @@
 # Unity YAML Document-Range v4 Scene Profile v2 Calibration Contract
 
-Status: formal generated calibration completed; one unpromoted profile v2
-candidate is ready for separate review. This result does not approve a profile
-or configuration hash for locking, production activation, representative-source
-read, or Provider expansion.
+Status: the first formal generated calibration completed, but separate review
+rejected its unpromoted candidate resource formula. The matrix result remains
+generated evidence; a revised formal run is required before another profile or
+configuration hash may be reviewed. No profile is approved for locking,
+production activation, representative-source read, or Provider expansion.
 
 Contract identity:
 `unity-yaml-document-range-v4-scene-profile-v2-calibration/v1`
@@ -194,6 +195,21 @@ and then lower wall time, in that order. Consumer-specific values, machine
 identity, source content, and one observed source distribution cannot enter the
 tracked proposal.
 
+Allocation counters and Working Set counters have distinct meanings. A worker
+thread allocation delta is cumulative churn, not simultaneous residency. It
+must remain visible in the report but cannot directly become a per-lane live
+reservation that is multiplied by the structural lane limit. The revised
+proposal formula derives a conservative per-lane Working Set share from each
+successful attempt's complete-process peak and final range count, applies
+two-times headroom, and separately retains shared-owner reservations. Capacity
+admission must also reject a complete profile process ceiling above the runtime
+GC process-memory limit before any worker is created.
+
+The generated execution probe uses a fixed 16 GiB harness-only process ceiling.
+This value is not copied into a candidate. If the runtime GC process-memory
+limit is smaller, formal calibration fails closed rather than raising the probe
+ceiling or weakening the environment gate.
+
 ## 7. Outputs and decisions
 
 A passing run may emit one candidate payload using:
@@ -218,6 +234,14 @@ representative entry contract, reading a representative source, production
 activation, and Prefab evaluation are separate explicit decisions. Before any
 future large-source read, the operator must receive notice and provide a new
 authorization bound to the reviewed profile identity and configuration hash.
+
+The first emitted v2 candidate, configuration hash
+`b91275f9b3c0e0747babe6bbc92359362c10345ad14824da4df304aaf4c9b8d6`, was
+rejected by the separate
+[profile v2 review](unity-yaml-document-range-v4-scene-profile-v2-review.md).
+It cannot be locked, edited, retried as the same hash, or used to authorize a
+representative source. A later candidate requires a complete formal rerun under
+the revised resource formula and report schema.
 
 ## 8. Non-goals
 

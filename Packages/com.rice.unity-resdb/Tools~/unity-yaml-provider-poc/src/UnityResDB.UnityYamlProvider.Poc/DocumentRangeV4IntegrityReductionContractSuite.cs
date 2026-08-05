@@ -804,9 +804,14 @@ internal sealed class DocumentRangeV4IntegrityReductionContractRunner
 
     private sealed record FixedResourceProbe(
         long ObservedWorkingSetBytes,
-        long AvailableStorageBytes) : IDocumentRangeV4CapacityResourceProbe
+        long AvailableStorageBytes,
+        long AvailableProcessMemoryBytes = long.MaxValue) :
+        IDocumentRangeV4CapacityResourceProbe
     {
         public long ObserveWorkingSetBytes() => ObservedWorkingSetBytes;
+
+        public long ObserveAvailableProcessMemoryBytes() =>
+            AvailableProcessMemoryBytes;
 
         public long ObserveAvailableStorageBytes(string generatedStorageRoot)
         {

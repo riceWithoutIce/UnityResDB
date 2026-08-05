@@ -33,6 +33,8 @@ internal static class DocumentRangeV4CalibrationGeneratedData
     public const string SourceGuid = "22222222222222222222222222222222";
     public const string LogicalPath = "Assets/Generated/document-range-v4-calibration.unity";
     private const int WriteBufferBytes = 64 * 1024;
+    private const long CalibrationProcessMemoryCeilingBytes =
+        16L * 1024 * 1024 * 1024;
 
     public static DocumentRangeV4GeneratedCalibrationSource Create(
         string corpusRoot,
@@ -127,7 +129,7 @@ internal static class DocumentRangeV4CalibrationGeneratedData
             axes.SmallTailBytes,
             axes.MaximumMergedRangeBytes,
             deadlineMilliseconds,
-            MaximumProcessWorkingSetBytes: 32L * 1024 * 1024 * 1024,
+            MaximumProcessWorkingSetBytes: CalibrationProcessMemoryCeilingBytes,
             maximumSessionSpillBytes,
             axes.WorkerBatchTargetBytes,
             axes.WorkerBatchItemLimit,

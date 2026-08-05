@@ -353,6 +353,14 @@ quotient and lower-index remainder. These formulas prove bounded ownership;
 they are not calibrated production values or evidence of physical memory or
 disk commitment.
 
+Admission also observes the runtime GC process-memory limit and requires
+`maximum_process_working_set_bytes <= available_process_memory_bytes`. A
+missing, non-positive, or smaller process-memory limit returns
+`parallel_resource_admission_failed` before any worker context is constructed.
+The observed limit is engine-owned environment state, not a profile field; the
+runtime cannot replace it with a profile value, silently reduce lane count, or
+select another Parser route.
+
 An unavailable budget or resource returns
 `parallel_resource_admission_failed`. Partial admission is rolled back before
 return. No Parser starts, the old active generation remains queryable, the
@@ -969,6 +977,25 @@ candidate and configuration hash. It cannot mutate or retry the rejected
 profile, read a representative source, activate Scene, expand another Provider,
 or change publication policy. A generated pass still requires separate profile
 review and a new explicit representative authorization.
+
+### 14.5 First profile v2 review result
+
+The first completed v2 matrix emitted configuration hash
+`b91275f9b3c0e0747babe6bbc92359362c10345ad14824da4df304aaf4c9b8d6`.
+Separate review rejected that candidate for locking because its 1008 MiB
+per-lane reservation treated cumulative worker allocation churn as simultaneous
+residency. Multiplication across 32 lanes produced a 36,171,677,696-byte process
+ceiling, above the calibration environment's 34,273,910,784-byte GC process
+memory limit, while runtime capacity admission did not independently compare
+those limits.
+
+The exact decision and revised formula are recorded in the
+[Scene profile v2 review](unity-yaml-document-range-v4-scene-profile-v2-review.md).
+The generated correctness and lifecycle evidence remains valid, but the
+candidate identity and hash are rejected. No v2 profile is locked, no
+representative authorization exists, and the immutable v1 history is unchanged.
+A new formal generated run under the revised formula and report schema is
+required before another v2 candidate may be reviewed.
 
 ## 15. Prefab and later Provider expansion
 

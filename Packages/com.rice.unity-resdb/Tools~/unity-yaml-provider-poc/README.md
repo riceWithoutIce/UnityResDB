@@ -388,9 +388,10 @@ Generated corpus and reports remain under:
 ```
 
 The suite covers `N = 32`, hard rejection at `N = 33`, a competing process
-session, every construction and readiness fault point, Working Set and storage
-rejection, exact one-shot gate release, and four genuinely overlapping
-`LongRunning` worker lanes. Receipts prove distinct stream, handle, reader,
+session, every construction and readiness fault point, Working Set, GC process-
+memory-limit, and storage rejection, exact one-shot gate release, and four
+genuinely overlapping `LongRunning` worker lanes. Receipts prove distinct
+stream, handle, reader,
 Parser, Provider, buffer, batch, spill, result, registration, terminal receipt,
 and resource-ledger ownership. Every attempt joins created tasks, disposes
 created contexts, balances ledgers, removes its generated session directory,
@@ -585,6 +586,15 @@ kills the runner, removes only that run's owned corpus, and writes an external
 timeout cleanup receipt. No representative source, Unity, AssetDatabase,
 profile activation, Scene routing, Prefab routing, or publication is part of
 this command.
+
+The first completed run's candidate hash
+`b91275f9b3c0e0747babe6bbc92359362c10345ad14824da4df304aaf4c9b8d6` was
+rejected during separate review because cumulative worker allocation churn was
+used as multiplied live residency, producing a process ceiling above the
+recorded GC process-memory limit. Proposal generation now derives per-lane
+reservation from peak Working Set divided by the attempt's final range count,
+and capacity admission rejects a complete profile ceiling above the runtime GC
+memory limit. No v2 profile is locked; a new formal generated run is required.
 
 ## Document-range v4 locked Scene entry
 

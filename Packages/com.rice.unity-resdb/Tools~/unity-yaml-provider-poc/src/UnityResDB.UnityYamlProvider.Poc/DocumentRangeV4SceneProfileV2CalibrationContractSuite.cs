@@ -5,7 +5,7 @@ namespace Rice.UnityResDB.UnityYamlProvider;
 internal sealed class DocumentRangeV4SceneProfileV2CalibrationContractRunner
 {
     private const string SuiteRevision =
-        "unity-yaml-document-range-v4-scene-profile-v2-calibration-contract-slice-1";
+        "unity-yaml-document-range-v4-scene-profile-v2-calibration-contract-slice-2";
     private const string ReportSchema =
         "unity-yaml-document-range-v4-scene-profile-v2-calibration-contract-report-v1";
 
@@ -454,8 +454,8 @@ internal sealed class DocumentRangeV4SceneProfileV2CalibrationContractRunner
             MaximumConcurrentParsers: 2,
             IntegrityMicroseconds: 100,
             ReductionMicroseconds: 100,
-            MaximumWorkerThreadAllocatedBytes: 1 * mibibyte,
-            TotalWorkerThreadAllocatedBytes: 2 * mibibyte,
+            MaximumWorkerThreadAllocatedBytes: 512 * mibibyte,
+            TotalWorkerThreadAllocatedBytes: 1024 * mibibyte,
             IntegrityThreadAllocatedBytes: 1 * mibibyte,
             ReductionThreadAllocatedBytes: 1 * mibibyte);
         var process = new DocumentRangeV4CalibrationProcessReceipt(
@@ -463,7 +463,7 @@ internal sealed class DocumentRangeV4SceneProfileV2CalibrationContractRunner
             ProcessCpuMilliseconds: 100,
             StartingWorkingSetBytes: 64 * mibibyte,
             PeakWorkingSetBytes: 128 * mibibyte,
-            ManagedAllocatedBytes: 8 * mibibyte,
+            ManagedAllocatedBytes: 1026 * mibibyte,
             Gen0Collections: 1,
             Gen1Collections: 0,
             Gen2Collections: 0,
@@ -538,6 +538,15 @@ internal sealed class DocumentRangeV4SceneProfileV2CalibrationContractRunner
             proposal.ConfigurationHash is { Length: 64 } &&
             proposal.CanonicalJson != null,
             "The formal proposal factory did not emit the exact v2 review identity.");
+        var formula = proposal.ResourceFormula ?? throw new InvalidOperationException(
+            "The formal proposal omitted its resource formula.");
+        var candidate = proposal.Candidate ?? throw new InvalidOperationException(
+            "The formal proposal omitted its candidate.");
+        Require(formula.MaximumWorkerThreadAllocatedBytes == 512 * mibibyte &&
+            formula.MaximumPerLaneWorkingSetShareBytes == 32 * mibibyte &&
+            formula.PerLaneMemoryReservationBytes == 64 * mibibyte &&
+            candidate.PerLaneMemoryReservationBytes == 64 * mibibyte,
+            "Cumulative allocation churn was treated as simultaneous lane residency.");
     }
 
     private static void FormalReportReceiptsAreGeneric()

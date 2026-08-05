@@ -161,6 +161,7 @@ internal sealed record DocumentRangeV4ResourceFormulaReceipt(
     long MaximumReductionThreadAllocatedBytes,
     long MaximumResidualAttemptAllocatedBytes,
     long MaximumObservedWorkingSetBytes,
+    long MaximumPerLaneWorkingSetShareBytes,
     long MaximumSuccessfulSpillWriteBytes,
     long MaximumFirstTouchWallMicroseconds,
     long PerLaneMemoryReservationBytes,

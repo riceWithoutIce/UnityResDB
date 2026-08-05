@@ -2,7 +2,7 @@ namespace Rice.UnityResDB.UnityYamlProvider;
 
 internal static class Program
 {
-    private const string SuiteRevision = "unity-yaml-provider-contract-v1-slice-11";
+    private const string SuiteRevision = "unity-yaml-provider-contract-v1-slice-12";
 
     public static int Main(string[] args)
     {

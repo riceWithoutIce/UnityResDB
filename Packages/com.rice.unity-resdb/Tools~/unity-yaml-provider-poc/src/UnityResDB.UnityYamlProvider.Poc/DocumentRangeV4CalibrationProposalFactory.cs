@@ -51,6 +51,19 @@ internal static class DocumentRangeV4CalibrationProposalFactory
                 reasons.Concat(new[] { "selected_profile_has_no_successful_attempt" })
                     .ToArray());
         }
+        if (attempts.Any(value => value.FinalRangeCount <= 0))
+        {
+            return new DocumentRangeV4ProfileProposal(
+                gateFailureDecision,
+                activationThresholdBytes,
+                axes,
+                null,
+                null,
+                null,
+                null,
+                reasons.Concat(new[] { "selected_profile_has_invalid_range_count" })
+                    .ToArray());
+        }
 
         var maximumWorker = attempts.Max(value =>
             value.Phases.MaximumWorkerThreadAllocatedBytes);
@@ -64,9 +77,12 @@ internal static class DocumentRangeV4CalibrationProposalFactory
                 value.Phases.TotalWorkerThreadAllocatedBytes -
                 value.Phases.IntegrityThreadAllocatedBytes -
                 value.Phases.ReductionThreadAllocatedBytes));
+        var maximumPerLaneWorkingSetShare = attempts.Max(value => CeilingDivide(
+            value.Process.PeakWorkingSetBytes,
+            value.FinalRangeCount));
         var perLane = RoundUp(
             Math.Max(
-                checked(maximumWorker * 2),
+                checked(maximumPerLaneWorkingSetShare * 2),
                 checked(64 * Kibibyte + axes.WorkerBatchTargetBytes)),
             Mebibyte);
         var integrity = RoundUp(Math.Max(Mebibyte, checked(maximumIntegrity * 2)), Mebibyte);
@@ -112,6 +128,7 @@ internal static class DocumentRangeV4CalibrationProposalFactory
             maximumReduction,
             maximumResidual,
             maximumWorkingSet,
+            maximumPerLaneWorkingSetShare,
             maximumSpill,
             maximumFirstTouch,
             perLane,
@@ -167,5 +184,15 @@ internal static class DocumentRangeV4CalibrationProposalFactory
             throw new ArgumentOutOfRangeException(nameof(value));
         }
         return checked(((value + quantum - 1) / quantum) * quantum);
+    }
+
+    private static long CeilingDivide(long value, int divisor)
+    {
+        if (value < 0 || divisor <= 0)
+        {
+            throw new ArgumentOutOfRangeException(
+                value < 0 ? nameof(value) : nameof(divisor));
+        }
+        return checked(value / divisor + (value % divisor == 0 ? 0 : 1));
     }
 }

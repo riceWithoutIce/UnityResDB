@@ -5,9 +5,9 @@ namespace Rice.UnityResDB.UnityYamlProvider;
 internal sealed class DocumentRangeV4SceneProfileV2CalibrationRunner
 {
     private const string SuiteRevision =
-        "unity-yaml-document-range-v4-scene-profile-v2-calibration-slice-1";
+        "unity-yaml-document-range-v4-scene-profile-v2-calibration-slice-2";
     private const string ReportSchema =
-        "unity-yaml-document-range-v4-scene-profile-v2-calibration-report-v1";
+        "unity-yaml-document-range-v4-scene-profile-v2-calibration-report-v2";
     private const long Kibibyte = 1024;
     private const long Mebibyte = 1024 * 1024;
     private const long Gibibyte = 1024 * Mebibyte;

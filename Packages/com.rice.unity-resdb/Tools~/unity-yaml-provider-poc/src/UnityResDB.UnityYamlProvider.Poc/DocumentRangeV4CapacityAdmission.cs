@@ -97,6 +97,7 @@ internal sealed class DocumentRangeV4CapacityAdmission
                 CreateIntegrityContext();
                 resourcesReserved = true;
                 lifecycle.Transition(DocumentRangeV4LifecycleState.ResourcesReserved);
+                StartAdmittedTasks();
                 WaitForReadiness();
                 lifecycle.Transition(DocumentRangeV4LifecycleState.WorkersReady);
                 CommitAdmissionAndReleaseStartGate();
@@ -312,6 +313,7 @@ internal sealed class DocumentRangeV4CapacityAdmission
             long totalReservation;
             long observedWorkingSet;
             long projectedWorkingSet;
+            long availableProcessMemory;
             long availableStorage;
             try
             {
@@ -325,6 +327,7 @@ internal sealed class DocumentRangeV4CapacityAdmission
                 totalReservation = checked(laneReservation + sharedReservation);
                 observedWorkingSet = resourceProbe.ObserveWorkingSetBytes();
                 projectedWorkingSet = checked(observedWorkingSet + totalReservation);
+                availableProcessMemory = resourceProbe.ObserveAvailableProcessMemoryBytes();
                 sessionStorageRoot = ResolveSessionStorageRoot();
                 availableStorage = resourceProbe.ObserveAvailableStorageBytes(
                     sessionStorageRoot);
@@ -349,17 +352,21 @@ internal sealed class DocumentRangeV4CapacityAdmission
                 observedWorkingSet,
                 projectedWorkingSet,
                 profile.MaximumProcessWorkingSetBytes,
+                availableProcessMemory,
                 profile.MaximumSessionSpillBytes,
                 availableStorage,
                 workerBufferBytes,
                 integrityBufferBytes);
 
-            if (observedWorkingSet < 0 || availableStorage < 0 ||
+            if (observedWorkingSet < 0 || availableProcessMemory <= 0 ||
+                availableStorage < 0 ||
                 projectedWorkingSet > profile.MaximumProcessWorkingSetBytes ||
+                profile.MaximumProcessWorkingSetBytes > availableProcessMemory ||
                 availableStorage < profile.MaximumSessionSpillBytes)
             {
                 throw ResourceFailure(
-                    "Working Set or generated-storage headroom is insufficient.");
+                    "Working Set, process-memory, or generated-storage " +
+                    "headroom is insufficient.");
             }
 
             resources.Acquire("logical_memory_reservation");
@@ -497,7 +504,6 @@ internal sealed class DocumentRangeV4CapacityAdmission
                     CancellationToken.None,
                     TaskCreationOptions.LongRunning);
                 context.SetTask(task);
-                task.Start(TaskScheduler.Default);
             }
         }
 
@@ -547,7 +553,22 @@ internal sealed class DocumentRangeV4CapacityAdmission
                 CancellationToken.None,
                 TaskCreationOptions.LongRunning);
             context.SetTask(task);
-            task.Start(TaskScheduler.Default);
+        }
+
+        private void StartAdmittedTasks()
+        {
+            // HIGH-RISK INVARIANT: no readiness task may run while another lane's
+            // resources are still being constructed. Rollback starts any remaining
+            // Created task only after shared cancellation has been signalled.
+            foreach (var worker in workers)
+            {
+                var task = worker.Task ?? throw ResourceFailure(
+                    $"Worker {worker.WorkerIndex} has no admitted task.");
+                task.Start(TaskScheduler.Default);
+            }
+            var integrityTask = RequiredIntegrity().Task ?? throw ResourceFailure(
+                "The integrity context has no admitted task.");
+            integrityTask.Start(TaskScheduler.Default);
         }
 
         private void WaitForReadiness()
@@ -777,6 +798,10 @@ internal sealed class DocumentRangeV4CapacityAdmission
             }
             try
             {
+                if (task.Status == TaskStatus.Created)
+                {
+                    task.Start(TaskScheduler.Default);
+                }
                 task.GetAwaiter().GetResult();
                 markJoined();
             }

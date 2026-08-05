@@ -10,9 +10,9 @@ namespace Rice.UnityResDB.UnityYamlProvider;
 internal sealed partial class DocumentRangeV4CapacityAdmissionContractRunner
 {
     private const string SuiteRevision =
-        "unity-yaml-automatic-document-range-parallelism-v4-capacity-slice-4";
+        "unity-yaml-automatic-document-range-parallelism-v4-capacity-slice-5";
     private const string ReportSchema =
-        "unity-yaml-document-range-v4-capacity-admission-contract-report-v1";
+        "unity-yaml-document-range-v4-capacity-admission-contract-report-v2";
     private const long AvailableStorageBytes = 1L * 1024 * 1024 * 1024;
 
     private readonly List<DocumentRangeV4CapacityAdmissionReceipt> receipts = new();
@@ -89,6 +89,7 @@ internal sealed partial class DocumentRangeV4CapacityAdmissionContractRunner
             ("pre_release_fault_never_opens_start_gate", PreReleaseFaultKeepsGateClosed),
             ("four_independent_lanes_really_overlap", FourIndependentLanesOverlap),
             ("working_set_headroom_is_a_hard_gate", WorkingSetIsHardGate),
+            ("available_process_memory_is_a_hard_gate", AvailableMemoryIsHardGate),
             ("generated_storage_headroom_is_a_hard_gate", StorageIsHardGate),
             ("logical_budget_formula_is_complete", LogicalBudgetIsComplete),
             ("source_and_meta_remain_unchanged", InputsRemainUnchanged),
@@ -368,6 +369,32 @@ internal sealed partial class DocumentRangeV4CapacityAdmissionContractRunner
         Require(receipt.WorkerContextCount == 0 && receipt.StartedParserCount == 0,
             "The Working Set failure created a worker.");
         RequireTerminalCleanup(receipt);
+        RequireUnchanged(setup);
+    }
+
+    private void AvailableMemoryIsHardGate()
+    {
+        var setup = CreateSetup("available-memory-gate", 4);
+        foreach (var availableMemory in new[]
+        {
+            0L,
+            setup.ActiveProfile.Profile.MaximumProcessWorkingSetBytes - 1
+        })
+        {
+            var probe = new FixedResourceProbe(
+                ObservedWorkingSetBytes: 0,
+                AvailableStorageBytes: AvailableStorageBytes,
+                AvailableProcessMemoryBytes: availableMemory);
+            var receipt = Record(Execute(setup, resourceProbe: probe));
+            RequireFailure(receipt, DocumentRangeV4CapacityCodes.ResourceAdmissionFailed);
+            Require(receipt.Budget != null &&
+                receipt.Budget.MaximumProcessWorkingSetBytes >
+                    receipt.Budget.AvailableProcessMemoryBytes,
+                "The process-memory rejection did not expose both hard limits.");
+            Require(receipt.WorkerContextCount == 0 && receipt.StartedParserCount == 0,
+                "The process-memory failure created a worker.");
+            RequireTerminalCleanup(receipt);
+        }
         RequireUnchanged(setup);
     }
 
@@ -774,9 +801,14 @@ internal sealed partial class DocumentRangeV4CapacityAdmissionContractRunner
 
     private sealed record FixedResourceProbe(
         long ObservedWorkingSetBytes,
-        long AvailableStorageBytes) : IDocumentRangeV4CapacityResourceProbe
+        long AvailableStorageBytes,
+        long AvailableProcessMemoryBytes = long.MaxValue) :
+        IDocumentRangeV4CapacityResourceProbe
     {
         public long ObserveWorkingSetBytes() => ObservedWorkingSetBytes;
+
+        public long ObserveAvailableProcessMemoryBytes() =>
+            AvailableProcessMemoryBytes;
 
         public long ObserveAvailableStorageBytes(string generatedStorageRoot)
         {
