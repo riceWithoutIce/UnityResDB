@@ -316,8 +316,19 @@ configuration hash was emitted, and no representative source or Unity operation
 occurred.
 
 That report remains unchanged. Its two workload ratios are each below `1.00`
-and their geometric mean is below the `/v2` limit of `0.97`, but a new clean
-`/v2` formal run is required before later stages or a candidate can be reached.
+and their geometric mean is below the `/v2` limit of `0.97`; only a new clean
+run could determine the `/v2` decision.
+
+Clean `/v2` formal run `20260805T105039279Z` then completed all planning
+`12/12`, fault `88/88`, density `16/16`, capacity `4/4`, and source-release
+`34/34` gates. At `semantic_256m`, its low-density ratio was
+`1.1362955965484978`, high-density ratio was `0.8743353306588009`, and geometric
+mean was `0.9967464001110664`. The low-density workload exceeded the inclusive
+`1.00` limit and the mean exceeded `0.97`, so the runner returned
+`reject_document_range_v4_scene_profile_v3_calibration` after `353.419` seconds.
+It did not materialize the 1 GiB or 2047 MiB stages or emit a candidate. The
+corpus was empty after cleanup, no representative source or Unity operation was
+used, and the `/v2` identity is retained as rejected evidence.
 
 The generated `DocumentRangeV3RealSample` suite now covers both historical and
 completion identities and passes 9/9 without reading a representative source.

@@ -1,6 +1,6 @@
 # Unity YAML Document-Range v4 Scene Profile v3 Replacement Calibration
 
-Status: `V2 PERFORMANCE POLICY LOCKED / SPILL AND DEADLINE GENERATED PASS / FORMAL V2 RERUN OPEN / REPRESENTATIVE READ NOT AUTHORIZED`
+Status: `V2 FORMAL CALIBRATION REJECTED / GENERATED CLEANUP PASS / CANDIDATE NOT EMITTED / REPRESENTATIVE READ NOT AUTHORIZED`
 
 Contract identity:
 `unity-yaml-document-range-v4-scene-profile-v3-replacement-calibration/v2`
@@ -423,8 +423,7 @@ remains not reached.
 That historical result motivated the separately versioned `/v2` acceptance
 policy. The measured workloads were individually non-regressing and their
 geometric mean was below `0.97`, but those facts do not retroactively change the
-`/v1` decision. A new clean formal run is required before `/v2` can emit a review
-candidate.
+`/v1` decision. Only a new clean formal run could determine the `/v2` decision.
 
 The `/v2` compact policy checkpoint `20260805T104750607Z` passed `18/18`.
 It freezes contract report schema
@@ -436,6 +435,30 @@ performance limits. Its policy fixture proves that an individual ratio above
 mean above `0.97` fails even when every individual ratio is at or below `1.00`.
 The compact run read no representative source, started no Unity operation, and
 emitted no candidate.
+
+The clean `/v2` formal calibration then completed on commit
+`adbaa921c28ac962ef83712c60cdfea7299ad952`:
+
+| Run | Planning | Fault | Density | Capacity | Source release | Decision |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| `20260805T105039279Z` | 12/12 | 88/88 | 16/16 | 4/4 | 34/34 | `reject_document_range_v4_scene_profile_v3_calibration` |
+
+The run completed in `353.419` seconds with clean source state. At
+`semantic_256m`, the low-density workload ratio was `1.1362955965484978` and
+the high-density workload ratio was `0.8743353306588009`. The maximum workload
+ratio therefore exceeded `1.00`, and their geometric mean
+`0.9967464001110664` exceeded `0.97`. The stage recorded both
+`profile_v3_semantic_256m_low_density:workload_performance_regression` and
+`stage_geometric_mean_performance_regression`.
+
+The dependency boundary did not materialize the 1 GiB or 2047 MiB execution
+stages. All 34 generated sources were unchanged and released, the fault corpus
+was released, and the run corpus was empty. No candidate, canonical JSON,
+configuration hash, profile activation, representative source read, or Unity
+operation occurred. The JSON report SHA-256 is
+`b44d66b8edbccd6dfe8bdb2080e45862c0f0cb7fcf1eec9897b4c385958da513`.
+The `/v2` identity is rejected evidence and is not retried or tuned in place;
+an independent fifth-Parser experiment remains not reached.
 
 ## 10. Formal outputs and authorization boundary
 

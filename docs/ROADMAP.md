@@ -475,7 +475,13 @@ v4 replacement profile 的历史 generated-only `/v1` 合同与正式拒绝证�
 阶段，也未产生 candidate/hash。该报告及决定不追溯改写。`/v2` 将性能合同修订为每个 workload
 ratio 均不高于 1.00，且同阶段几何均值不高于 0.97；两个包含边界必须独立通过，其余语义、容量、
 资源、故障与清理门禁不变。只有新的 clean formal run 可以产生 `/v2` candidate。独立 5 Parser
-实验尚未到达。
+实验尚未到达。新的 clean `/v2` formal run `20260805T105039279Z` 在 commit
+`adbaa921c28ac962ef83712c60cdfea7299ad952` 上完成 planning 12/12、fault 88/88、density
+16/16、capacity 4/4 与 source release 34/34；low-density ratio 为 1.136296，high-density
+ratio 为 0.874335，几何均值为 0.996746。因此单项 1.00 与均值 0.97 两条门禁均失败，正式返回
+`reject_document_range_v4_scene_profile_v3_calibration`。该 run 耗时 353.419 秒，未物化
+1 GiB/2047 MiB 阶段，corpus 清空且未产生 candidate/hash。`/v2` identity 保持拒绝证据，
+不在原 identity 上重试或调参；5 Parser 实验仍未到达。
 热 lane 证据已经
 证明“最大成功 total spill × 2”无法约束单 lane 偏斜，因此后续公式必须基于成功样本的 per-lane
 峰值与不可变 32-lane 结构上限；合同固定 2/1 headroom、1 MiB per-lane rounding，并以 checked
@@ -485,8 +491,8 @@ reviewed deadline 只能由正式 first-touch 证据推导并写入验证后的 
 不可配置。非法或超限 deadline 返回 `parallel_profile_invalid`、保留旧 active profile 且启动零
 Parser；未增加裸 CLI deadline 参数，也未修改 v3 的 120 秒或 completion baseline identity。
 只有最终 profile version/hash 同时通过语义、容量、资源与性能门禁后，
-才可再次申请代表性读取授权。最新完整小型 calibration 的 fault matrix 为 88/88，但性能结果合法返回
-`defer_document_range_v4_scene_profile_no_generated_crossover`，没有产生 replacement candidate。
+才可再次申请代表性读取授权。当前 `/v2` formal calibration 已因上述双性能门禁正式拒绝，
+没有产生 replacement candidate。
 `manual-large-scene/v1` 已具备资格但仍默认关闭，持续暴露
 `manual_required`、stale/unknown 和最后手动结果，并把未完成 Scene 覆盖记为 `DEFERRED`。
 
