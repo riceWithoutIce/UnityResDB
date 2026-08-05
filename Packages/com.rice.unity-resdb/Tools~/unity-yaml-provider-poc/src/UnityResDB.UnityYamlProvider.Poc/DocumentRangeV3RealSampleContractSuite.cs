@@ -9,7 +9,7 @@ namespace Rice.UnityResDB.UnityYamlProvider;
 internal sealed class DocumentRangeV3RealSampleContractRunner
 {
     private const string SuiteRevision =
-        "unity-yaml-isolated-document-range-v3-real-sample-entry-contract-slice-1";
+        "unity-yaml-isolated-document-range-v3-real-sample-entry-contract-slice-2";
     private const string ContractIdentity = "unity-yaml-document-range-parallelism/v3";
     private readonly List<DocumentRangeV3RealSampleContractObservation> attempts = new();
     private string corpusRoot = string.Empty;
@@ -31,7 +31,7 @@ internal sealed class DocumentRangeV3RealSampleContractRunner
             .UtcDateTime;
         var fixtures = RunFixtures();
         var decision = fixtures.All(value => value.Passed)
-            ? "ready_for_locked_maximum_scene_adjudication"
+            ? "ready_for_v3_completion_baseline_review"
             : "stop_v3_real_sample_entry_contract_failure";
         var report = new DocumentRangeV3RealSampleContractReport(
             "unity-yaml-document-range-v3-real-sample-entry-contract-v1",
@@ -45,7 +45,7 @@ internal sealed class DocumentRangeV3RealSampleContractRunner
             decision,
             fixtures,
             attempts.ToArray(),
-            "This explicit suite validates the v3 real-sample entry with scaled generated Unity YAML inputs, locked manifest/verification/addendum evidence, and isolated reports below the selected output project's Library/ResDB. It exercises deterministic maximum-eligible selection, fail-closed admission, one-attempt marker creation, four independent worker and Parser receipts, exact byte/document coverage, post-join reduction, zero-commit source drift, resource balance, absence of shared data-path resources, and spill cleanup. It does not execute the locked maximum Scene, consume the formal one-attempt marker, read external project Assets or Packages, start Unity, call AssetDatabase, approve integration, or modify any non-generated source asset.");
+            "This explicit suite validates the v3 real-sample and completion-measurement entries with scaled generated Unity YAML inputs, locked manifest/verification/addendum evidence, and isolated reports below the selected output project's Library/ResDB. It exercises frozen historical identity, the bounded 600-second measurement capability, deterministic maximum-eligible selection, fail-closed admission, contract-scoped one-attempt markers, four independent worker and Parser receipts, exact byte/document coverage, post-join reduction, zero-commit source drift, resource balance, absence of shared data-path resources, and spill cleanup. It does not execute a representative Scene, consume either formal one-attempt marker, read external project Assets or Packages, start Unity, call AssetDatabase, approve production, or modify any non-generated source asset.");
         var reportRoot = options.CreateDocumentRangeV3RealSampleContractReportRunRoot();
         DocumentRangeV3RealSampleContractReportWriter.Write(reportRoot, report);
 
@@ -66,11 +66,14 @@ internal sealed class DocumentRangeV3RealSampleContractRunner
         return new (string Name, Func<Task> Test)[]
         {
             ("locked_profile_requires_explicit_acknowledgement", LockedProfileAsync),
+            ("completion_profile_is_separate_and_bounded", CompletionProfileAsync),
             ("largest_eligible_scene_runs_without_mutation", LargestEligibleSceneAsync),
+            ("generated_completion_path_preserves_four_lanes", GeneratedCompletionAsync),
             ("below_threshold_manifest_is_rejected", BelowThresholdManifestAsync),
             ("verification_drift_fails_before_attempt", VerificationDriftAsync),
             ("source_drift_reports_zero_commit_and_balanced_resources", SourceDriftAsync),
-            ("one_attempt_marker_is_atomic_and_contract_scoped", AttemptMarkerAsync)
+            ("one_attempt_marker_is_atomic_and_contract_scoped", AttemptMarkerAsync),
+            ("completion_marker_is_atomic_and_legacy_scoped", CompletionMarkerAsync)
         }.Select(value => RunOne(value.Name, value.Test)).ToArray();
     }
 
@@ -91,6 +94,60 @@ internal sealed class DocumentRangeV3RealSampleContractRunner
                 "invalid"
             }),
             "An invalid maximum-Scene acknowledgement was accepted.");
+        return Task.CompletedTask;
+    }
+
+    private static Task CompletionProfileAsync()
+    {
+        var locked = DocumentRangeV3RealSampleProfile.Locked();
+        var completion = DocumentRangeV3RealSampleProfile.CompletionBaseline();
+        Require(locked.Limits.FileDeadline == TimeSpan.FromSeconds(
+                DocumentRangeV3Limits.LockedDeadlineSeconds) &&
+            !locked.CompletionMeasurement,
+            "The historical v3 profile no longer retains its frozen deadline.");
+        Require(completion.MaximumSceneExecuted && completion.EnforceSingleAttempt &&
+            completion.CompletionMeasurement,
+            "The completion baseline does not own one explicit measurement attempt.");
+        Require(completion.Limits == (locked.Limits with
+            {
+                FileDeadline = TimeSpan.FromSeconds(
+                    DocumentRangeV3Limits.CompletionMeasurementDeadlineSeconds)
+            }),
+            "The completion baseline changed a v3 limit other than its deadline.");
+        Require(completion.ConfigurationIdentity != locked.ConfigurationIdentity &&
+            completion.ReportSegment != locked.ReportSegment &&
+            completion.AttemptMarkerSchema != locked.AttemptMarkerSchema &&
+            completion.AttemptMarkerFileName != locked.AttemptMarkerFileName,
+            "The completion baseline can collide with historical v3 evidence.");
+        RequireThrows<ArgumentException>(
+            () => DocumentRangeV3RealSampleOptions.ParseCompletionBaseline(new[]
+            {
+                "--acknowledgement",
+                "invalid"
+            }),
+            "An invalid completion-baseline acknowledgement was accepted.");
+        RequireThrows<ArgumentOutOfRangeException>(
+            () => (locked.Limits with
+            {
+                FileDeadline = TimeSpan.FromSeconds(
+                    DocumentRangeV3Limits.LockedDeadlineSeconds + 1)
+            }).Validate(),
+            "The historical v3 profile accepted a deadline above 120 seconds.");
+        RequireThrows<ArgumentOutOfRangeException>(
+            () => (completion.Limits with
+            {
+                FileDeadline = TimeSpan.FromSeconds(
+                    DocumentRangeV3Limits.CompletionMeasurementDeadlineSeconds + 1)
+            }).ValidateCompletionMeasurement(),
+            "The completion measurement accepted an unbounded deadline.");
+        var remainingLimits = (completion.Limits with
+        {
+            FileDeadline = TimeSpan.FromSeconds(
+                DocumentRangeV3Limits.CompletionMeasurementDeadlineSeconds - 1)
+        }).ValidateCompletionMeasurement();
+        Require(remainingLimits.ToPlannerLimits(completionMeasurement: true).FileDeadline ==
+            TimeSpan.FromSeconds(DocumentRangeV3Limits.LockedDeadlineSeconds),
+            "The completion measurement leaked its extended deadline into the v2 planner DTO.");
         return Task.CompletedTask;
     }
 
@@ -168,6 +225,69 @@ internal sealed class DocumentRangeV3RealSampleContractRunner
             (lockedMarkerBefore != null && File.Exists(lockedMarker) &&
                 HashFile(lockedMarker) == lockedMarkerBefore),
             "The scaled contract changed the formal maximum-Scene attempt marker.");
+    }
+
+    private async Task GeneratedCompletionAsync()
+    {
+        const string fixture = "generated_completion";
+        var evidence = CreateEvidence(fixture, includeEligibleScenes: true);
+        var sourceBefore = HashFile(evidence.SelectedPath);
+        var metaBefore = HashFile(evidence.SelectedPath + ".meta");
+        var profile = DocumentRangeV3RealSampleProfile.CompletionSynthetic();
+        var formalMarker = Path.Combine(
+            outputProjectRoot,
+            "Library",
+            "ResDB",
+            "reports",
+            "unity-yaml-provider-v1",
+            "document-range-v3",
+            DocumentRangeV3RealSampleProfile.CompletionBaseline().ReportSegment,
+            DocumentRangeV3RealSampleProfile.CompletionBaseline().AttemptMarkerFileName);
+        var formalMarkerBefore = File.Exists(formalMarker)
+            ? HashFile(formalMarker)
+            : null;
+        var report = await new DocumentRangeV3RealSampleRunner().RunAsync(
+            evidence.Options,
+            profile);
+        Observe(fixture, report, evidence, sourceBefore, metaBefore, profile);
+
+        Require(report.Status == "success" && report.GateFailures.Count == 0 &&
+            report.Decision == "synthetic_completion_baseline_validated",
+            "The generated completion-measurement path did not pass every gate.");
+        Require(!report.MaximumSceneExecuted &&
+            report.LockedLimits.FileDeadline == TimeSpan.FromSeconds(
+                DocumentRangeV3Limits.CompletionMeasurementDeadlineSeconds),
+            "The generated completion path used the wrong execution or deadline identity.");
+        var result = report.ParseResult ?? throw new InvalidOperationException(
+            "The generated completion path produced no parse result.");
+        Require(result is
+        {
+            Success: true,
+            WorkerCount: 4,
+            Resources.Balanced: true,
+            Resources.Outstanding: 0
+        } && result.Timing.MaximumConcurrentWorkers == 4 &&
+            result.Timing.MaximumConcurrentParsers == 4 &&
+            result.Timing.PeerWaitMilliseconds == 0 &&
+            result.Timing.SharedQueueWaitMilliseconds == 0,
+            "The generated completion path did not preserve four isolated lanes.");
+        Require(HashFile(evidence.SelectedPath) == sourceBefore &&
+            HashFile(evidence.SelectedPath + ".meta") == metaBefore,
+            "The generated completion path modified its generated source or meta.");
+        Require(!File.Exists(Path.Combine(
+                outputProjectRoot,
+                "Library",
+                "ResDB",
+                "reports",
+                "unity-yaml-provider-v1",
+                "document-range-v3",
+                profile.ReportSegment,
+                profile.AttemptMarkerFileName)),
+            "The generated completion path consumed a formal attempt marker.");
+        Require((formalMarkerBefore == null && !File.Exists(formalMarker)) ||
+            (formalMarkerBefore != null && File.Exists(formalMarker) &&
+                HashFile(formalMarker) == formalMarkerBefore),
+            "The generated completion path changed the representative measurement marker.");
     }
 
     private async Task BelowThresholdManifestAsync()
@@ -257,6 +377,49 @@ internal sealed class DocumentRangeV3RealSampleContractRunner
         RequireThrows<InvalidOperationException>(
             () => layout.ClaimLockedAttempt(marker),
             "The one-attempt guard allowed a second claim.");
+        return Task.CompletedTask;
+    }
+
+    private Task CompletionMarkerAsync()
+    {
+        var runId = NextRunId();
+        var lockedProfile = DocumentRangeV3RealSampleProfile.Locked();
+        var completionProfile = DocumentRangeV3RealSampleProfile.CompletionBaseline();
+        var lockedLayout = DocumentRangeV3RealSampleLayout.Create(
+            outputProjectRoot,
+            runId,
+            lockedProfile);
+        var completionLayout = DocumentRangeV3RealSampleLayout.Create(
+            outputProjectRoot,
+            runId,
+            completionProfile);
+        Require(!string.Equals(
+                lockedLayout.AttemptMarkerPath,
+                completionLayout.AttemptMarkerPath,
+                StringComparison.OrdinalIgnoreCase),
+            "The completion marker overlaps the historical v3 marker.");
+
+        var guardProfile = DocumentRangeV3RealSampleProfile.CompletionSynthetic(
+            "completion-baseline-contract-guard-" + runId);
+        var guardLayout = DocumentRangeV3RealSampleLayout.Create(
+            outputProjectRoot,
+            runId,
+            guardProfile);
+        var marker = new DocumentRangeV3RealSampleAttemptMarker(
+            guardProfile.AttemptMarkerSchema,
+            runId,
+            DateTimeOffset.UtcNow,
+            guardProfile.ConfigurationIdentity,
+            new string('4', 64),
+            new string('5', 64),
+            new string('6', 64),
+            "Assets/GeneratedScene.unity");
+        guardLayout.ClaimLockedAttempt(marker);
+        Require(File.Exists(guardLayout.AttemptMarkerPath),
+            "The completion guard did not create its owned marker.");
+        RequireThrows<InvalidOperationException>(
+            () => guardLayout.ClaimLockedAttempt(marker),
+            "The completion guard allowed a second claim.");
         return Task.CompletedTask;
     }
 

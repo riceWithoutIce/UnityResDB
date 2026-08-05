@@ -11,8 +11,29 @@ internal sealed record DocumentRangeV3RealSampleOptions(
     string ComparisonAddendumPath)
 {
     public const string LockedAcknowledgement = "run_locked_maximum_scene_once";
+    public const string CompletionBaselineAcknowledgement =
+        "run_v3_four_parser_completion_baseline_once";
 
     public static DocumentRangeV3RealSampleOptions Parse(string[] args)
+    {
+        return ParseCore(
+            args,
+            LockedAcknowledgement,
+            "The locked maximum-Scene acknowledgement is missing or invalid.");
+    }
+
+    public static DocumentRangeV3RealSampleOptions ParseCompletionBaseline(string[] args)
+    {
+        return ParseCore(
+            args,
+            CompletionBaselineAcknowledgement,
+            "The v3 completion-baseline acknowledgement is missing or invalid.");
+    }
+
+    private static DocumentRangeV3RealSampleOptions ParseCore(
+        string[] args,
+        string expectedAcknowledgement,
+        string acknowledgementError)
     {
         var values = RealSampleArguments.Parse(
             args,
@@ -25,11 +46,10 @@ internal sealed record DocumentRangeV3RealSampleOptions(
             "--acknowledgement");
         if (!string.Equals(
             RealSampleArguments.Required(values, "--acknowledgement"),
-            LockedAcknowledgement,
+            expectedAcknowledgement,
             StringComparison.Ordinal))
         {
-            throw new ArgumentException(
-                "The locked maximum-Scene acknowledgement is missing or invalid.");
+            throw new ArgumentException(acknowledgementError);
         }
 
         var outputRoot = RealSampleArguments.ProjectRoot(values, "--output-project-root");
@@ -54,6 +74,9 @@ internal sealed record DocumentRangeV3RealSampleProfile(
     string ExecutionKind,
     bool MaximumSceneExecuted,
     bool EnforceSingleAttempt,
+    bool CompletionMeasurement,
+    string AttemptMarkerSchema,
+    string AttemptMarkerFileName,
     string ConfigurationIdentity,
     string SuccessDecision,
     string FailureDecision,
@@ -68,12 +91,33 @@ internal sealed record DocumentRangeV3RealSampleProfile(
             "locked_maximum_scene",
             MaximumSceneExecuted: true,
             EnforceSingleAttempt: true,
+            CompletionMeasurement: false,
+            "unity-yaml-document-range-v3-locked-attempt-v1",
+            "locked-attempt.json",
             "unity-yaml-document-range-parallelism-v3-isolated-size128m-workers4-deadline120s",
             "eligible_for_integration_planning",
             "reject_document_range_parallelism_v3",
             MaximumMetaBytes: 4 * 1024 * 1024,
             QuietWindowMilliseconds: 25,
             DocumentRangeV3Limits.Locked()).Validate();
+    }
+
+    public static DocumentRangeV3RealSampleProfile CompletionBaseline()
+    {
+        return new DocumentRangeV3RealSampleProfile(
+            "completion-baseline",
+            "four_parser_completion_measurement",
+            MaximumSceneExecuted: true,
+            EnforceSingleAttempt: true,
+            CompletionMeasurement: true,
+            "unity-yaml-document-range-v3-completion-baseline-attempt-v1",
+            "completion-attempt.json",
+            "unity-yaml-document-range-v3-completion-baseline-size128m-workers4-deadline600s-v1",
+            "record_v3_four_parser_completion_baseline",
+            "stop_v3_four_parser_completion_baseline",
+            MaximumMetaBytes: 4 * 1024 * 1024,
+            QuietWindowMilliseconds: 25,
+            DocumentRangeV3Limits.CompletionMeasurement()).Validate();
     }
 
     public static DocumentRangeV3RealSampleProfile Synthetic(
@@ -84,14 +128,42 @@ internal sealed record DocumentRangeV3RealSampleProfile(
             "scaled_synthetic_entry_contract",
             MaximumSceneExecuted: false,
             EnforceSingleAttempt: false,
+            CompletionMeasurement: false,
+            "unity-yaml-document-range-v3-locked-attempt-v1",
+            "locked-attempt.json",
             "unity-yaml-document-range-parallelism-v3-scaled-entry-contract",
             "synthetic_entry_validated",
             "reject_synthetic_entry_contract",
             MaximumMetaBytes: 1024 * 1024,
             QuietWindowMilliseconds: 1,
-            new DocumentRangeV3Limits(
+            SyntheticLimits(TimeSpan.FromSeconds(30))).Validate();
+    }
+
+    public static DocumentRangeV3RealSampleProfile CompletionSynthetic(
+        string reportSegment = "completion-baseline-contract")
+    {
+        return new DocumentRangeV3RealSampleProfile(
+            reportSegment,
+            "scaled_synthetic_completion_measurement_contract",
+            MaximumSceneExecuted: false,
+            EnforceSingleAttempt: false,
+            CompletionMeasurement: true,
+            "unity-yaml-document-range-v3-completion-baseline-attempt-v1",
+            "completion-attempt.json",
+            "unity-yaml-document-range-v3-scaled-completion-baseline-contract",
+            "synthetic_completion_baseline_validated",
+            "stop_synthetic_completion_baseline",
+            MaximumMetaBytes: 1024 * 1024,
+            QuietWindowMilliseconds: 1,
+            SyntheticLimits(TimeSpan.FromSeconds(
+                DocumentRangeV3Limits.CompletionMeasurementDeadlineSeconds))).Validate();
+    }
+
+    private static DocumentRangeV3Limits SyntheticLimits(TimeSpan deadline)
+    {
+        return new DocumentRangeV3Limits(
                 WorkerCount: 4,
-                FileDeadline: TimeSpan.FromSeconds(30),
+                FileDeadline: deadline,
                 ActivationThresholdBytes: 8L * 1024,
                 TargetRangeBytes: 4L * 1024,
                 BoundarySearchRadiusBytes: 1024,
@@ -107,19 +179,29 @@ internal sealed record DocumentRangeV3RealSampleProfile(
                 MaximumWorkingSetBytes: 1024L * 1024 * 1024,
                 LocalBatchTargetBytes: 4096,
                 MaximumLocalBatchItems: 16,
-                FactBatchLimits: new FactBatchLimits(8, 256 * 1024))).Validate();
+                FactBatchLimits: new FactBatchLimits(8, 256 * 1024));
     }
 
     public DocumentRangeV3RealSampleProfile Validate()
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(ReportSegment);
         ArgumentException.ThrowIfNullOrWhiteSpace(ExecutionKind);
+        ArgumentException.ThrowIfNullOrWhiteSpace(AttemptMarkerSchema);
+        ArgumentException.ThrowIfNullOrWhiteSpace(AttemptMarkerFileName);
         ArgumentException.ThrowIfNullOrWhiteSpace(ConfigurationIdentity);
         ArgumentException.ThrowIfNullOrWhiteSpace(SuccessDecision);
         ArgumentException.ThrowIfNullOrWhiteSpace(FailureDecision);
         if (ReportSegment.Any(value => !char.IsAsciiLetterOrDigit(value) && value != '-'))
         {
             throw new ArgumentException("The v3 real-sample report segment is invalid.");
+        }
+        if (!string.Equals(
+                Path.GetFileName(AttemptMarkerFileName),
+                AttemptMarkerFileName,
+                StringComparison.Ordinal) ||
+            !AttemptMarkerFileName.EndsWith(".json", StringComparison.Ordinal))
+        {
+            throw new ArgumentException("The v3 attempt marker file name is invalid.");
         }
         if (MaximumMetaBytes < 1 || QuietWindowMilliseconds < 0)
         {
@@ -130,10 +212,24 @@ internal sealed record DocumentRangeV3RealSampleProfile(
         if (MaximumSceneExecuted != EnforceSingleAttempt)
         {
             throw new InvalidOperationException(
-                "Only the locked maximum-Scene profile may enforce the one-attempt guard.");
+                "Only an explicit representative profile may enforce the one-attempt guard.");
         }
 
-        Limits.Validate();
+        if (CompletionMeasurement)
+        {
+            Limits.ValidateCompletionMeasurement();
+        }
+        else
+        {
+            Limits.Validate();
+        }
+        if (MaximumSceneExecuted && CompletionMeasurement &&
+            Limits.FileDeadline != TimeSpan.FromSeconds(
+                DocumentRangeV3Limits.CompletionMeasurementDeadlineSeconds))
+        {
+            throw new InvalidOperationException(
+                "The v3 completion baseline must retain its fixed safety deadline.");
+        }
         if (Limits.WorkerCount != DocumentRangeV3Limits.MaximumWorkers)
         {
             throw new InvalidOperationException(
@@ -179,7 +275,7 @@ internal sealed record DocumentRangeV3RealSampleLayout(
             outputProjectRoot,
             reportsRoot,
             runRoot,
-            Path.GetFullPath(Path.Combine(reportsRoot, "locked-attempt.json")));
+            Path.GetFullPath(Path.Combine(reportsRoot, profile.AttemptMarkerFileName)));
         layout.EnsureOwnedDirectory(runRoot);
         return layout;
     }
@@ -213,7 +309,7 @@ internal sealed record DocumentRangeV3RealSampleLayout(
         catch (IOException exception)
         {
             throw new InvalidOperationException(
-                "The locked document-range v3 maximum-Scene attempt was already claimed.",
+                "The document-range v3 attempt was already claimed.",
                 exception);
         }
     }

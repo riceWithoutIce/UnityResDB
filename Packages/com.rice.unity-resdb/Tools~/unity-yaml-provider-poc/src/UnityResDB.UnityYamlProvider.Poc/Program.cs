@@ -66,6 +66,10 @@ internal static class Program
                     "document-range-v3-real-sample" =>
                         new DocumentRangeV3RealSampleRunner().Run(
                             DocumentRangeV3RealSampleOptions.Parse(modeArguments)),
+                    "document-range-v3-completion-baseline" =>
+                        new DocumentRangeV3RealSampleRunner().RunCompletionBaseline(
+                            DocumentRangeV3RealSampleOptions.ParseCompletionBaseline(
+                                modeArguments)),
                     "document-range-v2-real-sample-contract" =>
                         new DocumentRangeV2RealSampleContractRunner().Run(
                             PocOptions.Parse(modeArguments)),

@@ -88,7 +88,7 @@ internal sealed class ParallelParseSessionV3
                 plan = UnityYamlSizeTargetedRangePlanner.Create(
                     source.SafeFileHandle,
                     request.ExpectedLength,
-                    request.Limits.ToPlannerLimits(),
+                    request.Limits.ToPlannerLimits(request.CompletionMeasurement),
                     coordinatorResources,
                     () => ObserveWorkingSet(request.Limits.MaximumWorkingSetBytes, telemetry),
                     sessionCancellation.Token);

@@ -48,12 +48,13 @@ internal static class DocumentRangeV3RealSampleReportWriter
     {
         ArgumentNullException.ThrowIfNull(layout);
         ArgumentNullException.ThrowIfNull(report);
+        var fileStem = GetFileStem(report);
         var jsonPath = layout.AssertOwnedPath(Path.Combine(
             layout.ReportRunRoot,
-            "document-range-v3-real-sample.json"));
+            fileStem + ".json"));
         var markdownPath = layout.AssertOwnedPath(Path.Combine(
             layout.ReportRunRoot,
-            "document-range-v3-real-sample.md"));
+            fileStem + ".md"));
         RealSampleAdjudicationReportWriter.WriteNewFile(
             jsonPath,
             JsonSerializer.SerializeToUtf8Bytes(
@@ -64,12 +65,31 @@ internal static class DocumentRangeV3RealSampleReportWriter
             new UTF8Encoding(false, true).GetBytes(BuildMarkdown(report)));
     }
 
+    public static string GetJsonFileName(DocumentRangeV3RealSampleReport report)
+    {
+        return GetFileStem(report) + ".json";
+    }
+
+    private static string GetFileStem(DocumentRangeV3RealSampleReport report)
+    {
+        return report.ExecutionKind.Contains(
+            "completion_measurement",
+            StringComparison.Ordinal)
+                ? "document-range-v3-completion-baseline"
+                : "document-range-v3-real-sample";
+    }
+
     private static string BuildMarkdown(DocumentRangeV3RealSampleReport report)
     {
         var result = report.ParseResult;
         var timing = result?.Timing;
+        var completionMeasurement = report.ExecutionKind.Contains(
+            "completion_measurement",
+            StringComparison.Ordinal);
         var builder = new StringBuilder();
-        builder.AppendLine("# Unity YAML Isolated Document-Range v3 Real-Sample Adjudication");
+        builder.AppendLine(completionMeasurement
+            ? "# Unity YAML Document-Range v3 Four-Parser Completion Baseline"
+            : "# Unity YAML Isolated Document-Range v3 Real-Sample Adjudication");
         builder.AppendLine();
         builder.AppendLine($"- Run: `{report.RunId}`");
         builder.AppendLine($"- Execution: `{report.ExecutionKind}`");
@@ -132,11 +152,15 @@ internal static class DocumentRangeV3RealSampleReportWriter
         builder.AppendLine(
             $"- Meta stable before commit: `{report.MetaSealRevalidatedBeforeCommit}`");
         builder.AppendLine();
-        builder.AppendLine("## Acceptance gates");
+        builder.AppendLine(completionMeasurement
+            ? "## Completion gates"
+            : "## Acceptance gates");
         builder.AppendLine();
         if (report.GateFailures.Count == 0)
         {
-            builder.AppendLine("All locked gates passed.");
+            builder.AppendLine(completionMeasurement
+                ? "All bounded measurement gates passed."
+                : "All locked gates passed.");
         }
         else
         {

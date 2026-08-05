@@ -18,6 +18,14 @@ internal sealed class DocumentRangeV3RealSampleRunner
         return string.Equals(report.Status, "success", StringComparison.Ordinal) ? 0 : 1;
     }
 
+    public int RunCompletionBaseline(DocumentRangeV3RealSampleOptions options)
+    {
+        var report = RunAsync(
+            options ?? throw new ArgumentNullException(nameof(options)),
+            DocumentRangeV3RealSampleProfile.CompletionBaseline()).GetAwaiter().GetResult();
+        return string.Equals(report.Status, "success", StringComparison.Ordinal) ? 0 : 1;
+    }
+
     internal async Task<DocumentRangeV3RealSampleReport> RunAsync(
         DocumentRangeV3RealSampleOptions options,
         DocumentRangeV3RealSampleProfile profile)
@@ -70,7 +78,7 @@ internal sealed class DocumentRangeV3RealSampleRunner
         if (profile.EnforceSingleAttempt)
         {
             layout.ClaimLockedAttempt(new DocumentRangeV3RealSampleAttemptMarker(
-                "unity-yaml-document-range-v3-locked-attempt-v1",
+                profile.AttemptMarkerSchema,
                 options.RunId,
                 DateTimeOffset.UtcNow,
                 profile.ConfigurationIdentity,
@@ -189,7 +197,8 @@ internal sealed class DocumentRangeV3RealSampleRunner
                 selected.Meta.Sha256,
                 selected.Meta.LastWriteUtc.UtcDateTime.ToFileTimeUtc(),
                 profile.Limits with { FileDeadline = remaining },
-                hooks);
+                hooks,
+                CompletionMeasurement: profile.CompletionMeasurement);
             parseResult = await new ParallelParseSessionV3().ExecuteAsync(
                 request,
                 deadlineCancellation.Token).ConfigureAwait(false);
@@ -294,8 +303,10 @@ internal sealed class DocumentRangeV3RealSampleRunner
         Console.WriteLine($"Decision: {report.Decision}");
         Console.WriteLine($"Elapsed: {report.TotalAttemptElapsedMilliseconds} ms");
         Console.WriteLine($"Peak Working Set: {report.PeakWorkingSetBytes} bytes");
-        Console.WriteLine(
-            $"Report JSON: {Path.Combine(layout.ReportRunRoot, "document-range-v3-real-sample.json")}");
+        var reportJsonPath = Path.Combine(
+            layout.ReportRunRoot,
+            DocumentRangeV3RealSampleReportWriter.GetJsonFileName(report));
+        Console.WriteLine($"Report JSON: {reportJsonPath}");
         return report;
     }
 
@@ -546,9 +557,19 @@ internal sealed class DocumentRangeV3RealSampleRunner
 
     private static string BuildScope(DocumentRangeV3RealSampleProfile profile)
     {
-        return profile.MaximumSceneExecuted
-            ? "This explicit read-only adjudication selected only the largest locked Scene eligible for unity_yaml_scene document-range v3 from a complete independently verified manifest. It used fixed byte-size complete-document ranges, four immutable contiguous worklists, four independent source handles and Parser data paths, worker-local batching and digest spill, one independent complete integrity scan, deterministic post-join reduction, and one shared deadline beginning before source/meta handle acquisition. It allowed no retry, tuning, fallback, source copy, YAML fragment, source modification, Unity, or AssetDatabase operation. Reports contain no source content and remain below the selected output project's Library/ResDB. A pass permits only separate integration planning; a failure rejects v3 without changing production or manual policy."
-            : "This scaled synthetic entry contract exercises the v3 real-sample admission, selection, report, isolated parsing, post-join reduction, identity, and resource boundaries using generated inputs below Library/ResDB. It does not execute the locked maximum Scene, consume the formal one-attempt marker, approve production integration, read project Assets or Packages, start Unity, or modify any external source asset.";
+        if (profile.MaximumSceneExecuted && profile.CompletionMeasurement)
+        {
+            return "This explicit read-only measurement selects only the largest locked Scene eligible for the reviewed document-range v3 completion baseline. It preserves the frozen four-Parser architecture, range planning, resource limits, identity checks, all-or-zero reduction, and source immutability while replacing the historical acceptance deadline with one fixed bounded measurement safety deadline. It allows no retry, runtime deadline tuning, fallback, source copy, YAML fragment, source modification, Unity, or AssetDatabase operation. Reports contain no source content and remain below the selected output project's Library/ResDB. A success records measurement evidence only and does not approve production or change existing policy.";
+        }
+        if (profile.MaximumSceneExecuted)
+        {
+            return "This explicit read-only adjudication selected only the largest locked Scene eligible for unity_yaml_scene document-range v3 from a complete independently verified manifest. It used fixed byte-size complete-document ranges, four immutable contiguous worklists, four independent source handles and Parser data paths, worker-local batching and digest spill, one independent complete integrity scan, deterministic post-join reduction, and one shared deadline beginning before source/meta handle acquisition. It allowed no retry, tuning, fallback, source copy, YAML fragment, source modification, Unity, or AssetDatabase operation. Reports contain no source content and remain below the selected output project's Library/ResDB. A pass permits only separate integration planning; a failure rejects v3 without changing production or manual policy.";
+        }
+        if (profile.CompletionMeasurement)
+        {
+            return "This scaled generated contract exercises the bounded v3 completion-measurement deadline path, four isolated Parser lanes, complete reduction, identity checks, resource balance, and report isolation below Library/ResDB. It does not execute a representative Scene, claim a formal measurement marker, read external project Assets or Packages, start Unity, publish a generation, or modify any non-generated source asset.";
+        }
+        return "This scaled synthetic entry contract exercises the v3 real-sample admission, selection, report, isolated parsing, post-join reduction, identity, and resource boundaries using generated inputs below Library/ResDB. It does not execute the locked maximum Scene, consume the formal one-attempt marker, approve production integration, read project Assets or Packages, start Unity, or modify any external source asset.";
     }
 
     private static string? SanitizeMessage(

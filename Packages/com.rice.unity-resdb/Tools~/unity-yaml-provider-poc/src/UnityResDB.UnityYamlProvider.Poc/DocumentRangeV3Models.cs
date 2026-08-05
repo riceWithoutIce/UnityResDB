@@ -34,6 +34,8 @@ internal sealed record DocumentRangeV3Limits(
     FactBatchLimits FactBatchLimits)
 {
     public const int MaximumWorkers = 4;
+    public const int LockedDeadlineSeconds = 120;
+    public const int CompletionMeasurementDeadlineSeconds = 600;
 
     public static DocumentRangeV3Limits Locked(int workerCount = MaximumWorkers)
     {
@@ -41,7 +43,7 @@ internal sealed record DocumentRangeV3Limits(
         // configuration without changing the immutable 120-second identity.
         return new DocumentRangeV3Limits(
             workerCount,
-            TimeSpan.FromSeconds(120),
+            TimeSpan.FromSeconds(LockedDeadlineSeconds),
             ActivationThresholdBytes: 256L * 1024 * 1024,
             TargetRangeBytes: 128L * 1024 * 1024,
             BoundarySearchRadiusBytes: 16L * 1024 * 1024,
@@ -60,7 +62,25 @@ internal sealed record DocumentRangeV3Limits(
             new FactBatchLimits(64, 1024 * 1024));
     }
 
+    public static DocumentRangeV3Limits CompletionMeasurement()
+    {
+        return Locked() with
+        {
+            FileDeadline = TimeSpan.FromSeconds(CompletionMeasurementDeadlineSeconds)
+        };
+    }
+
     public DocumentRangeV3Limits Validate()
+    {
+        return ValidateCore(TimeSpan.FromSeconds(LockedDeadlineSeconds));
+    }
+
+    public DocumentRangeV3Limits ValidateCompletionMeasurement()
+    {
+        return ValidateCore(TimeSpan.FromSeconds(CompletionMeasurementDeadlineSeconds));
+    }
+
+    private DocumentRangeV3Limits ValidateCore(TimeSpan maximumDeadline)
     {
         if (WorkerCount is not (1 or MaximumWorkers))
         {
@@ -68,11 +88,12 @@ internal sealed record DocumentRangeV3Limits(
                 nameof(WorkerCount),
                 "Document-range v3 admits only the single-worker baseline or four workers.");
         }
-        if (FileDeadline <= TimeSpan.Zero || FileDeadline > TimeSpan.FromSeconds(120))
+        if (FileDeadline <= TimeSpan.Zero || FileDeadline > maximumDeadline)
         {
             throw new ArgumentOutOfRangeException(
                 nameof(FileDeadline),
-                "The document-range v3 deadline must be positive and at most 120 seconds.");
+                $"The document-range v3 deadline must be positive and at most " +
+                $"{maximumDeadline.TotalSeconds:F0} seconds.");
         }
         if (ActivationThresholdBytes < 1 || TargetRangeBytes < 1 ||
             BoundarySearchRadiusBytes < 1 || SmallTailBytes < 1 ||
@@ -132,12 +153,25 @@ internal sealed record DocumentRangeV3Limits(
         return this;
     }
 
-    public DocumentRangeV2Limits ToPlannerLimits()
+    public DocumentRangeV2Limits ToPlannerLimits(bool completionMeasurement = false)
     {
-        Validate();
+        if (completionMeasurement)
+        {
+            ValidateCompletionMeasurement();
+        }
+        else
+        {
+            Validate();
+        }
+
+        // The v2 planner DTO retains its frozen validation ceiling. V3 owns the
+        // complete-session deadline and supplies the actual cancellation token.
+        var plannerDeadline = TimeSpan.FromTicks(Math.Min(
+            FileDeadline.Ticks,
+            TimeSpan.FromSeconds(LockedDeadlineSeconds).Ticks));
         return new DocumentRangeV2Limits(
             WorkerCount,
-            FileDeadline,
+            plannerDeadline,
             ActivationThresholdBytes,
             TargetRangeBytes,
             BoundarySearchRadiusBytes,
@@ -168,7 +202,8 @@ internal sealed record DocumentRangeV3ParseRequest(
     string ExpectedMetaSha256,
     long ExpectedMetaLastWriteTimeUtcTicks,
     DocumentRangeV3Limits Limits,
-    DocumentRangeV3Hooks? Hooks = null)
+    DocumentRangeV3Hooks? Hooks = null,
+    bool CompletionMeasurement = false)
 {
     public DocumentRangeV3ParseRequest Validate()
     {
@@ -206,7 +241,14 @@ internal sealed record DocumentRangeV3ParseRequest(
         ValidateSha256(ExpectedSha256, nameof(ExpectedSha256));
         ValidateSha256(ExpectedMetaSha256, nameof(ExpectedMetaSha256));
         _ = UnityGuid.NormalizeNonZero(SourceGuid, nameof(SourceGuid));
-        Limits.Validate();
+        if (CompletionMeasurement)
+        {
+            Limits.ValidateCompletionMeasurement();
+        }
+        else
+        {
+            Limits.Validate();
+        }
         if (ExpectedLength > Limits.MaximumSourceBytes)
         {
             throw new ArgumentOutOfRangeException(
@@ -247,7 +289,7 @@ internal sealed record DocumentRangeV3ParseRequest(
             ExpectedMetaLength,
             ExpectedMetaSha256,
             ExpectedMetaLastWriteTimeUtcTicks,
-            Limits.ToPlannerLimits(),
+            Limits.ToPlannerLimits(CompletionMeasurement),
             new DocumentRangeV2Hooks(
                 OnIntegrityBytesRead: Hooks?.OnIntegrityBytesRead));
     }
