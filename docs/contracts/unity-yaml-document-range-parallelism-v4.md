@@ -1141,6 +1141,16 @@ the matrix. The measurement cannot emit a profile candidate, select an
 activation threshold, authorize a representative read, or start an independent
 five-Parser experiment.
 
+Generated run `20260805T125507353Z` completed that matrix on clean commit
+`18e27cc` with `measurement_completed`: 8/8 cells, 80/80 attempts, 32/32 warm
+pairs, exact 2/4/8/16 lanes, zero route/safety/telemetry failures, and empty
+corpus after 8/8 source releases. Low/high-density paired medians were
+`0.881247/0.840031`, `0.892226/0.835202`, `0.898346/0.878877`, and
+`0.947046/0.941209` as source size increased. One 2047 MiB high-density pair
+was slower at `1.112576`; the raw sample remains visible and does not invalidate
+the non-adjudicating run. The result emits no profile candidate or activation
+decision and does not yet authorize a five-Parser experiment.
+
 ## 15. Prefab and later Provider expansion
 
 Prefab is the next independent candidate because it is structured Unity YAML,

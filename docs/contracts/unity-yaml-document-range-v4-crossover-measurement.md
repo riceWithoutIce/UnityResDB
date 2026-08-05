@@ -1,6 +1,6 @@
 # Unity YAML Document-Range v4 Crossover Measurement
 
-Status: `GENERATED MEASUREMENT CONTRACT IMPLEMENTED / FULL RUN OPEN / NON-ADJUDICATING / REPRESENTATIVE READ NOT AUTHORIZED`
+Status: `GENERATED BASELINE RECORDED / NON-ADJUDICATING / FIVE-PARSER REVIEW OPEN / REPRESENTATIVE READ NOT AUTHORIZED`
 
 Contract identity:
 `unity-yaml-document-range-v4-crossover-measurement/v1`
@@ -175,3 +175,43 @@ tasks after the baseline is recorded.
 The compact generated contract passes 8/8. It executed no full-matrix cell,
 representative source, Unity operation, profile candidate, or five-Parser
 experiment.
+
+## 10. Recorded generated baseline
+
+Clean generated run `20260805T125507353Z` completed on commit
+`18e27cc0ddaf74dc1ca8ff3a99e9244f3cec0d9e` with status
+`measurement_completed`. It completed all 8 cells, 80/80 route attempts, and
+32/32 warm pairs in `916.607` seconds. Expected and actual lane counts matched
+at 2/4/8/16. There were zero route, safety, or telemetry failures.
+
+Warm measurements are recorded below. Route medians are independent medians;
+the paired columns are calculated inside each ordered warm pair.
+
+| Cell | Lanes | A median (s) | B median (s) | Paired median | Paired min | Paired max | MAD | Relative span |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `256m_low_density` | 2 | 2.535840 | 2.236846 | 0.881247 | 0.878977 | 0.957894 | 0.002185 | 0.089552 |
+| `256m_high_density` | 2 | 3.014784 | 2.532500 | 0.840031 | 0.822531 | 0.856357 | 0.009174 | 0.040268 |
+| `512m_low_density` | 4 | 5.107283 | 4.560760 | 0.892226 | 0.767871 | 0.895835 | 0.002844 | 0.143420 |
+| `512m_high_density` | 4 | 6.059174 | 5.081399 | 0.835202 | 0.832928 | 0.844659 | 0.001811 | 0.014046 |
+| `1g_low_density` | 8 | 10.208046 | 9.170316 | 0.898346 | 0.886478 | 0.914621 | 0.007488 | 0.031328 |
+| `1g_high_density` | 8 | 12.064844 | 10.638313 | 0.878877 | 0.877178 | 0.890550 | 0.001564 | 0.015215 |
+| `2047m_low_density` | 16 | 20.382485 | 19.303201 | 0.947046 | 0.934222 | 0.982695 | 0.008485 | 0.051184 |
+| `2047m_high_density` | 16 | 24.148869 | 22.754292 | 0.941209 | 0.931419 | 1.112576 | 0.009781 | 0.192472 |
+
+The largest cell therefore retains one slower v4 pair instead of averaging it
+away. All cell paired medians remain below 1.0, but this identity makes no
+activation or Parser-count decision from that observation.
+
+All 80 attempts preserved source/meta identity, terminal ownership, and zero
+shared data-path wait. All 40 v4 attempts recorded Parser overlap, expected
+maximum concurrency, and one complete spill receipt per lane. Storage passed
+9/9, generated-source release passed 8/8, the run corpus was empty, and no
+candidate was emitted. Maximum per-attempt Peak Working Set was 1316409344
+bytes. Maximum cumulative managed allocation was 8932323728 bytes; it is an
+allocation-volume counter, not retained memory. Maximum v4 logical source-read
+amplification was 2.468981.
+
+The JSON report SHA-256 is
+`868e46535e05c6024267e4e07f67e29d64ef52f448b535218206f079a8ee69eb`.
+No representative source, Unity operation, activation-threshold selection, or
+five-Parser experiment occurred.

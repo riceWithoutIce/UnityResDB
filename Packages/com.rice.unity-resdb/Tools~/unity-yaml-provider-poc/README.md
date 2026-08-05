@@ -371,6 +371,19 @@ The full report is owned below:
 <output-unity-project>/Library/ResDB/reports/unity-yaml-provider-v1/document-range-v4/crossover-measurement/runs/<run-id>/
 ```
 
+Clean run `20260805T125507353Z` completed the full matrix on commit `18e27cc` in
+`916.607` seconds with `measurement_completed`: 8/8 cells, 80/80 successful
+attempts, 32/32 warm pairs, exact 2/4/8/16 lane counts, 9/9 storage checks, and
+8/8 clean source releases. Paired medians for low/high density were
+`0.881247/0.840031` at 256 MiB, `0.892226/0.835202` at 512 MiB,
+`0.898346/0.878877` at 1 GiB, and `0.947046/0.941209` at 2047 MiB. The final
+high-density cell retained a maximum individual pair ratio of `1.112576` and a
+relative span of `0.192472`; the report does not hide that sample or turn it
+into a performance failure. Peak Working Set was at most `1316409344` bytes,
+the corpus was empty after cleanup, and no candidate, threshold, representative
+read, Unity operation, or five-Parser experiment occurred. The JSON report hash
+is `868e46535e05c6024267e4e07f67e29d64ef52f448b535218206f079a8ee69eb`.
+
 The generated `DocumentRangeV3RealSample` suite now covers both historical and
 completion identities and passes 9/9 without reading a representative source.
 After separate authorization, the one-shot representative measurement

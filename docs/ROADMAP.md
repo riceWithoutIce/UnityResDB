@@ -505,7 +505,15 @@ cell；仅 source/meta 变化、partial commit、清理失败、超过 32 lanes�
 `measurement_aborted_by_safety_guard`、`measurement_invalid`。该任务不产生 candidate，不选择
 activation threshold，不进入 5 Parser，也不读取代表性 Scene 或启动 Unity。完整 generated baseline
 记录后，才评审是否需要独立 5 Parser 实验。compact generated contract 已通过 8/8，正式 8-cell
-measurement 尚未执行。
+measurement `20260805T125507353Z` 已在 clean commit `18e27cc` 上以
+`measurement_completed` 完成：耗时 916.607 秒，8/8 cells、80/80 attempts、32/32 warm pairs，
+2/4/8/16 lanes 全部匹配，route/safety/telemetry failures 均为零，storage 9/9、source release
+8/8 且 corpus 为空。low/high-density paired median 从 256 MiB 到 2047 MiB 依次为
+0.881247/0.840031、0.892226/0.835202、0.898346/0.878877、0.947046/0.941209；最后一个
+high-density cell 保留一组 1.112576 的较慢样本与 0.192472 relative span。最大 Peak Working Set
+为 1316409344 bytes，最大 v4 logical source-read amplification 为 2.468981。该结果只建立基准，
+未选择 threshold 或 Parser 数量；下一步才评审是否需要独立 5 Parser 实验。报告 SHA-256 为
+`868e46535e05c6024267e4e07f67e29d64ef52f448b535218206f079a8ee69eb`。
 `manual-large-scene/v1` 已具备资格但仍默认关闭，持续暴露
 `manual_required`、stale/unknown 和最后手动结果，并把未完成 Scene 覆盖记为 `DEFERRED`。
 
