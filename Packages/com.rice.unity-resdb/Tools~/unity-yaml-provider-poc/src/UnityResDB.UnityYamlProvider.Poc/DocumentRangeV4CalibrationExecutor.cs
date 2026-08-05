@@ -17,6 +17,37 @@ internal sealed record DocumentRangeV4CalibrationExecutionProfile(
         DeadlineMilliseconds: 120_000);
 }
 
+internal static class DocumentRangeV4CalibrationRoutes
+{
+    public const string SingleStream = "single_stream";
+    public const string DocumentRangeV4 = "document_range_v4";
+}
+
+internal sealed record DocumentRangeV4CalibrationPairSchedule(
+    int PairNumber,
+    string CacheClass,
+    string FirstRoute)
+{
+    public string PairOrder => string.Equals(
+        FirstRoute,
+        DocumentRangeV4CalibrationRoutes.SingleStream,
+        StringComparison.Ordinal)
+            ? "AB"
+            : "BA";
+}
+
+internal sealed record DocumentRangeV4CalibrationScheduledAttempt(
+    int ExecutionOrdinal,
+    int PairNumber,
+    string PairOrder,
+    int PositionInPair,
+    DocumentRangeV4CalibrationAttempt Attempt);
+
+internal sealed record DocumentRangeV4CalibrationScheduledCell(
+    DocumentRangeV4CalibrationCell Cell,
+    IReadOnlyList<DocumentRangeV4CalibrationPairSchedule> Schedule,
+    IReadOnlyList<DocumentRangeV4CalibrationScheduledAttempt> OrderedAttempts);
+
 internal sealed class DocumentRangeV4CalibrationExecutor
 {
     private readonly string outputProjectRoot;
@@ -46,6 +77,30 @@ internal sealed class DocumentRangeV4CalibrationExecutor
             throw new ArgumentOutOfRangeException(nameof(attemptsPerRoute));
         }
 
+        var firstRoute = source.Workload.BaselineFirst
+            ? DocumentRangeV4CalibrationRoutes.SingleStream
+            : DocumentRangeV4CalibrationRoutes.DocumentRangeV4;
+        var schedule = Enumerable.Range(1, attemptsPerRoute)
+            .Select(attempt => new DocumentRangeV4CalibrationPairSchedule(
+                attempt,
+                attempt == 1 ? "first_touch" : "warm",
+                firstRoute))
+            .ToArray();
+        return RunScheduledCell(source, axes, schedule, executionProfile).Cell;
+    }
+
+    public DocumentRangeV4CalibrationScheduledCell RunScheduledCell(
+        DocumentRangeV4GeneratedCalibrationSource source,
+        DocumentRangeV4CalibrationAxes axes,
+        IReadOnlyList<DocumentRangeV4CalibrationPairSchedule> schedule,
+        DocumentRangeV4CalibrationExecutionProfile? executionProfile = null,
+        Func<DocumentRangeV4CalibrationAttempt, bool>? stopAfterAttempt = null)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        ArgumentNullException.ThrowIfNull(axes);
+        ArgumentNullException.ThrowIfNull(schedule);
+        ValidateSchedule(schedule);
+
         var profile = executionProfile ??
             DocumentRangeV4CalibrationExecutionProfile.LegacyDefault;
         var active = DocumentRangeV4CalibrationGeneratedData.CreateProbeProfile(
@@ -60,31 +115,69 @@ internal sealed class DocumentRangeV4CalibrationExecutor
         var preliminary = DocumentRangeV4CalibrationGeneratedData.Plan(
             setup,
             planningDeadline.Token);
-        var baselines = new List<DocumentRangeV4CalibrationAttempt>(attemptsPerRoute);
-        var candidates = new List<DocumentRangeV4CalibrationAttempt>(attemptsPerRoute);
-        var baselineFirst = source.Workload.BaselineFirst;
-        for (var attempt = 1; attempt <= attemptsPerRoute; attempt++)
+        var baselines = new List<DocumentRangeV4CalibrationAttempt>(schedule.Count);
+        var candidates = new List<DocumentRangeV4CalibrationAttempt>(schedule.Count);
+        var execution = new List<(int PairNumber, string PairOrder, int Position,
+            string Route, int AttemptNumber)>(checked(schedule.Count * 2));
+        var stop = false;
+        for (var index = 0; index < schedule.Count && !stop; index++)
         {
-            var cacheClass = attempt == 1 ? "first_touch" : "warm";
-            if (baselineFirst)
+            var pair = schedule[index];
+            var attemptNumber = index + 1;
+            var routes = string.Equals(
+                    pair.FirstRoute,
+                    DocumentRangeV4CalibrationRoutes.SingleStream,
+                    StringComparison.Ordinal)
+                ? new[]
+                {
+                    DocumentRangeV4CalibrationRoutes.SingleStream,
+                    DocumentRangeV4CalibrationRoutes.DocumentRangeV4
+                }
+                : new[]
+                {
+                    DocumentRangeV4CalibrationRoutes.DocumentRangeV4,
+                    DocumentRangeV4CalibrationRoutes.SingleStream
+                };
+            for (var position = 0; position < routes.Length; position++)
             {
-                baselines.Add(RunBaselineAttempt(
-                    source,
-                    axes,
-                    active.Profile.DeadlineMilliseconds,
-                    cacheClass,
-                    attempt));
-                candidates.Add(RunV4Attempt(source, setup, cacheClass, attempt));
-            }
-            else
-            {
-                candidates.Add(RunV4Attempt(source, setup, cacheClass, attempt));
-                baselines.Add(RunBaselineAttempt(
-                    source,
-                    axes,
-                    active.Profile.DeadlineMilliseconds,
-                    cacheClass,
-                    attempt));
+                var route = routes[position];
+                var observed = string.Equals(
+                        route,
+                        DocumentRangeV4CalibrationRoutes.SingleStream,
+                        StringComparison.Ordinal)
+                    ? RunBaselineAttempt(
+                        source,
+                        axes,
+                        active.Profile.DeadlineMilliseconds,
+                        pair.CacheClass,
+                        attemptNumber)
+                    : RunV4Attempt(
+                        source,
+                        setup,
+                        pair.CacheClass,
+                        attemptNumber);
+                if (string.Equals(
+                        route,
+                        DocumentRangeV4CalibrationRoutes.SingleStream,
+                        StringComparison.Ordinal))
+                {
+                    baselines.Add(observed);
+                }
+                else
+                {
+                    candidates.Add(observed);
+                }
+                execution.Add((
+                    pair.PairNumber,
+                    pair.PairOrder,
+                    position + 1,
+                    route,
+                    attemptNumber));
+                if (stopAfterAttempt?.Invoke(observed) == true)
+                {
+                    stop = true;
+                    break;
+                }
             }
         }
 
@@ -107,7 +200,7 @@ internal sealed class DocumentRangeV4CalibrationExecutor
             candidates,
             sourceUnchanged,
             metaUnchanged);
-        return new DocumentRangeV4CalibrationCell(
+        var cell = new DocumentRangeV4CalibrationCell(
             source.Workload,
             axes,
             preliminary.Receipt.Success && preliminary.Plan != null,
@@ -119,6 +212,31 @@ internal sealed class DocumentRangeV4CalibrationExecutor
             candidates,
             WarmWallRatio(baselines, candidates),
             gates);
+        var baselineByAttempt = baselines.ToDictionary(
+            value => value.AttemptNumber,
+            value => value);
+        var candidateByAttempt = candidates.ToDictionary(
+            value => value.AttemptNumber,
+            value => value);
+        var ordered = execution.Select((value, index) =>
+        {
+            var attempt = string.Equals(
+                    value.Route,
+                    DocumentRangeV4CalibrationRoutes.SingleStream,
+                    StringComparison.Ordinal)
+                ? baselineByAttempt[value.AttemptNumber]
+                : candidateByAttempt[value.AttemptNumber];
+            return new DocumentRangeV4CalibrationScheduledAttempt(
+                index + 1,
+                value.PairNumber,
+                value.PairOrder,
+                value.Position,
+                attempt);
+        }).ToArray();
+        return new DocumentRangeV4CalibrationScheduledCell(
+            cell,
+            schedule.ToArray(),
+            ordered);
     }
 
     private static DocumentRangeV4CalibrationAttempt RunBaselineAttempt(
@@ -133,14 +251,22 @@ internal sealed class DocumentRangeV4CalibrationExecutor
         DocumentRangeV4CalibrationProcessReceipt process;
         using (var meter = new DocumentRangeV4CalibrationProcessMeter())
         {
+            using var deadline = new CancellationTokenSource(
+                TimeSpan.FromMilliseconds(completeFileDeadlineMilliseconds));
             try
             {
-                using var deadline = new CancellationTokenSource(
-                    TimeSpan.FromMilliseconds(completeFileDeadlineMilliseconds));
                 semantics = DocumentRangeV4CalibrationGeneratedData.RunSingleStream(
                     source,
                     axes,
                     deadline.Token);
+            }
+            catch (OperationCanceledException exception)
+                when (deadline.IsCancellationRequested)
+            {
+                failure = exception;
+                semantics = FailedSemantics(
+                    DocumentRangeV4CapacityCodes.FileTimeout,
+                    "The complete-file deadline expired.");
             }
             catch (Exception exception)
             {
@@ -152,7 +278,7 @@ internal sealed class DocumentRangeV4CalibrationExecutor
 
         var success = failure == null && semantics.Success;
         return new DocumentRangeV4CalibrationAttempt(
-            "single_stream",
+            DocumentRangeV4CalibrationRoutes.SingleStream,
             cacheClass,
             attemptNumber == 1 ? "cold" : "warm",
             attemptNumber,
@@ -186,14 +312,15 @@ internal sealed class DocumentRangeV4CalibrationExecutor
         DocumentRangeV4IntegrityReductionResult? result = null;
         DocumentRangeV4CalibrationPhaseTracker? phases = null;
         Exception? failure = null;
+        string? failureCode = null;
         var planningMicroseconds = 0L;
         DocumentRangeV4CalibrationProcessReceipt process;
         using (var meter = new DocumentRangeV4CalibrationProcessMeter())
         {
+            using var deadline = new CancellationTokenSource(
+                TimeSpan.FromMilliseconds(setup.ActiveProfile.Profile.DeadlineMilliseconds));
             try
             {
-                using var deadline = new CancellationTokenSource(
-                    TimeSpan.FromMilliseconds(setup.ActiveProfile.Profile.DeadlineMilliseconds));
                 var planningWatch = Stopwatch.StartNew();
                 planning = DocumentRangeV4CalibrationGeneratedData.Plan(setup, deadline.Token);
                 planningWatch.Stop();
@@ -219,6 +346,12 @@ internal sealed class DocumentRangeV4CalibrationExecutor
                     request,
                     deadline.Token);
             }
+            catch (OperationCanceledException exception)
+                when (deadline.IsCancellationRequested)
+            {
+                failure = exception;
+                failureCode = DocumentRangeV4CapacityCodes.FileTimeout;
+            }
             catch (Exception exception)
             {
                 failure = exception;
@@ -228,14 +361,15 @@ internal sealed class DocumentRangeV4CalibrationExecutor
 
         var semantic = result == null
             ? FailedSemantics(
-                planning?.Receipt.ErrorCode ?? "document_range_v4_exception",
+                failureCode ?? planning?.Receipt.ErrorCode ??
+                    "document_range_v4_exception",
                 planning?.Receipt.ErrorMessage ?? failure?.Message ?? "v4 attempt failed.")
             : DocumentRangeV4CalibrationGeneratedData.Semantics(result);
         var receipt = result?.Receipt;
         var admission = receipt?.Admission;
         var success = failure == null && receipt is { Success: true } && semantic.Success;
         return new DocumentRangeV4CalibrationAttempt(
-            "document_range_v4",
+            DocumentRangeV4CalibrationRoutes.DocumentRangeV4,
             cacheClass,
             attemptNumber == 1 ? "cold" : "warm",
             attemptNumber,
@@ -398,6 +532,53 @@ internal sealed class DocumentRangeV4CalibrationExecutor
         if (condition)
         {
             values.Add(value);
+        }
+    }
+
+    private static void ValidateSchedule(
+        IReadOnlyList<DocumentRangeV4CalibrationPairSchedule> schedule)
+    {
+        if (schedule.Count == 0)
+        {
+            throw new ArgumentException(
+                "A calibration schedule must contain at least one route pair.",
+                nameof(schedule));
+        }
+        for (var index = 0; index < schedule.Count; index++)
+        {
+            var pair = schedule[index] ?? throw new ArgumentException(
+                "A calibration schedule cannot contain null pairs.",
+                nameof(schedule));
+            var expectedPairNumber = index + 1;
+            if (pair.PairNumber != expectedPairNumber)
+            {
+                throw new ArgumentException(
+                    "Calibration pair numbers must be contiguous and one-based.",
+                    nameof(schedule));
+            }
+            var expectedCacheClass = index == 0 ? "first_touch" : "warm";
+            if (!string.Equals(
+                    pair.CacheClass,
+                    expectedCacheClass,
+                    StringComparison.Ordinal))
+            {
+                throw new ArgumentException(
+                    "The first pair must be first_touch and later pairs must be warm.",
+                    nameof(schedule));
+            }
+            if (!string.Equals(
+                    pair.FirstRoute,
+                    DocumentRangeV4CalibrationRoutes.SingleStream,
+                    StringComparison.Ordinal) &&
+                !string.Equals(
+                    pair.FirstRoute,
+                    DocumentRangeV4CalibrationRoutes.DocumentRangeV4,
+                    StringComparison.Ordinal))
+            {
+                throw new ArgumentException(
+                    "A calibration pair contains an unknown first route.",
+                    nameof(schedule));
+            }
         }
     }
 

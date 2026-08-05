@@ -1,0 +1,569 @@
+using System.Globalization;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace Rice.UnityResDB.UnityYamlProvider;
+
+internal static class DocumentRangeV4CrossoverMeasurementCodes
+{
+    public const string Completed = "measurement_completed";
+    public const string CompletedWithRouteFailures =
+        "measurement_completed_with_route_failures";
+    public const string AbortedBySafetyGuard =
+        "measurement_aborted_by_safety_guard";
+    public const string Invalid = "measurement_invalid";
+    public const string StorageGuard = "measurement_storage_guard";
+    public const string CleanupGuard = "measurement_cleanup_guard";
+    public const string TelemetryInvalid = "measurement_telemetry_invalid";
+}
+
+internal sealed record DocumentRangeV4CrossoverDistribution(
+    int SampleCount,
+    double? Median,
+    double? Minimum,
+    double? Maximum,
+    double? MedianAbsoluteDeviation,
+    double? RelativeSpan);
+
+internal sealed record DocumentRangeV4CrossoverRouteSummary(
+    string Route,
+    int AttemptCount,
+    int SuccessfulAttemptCount,
+    IReadOnlyList<long> WarmWallMicroseconds,
+    DocumentRangeV4CrossoverDistribution WarmWallDistribution);
+
+internal sealed record DocumentRangeV4CrossoverPairReceipt(
+    int PairNumber,
+    string CacheClass,
+    string PairOrder,
+    bool SingleStreamExecuted,
+    bool DocumentRangeV4Executed,
+    bool SingleStreamSucceeded,
+    bool DocumentRangeV4Succeeded,
+    long? SingleStreamWallMicroseconds,
+    long? DocumentRangeV4WallMicroseconds,
+    double? DocumentRangeV4ToSingleStreamWallRatio);
+
+internal sealed record DocumentRangeV4CrossoverMeasurementCellReceipt(
+    DocumentRangeV4CrossoverMeasurementCellDefinition Definition,
+    string GeneratedSourceSha256,
+    int GeneratedDocumentCount,
+    int ExpectedFactCount,
+    int ExpectedDiagnosticCount,
+    bool PlanSucceeded,
+    int PlannedRangeCount,
+    long UniqueProbeBytes,
+    IReadOnlyList<DocumentRangeV4CalibrationScheduledAttempt> OrderedAttempts,
+    IReadOnlyList<DocumentRangeV4CrossoverPairReceipt> PairReceipts,
+    IReadOnlyList<DocumentRangeV4CrossoverRouteSummary> RouteSummaries,
+    DocumentRangeV4CrossoverDistribution WarmPairedRatioDistribution,
+    IReadOnlyList<string> RouteFailures,
+    IReadOnlyList<string> SafetyFailures,
+    IReadOnlyList<string> TelemetryFailures);
+
+internal sealed record DocumentRangeV4CrossoverMeasurementReport(
+    string Schema,
+    string SuiteRevision,
+    string ContractIdentity,
+    string MatrixIdentity,
+    string RunId,
+    DateTimeOffset StartedUtc,
+    DateTimeOffset CompletedUtc,
+    string BaseCommit,
+    string SourceState,
+    string RunStatus,
+    string? ErrorCode,
+    string? ErrorMessage,
+    string? AbortedAtCellId,
+    long CompleteFileDeadlineMilliseconds,
+    int StructuralLaneLimit,
+    DocumentRangeV4CalibrationAxes Axes,
+    IReadOnlyList<DocumentRangeV4CalibrationPairSchedule> Schedule,
+    DocumentRangeV4CalibrationEnvironment Environment,
+    IReadOnlyList<DocumentRangeV4SceneProfileV3StorageReceipt> StorageReceipts,
+    IReadOnlyList<DocumentRangeV4GeneratedSourceReleaseReceipt> SourceReleaseReceipts,
+    IReadOnlyList<DocumentRangeV4CrossoverMeasurementCellReceipt> Cells,
+    IReadOnlyList<string> RunFailures,
+    bool RepresentativeSourceExecuted,
+    bool UnityExecuted,
+    bool ProfileCandidateEmitted,
+    bool ActivationThresholdSelected,
+    bool FiveParserExperimentExecuted,
+    string Scope);
+
+internal static class DocumentRangeV4CrossoverMeasurementAnalysis
+{
+    private static readonly HashSet<string> SafetyErrorCodes = new(
+        StringComparer.Ordinal)
+    {
+        DocumentRangeV4CapacityCodes.SessionBusy,
+        DocumentRangeV4CapacityCodes.CapacityExceeded,
+        DocumentRangeV4CapacityCodes.ResourceAdmissionFailed,
+        DocumentRangeV4CapacityCodes.WorkerStartFailed,
+        DocumentRangeV4CapacityCodes.AdmissionInvariantViolation,
+        DocumentRangeV4CapacityCodes.StartGateViolation,
+        DocumentRangeV4CapacityCodes.SpillCapacityExceeded,
+        DocumentRangeV4CapacityCodes.RollbackIncomplete,
+        DocumentRangeV4CapacityCodes.FileTimeout,
+        "working_set_limit"
+    };
+
+    public static DocumentRangeV4CrossoverMeasurementCellReceipt BuildCell(
+        DocumentRangeV4CrossoverMeasurementCellDefinition definition,
+        DocumentRangeV4GeneratedCalibrationSource source,
+        DocumentRangeV4CalibrationScheduledCell scheduled)
+    {
+        ArgumentNullException.ThrowIfNull(definition);
+        ArgumentNullException.ThrowIfNull(source);
+        ArgumentNullException.ThrowIfNull(scheduled);
+        var cell = scheduled.Cell;
+        var safetyFailures = SafetyFailures(cell, scheduled.OrderedAttempts);
+        var telemetryFailures = TelemetryFailures(scheduled, safetyFailures.Count != 0);
+        var pairReceipts = scheduled.Schedule.Select(pair => PairReceipt(
+                pair,
+                scheduled.OrderedAttempts))
+            .ToArray();
+        var routeFailures = new List<string>(cell.GateFailures.Where(value =>
+            value is not "source_changed" and not "meta_changed" and
+                not "terminal_ownership"));
+        AddFailure(
+            routeFailures,
+            cell.PlannedRangeCount != definition.ExpectedLaneCount,
+            $"planned_lane_count_expected_{definition.ExpectedLaneCount}_actual_" +
+                cell.PlannedRangeCount);
+        foreach (var attempt in scheduled.OrderedAttempts.Select(value => value.Attempt))
+        {
+            if (!attempt.Success && !IsSafetyFailure(attempt))
+            {
+                routeFailures.Add(
+                    $"attempt_failed:{attempt.Route}:{attempt.AttemptNumber}:" +
+                    (attempt.ErrorCode ?? "unknown"));
+            }
+        }
+        foreach (var pair in pairReceipts.Where(value =>
+            string.Equals(value.CacheClass, "warm", StringComparison.Ordinal) &&
+            value.DocumentRangeV4ToSingleStreamWallRatio == null))
+        {
+            routeFailures.Add($"warm_pair_{pair.PairNumber}_incomplete");
+        }
+
+        var routeSummaries = new[]
+        {
+            RouteSummary(
+                DocumentRangeV4CalibrationRoutes.SingleStream,
+                scheduled.OrderedAttempts),
+            RouteSummary(
+                DocumentRangeV4CalibrationRoutes.DocumentRangeV4,
+                scheduled.OrderedAttempts)
+        };
+        var warmRatios = pairReceipts.Where(value =>
+                string.Equals(value.CacheClass, "warm", StringComparison.Ordinal) &&
+                value.DocumentRangeV4ToSingleStreamWallRatio is > 0)
+            .Select(value => value.DocumentRangeV4ToSingleStreamWallRatio!.Value)
+            .ToArray();
+        return new DocumentRangeV4CrossoverMeasurementCellReceipt(
+            definition,
+            source.SourceSha256,
+            source.DocumentCount,
+            source.ExpectedFactCount,
+            source.ExpectedDiagnosticCount,
+            cell.PlanSucceeded,
+            cell.PlannedRangeCount,
+            cell.UniqueProbeBytes,
+            scheduled.OrderedAttempts.ToArray(),
+            pairReceipts,
+            routeSummaries,
+            Distribution(warmRatios),
+            routeFailures.Distinct(StringComparer.Ordinal).ToArray(),
+            safetyFailures,
+            telemetryFailures);
+    }
+
+    public static bool ShouldStopAfterAttempt(
+        DocumentRangeV4CalibrationAttempt attempt)
+    {
+        ArgumentNullException.ThrowIfNull(attempt);
+        return IsSafetyFailure(attempt) || !TelemetryIsValid(attempt);
+    }
+
+    public static string CompletedStatus(
+        IReadOnlyList<DocumentRangeV4CrossoverMeasurementCellReceipt> cells)
+    {
+        ArgumentNullException.ThrowIfNull(cells);
+        return cells.Any(value => value.RouteFailures.Count != 0)
+            ? DocumentRangeV4CrossoverMeasurementCodes.CompletedWithRouteFailures
+            : DocumentRangeV4CrossoverMeasurementCodes.Completed;
+    }
+
+    public static DocumentRangeV4CrossoverDistribution Distribution(
+        IEnumerable<double> samples)
+    {
+        ArgumentNullException.ThrowIfNull(samples);
+        var values = samples.Where(value => double.IsFinite(value) && value > 0)
+            .Order()
+            .ToArray();
+        if (values.Length == 0)
+        {
+            return new DocumentRangeV4CrossoverDistribution(
+                0, null, null, null, null, null);
+        }
+        var median = Median(values);
+        var deviations = values.Select(value => Math.Abs(value - median))
+            .Order()
+            .ToArray();
+        return new DocumentRangeV4CrossoverDistribution(
+            values.Length,
+            median,
+            values[0],
+            values[^1],
+            Median(deviations),
+            median > 0 ? (values[^1] - values[0]) / median : null);
+    }
+
+    public static DocumentRangeV4CalibrationEnvironment CaptureEnvironment(
+        string projectRoot)
+    {
+        var root = Path.GetPathRoot(Path.GetFullPath(projectRoot)) ?? throw new IOException(
+            "The output project has no rooted volume.");
+        return new DocumentRangeV4CalibrationEnvironment(
+            RuntimeInformation.OSDescription,
+            RuntimeInformation.ProcessArchitecture.ToString(),
+            RuntimeInformation.FrameworkDescription,
+            Environment.ProcessorCount,
+            GC.GetGCMemoryInfo().TotalAvailableMemoryBytes,
+            new DriveInfo(root).AvailableFreeSpace,
+            "first_touch is ordered evidence only; the harness does not purge the OS file cache",
+            "LOH values are post-attempt GC snapshots and may miss transient peaks",
+            "process I/O is nullable when the operating system counter is unavailable");
+    }
+
+    private static DocumentRangeV4CrossoverRouteSummary RouteSummary(
+        string route,
+        IReadOnlyList<DocumentRangeV4CalibrationScheduledAttempt> attempts)
+    {
+        var selected = attempts.Where(value => string.Equals(
+                value.Attempt.Route,
+                route,
+                StringComparison.Ordinal))
+            .Select(value => value.Attempt)
+            .ToArray();
+        var warm = selected.Where(value => value.Success && string.Equals(
+                value.CacheClass,
+                "warm",
+                StringComparison.Ordinal))
+            .Select(value => value.Process.WallMicroseconds)
+            .ToArray();
+        return new DocumentRangeV4CrossoverRouteSummary(
+            route,
+            selected.Length,
+            selected.Count(value => value.Success),
+            warm,
+            Distribution(warm.Select(value => (double)value)));
+    }
+
+    private static DocumentRangeV4CrossoverPairReceipt PairReceipt(
+        DocumentRangeV4CalibrationPairSchedule pair,
+        IReadOnlyList<DocumentRangeV4CalibrationScheduledAttempt> attempts)
+    {
+        var selected = attempts.Where(value => value.PairNumber == pair.PairNumber)
+            .ToArray();
+        var single = selected.SingleOrDefault(value => string.Equals(
+            value.Attempt.Route,
+            DocumentRangeV4CalibrationRoutes.SingleStream,
+            StringComparison.Ordinal));
+        var candidate = selected.SingleOrDefault(value => string.Equals(
+            value.Attempt.Route,
+            DocumentRangeV4CalibrationRoutes.DocumentRangeV4,
+            StringComparison.Ordinal));
+        double? ratio = single?.Attempt is { Success: true, Process.WallMicroseconds: > 0 }
+            && candidate?.Attempt is { Success: true, Process.WallMicroseconds: > 0 }
+                ? candidate.Attempt.Process.WallMicroseconds /
+                    (double)single.Attempt.Process.WallMicroseconds
+                : null;
+        return new DocumentRangeV4CrossoverPairReceipt(
+            pair.PairNumber,
+            pair.CacheClass,
+            pair.PairOrder,
+            single != null,
+            candidate != null,
+            single?.Attempt.Success == true,
+            candidate?.Attempt.Success == true,
+            single?.Attempt.Process.WallMicroseconds,
+            candidate?.Attempt.Process.WallMicroseconds,
+            ratio);
+    }
+
+    private static IReadOnlyList<string> SafetyFailures(
+        DocumentRangeV4CalibrationCell cell,
+        IReadOnlyList<DocumentRangeV4CalibrationScheduledAttempt> attempts)
+    {
+        var failures = new List<string>();
+        AddFailure(failures, cell.GateFailures.Contains("source_changed"),
+            "source_changed");
+        AddFailure(failures, cell.GateFailures.Contains("meta_changed"),
+            "meta_changed");
+        AddFailure(failures, cell.GateFailures.Contains("terminal_ownership"),
+            "terminal_ownership");
+        AddFailure(
+            failures,
+            cell.PlannedRangeCount > DocumentRangeV4CrossoverMeasurementMatrix
+                .StructuralLaneLimit,
+            DocumentRangeV4CapacityCodes.CapacityExceeded);
+        foreach (var attempt in attempts.Select(value => value.Attempt))
+        {
+            AddFailure(
+                failures,
+                !attempt.Success &&
+                    (attempt.Semantics.FactCount != 0 ||
+                        attempt.Semantics.DiagnosticCount != 0),
+                $"partial_commit:{attempt.Route}:{attempt.AttemptNumber}");
+            AddFailure(
+                failures,
+                attempt.FinalRangeCount > DocumentRangeV4CrossoverMeasurementMatrix
+                    .StructuralLaneLimit,
+                DocumentRangeV4CapacityCodes.CapacityExceeded);
+            if (IsSafetyFailure(attempt) && attempt.ErrorCode != null)
+            {
+                failures.Add(attempt.ErrorCode);
+            }
+        }
+        return failures.Distinct(StringComparer.Ordinal).ToArray();
+    }
+
+    private static IReadOnlyList<string> TelemetryFailures(
+        DocumentRangeV4CalibrationScheduledCell scheduled,
+        bool safetyStopped)
+    {
+        var failures = new List<string>();
+        var expected = scheduled.Schedule.SelectMany(pair =>
+        {
+            var routes = pair.PairOrder == "AB"
+                ? new[]
+                {
+                    DocumentRangeV4CalibrationRoutes.SingleStream,
+                    DocumentRangeV4CalibrationRoutes.DocumentRangeV4
+                }
+                : new[]
+                {
+                    DocumentRangeV4CalibrationRoutes.DocumentRangeV4,
+                    DocumentRangeV4CalibrationRoutes.SingleStream
+                };
+            return routes.Select((route, index) => new
+            {
+                pair.PairNumber,
+                pair.CacheClass,
+                PairOrder = pair.PairOrder,
+                Position = index + 1,
+                Route = route
+            });
+        }).ToArray();
+        AddFailure(
+            failures,
+            !safetyStopped && scheduled.OrderedAttempts.Count != expected.Length,
+            "attempt_coverage");
+        AddFailure(
+            failures,
+            scheduled.OrderedAttempts.Count > expected.Length,
+            "attempt_overflow");
+        for (var index = 0; index < scheduled.OrderedAttempts.Count &&
+            index < expected.Length; index++)
+        {
+            var actual = scheduled.OrderedAttempts[index];
+            var planned = expected[index];
+            AddFailure(
+                failures,
+                actual.ExecutionOrdinal != index + 1 ||
+                    actual.PairNumber != planned.PairNumber ||
+                    actual.PairOrder != planned.PairOrder ||
+                    actual.PositionInPair != planned.Position ||
+                    actual.Attempt.AttemptNumber != planned.PairNumber ||
+                    actual.Attempt.CacheClass != planned.CacheClass ||
+                    actual.Attempt.Route != planned.Route,
+                $"attempt_order_{index + 1}");
+            AddFailure(
+                failures,
+                actual.Attempt.CompleteFileDeadlineMilliseconds !=
+                    DocumentRangeV4CrossoverMeasurementMatrix
+                        .CompleteFileDeadlineMilliseconds,
+                $"attempt_deadline_{index + 1}");
+            AddFailure(
+                failures,
+                !TelemetryIsValid(actual.Attempt),
+                $"attempt_telemetry_{index + 1}");
+        }
+        return failures.Distinct(StringComparer.Ordinal).ToArray();
+    }
+
+    private static bool IsSafetyFailure(DocumentRangeV4CalibrationAttempt attempt)
+    {
+        return !attempt.TerminalOwnershipBalanced ||
+            (!attempt.Success &&
+                (attempt.Semantics.FactCount != 0 ||
+                    attempt.Semantics.DiagnosticCount != 0)) ||
+            attempt.FinalRangeCount >
+                DocumentRangeV4CrossoverMeasurementMatrix.StructuralLaneLimit ||
+            attempt.ErrorCode != null && SafetyErrorCodes.Contains(attempt.ErrorCode);
+    }
+
+    private static bool TelemetryIsValid(DocumentRangeV4CalibrationAttempt attempt)
+    {
+        var process = attempt.Process;
+        var phases = attempt.Phases;
+        var ioShape = process.ProcessIoAvailable
+            ? process.ProcessReadBytes is >= 0 && process.ProcessWriteBytes is >= 0 &&
+                process.ProcessReadOperations is >= 0 &&
+                process.ProcessWriteOperations is >= 0
+            : process.ProcessReadBytes == null && process.ProcessWriteBytes == null &&
+                process.ProcessReadOperations == null &&
+                process.ProcessWriteOperations == null;
+        return attempt.Process.WallMicroseconds > 0 &&
+            double.IsFinite(process.ProcessCpuMilliseconds) &&
+            process.ProcessCpuMilliseconds >= 0 &&
+            process.StartingWorkingSetBytes >= 0 &&
+            process.PeakWorkingSetBytes >= process.StartingWorkingSetBytes &&
+            process.ManagedAllocatedBytes >= 0 &&
+            process.Gen0Collections >= 0 && process.Gen1Collections >= 0 &&
+            process.Gen2Collections >= 0 && process.LohSizeBeforeBytes >= 0 &&
+            process.LohSizeAfterBytes >= 0 && process.WorkingSetSampleCount > 0 &&
+            ioShape && double.IsFinite(attempt.LogicalSourceReadAmplification) &&
+            attempt.LogicalSourceReadAmplification >= 0 &&
+            phases.PlanningMicroseconds >= 0 && phases.ParserSpanMicroseconds >= 0 &&
+            phases.ParserOverlapMicroseconds >= 0 &&
+            phases.MaximumConcurrentParsers >= 0 &&
+            phases.MaximumConcurrentParsers <= Math.Max(1, attempt.FinalRangeCount) &&
+            phases.IntegrityMicroseconds >= 0 && phases.ReductionMicroseconds >= 0 &&
+            phases.MaximumWorkerThreadAllocatedBytes >= 0 &&
+            phases.TotalWorkerThreadAllocatedBytes >= 0 &&
+            phases.IntegrityThreadAllocatedBytes >= 0 &&
+            phases.ReductionThreadAllocatedBytes >= 0;
+    }
+
+    private static double Median(IReadOnlyList<double> values)
+    {
+        var middle = values.Count / 2;
+        return values.Count % 2 == 0
+            ? (values[middle - 1] + values[middle]) / 2d
+            : values[middle];
+    }
+
+    private static void AddFailure(List<string> values, bool condition, string value)
+    {
+        if (condition)
+        {
+            values.Add(value);
+        }
+    }
+}
+
+internal static class DocumentRangeV4CrossoverMeasurementReportWriter
+{
+    public const string JsonFileName =
+        "document-range-v4-crossover-measurement.json";
+    public const string MarkdownFileName =
+        "document-range-v4-crossover-measurement.md";
+
+    private static readonly JsonSerializerOptions JsonOptions = CreateJsonOptions();
+
+    public static void Write(
+        string reportRoot,
+        DocumentRangeV4CrossoverMeasurementReport report)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(reportRoot);
+        ArgumentNullException.ThrowIfNull(report);
+        File.WriteAllBytes(
+            Path.Combine(reportRoot, JsonFileName),
+            JsonSerializer.SerializeToUtf8Bytes(report, JsonOptions));
+        File.WriteAllText(
+            Path.Combine(reportRoot, MarkdownFileName),
+            BuildMarkdown(report),
+            new UTF8Encoding(false, true));
+    }
+
+    private static string BuildMarkdown(
+        DocumentRangeV4CrossoverMeasurementReport report)
+    {
+        var builder = new StringBuilder();
+        builder.AppendLine("# Unity YAML Document-Range v4 Crossover Measurement");
+        builder.AppendLine();
+        builder.AppendLine($"- Run: `{report.RunId}`");
+        builder.AppendLine($"- Status: `{report.RunStatus}`");
+        builder.AppendLine($"- Error: `{report.ErrorCode ?? "none"}`");
+        builder.AppendLine($"- Contract: `{report.ContractIdentity}`");
+        builder.AppendLine($"- Matrix: `{report.MatrixIdentity}`");
+        builder.AppendLine($"- Base commit: `{report.BaseCommit}` ({report.SourceState})");
+        builder.AppendLine($"- Completed cells: `{report.Cells.Count}/" +
+            $"{DocumentRangeV4CrossoverMeasurementMatrix.Cells.Count}`");
+        builder.AppendLine("- Representative source executed: `false`");
+        builder.AppendLine("- Unity executed: `false`");
+        builder.AppendLine("- Profile candidate emitted: `false`");
+        builder.AppendLine("- Activation threshold selected: `false`");
+        builder.AppendLine("- Five Parser experiment executed: `false`");
+        builder.AppendLine();
+        builder.AppendLine("## Cells");
+        builder.AppendLine();
+        builder.AppendLine(
+            "| Cell | MiB | Lanes | Warm pairs | Median v4/A | Min | Max | Relative span | Route failures | Safety | Telemetry |");
+        builder.AppendLine(
+            "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |");
+        foreach (var cell in report.Cells)
+        {
+            var distribution = cell.WarmPairedRatioDistribution;
+            builder.AppendLine(
+                $"| `{Escape(cell.Definition.CellId)}` | " +
+                $"{FormatMiB(cell.Definition.SourceBytes)} | {cell.PlannedRangeCount} | " +
+                $"{distribution.SampleCount} | {Format(distribution.Median)} | " +
+                $"{Format(distribution.Minimum)} | {Format(distribution.Maximum)} | " +
+                $"{Format(distribution.RelativeSpan)} | {cell.RouteFailures.Count} | " +
+                $"{cell.SafetyFailures.Count} | {cell.TelemetryFailures.Count} |");
+        }
+        builder.AppendLine();
+        builder.AppendLine("## Run failures");
+        builder.AppendLine();
+        if (report.RunFailures.Count == 0)
+        {
+            builder.AppendLine("No run-level failures.");
+        }
+        else
+        {
+            foreach (var failure in report.RunFailures)
+            {
+                builder.AppendLine($"- `{Escape(failure)}`");
+            }
+        }
+        builder.AppendLine();
+        builder.AppendLine("## Scope boundary");
+        builder.AppendLine();
+        builder.AppendLine(report.Scope);
+        return builder.ToString();
+    }
+
+    private static string FormatMiB(long bytes)
+    {
+        return (bytes / 1024d / 1024d).ToString("F0", CultureInfo.InvariantCulture);
+    }
+
+    private static string Format(double? value)
+    {
+        return value?.ToString("F6", CultureInfo.InvariantCulture) ?? "n/a";
+    }
+
+    private static string Escape(string value)
+    {
+        return value.Replace("|", "\\|", StringComparison.Ordinal)
+            .Replace("\r", " ", StringComparison.Ordinal)
+            .Replace("\n", " ", StringComparison.Ordinal);
+    }
+
+    private static JsonSerializerOptions CreateJsonOptions()
+    {
+        var options = new JsonSerializerOptions
+        {
+            PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower,
+            WriteIndented = true
+        };
+        options.Converters.Add(new JsonStringEnumConverter(JsonNamingPolicy.SnakeCaseLower));
+        return options;
+    }
+}

@@ -1124,6 +1124,23 @@ must derive spill from a reviewed successful per-lane maximum and the immutable
 No replacement profile or representative authorization was produced by this
 slice.
 
+### 14.9 Non-adjudicating crossover measurement
+
+The rejected replacement calibrations showed that two warm observations and a
+fixed route order were not enough to establish a stable crossover baseline.
+The next generated-only step is therefore governed by the independent
+[crossover measurement contract](unity-yaml-document-range-v4-crossover-measurement.md).
+It measures both existing routes at 256 MiB, 512 MiB, 1 GiB, and 2047 MiB over
+low- and high-density generated workloads. Each cell records one first-touch
+pair and four balanced warm `AB / BA / BA / AB` pairs.
+
+Ordinary performance regression does not stop or fail that measurement. Only
+source/meta mutation, partial commit, cleanup, structural capacity,
+resource/storage, the fixed 600000 ms deadline, or invalid telemetry can abort
+the matrix. The measurement cannot emit a profile candidate, select an
+activation threshold, authorize a representative read, or start an independent
+five-Parser experiment.
+
 ## 15. Prefab and later Provider expansion
 
 Prefab is the next independent candidate because it is structured Unity YAML,

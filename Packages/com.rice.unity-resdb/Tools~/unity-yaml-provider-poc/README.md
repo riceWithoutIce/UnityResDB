@@ -330,6 +330,47 @@ It did not materialize the 1 GiB or 2047 MiB stages or emit a candidate. The
 corpus was empty after cleanup, no representative source or Unity operation was
 used, and the `/v2` identity is retained as rejected evidence.
 
+The next route is the independent non-adjudicating
+`unity-yaml-document-range-v4-crossover-measurement/v1`. It keeps the existing
+128 MiB v4 target axis and measures 256 MiB, 512 MiB, 1 GiB, and 2047 MiB
+generated sources at approximately 2/4/8/16 lanes. Every size has one
+low-density variable-document workload and one high-density 64 KiB-document
+workload with deterministic worker skew. Each cell records one first-touch pair
+and four balanced warm pairs in `AB / BA / BA / AB` order, where `A` is
+`single_stream` and `B` is `document_range_v4`.
+
+The report retains all raw attempts, paired ratios, route medians, minima,
+maxima, median absolute deviations, and relative spans. It applies no
+performance acceptance limit: ordinary regression or route failure is recorded
+and later cells continue. Only source/meta mutation, partial commit, cleanup,
+the 32-lane structural limit, resource/storage guards, the fixed 600000 ms
+deadline, or invalid telemetry can stop the run. The measurement cannot emit a
+candidate, choose an activation threshold, read a representative source, start
+Unity, or run the separate five-Parser experiment. Its compact generated
+contract passes 8/8 without executing the full matrix.
+
+Run the compact contract:
+
+```powershell
+& 'Packages/com.rice.unity-resdb/Tools~/unity-yaml-provider-poc/scripts/Run-Contract-Tests.ps1' `
+  -ProjectRoot '<output-unity-project>' `
+  -Suite DocumentRangeV4CrossoverMeasurementContract
+```
+
+Run the complete generated matrix explicitly:
+
+```powershell
+& 'Packages/com.rice.unity-resdb/Tools~/unity-yaml-provider-poc/scripts/Run-Contract-Tests.ps1' `
+  -ProjectRoot '<output-unity-project>' `
+  -Suite DocumentRangeV4CrossoverMeasurement
+```
+
+The full report is owned below:
+
+```text
+<output-unity-project>/Library/ResDB/reports/unity-yaml-provider-v1/document-range-v4/crossover-measurement/runs/<run-id>/
+```
+
 The generated `DocumentRangeV3RealSample` suite now covers both historical and
 completion identities and passes 9/9 without reading a representative source.
 After separate authorization, the one-shot representative measurement

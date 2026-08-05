@@ -2,7 +2,7 @@ namespace Rice.UnityResDB.UnityYamlProvider;
 
 internal static class Program
 {
-    private const string SuiteRevision = "unity-yaml-provider-contract-v1-slice-12";
+    private const string SuiteRevision = "unity-yaml-provider-contract-v1-slice-13";
 
     public static int Main(string[] args)
     {
@@ -56,6 +56,12 @@ internal static class Program
                             PocOptions.Parse(modeArguments)),
                     DocumentRangeV4SceneProfileV3CalibrationRunner.Mode =>
                         new DocumentRangeV4SceneProfileV3CalibrationRunner().Run(
+                            PocOptions.Parse(modeArguments)),
+                    DocumentRangeV4CrossoverMeasurementRunner.ContractMode =>
+                        new DocumentRangeV4CrossoverMeasurementContractRunner().Run(
+                            PocOptions.Parse(modeArguments)),
+                    DocumentRangeV4CrossoverMeasurementRunner.MeasurementMode =>
+                        new DocumentRangeV4CrossoverMeasurementRunner().Run(
                             PocOptions.Parse(modeArguments)),
                     "document-range-v4-real-sample-contract" =>
                         new DocumentRangeV4RealSampleContractRunner().Run(

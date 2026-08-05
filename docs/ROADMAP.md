@@ -493,6 +493,19 @@ Parser；未增加裸 CLI deadline 参数，也未修改 v3 的 120 秒或 compl
 只有最终 profile version/hash 同时通过语义、容量、资源与性能门禁后，
 才可再次申请代表性读取授权。当前 `/v2` formal calibration 已因上述双性能门禁正式拒绝，
 没有产生 replacement candidate。
+下一步已改为独立、非裁决的
+`unity-yaml-document-range-v4-crossover-measurement/v1`：保持现有 128 MiB v4 轴，按
+256 MiB、512 MiB、1 GiB、2047 MiB 和 low/high-density 两类 generated workload 形成 8 个
+cell，对应约 2/4/8/16 lanes。每个 cell 先记录一次 first-touch pair，再以
+`AB / BA / BA / AB` 记录四组 warm pair；保存全部原始 attempt、paired ratio、median、min/max、
+MAD 与 relative span。该 identity 不使用性能阈值，普通退化或 route failure 只进入结果并继续后续
+cell；仅 source/meta 变化、partial commit、清理失败、超过 32 lanes、resource/storage guard、
+固定 600000 ms deadline 或 telemetry 失真可中止。结果只允许
+`measurement_completed`、`measurement_completed_with_route_failures`、
+`measurement_aborted_by_safety_guard`、`measurement_invalid`。该任务不产生 candidate，不选择
+activation threshold，不进入 5 Parser，也不读取代表性 Scene 或启动 Unity。完整 generated baseline
+记录后，才评审是否需要独立 5 Parser 实验。compact generated contract 已通过 8/8，正式 8-cell
+measurement 尚未执行。
 `manual-large-scene/v1` 已具备资格但仍默认关闭，持续暴露
 `manual_required`、stale/unknown 和最后手动结果，并把未完成 Scene 覆盖记为 `DEFERRED`。
 

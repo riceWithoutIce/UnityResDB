@@ -348,6 +348,46 @@ internal sealed record PocOptions(string ProjectRoot, string RunId)
             "runs");
     }
 
+    public string CreateDocumentRangeV4CrossoverMeasurementContractCorpusRunRoot()
+    {
+        return CreateOwnedRunRoot(
+            "poc",
+            "unity-yaml-provider-v1",
+            "document-range-v4",
+            "crossover-measurement-contract",
+            "runs");
+    }
+
+    public string CreateDocumentRangeV4CrossoverMeasurementContractReportRunRoot()
+    {
+        return CreateOwnedRunRoot(
+            "reports",
+            "unity-yaml-provider-v1",
+            "document-range-v4",
+            "crossover-measurement-contract",
+            "runs");
+    }
+
+    public string CreateDocumentRangeV4CrossoverMeasurementCorpusRunRoot()
+    {
+        return CreateOwnedRunRoot(
+            "poc",
+            "unity-yaml-provider-v1",
+            "document-range-v4",
+            "crossover-measurement",
+            "runs");
+    }
+
+    public string CreateDocumentRangeV4CrossoverMeasurementReportRunRoot()
+    {
+        return CreateOwnedRunRoot(
+            "reports",
+            "unity-yaml-provider-v1",
+            "document-range-v4",
+            "crossover-measurement",
+            "runs");
+    }
+
     public string CreateDocumentRangeV4RealSampleContractCorpusRunRoot()
     {
         return CreateOwnedRunRoot(

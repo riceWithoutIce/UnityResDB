@@ -18,6 +18,8 @@ param(
         'DocumentRangeV4SceneProfileV2GeneratedCalibration',
         'DocumentRangeV4SceneProfileV3Replacement',
         'DocumentRangeV4SceneProfileV3GeneratedCalibration',
+        'DocumentRangeV4CrossoverMeasurementContract',
+        'DocumentRangeV4CrossoverMeasurement',
         'DocumentRangeV4RealSample',
         'DocumentRangeV3Closure',
         'DocumentRangeV2RealSample',
@@ -39,6 +41,10 @@ if ([string]::IsNullOrWhiteSpace($RunId)) {
 }
 if ($RunId -notmatch '^[0-9]{8}T[0-9]{9}Z$') {
     throw 'RunId must use yyyyMMddTHHmmssfffZ.'
+}
+if ($Suite -eq 'DocumentRangeV4CrossoverMeasurement' -and
+    -not $PSBoundParameters.ContainsKey('HardTimeoutSeconds')) {
+    $HardTimeoutSeconds = 14400
 }
 
 & (Join-Path $PSScriptRoot 'Restore.ps1') -ProjectRoot $script:ProviderProjectRoot
@@ -108,6 +114,12 @@ if ($Suite -eq 'DocumentRange') {
 } elseif ($Suite -eq 'DocumentRangeV4SceneProfileV3GeneratedCalibration') {
     $arguments.Add('--mode')
     $arguments.Add('document-range-v4-scene-profile-v3-generated-calibration')
+} elseif ($Suite -eq 'DocumentRangeV4CrossoverMeasurementContract') {
+    $arguments.Add('--mode')
+    $arguments.Add('document-range-v4-crossover-measurement-contract')
+} elseif ($Suite -eq 'DocumentRangeV4CrossoverMeasurement') {
+    $arguments.Add('--mode')
+    $arguments.Add('document-range-v4-crossover-measurement')
 } elseif ($Suite -eq 'DocumentRangeV4RealSample') {
     $arguments.Add('--mode')
     $arguments.Add('document-range-v4-real-sample-contract')
@@ -157,6 +169,12 @@ $logSuffix = switch ($Suite) {
     }
     'DocumentRangeV4SceneProfileV3GeneratedCalibration' {
         '.document-range-v4-scene-profile-v3-generated-calibration'
+    }
+    'DocumentRangeV4CrossoverMeasurementContract' {
+        '.document-range-v4-crossover-measurement-contract'
+    }
+    'DocumentRangeV4CrossoverMeasurement' {
+        '.document-range-v4-crossover-measurement'
     }
     'DocumentRangeV4RealSample' { '.document-range-v4-real-sample-contract' }
     'DocumentRangeV3Closure' { '.document-range-v3-four-worker-closure' }
@@ -252,6 +270,28 @@ if (-not $exited) {
             unity_executed = $false
         } | ConvertTo-Json | Set-Content -LiteralPath (
             (Join-Path $timedOutReport 'external-timeout-receipt.json')) -Encoding UTF8
+    } elseif ($Suite -eq 'DocumentRangeV4CrossoverMeasurement') {
+        $timedOutCorpus = Assert-ProviderOwnedPath -Path (
+            (Join-Path $state.Layout.PocRoot (
+                "document-range-v4\crossover-measurement\runs\$RunId")))
+        Remove-ProviderOwnedDirectory -Path $timedOutCorpus
+        $corpusReleased = -not (Test-Path -LiteralPath $timedOutCorpus)
+        $timedOutReport = Assert-ProviderOwnedPath -Path (
+            (Join-Path $state.Layout.ReportsRoot (
+                "document-range-v4\crossover-measurement\runs\$RunId")))
+        New-Item -ItemType Directory -Force -Path $timedOutReport | Out-Null
+        [ordered]@{
+            schema = 'unity-yaml-document-range-v4-crossover-external-timeout-v1'
+            run_id = $RunId
+            run_status = 'measurement_aborted_by_safety_guard'
+            error_code = 'external_hard_timeout'
+            hard_timeout_seconds = $HardTimeoutSeconds
+            generated_corpus_released = $corpusReleased
+            representative_source_executed = $false
+            unity_executed = $false
+            profile_candidate_emitted = $false
+        } | ConvertTo-Json | Set-Content -LiteralPath (
+            (Join-Path $timedOutReport 'external-timeout-receipt.json')) -Encoding UTF8
     }
     throw "Unity YAML Provider contract tests exceeded the $HardTimeoutSeconds-second liveness limit."
 }
@@ -308,6 +348,12 @@ $reportRelative = switch ($Suite) {
     }
     'DocumentRangeV4SceneProfileV3GeneratedCalibration' {
         "document-range-v4\scene-profile-v3-generated-calibration\runs\$RunId"
+    }
+    'DocumentRangeV4CrossoverMeasurementContract' {
+        "document-range-v4\crossover-measurement-contract\runs\$RunId"
+    }
+    'DocumentRangeV4CrossoverMeasurement' {
+        "document-range-v4\crossover-measurement\runs\$RunId"
     }
     'DocumentRangeV4RealSample' {
         "document-range-v4\representative-scene-entry-contract\runs\$RunId"
