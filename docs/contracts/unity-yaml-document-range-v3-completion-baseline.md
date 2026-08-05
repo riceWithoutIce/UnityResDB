@@ -1,6 +1,6 @@
 # Unity YAML Document-Range v3 Four-Parser Completion Baseline
 
-Status: `HARNESS IMPLEMENTED / GENERATED CONTRACT PASS / REPRESENTATIVE RUN PENDING`
+Status: `REPRESENTATIVE PASS / BASELINE RECORDED / PRODUCTION UNCHANGED`
 
 Contract identity:
 
@@ -68,10 +68,16 @@ The outer 660-second guard is not a performance target. It exists only to stop
 a stalled process and leave time for bounded cancellation, join, rollback, and
 cleanup after the 600-second session deadline.
 
-`TODO(document-range-v3)` remains open: a future production-capable design may
-move deadline selection into a reviewed profile configuration with a hard
-upper bound. That work requires a new contract and must not mutate either the
-historical 120-second identity or this measurement identity.
+`TODO(document-range-v3)` is scheduled in the successor v4 replacement-profile
+slice. The implementation order is fixed: establish the replacement per-lane
+spill formula and generated matrix boundaries, complete reviewed profile-based
+deadline selection with a non-configurable engine upper bound, and only then
+run and freeze the final calibration candidate and canonical hash. Invalid or
+over-limit values must return `parallel_profile_invalid`, retain the previous
+active profile, and start no Parser. This work must finish before another
+representative-source authorization. It must not add a raw command-line
+deadline argument or mutate either the historical 120-second identity or this
+measurement identity.
 
 ## 4. Evidence and one-attempt ownership
 
@@ -170,23 +176,57 @@ ready_for_v3_completion_baseline_review
 
 It executed no representative Scene and did not start Unity.
 
-## 8. Representative execution gate
+## 8. Representative result
 
-The representative command is intentionally separate:
+After advance notice and separate authorization, the one-shot representative
+measurement completed on base commit `1be9b1c` with run ID
+`20260805T065919810Z`. Unity was not started. The independently locked source
+and meta identity remained unchanged, the marker was consumed, and the
+terminal decision was:
 
-```powershell
-& 'Packages/com.rice.unity-resdb/Tools~/unity-yaml-provider-poc/scripts/Run-DocumentRangeV3CompletionBaseline.ps1' `
-  -SourceProjectRoot '<read-only-source-unity-project>' `
-  -ManifestPath '<output-unity-project>/Library/ResDB/.../real-sample-manifest.json' `
-  -VerificationPath '<output-unity-project>/Library/ResDB/.../real-sample-verification.json' `
-  -ComparisonAddendumPath '<output-unity-project>/Library/ResDB/.../comparison-addendum.json' `
-  -OutputProjectRoot '<output-unity-project>' `
-  -ConfirmCompletionBaseline
+```text
+record_v3_four_parser_completion_baseline
 ```
 
-Running this command requires advance notice and separate explicit
-authorization immediately before the representative source read. Unity is not
-required and must not be started for this measurement.
+| Receipt | Result |
+| --- | ---: |
+| Locked source bytes | `1969754613` |
+| Total attempt | `141490 ms` |
+| Four-Parser phase | `134777 ms` |
+| Four-Parser overlap | `96492 ms` |
+| Process CPU | `439062.500 ms` |
+| Average process CPU cores | `3.103` |
+| Reduction | `3924 ms` |
+| Final drain | `63 ms` |
+| Complete ranges | `15` |
+| Complete YAML documents | `3323482` |
+| Provisional/committed Facts | `1612141 / 1612141` |
+| Spill | `736396544` bytes |
+| Peak managed heap | `17696632` bytes |
+| Peak Working Set | `73121792` bytes |
+| Outstanding resources | `0` |
+
+All four dedicated workers and Parsers started together. The immutable range
+distribution was `4/4/4/3`; maximum worker and Parser concurrency was four,
+peer and shared-queue wait were both zero, integrity and Parser bytes both
+equaled the complete source length, and the terminal state was `disposed`.
+Every spill handle and file was released, no run-owned temporary artifact
+remained, and stderr was empty.
+
+The historical 120-second attempt had parsed `1787630153` bytes and had not
+entered reduction. The complete baseline needed `21490 ms` beyond the frozen
+120-second boundary. This is a single complete-file comparison baseline, not a
+stable performance SLO or production approval.
+
+The accepted evidence is retained below:
+
+```text
+Library/ResDB/reports/unity-yaml-provider-v1/document-range-v3/
+  completion-baseline/runs/20260805T065919810Z/
+```
+
+The consumed marker forbids a repeat, tuned rerun, or deadline change under
+this identity.
 
 ## 9. Non-goals
 

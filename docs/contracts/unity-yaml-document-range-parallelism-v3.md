@@ -402,5 +402,9 @@ versioned [four-Parser completion baseline](unity-yaml-document-range-v3-complet
 may measure complete-file time without reopening that adjudication. It retains
 the v3 worker, Parser, range, spill, memory, identity, reduction, and cleanup
 architecture; only its independently identified measurement safety deadline is
-different. Its generated contract has passed, but no representative execution
-is implied or authorized by this document.
+different. Its generated contract passed 9/9, and the separately authorized
+one-shot representative measurement completed in `141490 ms` with complete
+source coverage, four dedicated Parser lanes, `96492 ms` of four-Parser
+overlap, zero peer/shared-queue wait, all-or-zero Fact parity, balanced
+resources, and terminal disposal. This measurement does not reverse the
+historical v3 rejection, authorize a rerun, or approve production.

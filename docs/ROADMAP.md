@@ -418,8 +418,13 @@ review 已完成，但锁定 profile 在一次性代表性 planning 中同时暴
 它不重开 v3 的 120 秒 marker，不改变 4 worker/Parser、128 MiB target range、spill、内存、
 identity、reduction 或 cleanup 边界；仅使用新 identity 将完成时间测量安全上限固定为 600 秒，
 并保留 660 秒外层清理 guard。deadline 尚未开放为运行时参数，后续只能通过经过评审且有硬上限的
-profile 配置化。generated contract 已以 9/9 通过，未读取代表性 Scene、未消费正式 measurement
-marker、未启动 Unity；真实 completion baseline 仍需读取前单独明确授权。
+profile 配置化。generated contract 已以 9/9 通过；随后经提前通知和单独授权完成唯一一次正式
+measurement。锁定来源共 1,969,754,613 bytes，完整 attempt 为 141,490 ms，其中 Parser 阶段
+134,777 ms、4 Parser overlap 96,492 ms、reduction 3,924 ms；process CPU 439,062.500 ms，
+平均约 3.103 cores。15 个完整 ranges、3,323,482 个 YAML documents 和 1,612,141 个 Facts
+全部汇总提交，spill 736,396,544 bytes、Peak Working Set 73,121,792 bytes，资源归零且无残留
+临时产物。source/meta identity 保持不变，Unity 未启动，正式 marker 已消费且不得重试。该结果
+冻结为单次完整文件比较基准，不是性能 SLO，也不改变 v3 的正式拒绝或生产状态。
 
 `unity-yaml-document-range-v4-scene-profile-v2-calibration-matrix/v1` 已完成两次正式生成校准。
 首个 candidate 因把 worker 生命周期累计 allocation 当作同时驻留内存而被独立审查拒绝，
@@ -451,12 +456,16 @@ capacity 14/14、rollback 12/12、integrity/reduction 16/16、fault matrix 88/88
 commit、完整 join/dispose、资源平衡与 generated-artifact 清理保持成立；未读取代表性来源，也未
 启动 Unity。
 
-完成 v3 four-Parser completion baseline 后，v4 下一项保持 `OPEN`：为 replacement profile 建立
-新的正式 generated calibration。热 lane 证据已经
+v4 下一项保持 `OPEN`：为 replacement profile 建立新的正式 generated calibration。热 lane 证据已经
 证明“最大成功 total spill × 2”无法约束单 lane 偏斜，因此后续公式必须基于成功样本的 per-lane
 峰值与不可变 32-lane 结构上限，并单独评审 headroom 与 rounding。不能根据单个现场失败直接提高
-32 MiB；只有新 profile version/hash 同时通过语义、容量、资源与性能门禁后，才可再次申请代表性
-读取授权。最新完整小型 calibration 的 fault matrix 为 88/88，但性能结果合法返回
+32 MiB。`TODO(document-range-v3)` 的 deadline 配置化纳入该 replacement-profile 切片：先完成
+spill 公式与 generated matrix 边界，再完成基于 reviewed profile 的 deadline 选择及不可配置的
+engine 上限，最后才允许执行正式 calibration 并冻结 profile version/hash。非法或超限 deadline
+必须返回 `parallel_profile_invalid`、保留旧 active profile 且启动零 Parser；不得增加裸 CLI
+deadline 参数，也不得修改 v3 的 120 秒或 completion baseline identity。该子切片必须在下一次
+代表性来源授权前完成。只有最终 profile version/hash 同时通过语义、容量、资源与性能门禁后，
+才可再次申请代表性读取授权。最新完整小型 calibration 的 fault matrix 为 88/88，但性能结果合法返回
 `defer_document_range_v4_scene_profile_no_generated_crossover`，没有产生 replacement candidate。
 `manual-large-scene/v1` 已具备资格但仍默认关闭，持续暴露
 `manual_required`、stale/unknown 和最后手动结果，并把未完成 Scene 覆盖记为 `DEFERRED`。
