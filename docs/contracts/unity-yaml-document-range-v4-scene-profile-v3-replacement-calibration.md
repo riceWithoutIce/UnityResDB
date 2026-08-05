@@ -183,6 +183,10 @@ The matrix also retains exact-limit and one-byte-over failure cells at 1, 4,
 `parallel_spill_capacity_exceeded` origin, zero partial commit, complete
 join/dispose, balanced ownership, artifact cleanup, and source/meta stability.
 They do not contribute numeric values to the replacement formula.
+These capacity-only cells use 32 Facts and 32 diagnostics per 64 KiB document,
+so the 1-lane exact and one-byte-over limits both remain above the frozen 256
+KiB batch target and inside the valid profile domain. This density does not
+replace or contribute to the four resource-observation cells above.
 
 The existing planning, semantic, range-size, density, sparse-boundary, tail,
 31/32/33-lane, cancellation, fault, and performance gates remain required. A
@@ -349,7 +353,7 @@ dependencies, all 16 lane/density/skew cells, and their absolute source-size
 arithmetic. It materialized no formal large source; runner implementation and
 formal execution remain open.
 
-The subsequent formal-harness implementation checkpoint passes 16/16. It adds
+The subsequent formal-harness implementation checkpoint passes 17/17. It adds
 ordered absolute-byte density segments, exact generated Fact/diagnostic oracles,
 the fixed 12-workload planning review, the 88-case fault gate, all 16 spill
 density cells, four exact/one-byte-over capacity pairs, the dependent three-stage

@@ -7,7 +7,7 @@ internal sealed class DocumentRangeV4SceneProfileV3CalibrationRunner
     public const string Mode =
         "document-range-v4-scene-profile-v3-generated-calibration";
     internal const string SuiteRevision =
-        "unity-yaml-document-range-v4-scene-profile-v3-calibration-slice-1";
+        "unity-yaml-document-range-v4-scene-profile-v3-calibration-slice-2";
     internal const string ReportSchema =
         "unity-yaml-document-range-v4-scene-profile-v3-calibration-report-v1";
     private const long Kibibyte = 1024;
@@ -427,16 +427,21 @@ internal sealed class DocumentRangeV4SceneProfileV3CalibrationRunner
                         failures.Count == 0,
                         retainedCell,
                         failures));
-                    if (string.Equals(
-                            definition.DensityClass,
-                            "balanced",
-                            StringComparison.Ordinal))
-                    {
-                        spillCapacityReceipts.Add(RunSpillCapacityBoundary(
-                            definition,
-                            source,
-                            retainedCell));
-                    }
+                    return true;
+                });
+        }
+        foreach (var laneCount in
+            DocumentRangeV4SceneProfileV3ReplacementMatrix.RequiredLaneCounts)
+        {
+            var workload = CreateSpillCapacityWorkload(laneCount);
+            WithGeneratedSource(
+                "spill_capacity",
+                workload,
+                source =>
+                {
+                    spillCapacityReceipts.Add(RunSpillCapacityBoundary(
+                        laneCount,
+                        source));
                     return true;
                 });
         }
@@ -444,13 +449,33 @@ internal sealed class DocumentRangeV4SceneProfileV3CalibrationRunner
 
     private DocumentRangeV4SceneProfileV3SpillCapacityReceipt
         RunSpillCapacityBoundary(
-            DocumentRangeV4SceneProfileV3SpillMatrixCase definition,
-            DocumentRangeV4GeneratedCalibrationSource source,
-            DocumentRangeV4CalibrationCell observedCell)
+            int laneCount,
+            DocumentRangeV4GeneratedCalibrationSource source)
     {
+        var observedCell = executor.RunCell(
+            source,
+            DocumentRangeV4SceneProfileV3ReplacementMatrix.SpillMatrixAxes,
+            attemptsPerRoute: 1,
+            ExecutionProfile(
+                activationThresholdBytes: 1,
+                ExecutionSpillReservationBytes));
         var observedAttempt = observedCell.V4Attempts.Single();
+        if (observedCell.GateFailures.Count != 0 ||
+            observedAttempt.FinalRangeCount != laneCount ||
+            !LaneSpillsAreComplete(observedAttempt))
+        {
+            throw new InvalidOperationException(
+                "The capacity-boundary observation did not produce complete lanes.");
+        }
         var exactBytes = MinimumSessionSpill(observedAttempt.LaneSpillReceipts);
         var oneByteOverBytes = checked(exactBytes - 1);
+        if (oneByteOverBytes <
+            DocumentRangeV4SceneProfileV3ReplacementMatrix.SpillMatrixAxes
+                .WorkerBatchTargetBytes)
+        {
+            throw new InvalidOperationException(
+                "The one-byte capacity boundary is outside the valid profile domain.");
+        }
         var exactCell = executor.RunCell(
             source,
             DocumentRangeV4SceneProfileV3ReplacementMatrix.SpillMatrixAxes,
@@ -483,15 +508,15 @@ internal sealed class DocumentRangeV4SceneProfileV3CalibrationRunner
             !oneByteOver.SourceUnchanged || !oneByteOver.MetaUnchanged,
             "one_byte_over_cleanup");
         AddFailure(failures,
-            oneByteOver.FinalRangeCount != definition.ExpectedLaneCount ||
-            oneByteOver.LaneSpillReceipts.Count != definition.ExpectedLaneCount ||
+            oneByteOver.FinalRangeCount != laneCount ||
+            oneByteOver.LaneSpillReceipts.Count != laneCount ||
             !oneByteOver.LaneSpillReceipts.Any(value =>
                 value.FailedReservationCount > 0 && value.Exhausted) ||
             oneByteOver.LaneSpillReceipts.Sum(value => value.WrittenBytes) !=
                 oneByteOver.SpillWriteBytes,
             "one_byte_over_lane_receipts");
         return new DocumentRangeV4SceneProfileV3SpillCapacityReceipt(
-            definition.ExpectedLaneCount,
+            laneCount,
             exactBytes,
             oneByteOverBytes,
             failures.Count == 0,
@@ -740,6 +765,28 @@ internal sealed class DocumentRangeV4SceneProfileV3CalibrationRunner
             Specialized: true,
             BaselineFirst: true,
             segments);
+    }
+
+    internal static DocumentRangeV4CalibrationWorkload CreateSpillCapacityWorkload(
+        int laneCount)
+    {
+        return new DocumentRangeV4CalibrationWorkload(
+            "spill_capacity_boundary",
+            $"profile_v3_spill_capacity_lanes_{laneCount}",
+            DocumentRangeV4SceneProfileV3ReplacementMatrix.SpillMatrixSourceBytes(
+                laneCount),
+            new[]
+            {
+                DocumentRangeV4SceneProfileV3ReplacementMatrix.SpillMatrixDocumentBytes
+            },
+            DocumentRangeV4SceneProfileV3ReplacementMatrix
+                .SpillCapacityExternalReferencesPerDocument,
+            DocumentRangeV4SceneProfileV3ReplacementMatrix
+                .SpillCapacityDiagnosticsPerDocument,
+            WorkerSkewMilliseconds: 0,
+            SizeGrid: false,
+            Specialized: true,
+            BaselineFirst: true);
     }
 
     private static IReadOnlyList<DocumentRangeV4CalibrationWorkload> CreateStageWorkloads(

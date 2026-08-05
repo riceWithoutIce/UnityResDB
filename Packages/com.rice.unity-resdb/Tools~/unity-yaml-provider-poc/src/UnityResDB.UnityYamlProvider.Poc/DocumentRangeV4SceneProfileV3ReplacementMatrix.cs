@@ -49,6 +49,8 @@ internal static class DocumentRangeV4SceneProfileV3ReplacementMatrix
     public const long CandidateActivationThresholdBytes = 256 * Mebibyte;
     public const long SpillMatrixTargetRangeBytes = 16 * Mebibyte;
     public const int SpillMatrixDocumentBytes = 64 * (int)Kibibyte;
+    public const int SpillCapacityExternalReferencesPerDocument = 32;
+    public const int SpillCapacityDiagnosticsPerDocument = 32;
 
     public static DocumentRangeV4CalibrationAxes CandidateAxes { get; } = new(
         TargetRangeBytes: 128 * Mebibyte,

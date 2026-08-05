@@ -5,7 +5,7 @@ namespace Rice.UnityResDB.UnityYamlProvider;
 internal sealed class DocumentRangeV4SceneProfileV3ReplacementContractRunner
 {
     private const string SuiteRevision =
-        "unity-yaml-document-range-v4-scene-profile-v3-replacement-contract-slice-5";
+        "unity-yaml-document-range-v4-scene-profile-v3-replacement-contract-slice-7";
     private const string ReportSchema =
         "unity-yaml-document-range-v4-scene-profile-v3-replacement-contract-report-v3";
     private const string ReadyDecision =
@@ -83,6 +83,8 @@ internal sealed class DocumentRangeV4SceneProfileV3ReplacementContractRunner
                 FormalSpillMatrixIsComplete),
             ("formal_runner_maps_absolute_segments_and_distinct_evidence",
                 FormalRunnerMappingIsFrozen),
+            ("capacity_boundary_remains_inside_the_valid_profile_domain",
+                CapacityBoundaryRemainsInsideProfileDomain),
             ("generated_attempt_captures_complete_lane_spill_receipts",
                 GeneratedAttemptCapturesLaneSpills),
             ("absolute_density_segment_heats_only_the_selected_lane",
@@ -248,7 +250,11 @@ internal sealed class DocumentRangeV4SceneProfileV3ReplacementContractRunner
             spillAxes.SmallTailBytes == 4 * Mebibyte &&
             spillAxes.MaximumMergedRangeBytes == 20 * Mebibyte &&
             DocumentRangeV4SceneProfileV3ReplacementMatrix.SpillMatrixDocumentBytes ==
-                64 * 1024,
+                64 * 1024 &&
+            DocumentRangeV4SceneProfileV3ReplacementMatrix
+                .SpillCapacityExternalReferencesPerDocument == 32 &&
+            DocumentRangeV4SceneProfileV3ReplacementMatrix
+                .SpillCapacityDiagnosticsPerDocument == 32,
             "The formal spill matrix absolute byte axes drifted.");
     }
 
@@ -297,6 +303,17 @@ internal sealed class DocumentRangeV4SceneProfileV3ReplacementContractRunner
             });
         Require(exact == 37,
             "The formal exact session-spill boundary is not minimal.");
+        foreach (var laneCount in
+            DocumentRangeV4SceneProfileV3ReplacementMatrix.RequiredLaneCounts)
+        {
+            var capacity = DocumentRangeV4SceneProfileV3CalibrationRunner
+                .CreateSpillCapacityWorkload(laneCount);
+            Require(capacity.SourceBytes == laneCount * 16 * Mebibyte &&
+                capacity.ExternalReferencesPerDocument == 32 &&
+                capacity.DiagnosticsPerDocument == 32 &&
+                (capacity.DensitySegments?.Count ?? 0) == 0,
+                $"The {laneCount}-lane capacity workload drifted.");
+        }
         Require(
             DocumentRangeV4SceneProfileV3CalibrationRunner.Mode ==
                 "document-range-v4-scene-profile-v3-generated-calibration" &&
@@ -307,6 +324,72 @@ internal sealed class DocumentRangeV4SceneProfileV3ReplacementContractRunner
             DocumentRangeV4SceneProfileV3CalibrationReportWriter.CandidateFileName ==
                 "scene-profile-review-v3-candidate.json",
             "The formal v3 mode, report, or candidate identity drifted.");
+    }
+
+    private void CapacityBoundaryRemainsInsideProfileDomain()
+    {
+        var workload = DocumentRangeV4SceneProfileV3CalibrationRunner
+            .CreateSpillCapacityWorkload(laneCount: 1) with
+        {
+            VariantId = "profile_v3_contract_capacity_profile_domain"
+        };
+        var lease = DocumentRangeV4GeneratedSourceLease.Acquire(corpusRoot, workload);
+        try
+        {
+            var executor = new DocumentRangeV4CalibrationExecutor(
+                options.ProjectRoot,
+                "profile-v3-capacity-profile-domain-contract");
+            DocumentRangeV4CalibrationExecutionProfile Profile(long spillBytes) => new(
+                "generated-scene-profile-v3-capacity-contract",
+                ProfileVersion: 3,
+                ActivationThresholdBytes: 1,
+                MaximumSessionSpillBytes: spillBytes,
+                DeadlineMilliseconds: 600_000);
+
+            var observed = executor.RunCell(
+                lease.Source,
+                DocumentRangeV4SceneProfileV3ReplacementMatrix.SpillMatrixAxes,
+                attemptsPerRoute: 1,
+                Profile(8L * 1024 * Mebibyte));
+            var exactBytes = DocumentRangeV4SceneProfileV3CalibrationRunner
+                .MinimumSessionSpill(observed.V4Attempts.Single().LaneSpillReceipts);
+            Require(observed.GateFailures.Count == 0 && exactBytes == 512 * 1024,
+                "The compact capacity observation did not reach its exact boundary.");
+
+            var exact = executor.RunCell(
+                lease.Source,
+                DocumentRangeV4SceneProfileV3ReplacementMatrix.SpillMatrixAxes,
+                attemptsPerRoute: 1,
+                Profile(exactBytes));
+            var oneByteOver = executor.RunCell(
+                lease.Source,
+                DocumentRangeV4SceneProfileV3ReplacementMatrix.SpillMatrixAxes,
+                attemptsPerRoute: 1,
+                Profile(exactBytes - 1));
+            var exactAttempt = exact.V4Attempts.Single();
+            var overAttempt = oneByteOver.V4Attempts.Single();
+            Require(exact.GateFailures.Count == 0 && exactAttempt.Success &&
+                !overAttempt.Success &&
+                overAttempt.ErrorCode ==
+                    DocumentRangeV4CapacityCodes.SpillCapacityExceeded &&
+                overAttempt.Semantics.FactCount == 0 &&
+                overAttempt.Semantics.DiagnosticCount == 0 &&
+                overAttempt.TerminalOwnershipBalanced &&
+                overAttempt.NoSharedDataPathWait &&
+                overAttempt.LaneSpillReceipts.Single() is
+                {
+                    FailedReservationCount: 1,
+                    Exhausted: true
+                },
+                "The compact one-byte capacity boundary did not fail closed.");
+        }
+        finally
+        {
+            var release = lease.Release();
+            Require(release.SourceUnchanged && release.MetaUnchanged &&
+                    release.DirectoryReleased && release.ErrorCode == null,
+                "The compact capacity-domain source did not release cleanly.");
+        }
     }
 
     private void GeneratedAttemptCapturesLaneSpills()

@@ -274,7 +274,7 @@ The formal v3 matrix keeps the reviewed 128 MiB candidate range axis and the
 16 MiB absolute calibration axis creates exact 1/4/15/32-lane balanced,
 Fact-hot, diagnostic-hot, and combined-hot cells. That supplemental axis feeds
 only resource evidence and cannot replace the candidate target configuration.
-The expanded compact harness contract passes 16/16, including exact mapping of
+The expanded compact harness contract passes 17/17, including exact mapping of
 every hot lane to an absolute byte segment and the minimum exact session-spill
 boundary. The independent formal runner is implemented; the large generated
 execution remains open.
