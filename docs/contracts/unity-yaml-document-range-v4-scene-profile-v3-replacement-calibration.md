@@ -345,13 +345,13 @@ rejects a raw deadline argument.
 
 The resulting decision is
 `ready_for_document_range_v4_scene_profile_v3_formal_calibration_implementation`.
-This closes only the compact generated contract. The formal matrix has not run
-and no profile candidate has been emitted.
+This closes only the compact generated contract. The formal matrix had not run
+at this checkpoint and no profile candidate had been emitted.
 
 The 14/14 matrix checkpoint additionally freezes the candidate axis, staged
 dependencies, all 16 lane/density/skew cells, and their absolute source-size
 arithmetic. It materialized no formal large source; runner implementation and
-formal execution remain open.
+formal execution remained open at this checkpoint.
 
 The subsequent formal-harness implementation checkpoint passes 17/17. It adds
 ordered absolute-byte density segments, exact generated Fact/diagnostic oracles,
@@ -359,7 +359,41 @@ the fixed 12-workload planning review, the 88-case fault gate, all 16 spill
 density cells, four exact/one-byte-over capacity pairs, the dependent three-stage
 execution, and the separately named v3 report and candidate outputs. This
 checkpoint used only compact generated input; the formal 256 MiB through 2047
-MiB run remains open and no candidate has been emitted.
+MiB run remained open and no candidate had been emitted.
+
+The first harness execution, `20260805T095830266Z`, stopped before staged
+Parser execution because the 1-lane balanced spill observation was smaller
+than the frozen batch target and therefore could not form a valid profile-level
+exact-limit fixture. All 13 materialized sources were unchanged and released.
+The capacity-only workload was separated at 32 Facts plus 32 diagnostics per
+document and covered by the 17/17 compact checkpoint above; the stopped run is
+implementation evidence, not a calibration result.
+
+The formal fail-fast calibration then completed on clean commit
+`8711469d4caaabe44f436d6dc4747a21620ddea8`:
+
+| Run | Planning | Fault | Density | Capacity | Source release | Decision |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| `20260805T101307925Z` | 12/12 | 88/88 | 16/16 | 4/4 | 34/34 | `reject_document_range_v4_scene_profile_v3_calibration` |
+
+The fail-fast run completed in `327.912` seconds and left its generated corpus
+empty.
+
+The 1/4/15/32-lane exact session-spill limits were 524288, 2097152,
+7864320, and 16777216 bytes, and every exact-minus-one attempt failed with
+`parallel_spill_capacity_exceeded`, zero committed Facts and diagnostics, and
+balanced cleanup. The largest successful resource-observation lane wrote
+1048576 bytes. These observations remain non-candidate evidence.
+
+At `semantic_256m`, the low-density warm ratio was `0.9649740076975385`
+and the high-density warm ratio was `0.9530193500153544`. Their geometric mean
+was `0.958978050633913`, above the frozen `0.95` activation-threshold gate.
+Every workload-local semantic and resource gate passed, but the stage-level
+performance gate failed. The dependency contract therefore did not materialize
+the 1 GiB or 2047 MiB execution stages. No replacement candidate, canonical
+JSON, configuration hash, reviewed deadline, profile activation, representative
+source read, or Unity execution occurred. An independent fifth-Parser experiment
+remains not reached.
 
 ## 10. Formal outputs and authorization boundary
 

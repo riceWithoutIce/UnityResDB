@@ -464,7 +464,12 @@ v4 replacement profile 的 generated-only 合同已经冻结在
 矩阵进一步冻结为已评审的 128 MiB 候选轴、256 MiB/1 GiB/2047 MiB 三阶段，以及独立 16 MiB
 绝对 range 的 1/4/15/32-lane 四类 density/skew 单元。formal harness contract 现通过 17/17，
 绝对 byte density segment、精确生成 oracle、固定 planning、88-case fault、spill capacity、
-三阶段执行与独立 v3 report/candidate 路径均已实现；仅正式 generated 执行仍保持 `OPEN`。
+三阶段执行与独立 v3 report/candidate 路径均已实现。正式 generated fail-fast 校准
+`20260805T101307925Z` 在 clean commit `8711469d4caaabe44f436d6dc4747a21620ddea8`
+上完成 planning 12/12、fault 88/88、density 16/16、capacity 4/4 与 source release 34/34；
+`semantic_256m` 两类 workload 的 warm ratio 几何均值为 0.958978，高于固定 0.95 门禁，
+因此合法返回 `reject_document_range_v4_scene_profile_v3_calibration`，未物化 1 GiB/2047 MiB
+阶段，也未产生 candidate/hash。独立 5 Parser 实验尚未到达。
 热 lane 证据已经
 证明“最大成功 total spill × 2”无法约束单 lane 偏斜，因此后续公式必须基于成功样本的 per-lane
 峰值与不可变 32-lane 结构上限；合同固定 2/1 headroom、1 MiB per-lane rounding，并以 checked

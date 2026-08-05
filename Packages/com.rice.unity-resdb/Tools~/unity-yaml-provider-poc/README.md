@@ -266,8 +266,9 @@ the historical profile v2 matrix remains 13/13 and capacity admission remains
 ceiling now pass the expanded replacement contract 12/12 and profile
 schema/promotion contract 11/11. A 600001 ms candidate preserves the old active
 profile with zero Parser/source/fallback activity, and the command surface
-rejects a raw deadline argument. Formal generated calibration remains open; no
-representative read or Unity operation is authorized by this checkpoint.
+rejects a raw deadline argument. At that checkpoint, formal generated
+calibration remained open; no representative read or Unity operation was
+authorized.
 
 The formal v3 matrix keeps the reviewed 128 MiB candidate range axis and the
 256 MiB, 1 GiB, and 2047 MiB staged semantic/performance chain. A separate
@@ -276,8 +277,8 @@ Fact-hot, diagnostic-hot, and combined-hot cells. That supplemental axis feeds
 only resource evidence and cannot replace the candidate target configuration.
 The expanded compact harness contract passes 17/17, including exact mapping of
 every hot lane to an absolute byte segment and the minimum exact session-spill
-boundary. The independent formal runner is implemented; the large generated
-execution remains open.
+boundary. The independent formal runner was implemented before the adjudication
+recorded below.
 
 Run the formal generated calibration explicitly:
 
@@ -300,6 +301,14 @@ one-byte-over spill boundaries, and then advances through the three dependent
 semantic/performance stages. Only a complete pass may write
 `scene-profile-review-v3-candidate.json`; that file remains an unpromoted review
 artifact and grants no representative-source authorization.
+
+Formal run `20260805T101307925Z` completed the fixed planning, fault, density,
+capacity, and cleanup gates, then rejected the candidate at `semantic_256m`.
+The two workload warm ratios produced geometric mean `0.958978`, above the
+frozen `0.950000` gate. The dependency boundary correctly skipped the 1 GiB and
+2047 MiB stages; the fail-fast run took `327.912` seconds. No candidate or
+configuration hash was emitted, and no representative source or Unity operation
+occurred.
 
 The generated `DocumentRangeV3RealSample` suite now covers both historical and
 completion identities and passes 9/9 without reading a representative source.
