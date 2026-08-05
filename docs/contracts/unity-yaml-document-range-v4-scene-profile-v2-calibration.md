@@ -254,6 +254,12 @@ for locking. It is now frozen at
 entry contract passes against its exact identity and hash. These results do not
 authorize representative, production, or Provider-expansion work.
 
+A later one-shot representative attempt rejected that locked profile on
+worker-local spill capacity. The post-rejection generated-only closure is
+recorded in the
+[spill capacity and observability contract](unity-yaml-document-range-v4-spill-capacity-observability.md).
+It does not mutate or retry this historical calibration identity.
+
 ## 8. Non-goals
 
 This contract does not approve:

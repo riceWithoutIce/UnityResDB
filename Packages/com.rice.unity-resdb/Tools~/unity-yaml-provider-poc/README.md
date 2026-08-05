@@ -468,10 +468,23 @@ UTF-8, source/meta drift, or reduction failure returns zero Facts and discards
 any provisional result.
 
 Receipts account separately for planning probes, all Parser ranges, integrity,
-identity metadata operations, spill writes, and spill replay. Logical source
-read amplification is reported independently from process or operating-system
-physical I/O, which is explicitly unavailable in this slice. A worker-
-composable source digest remains unused and cannot replace standard SHA-256.
+identity metadata operations, attempted and successful spill reservations,
+spill writes, and spill replay. Every worker also retains its immutable spill
+budget, attempted/reserved/written bytes and item counts, failed reservation
+count, and exhausted state after terminal disposal, including when no range
+result completes. Worker-local exhaustion returns
+`parallel_spill_capacity_exceeded` and preserves the initiating worker rather
+than collapsing to `io_error`. Logical source read amplification is reported
+independently from process or operating-system physical I/O, which is explicitly
+unavailable in this slice. A worker-composable source digest remains unused and
+cannot replace standard SHA-256.
+
+The generated-only suite covers exact and one-byte-over spill boundaries at
+1/4/15/32 lanes, separate Fact and diagnostic hot-lane skew, and one 128 MiB
+generated range with 4096 Facts, 4096 diagnostics, and exact 256 KiB spill.
+Expected capacity failures commit zero results and require complete join,
+disposal, ownership balance, input immutability, and spill cleanup. These gates
+do not raise a profile spill value or authorize a representative source.
 Passing decision
 `ready_for_document_range_v4_generated_calibration_and_fault_injection`
 permits only the generated calibration and exhaustive fault-injection stage.
@@ -510,7 +523,8 @@ managed allocation, GC/LOH,
 Parser overlap, read amplification, spill, reduction, cancellation, and cleanup.
 All global faults and every worker-scoped fault at each lane of a four-range plan
 are injected, with separate 32/33-lane, session competition, integrity, drift,
-spill, and commit-boundary cases. A passing performance crossover may emit
+explicit spill-capacity, and commit-boundary cases. A passing performance
+crossover may emit
 `scene-profile-review-candidate.json`; writing that artifact does not promote or
 activate the profile. No representative source, Unity, AssetDatabase,
 publication, Scene enablement, or Prefab enablement is part of this stage.

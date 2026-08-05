@@ -431,12 +431,24 @@ process ceiling 同时低于固定 16 GiB 校准边界和运行时 GC 进程内�
 v2 one-shot marker 已消费，禁止同 hash 重试、调参或 fallback；当前仍不启用生产 Scene、不扩展
 Prefab。
 
-下一项保持 `OPEN`：先完成 generated-only spill capacity/observability 切片。失败报告必须在
-range 未完成时仍保留每 lane 的 spill budget、尝试/成功 reservation、实际写入、item count 与
-根因，并用明确 spill-capacity code 替代通用 `io_error`。新的容量模型必须覆盖代表性 range
-大小、document 与 Fact/diagnostic 密度、lane 数及负载偏斜，同时保持无共享 Parser 数据通道、
-零 partial commit 和完整回滚。不能根据单个现场失败直接提高 32 MiB；只有新 profile version/hash
-通过独立生成校准与资源评审后，才可再次申请代表性读取授权。
+generated-only
+[spill capacity/observability](contracts/unity-yaml-document-range-v4-spill-capacity-observability.md)
+切片已经完成。每个 worker 的 terminal receipt 现在即使
+没有完成 range result，也会保留 spill budget、尝试/成功 reservation、实际写入、item count、
+失败 reservation、exhausted 状态与根因；超限明确返回
+`parallel_spill_capacity_exceeded`，不再压缩成 `io_error`。generated contract 在
+1/4/15/32 lanes 上覆盖 exact 与 one-byte-over 边界，分别覆盖 Fact/diagnostic 热 lane，并以一个
+128 MiB generated range 验证 4096 Facts、4096 diagnostics 和 262144-byte exact spill。
+capacity 14/14、rollback 12/12、integrity/reduction 16/16、fault matrix 88/88 均通过，零 partial
+commit、完整 join/dispose、资源平衡与 generated-artifact 清理保持成立；未读取代表性来源，也未
+启动 Unity。
+
+下一项保持 `OPEN`：为 replacement profile 建立新的正式 generated calibration。热 lane 证据已经
+证明“最大成功 total spill × 2”无法约束单 lane 偏斜，因此后续公式必须基于成功样本的 per-lane
+峰值与不可变 32-lane 结构上限，并单独评审 headroom 与 rounding。不能根据单个现场失败直接提高
+32 MiB；只有新 profile version/hash 同时通过语义、容量、资源与性能门禁后，才可再次申请代表性
+读取授权。最新完整小型 calibration 的 fault matrix 为 88/88，但性能结果合法返回
+`defer_document_range_v4_scene_profile_no_generated_crossover`，没有产生 replacement candidate。
 `manual-large-scene/v1` 已具备资格但仍默认关闭，持续暴露
 `manual_required`、stale/unknown 和最后手动结果，并把未完成 Scene 覆盖记为 `DEFERRED`。
 

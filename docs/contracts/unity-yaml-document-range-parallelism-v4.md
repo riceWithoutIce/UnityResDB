@@ -353,6 +353,15 @@ quotient and lower-index remainder. These formulas prove bounded ownership;
 they are not calibrated production values or evidence of physical memory or
 disk commitment.
 
+Each worker-local ledger retains a terminal snapshot of its immutable budget,
+attempted and successful reservation bytes, actual written bytes, corresponding
+item counts, failed reservation count, and exhausted state. The snapshot is
+available after join/dispose even when the worker produced no range result. A
+reservation beyond the local share returns
+`parallel_spill_capacity_exceeded`; Provider and worker boundaries preserve
+that initiating code instead of collapsing it to `io_error` or a generic
+worker failure.
+
 Admission also observes the runtime GC process-memory limit and requires
 `maximum_process_working_set_bytes <= available_process_memory_bytes`. A
 missing, non-positive, or smaller process-memory limit returns
@@ -581,6 +590,8 @@ Each attempt writes a structured admission receipt. It records at least:
 - ready, started, completed, cancelled, failed, joined, and disposed counts;
 - integrity readiness and completion;
 - planning, Parser, integrity, identity, spill, and total logical bytes;
+- per-worker spill budget, attempted/reserved/written bytes and item counts,
+  failed reservation count, exhausted state, and failure origin;
 - admission decision, primary error, secondary cleanup errors, and rollback
   result;
 - committed Fact count and active-generation preservation result; and
@@ -821,8 +832,10 @@ maxima remain in the report:
   reduction owners, with a one-MiB floor;
 - maximum process Working Set is the 64-MiB-rounded sum of the maximum observed
   Working Set and the 32-lane plus shared logical reservation;
-- session spill is the 16-MiB-rounded value of twice the maximum successful
-  spill-write total, with the selected batch target as a floor; and
+- historical v1/v2 proposals used the 16-MiB-rounded value of twice the maximum
+  successful spill-write total, with the selected batch target as a floor;
+  that total-only rule is rejected for any later profile because it cannot
+  bound a skewed worker-local lane; and
 - deadline is four times the maximum successful first-touch wall time, rounded
   up to five seconds with a 30-second floor.
 
@@ -1094,6 +1107,19 @@ spill-capacity code rather than generic `io_error`, cover density and skew at
 representative range sizes and lane counts, and retain the existing no-shared-
 data-path and complete rollback invariants. The 32 MiB value cannot be raised
 from this single representative result.
+
+The generated-only spill-capacity and observability slice is now implemented
+and accepted under the
+[spill capacity and observability contract](unity-yaml-document-range-v4-spill-capacity-observability.md).
+It preserves per-lane terminal telemetry, returns
+`parallel_spill_capacity_exceeded`, passes exact/over-limit tests at
+1/4/15/32 lanes, covers separate Fact and diagnostic hot lanes, and validates
+one 128 MiB generated range. It also proves that aggregate session demand can
+fit while one deterministic lane share still fails. Therefore any new profile
+must derive spill from a reviewed successful per-lane maximum and the immutable
+32-lane structural limit; the historical total-spill formula cannot be reused.
+No replacement profile or representative authorization was produced by this
+slice.
 
 ## 15. Prefab and later Provider expansion
 

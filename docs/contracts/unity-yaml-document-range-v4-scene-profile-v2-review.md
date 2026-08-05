@@ -268,25 +268,31 @@ reject_document_range_v4_scene_profile_v2
   Prefab expansion, or automatic manual-mode transition is authorized.
 - Existing production and manual policies remain unchanged.
 
-## 11. Required next review slice
+## 11. Spill-capacity slice result
 
-Any continuation begins with generated evidence and a new profile version and
-configuration hash. Before another representative authorization can be
-considered, the next slice must:
+The required generated-only slice is complete under the
+[spill capacity and observability contract](unity-yaml-document-range-v4-spill-capacity-observability.md).
+It now retains each lane's budget, attempted/successful reservation, actual
+write, item counts, failed reservation count, exhausted state, and initiating
+origin even when no range receipt completes. Exhaustion returns
+`parallel_spill_capacity_exceeded` rather than `io_error`.
 
-- retain per-lane spill-budget, attempted reservation, successful reservation,
-  bytes-written, item-count, and failure-origin telemetry even when no range
-  receipt completes;
-- replace the generic `io_error` surface with a reviewed, explicit spill-capacity
-  failure code while preserving the first initiating failure;
-- model deterministic spill capacity across range-size, document-density,
-  Fact/diagnostic-density, lane-count, and skewed-lane cases without introducing
-  a shared mutable Parser data path;
-- prove zero-commit cancellation, complete join/dispose, generated-artifact
-  removal, and active-generation preservation at exact and over-limit spill
-  boundaries; and
-- pass independent resource review before locking or reading another
-  representative source.
+Generated acceptance covers exact and one-byte-over boundaries at 1, 4, 15,
+and 32 lanes, independent Fact-density and diagnostic-density hot lanes, and
+one 128 MiB generated range with exact high-density spill accounting. Every
+expected failure commits zero Facts and diagnostics, joins and disposes all
+tasks, removes spill/generated artifacts, balances ownership, and preserves the
+source, meta, and prior active-generation boundaries. The exhaustive generated
+fault matrix remains 88/88.
 
-No unchanged retry, direct parameter increase, representative-source read, or
-production integration belongs to that generated-only slice.
+The hot-lane evidence also rejects the historical total-spill proposal formula
+for any replacement profile: aggregate demand can fit while a single local
+share exhausts. A later profile must use a reviewed successful per-lane maximum
+and the immutable structural lane limit, then receive a new version and
+configuration hash through a separate formal generated calibration and
+independent resource review.
+
+This result does not raise the rejected 32 MiB value, emit or lock a replacement
+profile, authorize another representative-source read, change production or
+manual policy, or expand to Prefab. The consumed v2 attempt remains immutable
+and cannot be retried.
