@@ -80,6 +80,18 @@ internal sealed record DocumentRangeV4CalibrationProcessReceipt(
     long? ProcessWriteOperations,
     int WorkingSetSampleCount);
 
+internal sealed record DocumentRangeV4CalibrationLaneSpillReceipt(
+    int WorkerIndex,
+    long BudgetBytes,
+    long AttemptedReservationBytes,
+    long ReservedBytes,
+    long WrittenBytes,
+    long AttemptedItemCount,
+    long ReservedItemCount,
+    long WrittenItemCount,
+    long FailedReservationCount,
+    bool Exhausted);
+
 internal sealed record DocumentRangeV4CalibrationAttempt(
     string Route,
     string CacheClass,
@@ -94,6 +106,7 @@ internal sealed record DocumentRangeV4CalibrationAttempt(
     double LogicalSourceReadAmplification,
     long SpillWriteBytes,
     long SpillReplayBytes,
+    IReadOnlyList<DocumentRangeV4CalibrationLaneSpillReceipt> LaneSpillReceipts,
     bool SourceUnchanged,
     bool MetaUnchanged,
     bool TerminalOwnershipBalanced,
@@ -101,6 +114,33 @@ internal sealed record DocumentRangeV4CalibrationAttempt(
     DocumentRangeV4CalibrationSemanticReceipt Semantics,
     DocumentRangeV4CalibrationPhaseReceipt Phases,
     DocumentRangeV4CalibrationProcessReceipt Process);
+
+internal static class DocumentRangeV4CalibrationReceiptFactory
+{
+    public static IReadOnlyList<DocumentRangeV4CalibrationLaneSpillReceipt> LaneSpills(
+        DocumentRangeV4CapacityAdmissionReceipt? admission)
+    {
+        if (admission == null)
+        {
+            return Array.Empty<DocumentRangeV4CalibrationLaneSpillReceipt>();
+        }
+
+        return admission.Workers
+            .OrderBy(value => value.WorkerIndex)
+            .Select(value => new DocumentRangeV4CalibrationLaneSpillReceipt(
+                value.WorkerIndex,
+                value.Spill.BudgetBytes,
+                value.Spill.AttemptedReservationBytes,
+                value.Spill.ReservedBytes,
+                value.Spill.WrittenBytes,
+                value.Spill.AttemptedItemCount,
+                value.Spill.ReservedItemCount,
+                value.Spill.WrittenItemCount,
+                value.Spill.FailedReservationCount,
+                value.Spill.Exhausted))
+            .ToArray();
+    }
+}
 
 internal sealed record DocumentRangeV4CalibrationCell(
     DocumentRangeV4CalibrationWorkload Workload,
@@ -170,7 +210,27 @@ internal sealed record DocumentRangeV4ResourceFormulaReceipt(
     long ReductionMemoryReservationBytes,
     long MaximumProcessWorkingSetBytes,
     long MaximumSessionSpillBytes,
-    long DeadlineMilliseconds);
+    long DeadlineMilliseconds,
+    DocumentRangeV4ReplacementFormulaReceipt? ReplacementFormula);
+
+internal sealed record DocumentRangeV4ReplacementFormulaReceipt(
+    long MaximumSuccessfulPerLaneSpillBytes,
+    string MaximumPerLaneSpillWorkloadVariantId,
+    string MaximumPerLaneSpillCacheClass,
+    int MaximumPerLaneSpillAttemptNumber,
+    int MaximumPerLaneSpillWorkerIndex,
+    long SpillHeadroomNumerator,
+    long SpillHeadroomDenominator,
+    long PerLaneSpillRoundingQuantumBytes,
+    long HeadroomPerLaneSpillBytes,
+    long ReviewedPerLaneSpillBytes,
+    int StructuralLaneLimit,
+    long MinimumSessionSpillBytes,
+    long DeadlineHeadroomNumerator,
+    long DeadlineHeadroomDenominator,
+    long DeadlineRoundingQuantumMilliseconds,
+    long MinimumReviewedDeadlineMilliseconds,
+    long EngineMaximumDeadlineMilliseconds);
 
 internal sealed record DocumentRangeV4ProfileProposal(
     string SelectionDecision,

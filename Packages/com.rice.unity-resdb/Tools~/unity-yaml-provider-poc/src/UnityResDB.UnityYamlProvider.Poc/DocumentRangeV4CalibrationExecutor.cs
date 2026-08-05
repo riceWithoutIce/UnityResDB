@@ -165,6 +165,8 @@ internal sealed class DocumentRangeV4CalibrationExecutor
             LogicalSourceReadAmplification: 1,
             SpillWriteBytes: 0,
             SpillReplayBytes: 0,
+            LaneSpillReceipts:
+                Array.Empty<DocumentRangeV4CalibrationLaneSpillReceipt>(),
             SourceUnchanged: false,
             MetaUnchanged: false,
             TerminalOwnershipBalanced: true,
@@ -246,6 +248,7 @@ internal sealed class DocumentRangeV4CalibrationExecutor
             receipt?.ReadAccounting.LogicalSourceReadAmplification ?? 0,
             receipt?.ReadAccounting.SpillWriteLogicalBytes ?? 0,
             receipt?.ReadAccounting.SpillReplayLogicalBytes ?? 0,
+            DocumentRangeV4CalibrationReceiptFactory.LaneSpills(admission),
             SourceUnchanged: false,
             MetaUnchanged: false,
             TerminalOwnershipBalanced: receipt != null &&

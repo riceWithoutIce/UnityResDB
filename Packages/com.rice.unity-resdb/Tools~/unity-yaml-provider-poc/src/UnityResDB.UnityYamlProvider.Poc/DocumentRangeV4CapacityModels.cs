@@ -301,6 +301,26 @@ internal sealed record DocumentRangeV4SpillReceipt(
         Exhausted: false);
 }
 
+internal static class DocumentRangeV4SpillPartition
+{
+    public static long BudgetForLane(long totalBytes, int laneCount, int laneIndex)
+    {
+        if (totalBytes <= 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(totalBytes));
+        }
+        if (laneCount <= 0 || laneIndex < 0 || laneIndex >= laneCount)
+        {
+            throw new ArgumentOutOfRangeException(
+                laneCount <= 0 ? nameof(laneCount) : nameof(laneIndex));
+        }
+
+        var quotient = totalBytes / laneCount;
+        var remainder = totalBytes % laneCount;
+        return checked(quotient + (laneIndex < remainder ? 1 : 0));
+    }
+}
+
 internal sealed class DocumentRangeV4SpillLedger
 {
     private long attemptedReservationBytes;

@@ -489,6 +489,8 @@ internal sealed class DocumentRangeV4SceneProfileV2CalibrationContractRunner
             LogicalSourceReadAmplification: 2,
             SpillWriteBytes: 0,
             SpillReplayBytes: 0,
+            LaneSpillReceipts:
+                Array.Empty<DocumentRangeV4CalibrationLaneSpillReceipt>(),
             SourceUnchanged: true,
             MetaUnchanged: true,
             TerminalOwnershipBalanced: true,

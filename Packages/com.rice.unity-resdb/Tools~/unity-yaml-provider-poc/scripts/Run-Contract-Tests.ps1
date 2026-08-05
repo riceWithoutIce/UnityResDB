@@ -16,6 +16,7 @@ param(
         'DocumentRangeV4Calibration',
         'DocumentRangeV4SceneProfileV2Calibration',
         'DocumentRangeV4SceneProfileV2GeneratedCalibration',
+        'DocumentRangeV4SceneProfileV3Replacement',
         'DocumentRangeV4RealSample',
         'DocumentRangeV3Closure',
         'DocumentRangeV2RealSample',
@@ -100,6 +101,9 @@ if ($Suite -eq 'DocumentRange') {
 } elseif ($Suite -eq 'DocumentRangeV4SceneProfileV2GeneratedCalibration') {
     $arguments.Add('--mode')
     $arguments.Add('document-range-v4-scene-profile-v2-generated-calibration')
+} elseif ($Suite -eq 'DocumentRangeV4SceneProfileV3Replacement') {
+    $arguments.Add('--mode')
+    $arguments.Add('document-range-v4-scene-profile-v3-replacement-contract')
 } elseif ($Suite -eq 'DocumentRangeV4RealSample') {
     $arguments.Add('--mode')
     $arguments.Add('document-range-v4-real-sample-contract')
@@ -143,6 +147,9 @@ $logSuffix = switch ($Suite) {
     }
     'DocumentRangeV4SceneProfileV2GeneratedCalibration' {
         '.document-range-v4-scene-profile-v2-generated-calibration'
+    }
+    'DocumentRangeV4SceneProfileV3Replacement' {
+        '.document-range-v4-scene-profile-v3-replacement-contract'
     }
     'DocumentRangeV4RealSample' { '.document-range-v4-real-sample-contract' }
     'DocumentRangeV3Closure' { '.document-range-v3-four-worker-closure' }
@@ -267,6 +274,9 @@ $reportRelative = switch ($Suite) {
     }
     'DocumentRangeV4SceneProfileV2GeneratedCalibration' {
         "document-range-v4\scene-profile-v2-generated-calibration\runs\$RunId"
+    }
+    'DocumentRangeV4SceneProfileV3Replacement' {
+        "document-range-v4\scene-profile-v3-replacement-contract\runs\$RunId"
     }
     'DocumentRangeV4RealSample' {
         "document-range-v4\representative-scene-entry-contract\runs\$RunId"

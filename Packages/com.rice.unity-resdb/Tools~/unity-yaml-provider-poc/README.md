@@ -259,9 +259,11 @@ The replacement contract is now fixed at
 `unity-yaml-document-range-v4-scene-profile-v3-replacement-calibration/v1`.
 It derives spill from the maximum successful worker-local receipt with 2/1
 headroom and 1 MiB per-lane rounding, reserves against all 32 structural lanes,
-and fixes the non-configurable deadline ceiling at 600000 ms. Implementation
-and formal generated calibration remain open; no representative read or Unity
-operation is authorized by the contract.
+and fixes the non-configurable deadline ceiling at 600000 ms. The lane-receipt
+and spill-formula implementation passes its compact generated contract 9/9;
+the historical profile v2 matrix remains 13/13 and capacity admission remains
+14/14. Deadline admission and formal generated calibration remain open; no
+representative read or Unity operation is authorized by this checkpoint.
 
 The generated `DocumentRangeV3RealSample` suite now covers both historical and
 completion identities and passes 9/9 without reading a representative source.

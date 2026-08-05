@@ -457,8 +457,9 @@ commit、完整 join/dispose、资源平衡与 generated-artifact 清理保持�
 启动 Unity。
 
 v4 replacement profile 的 generated-only 合同已经冻结在
-`unity-yaml-document-range-v4-scene-profile-v3-replacement-calibration/v1`，实现与正式 calibration
-仍保持 `OPEN`。热 lane 证据已经
+`unity-yaml-document-range-v4-scene-profile-v3-replacement-calibration/v1`。逐 lane calibration receipt
+与独立 replacement proposal 已实现，compact generated contract 通过 9/9，历史 profile v2 matrix
+保持 13/13、capacity admission 保持 14/14；deadline gate 与正式 calibration 仍保持 `OPEN`。热 lane 证据已经
 证明“最大成功 total spill × 2”无法约束单 lane 偏斜，因此后续公式必须基于成功样本的 per-lane
 峰值与不可变 32-lane 结构上限；合同固定 2/1 headroom、1 MiB per-lane rounding，并以 checked
 `32 × reviewed_per_lane_spill_bytes` 得到 session 值。不能根据单个现场失败直接提高

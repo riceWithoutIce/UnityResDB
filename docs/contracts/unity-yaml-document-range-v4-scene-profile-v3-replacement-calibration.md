@@ -1,6 +1,6 @@
 # Unity YAML Document-Range v4 Scene Profile v3 Replacement Calibration
 
-Status: `CONTRACT LOCKED / GENERATED IMPLEMENTATION OPEN / REPRESENTATIVE READ NOT AUTHORIZED`
+Status: `CONTRACT LOCKED / SPILL FORMULA GENERATED PASS / DEADLINE GATE OPEN / REPRESENTATIVE READ NOT AUTHORIZED`
 
 Contract identity:
 `unity-yaml-document-range-v4-scene-profile-v3-replacement-calibration/v1`
@@ -248,6 +248,26 @@ prove:
 
 These tests may use compact generated files. They are not the formal
 calibration and cannot freeze a candidate.
+
+The spill-receipt and replacement-formula implementation checkpoint passed:
+
+| Suite | Run | Result |
+| --- | --- | --- |
+| profile v3 replacement | `20260805T081515765Z` | `9/9` |
+| historical profile v2 matrix | `20260805T081600001Z` | `13/13` |
+| v4 capacity admission | `20260805T081600002Z` | `14/14` |
+
+The replacement suite used one compact generated source to prove that every
+real v4 admission worker reaches the calibration attempt as an ordered,
+reconciled lane spill receipt. It also proved hot-lane selection, headroom then
+rounding, 1/4/15/32-lane partition coverage, malformed/zero receipt rejection,
+checked overflow, and the unchanged v2 hash and historical proposal formula.
+The generated source was released after the fixture. No representative source
+or Unity operation was executed, and no profile candidate was emitted.
+
+The suite decision is
+`ready_for_document_range_v4_scene_profile_v3_deadline_gate`. It does not close
+the deadline-validation or formal-calibration boundaries below.
 
 ## 10. Formal outputs and authorization boundary
 

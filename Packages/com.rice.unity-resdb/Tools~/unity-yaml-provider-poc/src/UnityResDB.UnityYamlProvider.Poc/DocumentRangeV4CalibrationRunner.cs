@@ -6,9 +6,9 @@ namespace Rice.UnityResDB.UnityYamlProvider;
 internal sealed class DocumentRangeV4GeneratedCalibrationRunner
 {
     private const string SuiteRevision =
-        "unity-yaml-automatic-document-range-parallelism-v4-calibration-slice-2";
+        "unity-yaml-automatic-document-range-parallelism-v4-calibration-slice-3";
     private const string ReportSchema =
-        "unity-yaml-document-range-v4-generated-calibration-report-v1";
+        "unity-yaml-document-range-v4-generated-calibration-report-v2";
     private const long Kibibyte = 1024;
     private const long Mebibyte = 1024 * 1024;
 
@@ -334,6 +334,8 @@ internal sealed class DocumentRangeV4GeneratedCalibrationRunner
             LogicalSourceReadAmplification: 1,
             SpillWriteBytes: 0,
             SpillReplayBytes: 0,
+            LaneSpillReceipts:
+                Array.Empty<DocumentRangeV4CalibrationLaneSpillReceipt>(),
             SourceUnchanged: false,
             MetaUnchanged: false,
             TerminalOwnershipBalanced: true,
@@ -414,6 +416,7 @@ internal sealed class DocumentRangeV4GeneratedCalibrationRunner
             receipt?.ReadAccounting.LogicalSourceReadAmplification ?? 0,
             receipt?.ReadAccounting.SpillWriteLogicalBytes ?? 0,
             receipt?.ReadAccounting.SpillReplayLogicalBytes ?? 0,
+            DocumentRangeV4CalibrationReceiptFactory.LaneSpills(admission),
             SourceUnchanged: false,
             MetaUnchanged: false,
             TerminalOwnershipBalanced: receipt != null &&

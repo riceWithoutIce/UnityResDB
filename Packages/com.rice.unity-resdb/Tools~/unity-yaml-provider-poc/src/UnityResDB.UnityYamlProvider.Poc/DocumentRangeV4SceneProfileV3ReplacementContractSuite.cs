@@ -1,0 +1,589 @@
+using System.Diagnostics;
+
+namespace Rice.UnityResDB.UnityYamlProvider;
+
+internal sealed class DocumentRangeV4SceneProfileV3ReplacementContractRunner
+{
+    private const string SuiteRevision =
+        "unity-yaml-document-range-v4-scene-profile-v3-replacement-contract-slice-1";
+    private const string ReportSchema =
+        "unity-yaml-document-range-v4-scene-profile-v3-replacement-contract-report-v1";
+    private const string ReadyDecision =
+        "ready_for_document_range_v4_scene_profile_v3_deadline_gate";
+    private const string StopDecision =
+        "stop_document_range_v4_scene_profile_v3_replacement_contract_failure";
+    private const long Mebibyte = 1024 * 1024;
+
+    private PocOptions options = null!;
+    private string corpusRoot = string.Empty;
+
+    public int Run(PocOptions value)
+    {
+        ArgumentNullException.ThrowIfNull(value);
+        options = value;
+        var started = DateTimeOffset.UtcNow;
+        corpusRoot = options.CreateDocumentRangeV4SceneProfileV3ReplacementContractCorpusRunRoot();
+        var fixtures = RunFixtures();
+        var passed = fixtures.Count(fixture => fixture.Passed);
+        var decision = passed == fixtures.Count ? ReadyDecision : StopDecision;
+        var report = new DocumentRangeV4SceneProfileV3ReplacementContractReport(
+            ReportSchema,
+            SuiteRevision,
+            DocumentRangeV4SceneProfileV3ReplacementMatrix.ContractIdentity,
+            DocumentRangeV4SceneProfileV3ReplacementMatrix.MatrixIdentity,
+            options.RunId,
+            started,
+            DateTimeOffset.UtcNow,
+            Environment.GetEnvironmentVariable("UNITY_YAML_PROVIDER_RESDB_COMMIT") ??
+                "unknown",
+            Environment.GetEnvironmentVariable("UNITY_YAML_PROVIDER_SOURCE_STATE") ??
+                "unknown",
+            DocumentRangeV4ProfileCodec.StructuralLaneLimit,
+            DocumentRangeV4SceneProfileV3ReplacementMatrix.FormulaInputs,
+            decision,
+            RepresentativeSourceExecuted: false,
+            UnityExecuted: false,
+            ProfileCandidateEmitted: false,
+            fixtures,
+            "This generated-only suite validates worker-local calibration spill " +
+            "receipts, replacement spill arithmetic, structural lane partitioning, " +
+            "overflow rejection, and historical v2 compatibility. Compact generated " +
+            "inputs and reports remain below the selected output project's " +
+            "Library/ResDB. The suite does not run the formal 256 MiB through 2047 " +
+            "MiB matrix, emit or promote a profile, read Assets or Packages, read a " +
+            "representative source, start Unity, call AssetDatabase, publish a " +
+            "generation, use network access, or modify project or user configuration.");
+        var reportRoot =
+            options.CreateDocumentRangeV4SceneProfileV3ReplacementContractReportRunRoot();
+        DocumentRangeV4SceneProfileV3ReplacementContractReportWriter.Write(
+            reportRoot,
+            report);
+
+        Console.WriteLine(
+            $"Document-range v4 Scene profile v3 replacement fixtures: " +
+            $"{passed}/{fixtures.Count}");
+        Console.WriteLine($"Decision: {decision}");
+        Console.WriteLine("Representative source executed: false");
+        Console.WriteLine("Unity executed: false");
+        Console.WriteLine("Profile candidate emitted: false");
+        Console.WriteLine(
+            $"Report JSON: " +
+            $"{Path.Combine(reportRoot, "document-range-v4-scene-profile-v3-contract.json")}");
+        return passed == fixtures.Count ? 0 : 1;
+    }
+
+    private IReadOnlyList<ContractFixtureResult> RunFixtures()
+    {
+        return new (string Name, Action Test)[]
+        {
+            ("replacement_identity_and_formula_inputs_are_frozen", IdentityIsFrozen),
+            ("generated_attempt_captures_complete_lane_spill_receipts",
+                GeneratedAttemptCapturesLaneSpills),
+            ("replacement_uses_hot_lane_instead_of_total_spill",
+                ReplacementUsesHotLane),
+            ("replacement_rounds_after_per_lane_headroom", RoundingOrderIsFrozen),
+            ("session_spill_covers_1_4_15_32_lane_partitions",
+                SessionSpillCoversRequiredPartitions),
+            ("malformed_or_zero_lane_receipts_emit_no_candidate",
+                MalformedLaneReceiptsAreRejected),
+            ("replacement_spill_arithmetic_overflow_is_fail_closed",
+                SpillOverflowIsFailClosed),
+            ("historical_v2_hash_and_total_spill_formula_are_unchanged",
+                HistoricalV2BehaviorIsUnchanged),
+            ("replacement_receipts_exclude_source_paths_and_content",
+                ReceiptsAreGeneric)
+        }.Select(value => RunOne(value.Name, value.Test)).ToArray();
+    }
+
+    private static ContractFixtureResult RunOne(string name, Action test)
+    {
+        var stopwatch = Stopwatch.StartNew();
+        try
+        {
+            test();
+            stopwatch.Stop();
+            return new ContractFixtureResult(name, true, ToMicroseconds(stopwatch), null);
+        }
+        catch (Exception exception)
+        {
+            stopwatch.Stop();
+            return new ContractFixtureResult(
+                name,
+                false,
+                ToMicroseconds(stopwatch),
+                exception.Message);
+        }
+    }
+
+    private static void IdentityIsFrozen()
+    {
+        var inputs = DocumentRangeV4SceneProfileV3ReplacementMatrix.FormulaInputs;
+        Require(
+            DocumentRangeV4SceneProfileV3ReplacementMatrix.ContractIdentity ==
+                "unity-yaml-document-range-v4-scene-profile-v3-replacement-calibration/v1" &&
+            DocumentRangeV4SceneProfileV3ReplacementMatrix.MatrixIdentity ==
+                "unity-yaml-document-range-v4-scene-profile-v3-replacement-calibration-matrix/v1" &&
+            DocumentRangeV4SceneProfileV3ReplacementMatrix.CandidateProfileId ==
+                "generated-scene-profile-review-v3" &&
+            DocumentRangeV4SceneProfileV3ReplacementMatrix.CandidateProfileVersion == 3,
+            "The replacement contract, matrix, or profile identity drifted.");
+        Require(inputs == new DocumentRangeV4ReplacementFormulaInputs(
+                SpillHeadroomNumerator: 2,
+                SpillHeadroomDenominator: 1,
+                PerLaneSpillRoundingQuantumBytes: Mebibyte,
+                StructuralLaneLimit: 32,
+                DeadlineHeadroomNumerator: 4,
+                DeadlineHeadroomDenominator: 1,
+                DeadlineRoundingQuantumMilliseconds: 5_000,
+                MinimumReviewedDeadlineMilliseconds: 30_000,
+                EngineMaximumDeadlineMilliseconds: 600_000),
+            "The reviewed replacement formula inputs drifted.");
+        Require(
+            DocumentRangeV4SceneProfileV3ReplacementMatrix.RequiredLaneCounts
+                .SequenceEqual(new[] { 1, 4, 15, 32 }),
+            "The required lane-count matrix drifted.");
+    }
+
+    private void GeneratedAttemptCapturesLaneSpills()
+    {
+        var workload = new DocumentRangeV4CalibrationWorkload(
+            "lane_spill_receipt_capture",
+            "profile_v3_contract_lane_spill_capture",
+            SourceBytes: 8 * Mebibyte,
+            DocumentTargetBytes: new[] { 64 * 1024 },
+            ExternalReferencesPerDocument: 2,
+            DiagnosticsPerDocument: 2,
+            WorkerSkewMilliseconds: 1,
+            SizeGrid: false,
+            Specialized: true,
+            BaselineFirst: true);
+        var lease = DocumentRangeV4GeneratedSourceLease.Acquire(corpusRoot, workload);
+        try
+        {
+            var axes = new DocumentRangeV4CalibrationAxes(
+                TargetRangeBytes: 2 * Mebibyte,
+                BoundarySearchBeforeBytes: 256 * 1024,
+                BoundarySearchAfterBytes: 256 * 1024,
+                SmallTailBytes: 512 * 1024,
+                MaximumMergedRangeBytes: 2 * Mebibyte + 512 * 1024,
+                WorkerBatchTargetBytes: 16 * 1024,
+                WorkerBatchItemLimit: 256);
+            var cell = new DocumentRangeV4CalibrationExecutor(
+                options.ProjectRoot,
+                "profile-v3-replacement-contract").RunCell(
+                    lease.Source,
+                    axes,
+                    attemptsPerRoute: 1);
+            var attempt = cell.V4Attempts.Single();
+            Require(attempt.Success && cell.GateFailures.Count == 0,
+                "The compact generated receipt attempt did not pass its v4 gates.");
+            Require(attempt.FinalRangeCount > 1 &&
+                attempt.LaneSpillReceipts.Count == attempt.FinalRangeCount,
+                "The generated attempt did not retain one receipt per v4 lane.");
+            Require(attempt.LaneSpillReceipts.Select(value => value.WorkerIndex)
+                    .SequenceEqual(Enumerable.Range(0, attempt.FinalRangeCount)),
+                "Generated lane spill receipts are not complete and ordered.");
+            Require(attempt.LaneSpillReceipts.All(value =>
+                    value.BudgetBytes > 0 &&
+                    value.AttemptedReservationBytes == value.ReservedBytes &&
+                    value.ReservedBytes == value.WrittenBytes &&
+                    value.AttemptedItemCount == value.ReservedItemCount &&
+                    value.ReservedItemCount == value.WrittenItemCount &&
+                    value.FailedReservationCount == 0 && !value.Exhausted),
+                "A successful generated lane retained an inconsistent spill receipt.");
+            Require(attempt.LaneSpillReceipts.Sum(value => value.WrittenBytes) ==
+                    attempt.SpillWriteBytes && attempt.SpillWriteBytes > 0,
+                "Generated per-lane spill did not reconcile to the attempt total.");
+            Require(cell.BaselineAttempts.All(value =>
+                    value.LaneSpillReceipts.Count == 0),
+                "A single-stream baseline unexpectedly retained v4 lane receipts.");
+        }
+        finally
+        {
+            var release = lease.Release();
+            Require(release.SourceUnchanged && release.MetaUnchanged &&
+                    release.DirectoryReleased && release.ErrorCode == null,
+                "The compact generated receipt source did not release cleanly.");
+        }
+    }
+
+    private static void ReplacementUsesHotLane()
+    {
+        var proposal = BuildReplacement(CreateCell(
+            "hot_lane_formula",
+            1 * Mebibyte,
+            1 * Mebibyte,
+            7 * Mebibyte,
+            1 * Mebibyte));
+        var formula = RequiredFormula(proposal);
+        var replacement = formula.ReplacementFormula ??
+            throw new InvalidOperationException("The replacement formula receipt is absent.");
+        Require(replacement.MaximumSuccessfulPerLaneSpillBytes == 7 * Mebibyte &&
+            replacement.MaximumPerLaneSpillWorkerIndex == 2 &&
+            formula.MaximumSuccessfulSpillWriteBytes == 10 * Mebibyte,
+            "The replacement proposal selected aggregate spill instead of the hot lane.");
+        Require(replacement.HeadroomPerLaneSpillBytes == 14 * Mebibyte &&
+            replacement.ReviewedPerLaneSpillBytes == 14 * Mebibyte &&
+            replacement.MinimumSessionSpillBytes == 448 * Mebibyte &&
+            proposal.Candidate?.MaximumSessionSpillBytes == 448 * Mebibyte,
+            "The replacement per-lane spill formula did not produce the reviewed session value.");
+        Require(proposal.Candidate is
+            {
+                ProfileId: "generated-scene-profile-review-v3",
+                ProfileVersion: 3
+            },
+            "The replacement proposal emitted the wrong profile identity.");
+    }
+
+    private static void RoundingOrderIsFrozen()
+    {
+        var proposal = BuildReplacement(CreateCell(
+            "rounding_formula",
+            Mebibyte + 1));
+        var replacement = RequiredFormula(proposal).ReplacementFormula ??
+            throw new InvalidOperationException("The replacement formula receipt is absent.");
+        Require(replacement.HeadroomPerLaneSpillBytes == 2 * Mebibyte + 2 &&
+            replacement.ReviewedPerLaneSpillBytes == 3 * Mebibyte &&
+            replacement.MinimumSessionSpillBytes == 96 * Mebibyte,
+            "Per-lane headroom was not applied before one-MiB rounding.");
+    }
+
+    private static void SessionSpillCoversRequiredPartitions()
+    {
+        var replacement = RequiredFormula(BuildReplacement(CreateCell(
+                "partition_formula",
+                1 * Mebibyte,
+                7 * Mebibyte,
+                1 * Mebibyte,
+                1 * Mebibyte)))
+            .ReplacementFormula ?? throw new InvalidOperationException(
+                "The replacement formula receipt is absent.");
+        foreach (var laneCount in
+            DocumentRangeV4SceneProfileV3ReplacementMatrix.RequiredLaneCounts)
+        {
+            var budgets = Enumerable.Range(0, laneCount)
+                .Select(index => DocumentRangeV4SpillPartition.BudgetForLane(
+                    replacement.MinimumSessionSpillBytes,
+                    laneCount,
+                    index))
+                .ToArray();
+            Require(budgets.All(value => value >= replacement.ReviewedPerLaneSpillBytes),
+                $"The {laneCount}-lane partition underfunded a reviewed lane.");
+            Require(budgets.Aggregate(0L, (sum, value) => checked(sum + value)) ==
+                    replacement.MinimumSessionSpillBytes,
+                $"The {laneCount}-lane partition did not reconcile to the session budget.");
+        }
+    }
+
+    private static void MalformedLaneReceiptsAreRejected()
+    {
+        var valid = CreateCell(
+            "malformed_formula",
+            1 * Mebibyte,
+            2 * Mebibyte,
+            1 * Mebibyte,
+            1 * Mebibyte);
+        var attempt = valid.V4Attempts.Single();
+        var lanes = attempt.LaneSpillReceipts.ToArray();
+        var malformed = new[]
+        {
+            valid with
+            {
+                V4Attempts = new[]
+                {
+                    attempt with { LaneSpillReceipts = lanes.Take(3).ToArray() }
+                }
+            },
+            valid with
+            {
+                V4Attempts = new[]
+                {
+                    attempt with
+                    {
+                        LaneSpillReceipts = lanes.Select((value, index) =>
+                                index == 1 ? value with { WorkerIndex = 0 } : value)
+                            .ToArray()
+                    }
+                }
+            },
+            valid with
+            {
+                V4Attempts = new[]
+                {
+                    attempt with { SpillWriteBytes = attempt.SpillWriteBytes + 1 }
+                }
+            },
+            valid with
+            {
+                V4Attempts = new[]
+                {
+                    attempt with
+                    {
+                        LaneSpillReceipts = lanes.Select((value, index) => index == 2
+                                ? value with
+                                {
+                                    FailedReservationCount = 1,
+                                    Exhausted = true
+                                }
+                                : value)
+                            .ToArray()
+                    }
+                }
+            }
+        };
+        foreach (var cell in malformed)
+        {
+            var proposal = BuildReplacement(cell);
+            Require(proposal.Candidate == null &&
+                proposal.Reasons.Contains(
+                    "selected_profile_has_invalid_lane_spill_receipt",
+                    StringComparer.Ordinal),
+                "A malformed successful lane receipt emitted a replacement candidate.");
+        }
+
+        var zero = BuildReplacement(CreateCell("zero_spill_formula", 0, 0, 0, 0));
+        Require(zero.Candidate == null && zero.Reasons.Contains(
+                "selected_profile_has_no_positive_per_lane_spill",
+                StringComparer.Ordinal),
+            "A zero-spill selected matrix emitted a replacement candidate.");
+    }
+
+    private static void SpillOverflowIsFailClosed()
+    {
+        var proposal = BuildReplacement(CreateCell(
+            "overflow_formula",
+            long.MaxValue / 2 + 1));
+        Require(proposal.Candidate == null && proposal.ResourceFormula == null &&
+            proposal.Reasons.Contains(
+                DocumentRangeV4ProfileException.InvalidProfileCode,
+                StringComparer.Ordinal) &&
+            proposal.Reasons.Contains("replacement_formula_overflow", StringComparer.Ordinal),
+            "Replacement spill overflow did not fail closed without a candidate.");
+    }
+
+    private static void HistoricalV2BehaviorIsUnchanged()
+    {
+        var validated = DocumentRangeV4ProfileCodec.Validate(
+            new DocumentRangeV4ProfileCandidate(
+                DocumentRangeV4ProfileCodec.ProfileSchema,
+                DocumentRangeV4ProfileCodec.ContractIdentity,
+                "generated-scene-profile-review-v2",
+                ProfileVersion: 2,
+                Enabled: true,
+                TargetRangeBytes: 134_217_728,
+                BoundarySearchBeforeBytes: 33_554_432,
+                BoundarySearchAfterBytes: 33_554_432,
+                SmallTailBytes: 33_554_432,
+                MaximumMergedRangeBytes: 167_772_160,
+                DeadlineMilliseconds: 80_000,
+                MaximumProcessWorkingSetBytes: 10_334_765_056,
+                MaximumSessionSpillBytes: 33_554_432,
+                WorkerBatchTargetBytes: 262_144,
+                WorkerBatchItemLimit: 4096,
+                PerLaneMemoryReservationBytes: 247_463_936,
+                CoordinatorMemoryReservationBytes: 15_728_640,
+                IntegrityMemoryReservationBytes: 1_048_576,
+                ReductionMemoryReservationBytes: 968_884_224,
+                new[]
+                {
+                    new DocumentRangeV4ProviderProfile(
+                        DocumentRangeV4ProviderKinds.Scene,
+                        Enabled: true,
+                        ParallelActivationThresholdBytes: 268_435_456)
+                }));
+        Require(validated.ConfigurationHash ==
+                "95fa2b200764b40e78dc4ca7de7aee48521cb7b12cba3d5f12ce98da37f288f2",
+            "The locked v2 canonical profile hash changed.");
+
+        var cell = CreateCell(
+            "historical_total_spill_formula",
+            1 * Mebibyte,
+            1 * Mebibyte,
+            7 * Mebibyte,
+            1 * Mebibyte);
+        var proposal = DocumentRangeV4CalibrationProposalFactory.Build(
+            "historical_ready",
+            "historical_stop",
+            "generated-scene-profile-review-v2",
+            profileVersion: 2,
+            activationThresholdBytes: 256 * Mebibyte,
+            cell.Axes,
+            new[] { cell },
+            Array.Empty<string>());
+        Require(proposal.Candidate?.MaximumSessionSpillBytes == 32 * Mebibyte &&
+                proposal.ResourceFormula?.ReplacementFormula == null,
+            "The historical proposal path no longer uses its frozen total-spill formula.");
+    }
+
+    private static void ReceiptsAreGeneric()
+    {
+        var propertyNames = new[]
+        {
+            typeof(DocumentRangeV4CalibrationLaneSpillReceipt),
+            typeof(DocumentRangeV4ReplacementFormulaReceipt),
+            typeof(DocumentRangeV4SceneProfileV3ReplacementContractReport)
+        }.SelectMany(value => value.GetProperties())
+            .Select(value => value.Name)
+            .ToArray();
+        Require(propertyNames.All(value =>
+                !value.Contains("Path", StringComparison.Ordinal) &&
+                !value.Contains("Content", StringComparison.Ordinal) &&
+                !value.Contains("Guid", StringComparison.Ordinal)),
+            "A replacement receipt exposes a source path, identity, or content.");
+    }
+
+    private static DocumentRangeV4ProfileProposal BuildReplacement(
+        DocumentRangeV4CalibrationCell cell)
+    {
+        return DocumentRangeV4CalibrationProposalFactory.BuildReplacement(
+            ReadyDecision,
+            StopDecision,
+            DocumentRangeV4SceneProfileV3ReplacementMatrix.CandidateProfileId,
+            DocumentRangeV4SceneProfileV3ReplacementMatrix.CandidateProfileVersion,
+            activationThresholdBytes: 256 * Mebibyte,
+            cell.Axes,
+            DocumentRangeV4SceneProfileV3ReplacementMatrix.FormulaInputs,
+            new[] { cell },
+            Array.Empty<string>());
+    }
+
+    private static DocumentRangeV4ResourceFormulaReceipt RequiredFormula(
+        DocumentRangeV4ProfileProposal proposal)
+    {
+        Require(proposal.Candidate != null && proposal.ConfigurationHash is { Length: 64 },
+            "The in-memory replacement proposal did not emit a valid candidate.");
+        return proposal.ResourceFormula ?? throw new InvalidOperationException(
+            "The in-memory replacement proposal omitted its formula receipt.");
+    }
+
+    private static DocumentRangeV4CalibrationCell CreateCell(
+        string workloadVariantId,
+        params long[] laneWrites)
+    {
+        if (laneWrites.Length == 0)
+        {
+            throw new ArgumentException("At least one lane is required.", nameof(laneWrites));
+        }
+        var axes = new DocumentRangeV4CalibrationAxes(
+            TargetRangeBytes: 64 * Mebibyte,
+            BoundarySearchBeforeBytes: 16 * Mebibyte,
+            BoundarySearchAfterBytes: 16 * Mebibyte,
+            SmallTailBytes: 32 * Mebibyte,
+            MaximumMergedRangeBytes: 96 * Mebibyte,
+            WorkerBatchTargetBytes: 64 * 1024,
+            WorkerBatchItemLimit: 1024);
+        var laneReceipts = laneWrites.Select((written, index) =>
+                new DocumentRangeV4CalibrationLaneSpillReceipt(
+                    index,
+                    BudgetBytes: long.MaxValue,
+                    AttemptedReservationBytes: written,
+                    ReservedBytes: written,
+                    WrittenBytes: written,
+                    AttemptedItemCount: written == 0 ? 0 : 1,
+                    ReservedItemCount: written == 0 ? 0 : 1,
+                    WrittenItemCount: written == 0 ? 0 : 1,
+                    FailedReservationCount: 0,
+                    Exhausted: false))
+            .ToArray();
+        var spillTotal = laneWrites.Aggregate(
+            0L,
+            (sum, value) => checked(sum + value));
+        var semantics = new DocumentRangeV4CalibrationSemanticReceipt(
+            Success: true,
+            DocumentCount: laneWrites.Length,
+            PhysicalLineCount: laneWrites.Length * 4L,
+            FactCount: laneWrites.Length,
+            DiagnosticCount: laneWrites.Length,
+            SourceSha256: new string('a', 64),
+            FactSha256: new string('b', 64),
+            DiagnosticSha256: new string('c', 64),
+            ErrorCode: null,
+            ErrorMessage: null);
+        var phases = new DocumentRangeV4CalibrationPhaseReceipt(
+            PlanningMicroseconds: 100,
+            ParserSpanMicroseconds: 2_000,
+            ParserOverlapMicroseconds: laneWrites.Length > 1 ? 1_000 : 0,
+            MaximumConcurrentParsers: Math.Min(2, laneWrites.Length),
+            IntegrityMicroseconds: 100,
+            ReductionMicroseconds: 100,
+            MaximumWorkerThreadAllocatedBytes: Mebibyte,
+            TotalWorkerThreadAllocatedBytes: laneWrites.Length * Mebibyte,
+            IntegrityThreadAllocatedBytes: Mebibyte,
+            ReductionThreadAllocatedBytes: Mebibyte);
+        var process = new DocumentRangeV4CalibrationProcessReceipt(
+            WallMicroseconds: 5_000_000,
+            ProcessCpuMilliseconds: 100,
+            StartingWorkingSetBytes: 32 * Mebibyte,
+            PeakWorkingSetBytes: 64 * Mebibyte,
+            ManagedAllocatedBytes: (laneWrites.Length + 2L) * Mebibyte,
+            Gen0Collections: 1,
+            Gen1Collections: 0,
+            Gen2Collections: 0,
+            LohSizeBeforeBytes: 0,
+            LohSizeAfterBytes: 0,
+            ProcessIoAvailable: false,
+            ProcessReadBytes: null,
+            ProcessWriteBytes: null,
+            ProcessReadOperations: null,
+            ProcessWriteOperations: null,
+            WorkingSetSampleCount: 1);
+        var attempt = new DocumentRangeV4CalibrationAttempt(
+            "document_range_v4",
+            "first_touch",
+            "cold",
+            AttemptNumber: 1,
+            CompleteFileDeadlineMilliseconds: 600_000,
+            Success: true,
+            ErrorCode: null,
+            ErrorMessage: null,
+            FinalRangeCount: laneWrites.Length,
+            LogicalProbeBytes: 1024,
+            LogicalSourceReadAmplification: 2,
+            SpillWriteBytes: spillTotal,
+            SpillReplayBytes: spillTotal,
+            laneReceipts,
+            SourceUnchanged: true,
+            MetaUnchanged: true,
+            TerminalOwnershipBalanced: true,
+            NoSharedDataPathWait: true,
+            semantics,
+            phases,
+            process);
+        var workload = new DocumentRangeV4CalibrationWorkload(
+            "replacement_formula_fixture",
+            workloadVariantId,
+            SourceBytes: 256 * Mebibyte,
+            DocumentTargetBytes: new[] { 64 * 1024 },
+            ExternalReferencesPerDocument: 1,
+            DiagnosticsPerDocument: 1,
+            WorkerSkewMilliseconds: 0,
+            SizeGrid: false,
+            Specialized: true,
+            BaselineFirst: true);
+        return new DocumentRangeV4CalibrationCell(
+            workload,
+            axes,
+            PlanSucceeded: true,
+            PlanErrorCode: null,
+            PlanErrorMessage: null,
+            PlannedRangeCount: laneWrites.Length,
+            UniqueProbeBytes: 1024,
+            BaselineAttempts: Array.Empty<DocumentRangeV4CalibrationAttempt>(),
+            V4Attempts: new[] { attempt },
+            WarmWallRatio: 0.8,
+            GateFailures: Array.Empty<string>());
+    }
+
+    private static long ToMicroseconds(Stopwatch stopwatch)
+    {
+        return checked(stopwatch.ElapsedTicks * 1_000_000L / Stopwatch.Frequency);
+    }
+
+    private static void Require(bool condition, string message)
+    {
+        if (!condition)
+        {
+            throw new InvalidOperationException(message);
+        }
+    }
+}

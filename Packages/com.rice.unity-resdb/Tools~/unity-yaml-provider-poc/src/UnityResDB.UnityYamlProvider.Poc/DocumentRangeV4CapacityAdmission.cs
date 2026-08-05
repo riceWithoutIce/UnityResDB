@@ -462,7 +462,7 @@ internal sealed class DocumentRangeV4CapacityAdmission
                     $"worker-{index:D2}");
                 Directory.CreateDirectory(spillDirectory);
                 context.SetSpillLedger(new DocumentRangeV4SpillLedger(
-                    WorkerSpillBudget(
+                    DocumentRangeV4SpillPartition.BudgetForLane(
                         request.ActiveProfile.Profile.MaximumSessionSpillBytes,
                         request.Plan.FinalRangeCount,
                         index),
@@ -1520,13 +1520,6 @@ internal sealed class DocumentRangeV4CapacityAdmission
                 throw ResourceFailure("A buffer reservation must be positive.");
             }
             return checked((int)Math.Min(reservationBytes, maximumBytes));
-        }
-
-        private static long WorkerSpillBudget(long totalBytes, int count, int index)
-        {
-            var quotient = totalBytes / count;
-            var remainder = totalBytes % count;
-            return checked(quotient + (index < remainder ? 1 : 0));
         }
 
         private static int UniqueCount(IEnumerable<object?> values)

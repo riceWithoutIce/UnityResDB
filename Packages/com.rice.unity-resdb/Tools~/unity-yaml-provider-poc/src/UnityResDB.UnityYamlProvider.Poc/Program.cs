@@ -51,6 +51,9 @@ internal static class Program
                     "document-range-v4-scene-profile-v2-generated-calibration" =>
                         new DocumentRangeV4SceneProfileV2CalibrationRunner().Run(
                             PocOptions.Parse(modeArguments)),
+                    "document-range-v4-scene-profile-v3-replacement-contract" =>
+                        new DocumentRangeV4SceneProfileV3ReplacementContractRunner().Run(
+                            PocOptions.Parse(modeArguments)),
                     "document-range-v4-real-sample-contract" =>
                         new DocumentRangeV4RealSampleContractRunner().Run(
                             DocumentRangeV4RealSampleContractOptions.Parse(modeArguments)),
