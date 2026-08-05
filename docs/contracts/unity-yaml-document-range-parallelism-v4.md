@@ -1022,6 +1022,36 @@ This permits only a separate immutable lock slice. It does not read a
 representative source, activate Scene, expand Prefab, change fallback or
 publication policy, or alter the v1 profile and one-shot history.
 
+### 14.7 Locked profile v2 and generated entry
+
+The approved candidate is now frozen without semantic changes at:
+
+```text
+docs/contracts/profiles/
+  unity-yaml-document-range-v4-scene-review-v2.json
+```
+
+The current lock accepts only profile `generated-scene-profile-review-v2`,
+version `2`, and configuration hash
+`95fa2b200764b40e78dc4ca7de7aee48521cb7b12cba3d5f12ce98da37f288f2`.
+The v1 profile remains tracked historical evidence but is not accepted by the
+current lock.
+
+The generated entry contract uses suite revision
+`unity-yaml-document-range-v4-real-sample-entry-contract-slice-2` and passes
+6/6 fixtures. Its decision is
+`ready_for_locked_document_range_v4_profile_v2_maximum_scene`; this means only
+that the exact lock and generated entry path are ready for a separately
+authorized representative attempt. Maximum Scene execution remains false.
+
+The formal runner requires an explicit expected configuration hash and uses a
+new atomic marker whose filename contains profile version `2` and the complete
+configuration hash. The marker uses schema
+`unity-yaml-document-range-v4-locked-attempt-v2`. The consumed v1
+`locked-attempt.json` remains untouched and cannot block, authorize, or be
+reused by v2. Before any representative source is opened, advance notice and
+new authorization must name the exact v2 identity and hash.
+
 ## 15. Prefab and later Provider expansion
 
 Prefab is the next independent candidate because it is structured Unity YAML,

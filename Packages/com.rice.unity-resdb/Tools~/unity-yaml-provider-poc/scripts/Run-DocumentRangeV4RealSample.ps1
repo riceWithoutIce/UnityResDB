@@ -8,6 +8,9 @@ param(
     [string] $VerificationPath,
     [Parameter(Mandatory = $true)]
     [string] $ComparisonAddendumPath,
+    [Parameter(Mandatory = $true)]
+    [ValidatePattern('^[0-9a-f]{64}$')]
+    [string] $ExpectedConfigurationHash,
     [switch] $ConfirmLockedMaximumScene,
     [string] $OutputProjectRoot,
     [string] $RunId
@@ -35,9 +38,17 @@ foreach ($inputPath in @($ManifestPath, $VerificationPath, $ComparisonAddendumPa
     }
 }
 $profilePath = Join-Path $script:ProviderRepositoryRoot (
-    'docs\contracts\profiles\unity-yaml-document-range-v4-scene-review-v1.json')
+    'docs\contracts\profiles\unity-yaml-document-range-v4-scene-review-v2.json')
 if (-not (Test-Path -LiteralPath $profilePath -PathType Leaf)) {
     throw "The locked document-range v4 Scene profile is missing: $profilePath"
+}
+$lockedConfigurationHash =
+    '95fa2b200764b40e78dc4ca7de7aee48521cb7b12cba3d5f12ce98da37f288f2'
+if (-not [string]::Equals(
+        $ExpectedConfigurationHash,
+        $lockedConfigurationHash,
+        [System.StringComparison]::Ordinal)) {
+    throw 'ExpectedConfigurationHash does not match the locked Scene profile.'
 }
 $profile = Get-Content -LiteralPath $profilePath -Raw -Encoding UTF8 | ConvertFrom-Json
 if ([string]::IsNullOrWhiteSpace($RunId)) {
@@ -91,7 +102,10 @@ $arguments.Add(('"' + [System.IO.Path]::GetFullPath($ComparisonAddendumPath) + '
 $arguments.Add('--profile-path')
 $arguments.Add(('"' + $profilePath + '"'))
 $arguments.Add('--acknowledgement')
-$arguments.Add('run_locked_document_range_v4_maximum_scene_once')
+$arguments.Add(
+    'run_locked_document_range_v4_profile_v2_' +
+    '95fa2b200764b40e78dc4ca7de7aee48521cb7b12cba3d5f12ce98da37f288f2_' +
+    'maximum_scene_once')
 
 $stdoutPath = Assert-ProviderOwnedPath -Path (
     (Join-Path $state.Layout.LogsRoot "$RunId.document-range-v4-real-sample.stdout.log"))
@@ -104,7 +118,8 @@ if ($LASTEXITCODE -ne 0) {
 $sourceStatus = @(& git -C $script:ProviderRepositoryRoot status --porcelain -- @(
     'Packages/com.rice.unity-resdb/Tools~/unity-yaml-provider-poc',
     'Packages/com.rice.unity-resdb/Tools~/stable-reader-poc',
-    'docs/contracts/profiles/unity-yaml-document-range-v4-scene-review-v1.json'))
+    'docs/contracts/profiles/unity-yaml-document-range-v4-scene-review-v1.json',
+    'docs/contracts/profiles/unity-yaml-document-range-v4-scene-review-v2.json'))
 $sourceState = if ($LASTEXITCODE -eq 0 -and $sourceStatus.Count -eq 0) {
     'clean'
 } else {

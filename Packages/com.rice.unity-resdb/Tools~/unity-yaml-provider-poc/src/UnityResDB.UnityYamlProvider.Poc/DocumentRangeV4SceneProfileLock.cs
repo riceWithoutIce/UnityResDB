@@ -4,10 +4,10 @@ namespace Rice.UnityResDB.UnityYamlProvider;
 
 internal static class DocumentRangeV4SceneProfileLock
 {
-    public const string ProfileId = "generated-scene-profile-review-v1";
-    public const int ProfileVersion = 1;
+    public const string ProfileId = "generated-scene-profile-review-v2";
+    public const int ProfileVersion = 2;
     public const string ConfigurationHash =
-        "390e6e9569006059dbe7ea508eab1e8c1493063bd3bfcbe23c7e241b34e54aa7";
+        "95fa2b200764b40e78dc4ca7de7aee48521cb7b12cba3d5f12ce98da37f288f2";
 
     private static readonly UTF8Encoding StrictUtf8 = new(false, true);
 
@@ -77,7 +77,7 @@ internal static class DocumentRangeV4SceneProfileLock
             {
                 ProviderKind: DocumentRangeV4ProviderKinds.Scene,
                 Enabled: true,
-                ParallelActivationThresholdBytes: 16L * 1024 * 1024
+                ParallelActivationThresholdBytes: 256L * 1024 * 1024
             })
         {
             throw new DocumentRangeV4ProfileException(

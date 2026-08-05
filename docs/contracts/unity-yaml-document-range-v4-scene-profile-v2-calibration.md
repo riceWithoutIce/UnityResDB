@@ -1,10 +1,10 @@
 # Unity YAML Document-Range v4 Scene Profile v2 Calibration Contract
 
-Status: the first formal candidate remains rejected. A second complete formal
-run under the revised resource formula and report schema emitted a distinct
-candidate that passed separate review and is approved only for an explicit
-locking slice. No profile is production-active, no representative-source read
-is authorized, and no Provider expansion is approved.
+Status: the first formal candidate remains rejected. The second complete formal
+run emitted a distinct candidate that passed separate review and is now frozen
+as the exact v2 review profile. Its generated entry contract passes. No profile
+is production-active, no representative-source read is authorized, and no
+Provider expansion is approved.
 
 Contract identity:
 `unity-yaml-document-range-v4-scene-profile-v2-calibration/v1`
@@ -249,8 +249,10 @@ revision `unity-yaml-document-range-v4-scene-profile-v2-calibration-slice-2`.
 It emitted configuration hash
 `95fa2b200764b40e78dc4ca7de7aee48521cb7b12cba3d5f12ce98da37f288f2`.
 Separate configuration and resource review approved that exact candidate only
-for locking. The generated pass and review do not themselves create a tracked
-profile or authorize representative, production, or Provider-expansion work.
+for locking. It is now frozen at
+`profiles/unity-yaml-document-range-v4-scene-review-v2.json`, and the generated
+entry contract passes against its exact identity and hash. These results do not
+authorize representative, production, or Provider-expansion work.
 
 ## 8. Non-goals
 

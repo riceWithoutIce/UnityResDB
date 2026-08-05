@@ -37,7 +37,7 @@ internal sealed record DocumentRangeV4RealSampleContractOptions(
 internal sealed class DocumentRangeV4RealSampleContractRunner
 {
     private const string SuiteRevision =
-        "unity-yaml-document-range-v4-real-sample-entry-contract-slice-1";
+        "unity-yaml-document-range-v4-real-sample-entry-contract-slice-2";
     private const string ContractIdentity = "unity-yaml-document-range-parallelism/v4";
     private readonly List<DocumentRangeV4RealSampleContractObservation> attempts = new();
     private DocumentRangeV4ActiveProfile activeProfile = null!;
@@ -63,8 +63,8 @@ internal sealed class DocumentRangeV4RealSampleContractRunner
             .UtcDateTime;
         var fixtures = RunFixtures();
         var decision = fixtures.All(value => value.Passed)
-            ? "ready_for_locked_document_range_v4_maximum_scene"
-            : "stop_document_range_v4_real_sample_entry_contract_failure";
+            ? "ready_for_locked_document_range_v4_profile_v2_maximum_scene"
+            : "stop_document_range_v4_profile_v2_real_sample_entry_contract_failure";
         var report = new DocumentRangeV4RealSampleContractReport(
             "unity-yaml-document-range-v4-real-sample-entry-contract-v1",
             SuiteRevision,
@@ -114,10 +114,12 @@ internal sealed class DocumentRangeV4RealSampleContractRunner
         DocumentRangeV4SceneProfileLock.Validate(activeProfile);
         Require(
             activeProfile.ConfigurationHash == DocumentRangeV4SceneProfileLock.ConfigurationHash &&
-            activeProfile.Profile.TargetRangeBytes == 4L * 1024 * 1024 &&
-            activeProfile.Profile.DeadlineMilliseconds == 30_000 &&
+            activeProfile.Profile.TargetRangeBytes == 128L * 1024 * 1024 &&
+            activeProfile.Profile.DeadlineMilliseconds == 80_000 &&
+            activeProfile.Profile.MaximumProcessWorkingSetBytes == 10_334_765_056L &&
+            activeProfile.Profile.PerLaneMemoryReservationBytes == 247_463_936L &&
             activeProfile.Profile.ProviderProfiles.Single()
-                .ParallelActivationThresholdBytes == 16L * 1024 * 1024,
+                .ParallelActivationThresholdBytes == 256L * 1024 * 1024,
             "The reviewed Scene profile values changed.");
         RequireThrows<ArgumentException>(
             () => DocumentRangeV4RealSampleOptions.Parse(Array.Empty<string>()),
@@ -132,8 +134,8 @@ internal sealed class DocumentRangeV4RealSampleContractRunner
 
         var tamperedPath = Path.Combine(corpusRoot, "tampered-profile.json");
         var tampered = activeProfile.CanonicalJson.Replace(
-            "\"target_range_bytes\":4194304",
-            "\"target_range_bytes\":4194305",
+            "\"target_range_bytes\":134217728",
+            "\"target_range_bytes\":134217729",
             StringComparison.Ordinal);
         RealSampleAdjudicationReportWriter.WriteNewFile(
             tamperedPath,
@@ -141,6 +143,15 @@ internal sealed class DocumentRangeV4RealSampleContractRunner
         RequireThrows<DocumentRangeV4ProfileException>(
             () => DocumentRangeV4SceneProfileLock.Load(tamperedPath),
             "A semantic change retained the locked profile identity.");
+        var historicalProfilePath = Path.Combine(
+            Path.GetDirectoryName(profilePath) ?? throw new InvalidOperationException(
+                "The locked profile has no parent directory."),
+            "unity-yaml-document-range-v4-scene-review-v1.json");
+        Require(File.Exists(historicalProfilePath),
+            "The historical v1 Scene profile is missing.");
+        RequireThrows<DocumentRangeV4ProfileException>(
+            () => DocumentRangeV4SceneProfileLock.Load(historicalProfilePath),
+            "The historical v1 Scene profile was accepted by the current lock.");
         return Task.CompletedTask;
     }
 
@@ -153,6 +164,10 @@ internal sealed class DocumentRangeV4RealSampleContractRunner
         var policy = DocumentRangeV4RealSamplePolicy.Synthetic();
         var lockedMarker = FormalAttemptMarkerPath();
         var lockedMarkerBefore = File.Exists(lockedMarker) ? HashFile(lockedMarker) : null;
+        var historicalMarker = HistoricalAttemptMarkerPath();
+        var historicalMarkerBefore = File.Exists(historicalMarker)
+            ? HashFile(historicalMarker)
+            : null;
         var report = await new DocumentRangeV4RealSampleRunner().RunAsync(
             evidence.Options,
             activeProfile,
@@ -165,7 +180,8 @@ internal sealed class DocumentRangeV4RealSampleContractRunner
             report.EligibleSceneCount == 2,
             "The v4 entry did not select the largest eligible Scene deterministically.");
         Require(!report.MaximumSceneExecuted &&
-            report.Decision == "ready_for_locked_document_range_v4_maximum_scene",
+            report.Decision ==
+                "ready_for_locked_document_range_v4_profile_v2_maximum_scene",
             "The generated entry was misreported as the formal maximum-Scene attempt.");
         var planning = report.Planning ?? throw new InvalidOperationException(
             "The generated entry produced no planning receipt.");
@@ -190,6 +206,10 @@ internal sealed class DocumentRangeV4RealSampleContractRunner
             (lockedMarkerBefore != null && File.Exists(lockedMarker) &&
                 HashFile(lockedMarker) == lockedMarkerBefore),
             "The generated contract changed the formal maximum-Scene attempt marker.");
+        Require((historicalMarkerBefore == null && !File.Exists(historicalMarker)) ||
+            (historicalMarkerBefore != null && File.Exists(historicalMarker) &&
+                HashFile(historicalMarker) == historicalMarkerBefore),
+            "The generated contract changed the historical v1 attempt marker.");
     }
 
     private async Task BelowThresholdManifestAsync()
@@ -263,7 +283,8 @@ internal sealed class DocumentRangeV4RealSampleContractRunner
             Admission.TerminalOwnership.Balanced: true,
             Admission.TerminalOwnership.TotalOutstanding: 0
         }, "Locked source digest drift did not fail closed with zero commit.");
-        Require(report.Decision == "reject_document_range_v4_generated_entry_contract" &&
+        Require(report.Decision ==
+                "reject_document_range_v4_profile_v2_generated_entry_contract" &&
             report.GateFailures.Contains("session_success", StringComparer.Ordinal),
             "Locked source digest drift did not reach the reviewed failure decision.");
         Require(HashFile(evidence.SelectedPath) == sourceBefore &&
@@ -279,9 +300,10 @@ internal sealed class DocumentRangeV4RealSampleContractRunner
         var layout = DocumentRangeV4RealSampleLayout.Create(
             outputProjectRoot,
             runId,
-            policy);
+            policy,
+            activeProfile);
         var marker = new DocumentRangeV4RealSampleAttemptMarker(
-            "unity-yaml-document-range-v4-locked-attempt-v1",
+            "unity-yaml-document-range-v4-locked-attempt-v2",
             runId,
             DateTimeOffset.UtcNow,
             activeProfile.Profile.ProfileId,
@@ -292,7 +314,8 @@ internal sealed class DocumentRangeV4RealSampleContractRunner
             new string('2', 64),
             new string('3', 64),
             "Assets/GeneratedScene.unity",
-            16L * 1024 * 1024);
+            activeProfile.Profile.ProviderProfiles.Single()
+                .ParallelActivationThresholdBytes);
         layout.ClaimLockedAttempt(marker);
         Require(File.Exists(layout.AttemptMarkerPath),
             "The v4 one-attempt guard did not create its owned marker.");
@@ -300,6 +323,7 @@ internal sealed class DocumentRangeV4RealSampleContractRunner
             File.ReadAllBytes(layout.AttemptMarkerPath),
             RealSampleAdjudicationReportWriter.JsonOptions);
         Require(parsed != null &&
+            parsed.Schema == "unity-yaml-document-range-v4-locked-attempt-v2" &&
             parsed.ConfigurationHash == activeProfile.ConfigurationHash &&
             parsed.ProfileId == activeProfile.Profile.ProfileId,
             "The v4 attempt marker is not bound to the locked profile.");
@@ -319,6 +343,9 @@ internal sealed class DocumentRangeV4RealSampleContractRunner
         Directory.CreateDirectory(Path.Combine(sourceProjectRoot, "Assets"));
         Directory.CreateDirectory(Path.Combine(sourceProjectRoot, "Packages"));
         Directory.CreateDirectory(Path.Combine(sourceProjectRoot, "ProjectSettings"));
+        var threshold = activeProfile.Profile.ProviderProfiles.Single()
+            .ParallelActivationThresholdBytes;
+        var target = activeProfile.Profile.TargetRangeBytes;
         var entries = new List<ParserSelectionManifestEntry>
         {
             CreateSceneEntry(sourceProjectRoot, fixture + "-small", 1024L * 1024)
@@ -326,13 +353,13 @@ internal sealed class DocumentRangeV4RealSampleContractRunner
         entries.Add(CreateSceneEntry(
             sourceProjectRoot,
             fixture + "-primary",
-            includeEligible ? 16L * 1024 * 1024 : 2L * 1024 * 1024));
+            includeEligible ? threshold : Math.Max(1024L * 1024, threshold / 8)));
         if (includeLargest)
         {
             entries.Add(CreateSceneEntry(
                 sourceProjectRoot,
                 fixture + "-largest",
-                18L * 1024 * 1024));
+                checked(threshold + target * 2)));
         }
 
         var runId = NextRunId();
@@ -384,8 +411,6 @@ internal sealed class DocumentRangeV4RealSampleContractRunner
                 "captured_stable_pair_pending_independent_adjudication",
                 "Generated comparison evidence for the document-range v4 entry contract."));
 
-        var threshold = activeProfile.Profile.ProviderProfiles.Single()
-            .ParallelActivationThresholdBytes;
         var selected = entries
             .Where(value => value.Source.Bytes >= threshold)
             .OrderByDescending(value => value.Source.Bytes)
@@ -499,6 +524,19 @@ internal sealed class DocumentRangeV4RealSampleContractRunner
     }
 
     private string FormalAttemptMarkerPath()
+    {
+        return Path.Combine(
+            outputProjectRoot,
+            "Library",
+            "ResDB",
+            "reports",
+            "unity-yaml-provider-v1",
+            "document-range-v4",
+            "representative-scene",
+            DocumentRangeV4RealSampleLayout.LockedAttemptFileName(activeProfile));
+    }
+
+    private string HistoricalAttemptMarkerPath()
     {
         return Path.Combine(
             outputProjectRoot,

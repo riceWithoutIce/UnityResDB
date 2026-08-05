@@ -1,9 +1,9 @@
 # Unity YAML Document-Range v4 Scene Profile v2 Review
 
-Status: the first profile v2 candidate remains rejected. A second complete
-formal calibration under report schema v2 produced a distinct candidate that
-passes independent configuration and resource review and is approved only for
-an explicit locking slice.
+Status: the first profile v2 candidate remains rejected. The second complete
+formal calibration candidate passed independent configuration and resource
+review and is now frozen as the exact v2 review profile. Its generated entry
+contract passes, but no representative-source read is authorized.
 
 Reviewed calibration identity:
 
@@ -87,7 +87,9 @@ The generated execution probe now uses a fixed 16 GiB harness-only ceiling so
 the calibration path itself exercises the environment gate. That value is not
 a candidate default and cannot be raised when a runtime limit is smaller.
 
-## 4. Consequences
+## 4. First review consequences
+
+At the first review checkpoint:
 
 - No profile v2 JSON is added below `docs/contracts/profiles`.
 - The immutable v1 profile, lock, rejection result, and attempt marker remain
@@ -182,3 +184,33 @@ Provider, change fallback behavior, publish a generation, or start Unity. A
 future representative-source entry must first bind its generated contract and
 one-shot authorization to the exact new profile identity and hash. The v1
 profile, its rejection result, and its attempt marker remain immutable.
+
+## 8. Lock result
+
+The approved candidate is frozen without semantic changes at:
+
+```text
+docs/contracts/profiles/unity-yaml-document-range-v4-scene-review-v2.json
+```
+
+The current lock accepts only profile `generated-scene-profile-review-v2`,
+version `2`, and configuration hash
+`95fa2b200764b40e78dc4ca7de7aee48521cb7b12cba3d5f12ce98da37f288f2`.
+It rejects the historical v1 profile and any changed v2 payload. Promotion is
+fresh and process-local to generated or explicitly authorized adjudication.
+
+The generated v2 entry contract passes 6/6 fixtures. Its largest generated
+fixture selects four exact ranges, starts four independent workers and Parsers,
+verifies complete Parser and integrity coverage, commits deterministic Facts,
+and releases all resources. The locked-digest drift fixture starts two Parsers,
+returns `locked_source_digest_mismatch`, commits zero Facts, and releases all
+resources. Threshold rejection, independent-verification drift, exact
+acknowledgement, tamper rejection, and atomic marker ownership also pass.
+
+Any formal marker uses schema
+`unity-yaml-document-range-v4-locked-attempt-v2` and a filename containing the
+complete profile version and configuration hash. The old v1
+`locked-attempt.json` is not read, replaced, renamed, or removed. The formal
+runner additionally requires the expected v2 configuration hash as an explicit
+command input. The generated contract does not create the formal v2 marker,
+execute a Maximum Scene, or broaden any activation boundary.

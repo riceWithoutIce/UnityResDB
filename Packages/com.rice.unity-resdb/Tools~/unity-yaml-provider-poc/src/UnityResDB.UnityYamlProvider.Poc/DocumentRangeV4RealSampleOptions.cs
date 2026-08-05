@@ -12,7 +12,9 @@ internal sealed record DocumentRangeV4RealSampleOptions(
     string ProfilePath)
 {
     public const string LockedAcknowledgement =
-        "run_locked_document_range_v4_maximum_scene_once";
+        "run_locked_document_range_v4_profile_v2_" +
+        DocumentRangeV4SceneProfileLock.ConfigurationHash + "_" +
+        "maximum_scene_once";
 
     public static DocumentRangeV4RealSampleOptions Parse(string[] args)
     {
@@ -77,8 +79,8 @@ internal sealed record DocumentRangeV4RealSamplePolicy(
             "locked_maximum_scene",
             MaximumSceneExecuted: true,
             EnforceSingleAttempt: true,
-            "ready_for_document_range_v4_scene_profile_adjudication",
-            "reject_document_range_v4_scene_profile",
+            "ready_for_document_range_v4_scene_profile_v2_adjudication",
+            "reject_document_range_v4_scene_profile_v2",
             MaximumMetaBytes: 4 * 1024 * 1024,
             QuietWindowMilliseconds: 25).Validate();
     }
@@ -91,8 +93,8 @@ internal sealed record DocumentRangeV4RealSamplePolicy(
             "generated_entry_contract",
             MaximumSceneExecuted: false,
             EnforceSingleAttempt: false,
-            "ready_for_locked_document_range_v4_maximum_scene",
-            "reject_document_range_v4_generated_entry_contract",
+            "ready_for_locked_document_range_v4_profile_v2_maximum_scene",
+            "reject_document_range_v4_profile_v2_generated_entry_contract",
             MaximumMetaBytes: 1024 * 1024,
             QuietWindowMilliseconds: 1).Validate();
     }
@@ -145,9 +147,11 @@ internal sealed record DocumentRangeV4RealSampleLayout(
     public static DocumentRangeV4RealSampleLayout Create(
         string outputProjectRoot,
         string runId,
-        DocumentRangeV4RealSamplePolicy policy)
+        DocumentRangeV4RealSamplePolicy policy,
+        DocumentRangeV4ActiveProfile activeProfile)
     {
         ArgumentNullException.ThrowIfNull(policy);
+        ArgumentNullException.ThrowIfNull(activeProfile);
         policy.Validate();
         var reportsRoot = Path.GetFullPath(Path.Combine(
             outputProjectRoot,
@@ -162,9 +166,19 @@ internal sealed record DocumentRangeV4RealSampleLayout(
             outputProjectRoot,
             reportsRoot,
             runRoot,
-            Path.GetFullPath(Path.Combine(reportsRoot, "locked-attempt.json")));
+            Path.GetFullPath(Path.Combine(
+                reportsRoot,
+                LockedAttemptFileName(activeProfile))));
         layout.EnsureOwnedDirectory(runRoot);
         return layout;
+    }
+
+    public static string LockedAttemptFileName(DocumentRangeV4ActiveProfile activeProfile)
+    {
+        ArgumentNullException.ThrowIfNull(activeProfile);
+        DocumentRangeV4SceneProfileLock.Validate(activeProfile);
+        return $"locked-attempt-v{activeProfile.Profile.ProfileVersion}-" +
+            $"{activeProfile.ConfigurationHash}.json";
     }
 
     public string AssertOwnedPath(string path)

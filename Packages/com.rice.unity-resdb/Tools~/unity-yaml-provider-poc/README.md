@@ -600,22 +600,25 @@ The revised formal run completed under report schema v2 and emitted distinct
 configuration hash
 `95fa2b200764b40e78dc4ca7de7aee48521cb7b12cba3d5f12ce98da37f288f2`.
 Separate review reproduced its canonical hash and resource ceiling and approved
-that exact candidate only for an explicit locking slice. No v2 profile is yet
-locked, no representative source is authorized, and Scene, Prefab, fallback,
-and publication behavior remain unchanged.
+that exact candidate only for an explicit locking slice. That slice now freezes
+the exact v2 payload; no representative source is authorized, and Scene,
+Prefab, fallback, and publication behavior remain unchanged.
 
 ## Document-range v4 locked Scene entry
 
-The reviewed generated candidate is frozen at:
+The revised reviewed candidate is frozen at:
 
 ```text
-docs/contracts/profiles/unity-yaml-document-range-v4-scene-review-v1.json
+docs/contracts/profiles/unity-yaml-document-range-v4-scene-review-v2.json
 ```
 
-It is accepted only by its exact profile id, version, and canonical
-configuration hash. Loading it promotes the candidate into a fresh
-process-local store for this adjudication; it does not configure or activate a
-production Provider route.
+It is accepted only as profile `generated-scene-profile-review-v2`, version
+`2`, with configuration hash
+`95fa2b200764b40e78dc4ca7de7aee48521cb7b12cba3d5f12ce98da37f288f2`.
+Loading it promotes the candidate into a fresh process-local store for this
+adjudication; it does not configure or activate a production Provider route.
+The v1 profile and its consumed `locked-attempt.json` remain immutable
+historical evidence and are not accepted by the current lock.
 
 Run the generated entry contract first:
 
@@ -632,6 +635,13 @@ Generated corpus and reports remain under:
 <output-unity-project>/Library/ResDB/reports/unity-yaml-provider-v1/document-range-v4/representative-scene-entry-contract/runs/<run-id>/
 ```
 
+The v2 generated entry contract passes all six fixtures and returns
+`ready_for_locked_document_range_v4_profile_v2_maximum_scene`. It proves exact
+profile identity, deterministic threshold selection, four independent Parser
+lanes on the largest generated fixture, complete locked digest coverage,
+zero-commit digest drift, profile-bound marker ownership, and terminal cleanup.
+It does not claim or execute the formal representative attempt.
+
 After a separate explicit authorization, the one-shot representative entry is:
 
 ```powershell
@@ -641,35 +651,33 @@ After a separate explicit authorization, the one-shot representative entry is:
   -ManifestPath '<output-unity-project>/Library/ResDB/<manifest>.json' `
   -VerificationPath '<output-unity-project>/Library/ResDB/<verification>.json' `
   -ComparisonAddendumPath '<output-unity-project>/Library/ResDB/<comparison-addendum>.json' `
+  -ExpectedConfigurationHash '95fa2b200764b40e78dc4ca7de7aee48521cb7b12cba3d5f12ce98da37f288f2' `
   -ConfirmLockedMaximumScene
 ```
 
 The runner deterministically selects the largest eligible locked Scene, claims
-one atomic attempt marker, and begins the 30-second complete-file deadline
-before opening source/meta handles. Before Parser start it reads only a bounded
-4096-byte classification prefix and bounded local boundary probes. Each final
-range owns one worker and one independent Parser; the integrity lane performs
-the complete strict UTF-8/envelope read and validates the independently locked
-standard SHA-256 before commit. More than 32 final ranges, unavailable
-resources, timeout, drift, integrity or reduction failure, and incomplete
-cleanup all fail with zero committed Facts and no retry, lane clamp, source
-copy, YAML fragment, or ordinary-Parser fallback.
+one atomic marker named with the exact profile version and full configuration
+hash, and begins the 80-second complete-file deadline before opening source/meta
+handles. The expected hash is a mandatory command input. Before Parser start it
+reads only a bounded 4096-byte classification prefix and bounded local boundary
+probes. Each final range owns one worker and one independent Parser; the
+integrity lane performs the complete strict UTF-8/envelope read and validates
+the independently locked standard SHA-256 before commit. More than 32 final
+ranges, unavailable resources, timeout, drift, integrity or reduction failure,
+and incomplete cleanup all fail with zero committed Facts and no retry, lane
+clamp, source copy, YAML fragment, or ordinary-Parser fallback.
 
 The source and `.meta` are opened read-only and revalidated after the attempt.
 All reports, staging, spill, logs, and the marker remain below the output
 project's `Library/ResDB`. The entry does not start Unity or AssetDatabase. A
 pass permits only a separate production-integration review.
 
-The one authorized representative attempt rejected this locked profile during
-bounded planning. At candidate ordinal 38, the configured 256 KiB before/after
-window contained no complete document boundary, so the runner returned
-`parallel_range_plan_failed` before starting a worker, Parser, or integrity
-lane. The same receipt estimated 470 ranges, while the locked source length and
-maximum merged-range limit require at least 443, independently exceeding the
-32-lane cap. No source copy, fragment, fallback, commit, spill, staging file, or
-identity change occurred. The consumed marker forbids an unchanged retry; a
-continuation requires a new reviewed profile identity and explicit
-authorization.
+No representative source has been read with the v2 lock and its formal
+profile/hash-scoped marker has not been created. The earlier v1 attempt remains
+rejected historical evidence: it failed bounded planning before any worker,
+Parser, integrity lane, source copy, fragment, fallback, commit, spill, staging
+file, or source identity change. Its consumed marker forbids a v1 retry and is
+never reused for v2.
 
 ## Bounded representative-sample adjudication
 

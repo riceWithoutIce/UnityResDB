@@ -420,7 +420,10 @@ review 已完成，但锁定 profile 在一次性代表性 planning 中同时暴
 2047 MiB 来源、绝对 target/window、稀疏 document、31/32/33 lane、高密度输出和完整资源
 故障路径；新 candidate 的 canonical hash 与资源算术已经独立复核，10,334,765,056-byte
 process ceiling 同时低于固定 16 GiB 校准边界和运行时 GC 进程内存上限。该 candidate 仅获准
-进入独立锁定切片；锁定前不读取新的代表性来源，且仍不启用生产 Scene、不扩展 Prefab。
+进入独立锁定切片。当前 v2 profile 已按 exact identity/hash 冻结，generated entry contract
+以 6/6 通过，并使用包含 profile version 与完整 hash 的新 marker 路径；旧 v1 marker 保持不变。
+下一步在读取代表性大型 Scene 前必须先通知并取得绑定新 hash 的明确授权；当前仍不启用生产
+Scene、不扩展 Prefab。
 `manual-large-scene/v1` 已具备资格但仍默认关闭，持续暴露
 `manual_required`、stale/unknown 和最后手动结果，并把未完成 Scene 覆盖记为 `DEFERRED`。
 

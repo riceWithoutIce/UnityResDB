@@ -119,7 +119,7 @@ $arguments.Add('--run-id')
 $arguments.Add($RunId)
 if ($Suite -eq 'DocumentRangeV4RealSample') {
     $profilePath = Join-Path $script:ProviderRepositoryRoot (
-        'docs\contracts\profiles\unity-yaml-document-range-v4-scene-review-v1.json')
+        'docs\contracts\profiles\unity-yaml-document-range-v4-scene-review-v2.json')
     if (-not (Test-Path -LiteralPath $profilePath -PathType Leaf)) {
         throw "The locked document-range v4 Scene profile is missing: $profilePath"
     }
@@ -158,8 +158,15 @@ $baseCommit = (& git -C $script:ProviderRepositoryRoot rev-parse HEAD).Trim()
 if ($LASTEXITCODE -ne 0) {
     $baseCommit = 'unknown'
 }
-$sourceStatus = @(& git -C $script:ProviderRepositoryRoot status --porcelain -- (
-    'Packages/com.rice.unity-resdb/Tools~/unity-yaml-provider-poc'))
+$sourceScope = @('Packages/com.rice.unity-resdb/Tools~/unity-yaml-provider-poc')
+if ($Suite -eq 'DocumentRangeV4RealSample') {
+    $sourceScope += 'Packages/com.rice.unity-resdb/Tools~/stable-reader-poc'
+    $sourceScope +=
+        'docs/contracts/profiles/unity-yaml-document-range-v4-scene-review-v1.json'
+    $sourceScope +=
+        'docs/contracts/profiles/unity-yaml-document-range-v4-scene-review-v2.json'
+}
+$sourceStatus = @(& git -C $script:ProviderRepositoryRoot status --porcelain -- $sourceScope)
 $sourceState = if ($LASTEXITCODE -eq 0 -and $sourceStatus.Count -eq 0) {
     'clean'
 } else {

@@ -9,7 +9,7 @@ namespace Rice.UnityResDB.UnityYamlProvider;
 internal sealed class DocumentRangeV4RealSampleRunner
 {
     private const string SuiteRevision =
-        "unity-yaml-document-range-v4-real-sample-slice-1";
+        "unity-yaml-document-range-v4-real-sample-slice-2";
     private const string ContractIdentity = "unity-yaml-document-range-parallelism/v4";
 
     public int Run(DocumentRangeV4RealSampleOptions options)
@@ -77,11 +77,12 @@ internal sealed class DocumentRangeV4RealSampleRunner
         var layout = DocumentRangeV4RealSampleLayout.Create(
             options.OutputProjectRoot,
             options.RunId,
-            policy);
+            policy,
+            activeProfile);
         if (policy.EnforceSingleAttempt)
         {
             layout.ClaimLockedAttempt(new DocumentRangeV4RealSampleAttemptMarker(
-                "unity-yaml-document-range-v4-locked-attempt-v1",
+                "unity-yaml-document-range-v4-locked-attempt-v2",
                 options.RunId,
                 DateTimeOffset.UtcNow,
                 activeProfile.Profile.ProfileId,
