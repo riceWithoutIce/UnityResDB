@@ -268,8 +268,8 @@ per-file timeout 时，应记录为明确的项目覆盖边界：该文件提交
 
 v1 拒绝已经使
 [Manual Large Scene v1](contracts/manual-large-scene-v1.md) fallback 获得启用资格，但尚未
-启用。v2 `PASS` 只进入独立的 integration planning；v2 `FAIL` 拒绝该版本。任一结果都不
-自动改变 manual policy。fallback 仍需显式、版本化启用，默认
+启用。当前 v4 Scene profile v2 的一次性代表性 `FAIL` 已拒绝该版本。该结果不自动改变
+manual policy。fallback 仍需显式、版本化启用，默认
 `large_scene_mode = automatic`，一次 timeout 或失败不能自动切换模式。`manual` 模式只把
 达到锁定阈值的 Scene 在 Parser admission 前标记为
 `manual_required`；它不是 `file_timeout`，不会自动重试。普通资产继续维护，旧 Scene Facts
@@ -420,10 +420,23 @@ review 已完成，但锁定 profile 在一次性代表性 planning 中同时暴
 2047 MiB 来源、绝对 target/window、稀疏 document、31/32/33 lane、高密度输出和完整资源
 故障路径；新 candidate 的 canonical hash 与资源算术已经独立复核，10,334,765,056-byte
 process ceiling 同时低于固定 16 GiB 校准边界和运行时 GC 进程内存上限。该 candidate 仅获准
-进入独立锁定切片。当前 v2 profile 已按 exact identity/hash 冻结，generated entry contract
+进入独立锁定切片。v2 profile 随后按 exact identity/hash 冻结，generated entry contract
 以 6/6 通过，并使用包含 profile version 与完整 hash 的新 marker 路径；旧 v1 marker 保持不变。
-下一步在读取代表性大型 Scene 前必须先通知并取得绑定新 hash 的明确授权；当前仍不启用生产
-Scene、不扩展 Prefab。
+绑定该 hash 的唯一一次代表性大型 Scene 验收已经执行并拒绝 profile v2：planning 成功产生
+15 个完整 document ranges，15 个独立 worker/Parser 全部并行启动且无 peer/shared-data-path
+等待，但 worker 8 在任一 range 完成前耗尽其确定性 worker-local spill 份额。其余 lanes 按合同
+取消，零 Facts 提交。该失败发生在 80 秒 deadline 与进程 Working Set 上限以内，因此不能归因为
+超时或内存压力，也不能把部分耗时解释为完整文件性能通过。15 个 worker 全部 join/dispose，
+所有资源账本平衡，临时产物清零，旧 active generation 和 source/meta identity 均保持不变。
+v2 one-shot marker 已消费，禁止同 hash 重试、调参或 fallback；当前仍不启用生产 Scene、不扩展
+Prefab。
+
+下一项保持 `OPEN`：先完成 generated-only spill capacity/observability 切片。失败报告必须在
+range 未完成时仍保留每 lane 的 spill budget、尝试/成功 reservation、实际写入、item count 与
+根因，并用明确 spill-capacity code 替代通用 `io_error`。新的容量模型必须覆盖代表性 range
+大小、document 与 Fact/diagnostic 密度、lane 数及负载偏斜，同时保持无共享 Parser 数据通道、
+零 partial commit 和完整回滚。不能根据单个现场失败直接提高 32 MiB；只有新 profile version/hash
+通过独立生成校准与资源评审后，才可再次申请代表性读取授权。
 `manual-large-scene/v1` 已具备资格但仍默认关闭，持续暴露
 `manual_required`、stale/unknown 和最后手动结果，并把未完成 Scene 覆盖记为 `DEFERRED`。
 

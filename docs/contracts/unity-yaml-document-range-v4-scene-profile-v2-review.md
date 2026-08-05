@@ -2,8 +2,10 @@
 
 Status: the first profile v2 candidate remains rejected. The second complete
 formal calibration candidate passed independent configuration and resource
-review and is now frozen as the exact v2 review profile. Its generated entry
-contract passes, but no representative-source read is authorized.
+review and was frozen as the exact v2 review profile. Its generated entry
+contract passed, but the single authorized representative-source attempt has
+now rejected the locked profile. Production Scene routing remains disabled and
+the existing manual policy remains unchanged.
 
 Reviewed calibration identity:
 
@@ -214,3 +216,77 @@ complete profile version and configuration hash. The old v1
 runner additionally requires the expected v2 configuration hash as an explicit
 command input. The generated contract does not create the formal v2 marker,
 execute a Maximum Scene, or broaden any activation boundary.
+
+## 9. One-shot representative result
+
+The separately authorized representative attempt used the exact locked profile
+identity and configuration hash. Evidence identity, source/meta locks, bounded
+prefix classification, Provider admission, and planning all passed. Planning
+created 15 complete-document ranges and admitted exactly 15 workers and 15
+independent Parsers. All 15 Parsers started, maximum concurrent Parser lanes was
+15, and the receipt recorded zero peer waits and zero shared data-path queues or
+locks.
+
+The attempt then failed before any worker completed. Worker 8 was the primary
+failure origin and reported `io_error` with the detail `The worker-local spill
+reservation is exhausted.` The 32 MiB session spill ceiling had been divided
+deterministically across the 15 worker-local ledgers. Sibling lanes and the
+integrity lane then observed bounded cancellation. No range receipt, reduction,
+or commit completed, and zero Facts were published.
+
+This was not a deadline or process-memory rejection. The attempt ended after
+13,722 ms against the locked 80-second deadline. Internally sampled peak Working
+Set was 444,067,840 bytes and the outer process guard observed 485,269,504 bytes,
+both well below the 10,334,765,056-byte profile ceiling. These partial-attempt
+numbers do not establish complete-file performance because the spill failure
+stopped all lanes before completion.
+
+Rollback completed. All 15 workers were joined and disposed, worker, session,
+and integrity resource ledgers were balanced, generated artifacts were removed,
+the previous active generation was preserved, and cleanup reported zero errors
+and zero outstanding artifacts. Source and meta identities remained stable. The
+historical v1 marker remained unchanged, and the new profile/hash-bound v2
+marker now records the consumed one-shot attempt.
+
+Review decision:
+
+```text
+reject_document_range_v4_scene_profile_v2
+```
+
+## 10. Representative decision consequences
+
+- The locked profile v2 is rejected for production Scene activation and cannot
+  be retried with the same identity or configuration hash.
+- The generated calibration and entry results remain valid generated evidence,
+  but they did not bound representative worker-local spill demand and cannot be
+  reinterpreted as a representative pass.
+- The 32 MiB spill ceiling cannot be raised from this single failure, and the
+  worker count, target range, deadline, or memory ceiling cannot be tuned for a
+  retry.
+- No Parser fallback, ordinary-route fallback, lane clamp, partial publication,
+  Prefab expansion, or automatic manual-mode transition is authorized.
+- Existing production and manual policies remain unchanged.
+
+## 11. Required next review slice
+
+Any continuation begins with generated evidence and a new profile version and
+configuration hash. Before another representative authorization can be
+considered, the next slice must:
+
+- retain per-lane spill-budget, attempted reservation, successful reservation,
+  bytes-written, item-count, and failure-origin telemetry even when no range
+  receipt completes;
+- replace the generic `io_error` surface with a reviewed, explicit spill-capacity
+  failure code while preserving the first initiating failure;
+- model deterministic spill capacity across range-size, document-density,
+  Fact/diagnostic-density, lane-count, and skewed-lane cases without introducing
+  a shared mutable Parser data path;
+- prove zero-commit cancellation, complete join/dispose, generated-artifact
+  removal, and active-generation preservation at exact and over-limit spill
+  boundaries; and
+- pass independent resource review before locking or reading another
+  representative source.
+
+No unchanged retry, direct parameter increase, representative-source read, or
+production integration belongs to that generated-only slice.

@@ -1052,6 +1052,49 @@ configuration hash. The marker uses schema
 reused by v2. Before any representative source is opened, advance notice and
 new authorization must name the exact v2 identity and hash.
 
+### 14.8 Profile v2 one-shot representative result
+
+The single authorized v2 representative attempt completed with status `failed`
+and decision `reject_document_range_v4_scene_profile_v2`. Evidence identity,
+source/meta locks, bounded prefix classification, Provider admission, and
+planning passed. The planner produced 15 complete-document ranges, and the
+one-shot start gate started exactly 15 workers and 15 independent Parsers. The
+receipt recorded a maximum of 15 concurrent Parser lanes with zero peer waits
+and zero shared data-path queues or locks.
+
+Worker 8 then became the primary failure origin before any range completed. It
+reported `io_error` with `The worker-local spill reservation is exhausted.` The
+profile's 32 MiB session spill ceiling had been divided deterministically across
+the 15 worker-local ledgers. The remaining workers and the integrity lane
+observed bounded cancellation, reduction did not run, and zero Facts were
+committed.
+
+The failure occurred after 13,722 ms, before the 80-second deadline. Internally
+sampled peak Working Set was 444,067,840 bytes and the external guard observed
+485,269,504 bytes, both below the 10,334,765,056-byte profile ceiling. These are
+partial-attempt measurements and do not prove complete-file performance.
+
+Rollback joined and disposed all 15 workers, balanced every worker, session,
+and integrity resource ledger, removed generated artifacts, preserved the
+previous active generation, and ended with zero cleanup errors or outstanding
+artifacts. Source and meta identities remained stable. The historical v1 marker
+is unchanged; the profile/hash-bound v2 marker now prevents an unchanged retry.
+
+The v2 profile is therefore not eligible for production activation. Generated
+calibration remains valid only as generated evidence and cannot override the
+representative spill failure. The spill ceiling, target range, worker count,
+deadline, and memory ceiling cannot be tuned for a retry, and no fallback,
+partial publication, Prefab expansion, or manual-policy transition is implied.
+
+Any continuation requires a generated-only spill-capacity and observability
+slice, independent review, a new profile version and configuration hash, and a
+new explicit representative authorization. That slice must preserve per-lane
+attempted/reserved/written spill telemetry on failure, expose a specific
+spill-capacity code rather than generic `io_error`, cover density and skew at
+representative range sizes and lane counts, and retain the existing no-shared-
+data-path and complete rollback invariants. The 32 MiB value cannot be raised
+from this single representative result.
+
 ## 15. Prefab and later Provider expansion
 
 Prefab is the next independent candidate because it is structured Unity YAML,
