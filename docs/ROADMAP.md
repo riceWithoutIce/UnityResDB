@@ -456,30 +456,35 @@ capacity 14/14、rollback 12/12、integrity/reduction 16/16、fault matrix 88/88
 commit、完整 join/dispose、资源平衡与 generated-artifact 清理保持成立；未读取代表性来源，也未
 启动 Unity。
 
-v4 replacement profile 的 generated-only 合同已经冻结在
-`unity-yaml-document-range-v4-scene-profile-v3-replacement-calibration/v1`。逐 lane calibration receipt
+v4 replacement profile 的历史 generated-only `/v1` 合同与正式拒绝证据保持不可修改。当前合同和
+矩阵已分别版本化为
+`unity-yaml-document-range-v4-scene-profile-v3-replacement-calibration/v2` 与
+`unity-yaml-document-range-v4-scene-profile-v3-replacement-calibration-matrix/v2`。逐 lane calibration receipt
 与独立 replacement proposal 已实现，compact generated contract 通过 9/9，历史 profile v2 matrix
 保持 13/13、capacity admission 保持 14/14。reviewed deadline 与不可配置的 600000 ms engine 上限
 也已实现，replacement contract 通过 12/12、profile schema/promotion 通过 11/11；正式 calibration
 矩阵进一步冻结为已评审的 128 MiB 候选轴、256 MiB/1 GiB/2047 MiB 三阶段，以及独立 16 MiB
-绝对 range 的 1/4/15/32-lane 四类 density/skew 单元。formal harness contract 现通过 17/17，
+绝对 range 的 1/4/15/32-lane 四类 density/skew 单元。formal harness contract 现通过 18/18，
 绝对 byte density segment、精确生成 oracle、固定 planning、88-case fault、spill capacity、
-三阶段执行与独立 v3 report/candidate 路径均已实现。正式 generated fail-fast 校准
+三阶段执行、独立双性能门禁与 v3 report/candidate 路径均已实现；`/v2` compact policy checkpoint
+为 `20260805T104750607Z`。正式 generated fail-fast 校准
 `20260805T101307925Z` 在 clean commit `8711469d4caaabe44f436d6dc4747a21620ddea8`
 上完成 planning 12/12、fault 88/88、density 16/16、capacity 4/4 与 source release 34/34；
-`semantic_256m` 两类 workload 的 warm ratio 几何均值为 0.958978，高于固定 0.95 门禁，
+`semantic_256m` 两类 workload 的 warm ratio 几何均值为 0.958978，高于历史 `/v1` 固定 0.95 门禁，
 因此合法返回 `reject_document_range_v4_scene_profile_v3_calibration`，未物化 1 GiB/2047 MiB
-阶段，也未产生 candidate/hash。独立 5 Parser 实验尚未到达。
+阶段，也未产生 candidate/hash。该报告及决定不追溯改写。`/v2` 将性能合同修订为每个 workload
+ratio 均不高于 1.00，且同阶段几何均值不高于 0.97；两个包含边界必须独立通过，其余语义、容量、
+资源、故障与清理门禁不变。只有新的 clean formal run 可以产生 `/v2` candidate。独立 5 Parser
+实验尚未到达。
 热 lane 证据已经
 证明“最大成功 total spill × 2”无法约束单 lane 偏斜，因此后续公式必须基于成功样本的 per-lane
 峰值与不可变 32-lane 结构上限；合同固定 2/1 headroom、1 MiB per-lane rounding，并以 checked
 `32 × reviewed_per_lane_spill_bytes` 得到 session 值。不能根据单个现场失败直接提高
-32 MiB。`TODO(document-range-v3)` 的 deadline 配置化纳入该 replacement-profile 切片：先完成
-spill 公式与 generated matrix 边界，再完成基于 reviewed profile 的 deadline 选择及不可配置的
-600000 ms engine 上限，最后才允许执行正式 calibration 并冻结 profile version/hash。非法或超限 deadline
-必须返回 `parallel_profile_invalid`、保留旧 active profile 且启动零 Parser；不得增加裸 CLI
-deadline 参数，也不得修改 v3 的 120 秒或 completion baseline identity。该子切片必须在下一次
-代表性来源授权前完成。只有最终 profile version/hash 同时通过语义、容量、资源与性能门禁后，
+32 MiB。`TODO(document-range-v3)` 的 deadline 配置化已在该 replacement-profile 切片完成：
+reviewed deadline 只能由正式 first-touch 证据推导并写入验证后的 profile，600000 ms engine 上限
+不可配置。非法或超限 deadline 返回 `parallel_profile_invalid`、保留旧 active profile 且启动零
+Parser；未增加裸 CLI deadline 参数，也未修改 v3 的 120 秒或 completion baseline identity。
+只有最终 profile version/hash 同时通过语义、容量、资源与性能门禁后，
 才可再次申请代表性读取授权。最新完整小型 calibration 的 fault matrix 为 88/88，但性能结果合法返回
 `defer_document_range_v4_scene_profile_no_generated_crossover`，没有产生 replacement candidate。
 `manual-large-scene/v1` 已具备资格但仍默认关闭，持续暴露

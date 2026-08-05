@@ -7,9 +7,9 @@ internal sealed class DocumentRangeV4SceneProfileV3CalibrationRunner
     public const string Mode =
         "document-range-v4-scene-profile-v3-generated-calibration";
     internal const string SuiteRevision =
-        "unity-yaml-document-range-v4-scene-profile-v3-calibration-slice-2";
+        "unity-yaml-document-range-v4-scene-profile-v3-calibration-slice-3";
     internal const string ReportSchema =
-        "unity-yaml-document-range-v4-scene-profile-v3-calibration-report-v1";
+        "unity-yaml-document-range-v4-scene-profile-v3-calibration-report-v2";
     private const long Kibibyte = 1024;
     private const long Mebibyte = 1024 * 1024;
     private const long Gibibyte = 1024 * Mebibyte;
@@ -213,6 +213,9 @@ internal sealed class DocumentRangeV4SceneProfileV3CalibrationRunner
                 .CandidateActivationThresholdBytes,
             DocumentRangeV4SceneProfileV3ReplacementMatrix.CandidateAxes,
             DocumentRangeV4SceneProfileV3ReplacementMatrix.FormulaInputs,
+            DocumentRangeV4SceneProfileV3ReplacementMatrix.WorkloadWarmWallRatioLimit,
+            DocumentRangeV4SceneProfileV3ReplacementMatrix
+                .StageGeometricMeanWarmWallRatioLimit,
             EngineMaximumDeadlineMilliseconds,
             MaximumGeneratedSourceBytes(),
             CaptureEnvironment(outputProjectRoot),
@@ -554,35 +557,67 @@ internal sealed class DocumentRangeV4SceneProfileV3CalibrationRunner
                 $"{value.Workload.VariantId}:{failure}"))
             .ToList();
         AddFailure(failures, cells.Count != 2, "stage_workload_count");
-        var ratios = cells.Select(value => value.WarmWallRatio)
-            .Where(value => value is > 0)
-            .Select(value => value!.Value)
-            .ToArray();
-        AddFailure(failures, ratios.Length != cells.Count, "stage_warm_ratio_coverage");
-        double? geometricMean = ratios.Length == 0 ? null : GeometricMean(ratios);
-        var ratioLimit = string.Equals(
-            definition.StageId,
-            "semantic_256m",
-            StringComparison.Ordinal)
-                ? 0.95
-                : 1.00;
-        AddFailure(failures, geometricMean == null || geometricMean > ratioLimit,
-            "stage_performance_crossover");
+        var performance = EvaluateStagePerformance(cells);
+        failures.AddRange(performance.GateFailures);
         var receipt = new DocumentRangeV4SceneProfileV3ExecutionStageReceipt(
             definition.StageId,
             definition.SourceBytes,
             definition.AttemptsPerRoute,
             definition.RequiredStageId,
-            ratioLimit,
-            geometricMean,
+            DocumentRangeV4SceneProfileV3ReplacementMatrix.WorkloadWarmWallRatioLimit,
+            DocumentRangeV4SceneProfileV3ReplacementMatrix
+                .StageGeometricMeanWarmWallRatioLimit,
+            performance.MaximumWarmWallRatio,
+            performance.GeometricMeanWarmWallRatio,
             failures.Count == 0,
             cells,
             failures.Distinct(StringComparer.Ordinal).ToArray());
         stages.Add(receipt);
         Console.WriteLine(
             $"Completed {definition.StageId}: {(receipt.Passed ? "pass" : "fail")}, " +
-            $"warm ratio {geometricMean?.ToString("F3") ?? "n/a"}.");
+            $"warm ratio {performance.GeometricMeanWarmWallRatio?.ToString("F3") ?? "n/a"}.");
         return receipt;
+    }
+
+    internal static (
+        double? MaximumWarmWallRatio,
+        double? GeometricMeanWarmWallRatio,
+        IReadOnlyList<string> GateFailures) EvaluateStagePerformance(
+            IReadOnlyList<DocumentRangeV4CalibrationCell> cells)
+    {
+        ArgumentNullException.ThrowIfNull(cells);
+        var failures = new List<string>();
+        var ratios = new List<double>(cells.Count);
+        foreach (var cell in cells)
+        {
+            if (cell.WarmWallRatio is not { } ratio ||
+                !double.IsFinite(ratio) || ratio <= 0)
+            {
+                continue;
+            }
+
+            ratios.Add(ratio);
+            AddFailure(
+                failures,
+                ratio > DocumentRangeV4SceneProfileV3ReplacementMatrix
+                    .WorkloadWarmWallRatioLimit,
+                $"{cell.Workload.VariantId}:workload_performance_regression");
+        }
+
+        AddFailure(failures, ratios.Count != cells.Count, "stage_warm_ratio_coverage");
+        double? geometricMean = ratios.Count == cells.Count && ratios.Count > 0
+            ? GeometricMean(ratios)
+            : null;
+        AddFailure(
+            failures,
+            geometricMean is not > 0 || !double.IsFinite(geometricMean.Value) ||
+                geometricMean > DocumentRangeV4SceneProfileV3ReplacementMatrix
+                    .StageGeometricMeanWarmWallRatioLimit,
+            "stage_geometric_mean_performance_regression");
+        return (
+            ratios.Count == 0 ? null : ratios.Max(),
+            geometricMean,
+            failures.Distinct(StringComparer.Ordinal).ToArray());
     }
 
     private static IReadOnlyList<string> ValidateSpillCell(
@@ -656,7 +691,10 @@ internal sealed class DocumentRangeV4SceneProfileV3CalibrationRunner
                 value.CompleteFileDeadlineMilliseconds !=
                     EngineMaximumDeadlineMilliseconds),
             "execution_deadline_boundary");
-        AddFailure(failures, cell.WarmWallRatio is not > 0, "warm_ratio_missing");
+        AddFailure(
+            failures,
+            cell.WarmWallRatio is not { } ratio || !double.IsFinite(ratio) || ratio <= 0,
+            "warm_ratio_missing");
         return cell with
         {
             GateFailures = failures.Distinct(StringComparer.Ordinal).ToArray()

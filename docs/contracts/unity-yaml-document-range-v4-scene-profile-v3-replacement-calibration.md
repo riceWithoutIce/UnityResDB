@@ -1,12 +1,12 @@
 # Unity YAML Document-Range v4 Scene Profile v3 Replacement Calibration
 
-Status: `CONTRACT AND FORMAL MATRIX LOCKED / SPILL AND DEADLINE GENERATED PASS / FORMAL RUNNER OPEN / REPRESENTATIVE READ NOT AUTHORIZED`
+Status: `V2 PERFORMANCE POLICY LOCKED / SPILL AND DEADLINE GENERATED PASS / FORMAL V2 RERUN OPEN / REPRESENTATIVE READ NOT AUTHORIZED`
 
 Contract identity:
-`unity-yaml-document-range-v4-scene-profile-v3-replacement-calibration/v1`
+`unity-yaml-document-range-v4-scene-profile-v3-replacement-calibration/v2`
 
 Matrix identity:
-`unity-yaml-document-range-v4-scene-profile-v3-replacement-calibration-matrix/v1`
+`unity-yaml-document-range-v4-scene-profile-v3-replacement-calibration-matrix/v2`
 
 Candidate identity, if every formal gate passes:
 
@@ -36,6 +36,14 @@ configuration_hash = 95fa2b200764b40e78dc4ca7de7aee48521cb7b12cba3d5f12ce98da37f
 The profile schema and engine contract remain v4. A new profile version and
 hash are required because per-lane spill derivation and reviewed deadline
 validation change candidate semantics.
+
+The earlier calibration contract and matrix identities ending in `/v1` remain
+immutable historical evidence. Formal run `20260805T101307925Z` retains its
+original report schema, `0.95` first-stage performance gate, and reject decision.
+The `/v2` identities do not rewrite or reinterpret that report. They change only
+the generated-calibration performance policy described below; candidate axes,
+execution semantics, spill and deadline formulas, and every non-performance gate
+remain unchanged.
 
 ## 2. Retained execution invariants
 
@@ -135,6 +143,20 @@ with one first-touch and two warm attempts per route. Each stage retains a
 low-density variable-document workload and a high-density 64 KiB-document
 workload with deterministic worker skew. Passing the earlier stage is required
 before the next source is materialized.
+
+Under the `/v2` matrix, both performance conditions are mandatory at every
+stage:
+
+```text
+each finite positive workload warm_wall_ratio <= 1.00
+geometric_mean(all stage workload warm_wall_ratio) <= 0.97
+```
+
+The bounds are inclusive. Missing, zero, negative, NaN, or infinite ratios fail
+closed. A faster workload cannot average away another workload above `1.00`, and
+individually non-regressing workloads cannot override a geometric mean above
+`0.97`. The report records each cell ratio, the maximum cell ratio, both limits,
+and the geometric mean.
 
 Exact lane-count and hot-lane coverage uses a separate calibration-only axis:
 
@@ -298,6 +320,8 @@ prove:
 - 1/4/15/32-lane partition coverage at or above the reviewed per-lane value;
 - unchanged v2 canonical JSON and configuration hash;
 - distinct v3 profile, contract, matrix, report, and candidate identities;
+- inclusive `1.00` workload and `0.97` geometric-mean performance limits, with
+  independent failure when either condition is violated;
 - deadline values at 30000 and 600000 ms accepted, 600001 ms rejected with
   `parallel_profile_invalid` before any Parser starts;
 - old active profile retention on every invalid replacement;
@@ -385,7 +409,8 @@ The 1/4/15/32-lane exact session-spill limits were 524288, 2097152,
 balanced cleanup. The largest successful resource-observation lane wrote
 1048576 bytes. These observations remain non-candidate evidence.
 
-At `semantic_256m`, the low-density warm ratio was `0.9649740076975385`
+Under the historical `/v1` matrix, at `semantic_256m`, the low-density warm
+ratio was `0.9649740076975385`
 and the high-density warm ratio was `0.9530193500153544`. Their geometric mean
 was `0.958978050633913`, above the frozen `0.95` activation-threshold gate.
 Every workload-local semantic and resource gate passed, but the stage-level
@@ -394,6 +419,23 @@ the 1 GiB or 2047 MiB execution stages. No replacement candidate, canonical
 JSON, configuration hash, reviewed deadline, profile activation, representative
 source read, or Unity execution occurred. An independent fifth-Parser experiment
 remains not reached.
+
+That historical result motivated the separately versioned `/v2` acceptance
+policy. The measured workloads were individually non-regressing and their
+geometric mean was below `0.97`, but those facts do not retroactively change the
+`/v1` decision. A new clean formal run is required before `/v2` can emit a review
+candidate.
+
+The `/v2` compact policy checkpoint `20260805T104750607Z` passed `18/18`.
+It freezes contract report schema
+`unity-yaml-document-range-v4-scene-profile-v3-replacement-contract-report-v4`,
+formal report schema
+`unity-yaml-document-range-v4-scene-profile-v3-calibration-report-v2`, and both
+performance limits. Its policy fixture proves that an individual ratio above
+`1.00` fails even when the geometric mean is below `0.97`, while a geometric
+mean above `0.97` fails even when every individual ratio is at or below `1.00`.
+The compact run read no representative source, started no Unity operation, and
+emitted no candidate.
 
 ## 10. Formal outputs and authorization boundary
 

@@ -247,16 +247,18 @@ v3 path without reopening that historical attempt. It preserves the 4-worker,
 128 MiB target-range, 1 GiB spill, 1 GiB Working Set, identity, reduction, and
 cleanup boundaries. Its only changed limit is a fixed 600-second measurement
 safety deadline, protected by a 660-second external cleanup guard. Neither the
-PowerShell wrapper nor the CLI accepts a runtime deadline value; configurable
-deadline selection remains a reviewed follow-up. It is scheduled in the v4
-replacement-profile slice after the per-lane spill formula and generated
-matrix boundaries are defined, but before the final calibration candidate and
-canonical hash are frozen. The implementation must accept only a reviewed
-profile value below a non-configurable engine ceiling, fail closed with the old
-active profile retained, and add no raw deadline argument.
+PowerShell wrapper nor the CLI accepts a runtime deadline value. The reviewed
+follow-up is implemented in the v4 replacement profile: the deadline is derived
+from formal first-touch evidence, stored only in a validated profile, bounded by
+the non-configurable 600000 ms engine ceiling, and rejected before Parser start
+with the old active profile retained. No raw deadline argument was added.
 
-The replacement contract is now fixed at
-`unity-yaml-document-range-v4-scene-profile-v3-replacement-calibration/v1`.
+The current replacement contract is fixed at
+`unity-yaml-document-range-v4-scene-profile-v3-replacement-calibration/v2`.
+The historical `/v1` contract and matrix remain immutable with their original
+formal rejection. The `/v2` policy requires every workload warm ratio to remain
+at or below `1.00` and each stage geometric mean to remain at or below `0.97`;
+both inclusive gates must pass independently.
 It derives spill from the maximum successful worker-local receipt with 2/1
 headroom and 1 MiB per-lane rounding, reserves against all 32 structural lanes,
 and fixes the non-configurable deadline ceiling at 600000 ms. The lane-receipt
@@ -275,10 +277,12 @@ The formal v3 matrix keeps the reviewed 128 MiB candidate range axis and the
 16 MiB absolute calibration axis creates exact 1/4/15/32-lane balanced,
 Fact-hot, diagnostic-hot, and combined-hot cells. That supplemental axis feeds
 only resource evidence and cannot replace the candidate target configuration.
-The expanded compact harness contract passes 17/17, including exact mapping of
-every hot lane to an absolute byte segment and the minimum exact session-spill
-boundary. The independent formal runner was implemented before the adjudication
-recorded below.
+The expanded compact harness contract passes 18/18, including exact mapping of
+every hot lane to an absolute byte segment, the minimum exact session-spill
+boundary, and independent enforcement of the per-workload and geometric-mean
+performance limits. The `/v2` policy checkpoint is `20260805T104750607Z`. The
+independent formal runner was implemented before the adjudication recorded
+below.
 
 Run the formal generated calibration explicitly:
 
@@ -302,13 +306,18 @@ semantic/performance stages. Only a complete pass may write
 `scene-profile-review-v3-candidate.json`; that file remains an unpromoted review
 artifact and grants no representative-source authorization.
 
-Formal run `20260805T101307925Z` completed the fixed planning, fault, density,
-capacity, and cleanup gates, then rejected the candidate at `semantic_256m`.
+Historical `/v1` formal run `20260805T101307925Z` completed the fixed planning,
+fault, density, capacity, and cleanup gates, then rejected the candidate at
+`semantic_256m`.
 The two workload warm ratios produced geometric mean `0.958978`, above the
 frozen `0.950000` gate. The dependency boundary correctly skipped the 1 GiB and
 2047 MiB stages; the fail-fast run took `327.912` seconds. No candidate or
 configuration hash was emitted, and no representative source or Unity operation
 occurred.
+
+That report remains unchanged. Its two workload ratios are each below `1.00`
+and their geometric mean is below the `/v2` limit of `0.97`, but a new clean
+`/v2` formal run is required before later stages or a candidate can be reached.
 
 The generated `DocumentRangeV3RealSample` suite now covers both historical and
 completion identities and passes 9/9 without reading a representative source.

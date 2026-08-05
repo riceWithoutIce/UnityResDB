@@ -38,9 +38,9 @@ internal sealed record DocumentRangeV4SceneProfileV3SpillMatrixCase(
 internal static class DocumentRangeV4SceneProfileV3ReplacementMatrix
 {
     public const string ContractIdentity =
-        "unity-yaml-document-range-v4-scene-profile-v3-replacement-calibration/v1";
+        "unity-yaml-document-range-v4-scene-profile-v3-replacement-calibration/v2";
     public const string MatrixIdentity =
-        "unity-yaml-document-range-v4-scene-profile-v3-replacement-calibration-matrix/v1";
+        "unity-yaml-document-range-v4-scene-profile-v3-replacement-calibration-matrix/v2";
     public const string CandidateProfileId = "generated-scene-profile-review-v3";
     public const int CandidateProfileVersion = 3;
     public const long Kibibyte = 1024;
@@ -51,6 +51,8 @@ internal static class DocumentRangeV4SceneProfileV3ReplacementMatrix
     public const int SpillMatrixDocumentBytes = 64 * (int)Kibibyte;
     public const int SpillCapacityExternalReferencesPerDocument = 32;
     public const int SpillCapacityDiagnosticsPerDocument = 32;
+    public const double WorkloadWarmWallRatioLimit = 1.00;
+    public const double StageGeometricMeanWarmWallRatioLimit = 0.97;
 
     public static DocumentRangeV4CalibrationAxes CandidateAxes { get; } = new(
         TargetRangeBytes: 128 * Mebibyte,

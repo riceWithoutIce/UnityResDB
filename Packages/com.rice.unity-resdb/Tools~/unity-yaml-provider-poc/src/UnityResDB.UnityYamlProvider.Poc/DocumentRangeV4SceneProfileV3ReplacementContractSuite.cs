@@ -5,9 +5,9 @@ namespace Rice.UnityResDB.UnityYamlProvider;
 internal sealed class DocumentRangeV4SceneProfileV3ReplacementContractRunner
 {
     private const string SuiteRevision =
-        "unity-yaml-document-range-v4-scene-profile-v3-replacement-contract-slice-7";
+        "unity-yaml-document-range-v4-scene-profile-v3-replacement-contract-slice-8";
     private const string ReportSchema =
-        "unity-yaml-document-range-v4-scene-profile-v3-replacement-contract-report-v3";
+        "unity-yaml-document-range-v4-scene-profile-v3-replacement-contract-report-v4";
     private const string ReadyDecision =
         "ready_for_document_range_v4_scene_profile_v3_formal_calibration_implementation";
     private const string StopDecision =
@@ -40,6 +40,9 @@ internal sealed class DocumentRangeV4SceneProfileV3ReplacementContractRunner
                 "unknown",
             DocumentRangeV4ProfileCodec.StructuralLaneLimit,
             DocumentRangeV4SceneProfileV3ReplacementMatrix.FormulaInputs,
+            DocumentRangeV4SceneProfileV3ReplacementMatrix.WorkloadWarmWallRatioLimit,
+            DocumentRangeV4SceneProfileV3ReplacementMatrix
+                .StageGeometricMeanWarmWallRatioLimit,
             decision,
             RepresentativeSourceExecuted: false,
             UnityExecuted: false,
@@ -79,6 +82,8 @@ internal sealed class DocumentRangeV4SceneProfileV3ReplacementContractRunner
             ("replacement_identity_and_formula_inputs_are_frozen", IdentityIsFrozen),
             ("formal_candidate_axes_and_execution_stages_are_frozen",
                 FormalCandidateMatrixIsFrozen),
+            ("formal_performance_policy_requires_each_workload_and_mean",
+                FormalPerformancePolicyIsFrozen),
             ("formal_spill_matrix_covers_required_lane_density_and_skew_axes",
                 FormalSpillMatrixIsComplete),
             ("formal_runner_maps_absolute_segments_and_distinct_evidence",
@@ -136,9 +141,9 @@ internal sealed class DocumentRangeV4SceneProfileV3ReplacementContractRunner
         var inputs = DocumentRangeV4SceneProfileV3ReplacementMatrix.FormulaInputs;
         Require(
             DocumentRangeV4SceneProfileV3ReplacementMatrix.ContractIdentity ==
-                "unity-yaml-document-range-v4-scene-profile-v3-replacement-calibration/v1" &&
+                "unity-yaml-document-range-v4-scene-profile-v3-replacement-calibration/v2" &&
             DocumentRangeV4SceneProfileV3ReplacementMatrix.MatrixIdentity ==
-                "unity-yaml-document-range-v4-scene-profile-v3-replacement-calibration-matrix/v1" &&
+                "unity-yaml-document-range-v4-scene-profile-v3-replacement-calibration-matrix/v2" &&
             DocumentRangeV4SceneProfileV3ReplacementMatrix.CandidateProfileId ==
                 "generated-scene-profile-review-v3" &&
             DocumentRangeV4SceneProfileV3ReplacementMatrix.CandidateProfileVersion == 3,
@@ -204,6 +209,56 @@ internal sealed class DocumentRangeV4SceneProfileV3ReplacementContractRunner
                     "explicit_over_limit"
                 }),
             "The fixed candidate planning review matrix drifted.");
+    }
+
+    private static void FormalPerformancePolicyIsFrozen()
+    {
+        Require(
+            DocumentRangeV4SceneProfileV3ReplacementMatrix.WorkloadWarmWallRatioLimit ==
+                1.00 &&
+            DocumentRangeV4SceneProfileV3ReplacementMatrix
+                .StageGeometricMeanWarmWallRatioLimit == 0.97,
+            "The replacement performance policy limits drifted.");
+
+        DocumentRangeV4CalibrationCell Cell(string id, double ratio) =>
+            CreateCell(id, Mebibyte) with { WarmWallRatio = ratio };
+
+        var accepted = DocumentRangeV4SceneProfileV3CalibrationRunner
+            .EvaluateStagePerformance(new[]
+            {
+                Cell("inclusive_workload_limit", 1.00),
+                Cell("accepted_mean", 0.90)
+            });
+        Require(accepted.GateFailures.Count == 0 &&
+                accepted.MaximumWarmWallRatio == 1.00 &&
+                accepted.GeometricMeanWarmWallRatio is <= 0.97,
+            "The inclusive workload limit did not pass the replacement policy.");
+
+        var workloadRegression = DocumentRangeV4SceneProfileV3CalibrationRunner
+            .EvaluateStagePerformance(new[]
+            {
+                Cell("regressed_workload", 1.01),
+                Cell("faster_workload", 0.90)
+            });
+        Require(workloadRegression.GeometricMeanWarmWallRatio is <= 0.97 &&
+                workloadRegression.GateFailures.SequenceEqual(new[]
+                {
+                    "regressed_workload:workload_performance_regression"
+                }),
+            "A workload regression was hidden by an acceptable geometric mean.");
+
+        var meanRegression = DocumentRangeV4SceneProfileV3CalibrationRunner
+            .EvaluateStagePerformance(new[]
+            {
+                Cell("mean_regression_a", 0.98),
+                Cell("mean_regression_b", 0.98)
+            });
+        Require(meanRegression.MaximumWarmWallRatio is <= 1.00 &&
+                meanRegression.GateFailures.SequenceEqual(new[]
+                {
+                    "stage_geometric_mean_performance_regression"
+                }),
+            "An above-limit geometric mean passed the replacement policy.");
     }
 
     private static void FormalSpillMatrixIsComplete()
@@ -318,7 +373,7 @@ internal sealed class DocumentRangeV4SceneProfileV3ReplacementContractRunner
             DocumentRangeV4SceneProfileV3CalibrationRunner.Mode ==
                 "document-range-v4-scene-profile-v3-generated-calibration" &&
             DocumentRangeV4SceneProfileV3CalibrationRunner.ReportSchema ==
-                "unity-yaml-document-range-v4-scene-profile-v3-calibration-report-v1" &&
+                "unity-yaml-document-range-v4-scene-profile-v3-calibration-report-v2" &&
             DocumentRangeV4SceneProfileV3CalibrationReportWriter.JsonFileName ==
                 "document-range-v4-scene-profile-v3-calibration.json" &&
             DocumentRangeV4SceneProfileV3CalibrationReportWriter.CandidateFileName ==

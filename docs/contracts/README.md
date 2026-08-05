@@ -16,6 +16,7 @@ These contracts freeze protocol and query behavior before later storage and MCP 
 - [Unity YAML Document-Range v4 profile candidate JSON Schema](unity-yaml-document-range-profile-v4.schema.json)
 - [Unity YAML Document-Range v4 Scene profile v2 calibration contract](unity-yaml-document-range-v4-scene-profile-v2-calibration.md)
 - [Unity YAML Document-Range v4 Scene profile v2 review](unity-yaml-document-range-v4-scene-profile-v2-review.md)
+- [Unity YAML Document-Range v4 Scene profile v3 replacement calibration](unity-yaml-document-range-v4-scene-profile-v3-replacement-calibration.md)
 - [Manual Large Scene v1 contract](manual-large-scene-v1.md)
 - [Project Service Lifecycle v1 contract](project-service-lifecycle-v1.md)
 - [Watcher Aggregation v1 contract](watcher-aggregation-v1.md)

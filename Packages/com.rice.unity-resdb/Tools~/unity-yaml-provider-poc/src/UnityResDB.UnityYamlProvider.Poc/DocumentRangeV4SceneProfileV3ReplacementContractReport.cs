@@ -17,6 +17,8 @@ internal sealed record DocumentRangeV4SceneProfileV3ReplacementContractReport(
     string SourceState,
     int StructuralLaneLimit,
     DocumentRangeV4ReplacementFormulaInputs FormulaInputs,
+    double WorkloadWarmWallRatioLimit,
+    double StageGeometricMeanWarmWallRatioLimit,
     string Decision,
     bool RepresentativeSourceExecuted,
     bool UnityExecuted,
@@ -67,6 +69,12 @@ internal static class DocumentRangeV4SceneProfileV3ReplacementContractReportWrit
         builder.AppendLine(
             $"- Engine maximum deadline: `" +
             $"{report.FormulaInputs.EngineMaximumDeadlineMilliseconds} ms`");
+        builder.AppendLine(
+            $"- Workload warm wall ratio limit: `" +
+            $"{report.WorkloadWarmWallRatioLimit.ToString("F3", CultureInfo.InvariantCulture)}`");
+        builder.AppendLine(
+            $"- Stage geometric mean ratio limit: `" +
+            $"{report.StageGeometricMeanWarmWallRatioLimit.ToString("F3", CultureInfo.InvariantCulture)}`");
         builder.AppendLine("- Representative source executed: `false`");
         builder.AppendLine("- Unity executed: `false`");
         builder.AppendLine("- Profile candidate emitted: `false`");

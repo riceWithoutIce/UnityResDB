@@ -60,7 +60,9 @@ internal sealed record DocumentRangeV4SceneProfileV3ExecutionStageReceipt(
     long SourceBytes,
     int AttemptsPerRoute,
     string? RequiredStageId,
-    double WarmWallRatioLimit,
+    double WorkloadWarmWallRatioLimit,
+    double GeometricMeanWarmWallRatioLimit,
+    double? MaximumWarmWallRatio,
     double? GeometricMeanWarmWallRatio,
     bool Passed,
     IReadOnlyList<DocumentRangeV4CalibrationCell> Cells,
@@ -106,6 +108,8 @@ internal sealed record DocumentRangeV4SceneProfileV3CalibrationReport(
     long CandidateActivationThresholdBytes,
     DocumentRangeV4CalibrationAxes CandidateAxes,
     DocumentRangeV4ReplacementFormulaInputs FormulaInputs,
+    double WorkloadWarmWallRatioLimit,
+    double StageGeometricMeanWarmWallRatioLimit,
     long EngineMaximumDeadlineMilliseconds,
     long MaximumGeneratedSourceBytes,
     DocumentRangeV4CalibrationEnvironment Environment,
@@ -182,6 +186,12 @@ internal static class DocumentRangeV4SceneProfileV3CalibrationReportWriter
         builder.AppendLine($"- Base commit: `{report.BaseCommit}` ({report.SourceState})");
         builder.AppendLine(
             $"- Maximum generated source: `{FormatMiB(report.MaximumGeneratedSourceBytes)} MiB`");
+        builder.AppendLine(
+            $"- Workload warm wall ratio limit: `" +
+            $"{report.WorkloadWarmWallRatioLimit.ToString("F3", CultureInfo.InvariantCulture)}`");
+        builder.AppendLine(
+            $"- Stage geometric mean ratio limit: `" +
+            $"{report.StageGeometricMeanWarmWallRatioLimit.ToString("F3", CultureInfo.InvariantCulture)}`");
         builder.AppendLine("- Representative source executed: `false`");
         builder.AppendLine("- Unity executed: `false`");
         builder.AppendLine();
@@ -207,14 +217,17 @@ internal static class DocumentRangeV4SceneProfileV3CalibrationReportWriter
         builder.AppendLine();
         builder.AppendLine("## Staged execution");
         builder.AppendLine();
-        builder.AppendLine("| Stage | Cells | Ratio | Limit | Result |");
-        builder.AppendLine("| --- | ---: | ---: | ---: | --- |");
+        builder.AppendLine(
+            "| Stage | Cells | Max ratio | Cell limit | Geometric mean | Mean limit | Result |");
+        builder.AppendLine("| --- | ---: | ---: | ---: | ---: | ---: | --- |");
         foreach (var stage in report.ExecutionStages)
         {
             builder.AppendLine(
                 $"| `{Escape(stage.StageId)}` | {stage.Cells.Count} | " +
+                $"{FormatRatio(stage.MaximumWarmWallRatio)} | " +
+                $"{stage.WorkloadWarmWallRatioLimit.ToString("F3", CultureInfo.InvariantCulture)} | " +
                 $"{FormatRatio(stage.GeometricMeanWarmWallRatio)} | " +
-                $"{stage.WarmWallRatioLimit.ToString("F3", CultureInfo.InvariantCulture)} | " +
+                $"{stage.GeometricMeanWarmWallRatioLimit.ToString("F3", CultureInfo.InvariantCulture)} | " +
                 $"{Pass(stage.Passed)} |");
         }
         builder.AppendLine();
