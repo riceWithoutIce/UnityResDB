@@ -37,6 +37,8 @@ internal sealed record DocumentRangeV3Limits(
 
     public static DocumentRangeV3Limits Locked(int workerCount = MaximumWorkers)
     {
+        // TODO(document-range-v3): Move the deadline into a reviewed profile
+        // configuration without changing the immutable 120-second identity.
         return new DocumentRangeV3Limits(
             workerCount,
             TimeSpan.FromSeconds(120),
