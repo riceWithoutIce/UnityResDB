@@ -269,6 +269,14 @@ profile with zero Parser/source/fallback activity, and the command surface
 rejects a raw deadline argument. Formal generated calibration remains open; no
 representative read or Unity operation is authorized by this checkpoint.
 
+The formal v3 matrix keeps the reviewed 128 MiB candidate range axis and the
+256 MiB, 1 GiB, and 2047 MiB staged semantic/performance chain. A separate
+16 MiB absolute calibration axis creates exact 1/4/15/32-lane balanced,
+Fact-hot, diagnostic-hot, and combined-hot cells. That supplemental axis feeds
+only resource evidence and cannot replace the candidate target configuration.
+The expanded compact matrix contract passes 14/14; the formal runner and large
+generated execution remain open.
+
 The generated `DocumentRangeV3RealSample` suite now covers both historical and
 completion identities and passes 9/9 without reading a representative source.
 After separate authorization, the one-shot representative measurement

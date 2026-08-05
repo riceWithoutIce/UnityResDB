@@ -1,6 +1,6 @@
 # Unity YAML Document-Range v4 Scene Profile v3 Replacement Calibration
 
-Status: `CONTRACT LOCKED / SPILL AND DEADLINE GENERATED PASS / FORMAL CALIBRATION IMPLEMENTATION OPEN / REPRESENTATIVE READ NOT AUTHORIZED`
+Status: `CONTRACT AND FORMAL MATRIX LOCKED / SPILL AND DEADLINE GENERATED PASS / FORMAL RUNNER OPEN / REPRESENTATIVE READ NOT AUTHORIZED`
 
 Contract identity:
 `unity-yaml-document-range-v4-scene-profile-v3-replacement-calibration/v1`
@@ -114,6 +114,43 @@ contribute to the spill formula.
 
 ## 5. Spill matrix
 
+The replacement does not reopen target/window/batch selection. Those axes
+passed the prior generated matrix and the representative rejection was a
+worker-local spill-capacity failure. The v3 formal run therefore fixes and
+revalidates this exact candidate execution axis:
+
+```text
+target_range_bytes = 134217728
+boundary_search_before_bytes = 33554432
+boundary_search_after_bytes = 33554432
+small_tail_bytes = 33554432
+maximum_merged_range_bytes = 167772160
+worker_batch_target_bytes = 262144
+worker_batch_item_limit = 4096
+candidate_activation_threshold_bytes = 268435456
+```
+
+Semantic/performance execution remains staged at 256 MiB, 1 GiB, and 2047 MiB,
+with one first-touch and two warm attempts per route. Each stage retains a
+low-density variable-document workload and a high-density 64 KiB-document
+workload with deterministic worker skew. Passing the earlier stage is required
+before the next source is materialized.
+
+Exact lane-count and hot-lane coverage uses a separate calibration-only axis:
+
+```text
+target_range_bytes = 16777216
+boundary_search_before_bytes = 4194304
+boundary_search_after_bytes = 4194304
+small_tail_bytes = 4194304
+maximum_merged_range_bytes = 20971520
+document_bytes = 65536
+```
+
+This axis produces exact 16 MiB, 64 MiB, 240 MiB, and 512 MiB sources for 1,
+4, 15, and 32 lanes. It cannot become the candidate's target, boundary, tail,
+or batch configuration.
+
 The formal generated matrix must cover successful v4 attempts with exactly 1,
 4, 15, and 32 final ranges. For each range count it covers:
 
@@ -123,6 +160,15 @@ The formal generated matrix must cover successful v4 attempts with exactly 1,
 - combined Fact and diagnostic density;
 - deterministic worker skew; and
 - the hot lane at the first, middle, and final worker index across the matrix.
+
+For every lane count, the four fixed density cells are:
+
+| Class | Sparse lanes | Hot lane | Worker skew |
+| --- | --- | --- | ---: |
+| `balanced` | 8 Facts + 8 diagnostics/document | none | 0 ms |
+| `fact_hot_first` | empty | 128 Facts/document at lane 0 | 2 ms |
+| `diagnostic_hot_final` | empty | 128 diagnostics/document at the final lane | 2 ms |
+| `combined_hot_middle` | 1 Fact + 1 diagnostic/document | 64 Facts + 64 diagnostics/document at the middle lane | 2 ms |
 
 The matrix also retains exact-limit and one-byte-over failure cells at 1, 4,
 15, and 32 lanes. Failure cells prove the existing
@@ -275,6 +321,7 @@ The subsequent deadline-gate checkpoint passed:
 | --- | --- | --- |
 | profile v3 replacement plus deadline | `20260805T083000001Z` | `12/12` |
 | v4 profile schema and promotion | `20260805T083000002Z` | `11/11` |
+| profile v3 replacement plus formal matrix | `20260805T085000001Z` | `14/14` |
 
 The profile codec and JSON Schema now share the non-configurable 600000 ms
 engine maximum. The replacement formula proves the 30000 ms minimum, 5000 ms
@@ -288,6 +335,11 @@ The resulting decision is
 `ready_for_document_range_v4_scene_profile_v3_formal_calibration_implementation`.
 This closes only the compact generated contract. The formal matrix has not run
 and no profile candidate has been emitted.
+
+The 14/14 matrix checkpoint additionally freezes the candidate axis, staged
+dependencies, all 16 lane/density/skew cells, and their absolute source-size
+arithmetic. It materialized no formal large source; runner implementation and
+formal execution remain open.
 
 ## 10. Formal outputs and authorization boundary
 

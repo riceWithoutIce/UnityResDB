@@ -5,9 +5,9 @@ namespace Rice.UnityResDB.UnityYamlProvider;
 internal sealed class DocumentRangeV4SceneProfileV3ReplacementContractRunner
 {
     private const string SuiteRevision =
-        "unity-yaml-document-range-v4-scene-profile-v3-replacement-contract-slice-2";
+        "unity-yaml-document-range-v4-scene-profile-v3-replacement-contract-slice-3";
     private const string ReportSchema =
-        "unity-yaml-document-range-v4-scene-profile-v3-replacement-contract-report-v2";
+        "unity-yaml-document-range-v4-scene-profile-v3-replacement-contract-report-v3";
     private const string ReadyDecision =
         "ready_for_document_range_v4_scene_profile_v3_formal_calibration_implementation";
     private const string StopDecision =
@@ -77,6 +77,10 @@ internal sealed class DocumentRangeV4SceneProfileV3ReplacementContractRunner
         return new (string Name, Action Test)[]
         {
             ("replacement_identity_and_formula_inputs_are_frozen", IdentityIsFrozen),
+            ("formal_candidate_axes_and_execution_stages_are_frozen",
+                FormalCandidateMatrixIsFrozen),
+            ("formal_spill_matrix_covers_required_lane_density_and_skew_axes",
+                FormalSpillMatrixIsComplete),
             ("generated_attempt_captures_complete_lane_spill_receipts",
                 GeneratedAttemptCapturesLaneSpills),
             ("replacement_uses_hot_lane_instead_of_total_spill",
@@ -148,6 +152,81 @@ internal sealed class DocumentRangeV4SceneProfileV3ReplacementContractRunner
             DocumentRangeV4SceneProfileV3ReplacementMatrix.RequiredLaneCounts
                 .SequenceEqual(new[] { 1, 4, 15, 32 }),
             "The required lane-count matrix drifted.");
+    }
+
+    private static void FormalCandidateMatrixIsFrozen()
+    {
+        var axes = DocumentRangeV4SceneProfileV3ReplacementMatrix.CandidateAxes;
+        Require(axes == new DocumentRangeV4CalibrationAxes(
+                TargetRangeBytes: 128 * Mebibyte,
+                BoundarySearchBeforeBytes: 32 * Mebibyte,
+                BoundarySearchAfterBytes: 32 * Mebibyte,
+                SmallTailBytes: 32 * Mebibyte,
+                MaximumMergedRangeBytes: 160 * Mebibyte,
+                WorkerBatchTargetBytes: 256 * 1024,
+                WorkerBatchItemLimit: 4096),
+            "The fixed replacement candidate axes drifted from the reviewed v2 axes.");
+        Require(
+            DocumentRangeV4SceneProfileV3ReplacementMatrix
+                .CandidateActivationThresholdBytes == 256 * Mebibyte,
+            "The replacement candidate activation threshold drifted.");
+        var stages = DocumentRangeV4SceneProfileV3ReplacementMatrix.ExecutionStages;
+        Require(stages.Count == 3 &&
+            stages[0] == new DocumentRangeV4SceneProfileV3ExecutionStage(
+                "semantic_256m", 256 * Mebibyte, 3, null) &&
+            stages[1] == new DocumentRangeV4SceneProfileV3ExecutionStage(
+                "discovery_1g", 1024 * Mebibyte, 3, "semantic_256m") &&
+            stages[2] == new DocumentRangeV4SceneProfileV3ExecutionStage(
+                "final_2047m", 2047 * Mebibyte, 3, "discovery_1g"),
+            "The formal replacement execution stages drifted.");
+    }
+
+    private static void FormalSpillMatrixIsComplete()
+    {
+        var matrix = DocumentRangeV4SceneProfileV3ReplacementMatrix.SpillMatrixCases;
+        var expectedDensity = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "balanced",
+            "fact_hot_first",
+            "diagnostic_hot_final",
+            "combined_hot_middle"
+        };
+        Require(matrix.Count == 16,
+            "The formal spill matrix no longer contains four density cells per lane count.");
+        foreach (var laneCount in
+            DocumentRangeV4SceneProfileV3ReplacementMatrix.RequiredLaneCounts)
+        {
+            var cells = matrix.Where(value => value.ExpectedLaneCount == laneCount)
+                .ToArray();
+            Require(cells.Length == 4 &&
+                cells.Select(value => value.DensityClass)
+                    .ToHashSet(StringComparer.Ordinal)
+                    .SetEquals(expectedDensity),
+                $"The {laneCount}-lane formal spill density coverage drifted.");
+            Require(cells.All(value => value.HotLaneIndex == null ||
+                    value.HotLaneIndex is >= 0 && value.HotLaneIndex < laneCount),
+                $"The {laneCount}-lane formal spill matrix contains an invalid hot lane.");
+            Require(cells.Single(value => value.DensityClass == "fact_hot_first")
+                    .HotLaneIndex == 0 &&
+                cells.Single(value => value.DensityClass == "diagnostic_hot_final")
+                    .HotLaneIndex == laneCount - 1 &&
+                cells.Single(value => value.DensityClass == "combined_hot_middle")
+                    .HotLaneIndex == laneCount / 2,
+                $"The {laneCount}-lane first/middle/final skew coverage drifted.");
+            Require(
+                DocumentRangeV4SceneProfileV3ReplacementMatrix
+                    .SpillMatrixSourceBytes(laneCount) == laneCount * 16 * Mebibyte,
+                $"The {laneCount}-lane spill source is not derived from an absolute range size.");
+        }
+        var spillAxes = DocumentRangeV4SceneProfileV3ReplacementMatrix.SpillMatrixAxes;
+        Require(spillAxes.TargetRangeBytes == 16 * Mebibyte &&
+            spillAxes.BoundarySearchBeforeBytes == 4 * Mebibyte &&
+            spillAxes.BoundarySearchAfterBytes == 4 * Mebibyte &&
+            spillAxes.SmallTailBytes == 4 * Mebibyte &&
+            spillAxes.MaximumMergedRangeBytes == 20 * Mebibyte &&
+            DocumentRangeV4SceneProfileV3ReplacementMatrix.SpillMatrixDocumentBytes ==
+                64 * 1024,
+            "The formal spill matrix absolute byte axes drifted.");
     }
 
     private void GeneratedAttemptCapturesLaneSpills()
