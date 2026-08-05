@@ -1,8 +1,9 @@
 # Unity YAML Document-Range v4 Scene Profile v2 Review
 
-Status: the first profile v2 candidate is rejected for locking. The completed
-generated calibration remains valid correctness, performance, lifecycle, and
-cleanup evidence, but its resource proposal is not an admissible profile.
+Status: the first profile v2 candidate remains rejected. A second complete
+formal calibration under report schema v2 produced a distinct candidate that
+passes independent configuration and resource review and is approved only for
+an explicit locking slice.
 
 Reviewed calibration identity:
 
@@ -98,3 +99,86 @@ a candidate default and cannot be raised when a runtime limit is smaller.
   report schema before another profile v2 identity or hash can enter review.
 - Any future large-source read still requires advance notice and a new explicit
   authorization bound to the newly reviewed identity and hash.
+
+## 5. Second calibration identity
+
+The revised formal calibration completed with:
+
+```text
+report_schema = unity-yaml-document-range-v4-scene-profile-v2-calibration-report-v2
+suite_revision = unity-yaml-document-range-v4-scene-profile-v2-calibration-slice-2
+profile_id = generated-scene-profile-review-v2
+profile_version = 2
+configuration_hash = 95fa2b200764b40e78dc4ca7de7aee48521cb7b12cba3d5f12ce98da37f288f2
+```
+
+The candidate canonical JSON independently reproduces the recorded
+configuration hash. It is distinct from the rejected candidate and does not
+edit, retry, or reinterpret that historical hash.
+
+Review decision:
+
+```text
+approve_document_range_v4_scene_profile_v2_candidate_for_locking
+```
+
+## 6. Second candidate review
+
+The report completed from a clean source state with 288 frozen planning cells,
+230 expected passing plans, and 10 surviving axes. Planning created no workers,
+Parsers, source copies, YAML fragments, or fallbacks, and every probe-buffer
+rent had a matching return. The staged generated execution passed 20/20
+semantic candidates at 256 MiB, 3/3 discovery candidates at 1 GiB, and the
+single final candidate at 2047 MiB. Promotion remained bounded at 3, then 1,
+then 1 candidate. The final promoted candidate recorded a 0.9141 geometric
+mean warm wall ratio relative to the accepted single-stream baseline.
+
+All 20 storage reservations passed, all 18 generated sources were unchanged
+and released, and all 88 bounded fault cases passed. The 32-lane case
+succeeded, the 33-lane case returned `parallel_capacity_exceeded` before any
+Parser start, and the competing session returned `parallel_session_busy`.
+Every created task was joined and all real handles, tasks, buffers, Parsers,
+staging entries, spill files, and generated fault artifacts were released.
+
+The reviewed resource inputs are:
+
+```text
+maximum_observed_working_set_bytes = 1403469824
+maximum_per_lane_working_set_share_bytes = 123564032
+per_lane_memory_reservation_bytes = 247463936
+coordinator_memory_reservation_bytes = 15728640
+integrity_memory_reservation_bytes = 1048576
+reduction_memory_reservation_bytes = 968884224
+maximum_process_working_set_bytes = 10334765056
+runtime_gc_process_memory_limit_bytes = 34273910784
+calibration_harness_ceiling_bytes = 17179869184
+```
+
+The per-lane reservation is exactly the two-times Working Set share rounded up
+to 1 MiB. The maximum observed Working Set, all 32 per-lane reservations, and
+the three shared-owner reservations total 10,307,977,216 bytes before rounding;
+rounding to 64 MiB produces the candidate's 10,334,765,056-byte process
+ceiling. That ceiling is below both the fixed 16 GiB calibration ceiling and
+the recorded GC process-memory limit. The 528,085,432-byte maximum worker
+allocation delta remains visible as cumulative churn telemetry and is not
+multiplied as simultaneous residency.
+
+The candidate retains a 256 MiB Scene activation threshold, 128 MiB target
+ranges, 32 MiB before/after boundary windows, a 32 MiB small-tail threshold,
+a 160 MiB merged-range limit, an 80-second complete-file deadline, a 32 MiB
+session spill ceiling, and a 256 KiB/4096-item worker batch. No concurrency
+count is configurable or stored in the profile.
+
+## 7. Approval boundary
+
+This review approves freezing only the exact second candidate identity and
+configuration hash as a new locked review profile. The lock must remain
+process-local to generated or explicitly authorized adjudication and must
+reject any semantic change.
+
+This decision does not authorize a representative source read, reuse the old
+attempt marker, activate production Scene routing, enable Prefab or another
+Provider, change fallback behavior, publish a generation, or start Unity. A
+future representative-source entry must first bind its generated contract and
+one-shot authorization to the exact new profile identity and hash. The v1
+profile, its rejection result, and its attempt marker remain immutable.

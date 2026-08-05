@@ -594,7 +594,15 @@ used as multiplied live residency, producing a process ceiling above the
 recorded GC process-memory limit. Proposal generation now derives per-lane
 reservation from peak Working Set divided by the attempt's final range count,
 and capacity admission rejects a complete profile ceiling above the runtime GC
-memory limit. No v2 profile is locked; a new formal generated run is required.
+memory limit.
+
+The revised formal run completed under report schema v2 and emitted distinct
+configuration hash
+`95fa2b200764b40e78dc4ca7de7aee48521cb7b12cba3d5f12ce98da37f288f2`.
+Separate review reproduced its canonical hash and resource ceiling and approved
+that exact candidate only for an explicit locking slice. No v2 profile is yet
+locked, no representative source is authorized, and Scene, Prefab, fallback,
+and publication behavior remain unchanged.
 
 ## Document-range v4 locked Scene entry
 

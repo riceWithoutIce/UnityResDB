@@ -1,10 +1,10 @@
 # Unity YAML Document-Range v4 Scene Profile v2 Calibration Contract
 
-Status: the first formal generated calibration completed, but separate review
-rejected its unpromoted candidate resource formula. The matrix result remains
-generated evidence; a revised formal run is required before another profile or
-configuration hash may be reviewed. No profile is approved for locking,
-production activation, representative-source read, or Provider expansion.
+Status: the first formal candidate remains rejected. A second complete formal
+run under the revised resource formula and report schema emitted a distinct
+candidate that passed separate review and is approved only for an explicit
+locking slice. No profile is production-active, no representative-source read
+is authorized, and no Provider expansion is approved.
 
 Contract identity:
 `unity-yaml-document-range-v4-scene-profile-v2-calibration/v1`
@@ -242,6 +242,15 @@ rejected by the separate
 It cannot be locked, edited, retried as the same hash, or used to authorize a
 representative source. A later candidate requires a complete formal rerun under
 the revised resource formula and report schema.
+
+That rerun completed under report schema
+`unity-yaml-document-range-v4-scene-profile-v2-calibration-report-v2` and suite
+revision `unity-yaml-document-range-v4-scene-profile-v2-calibration-slice-2`.
+It emitted configuration hash
+`95fa2b200764b40e78dc4ca7de7aee48521cb7b12cba3d5f12ce98da37f288f2`.
+Separate configuration and resource review approved that exact candidate only
+for locking. The generated pass and review do not themselves create a tracked
+profile or authorize representative, production, or Provider-expansion work.
 
 ## 8. Non-goals
 

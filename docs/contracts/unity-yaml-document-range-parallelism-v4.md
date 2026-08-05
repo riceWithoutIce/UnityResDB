@@ -997,6 +997,31 @@ representative authorization exists, and the immutable v1 history is unchanged.
 A new formal generated run under the revised formula and report schema is
 required before another v2 candidate may be reviewed.
 
+### 14.6 Second profile v2 review result
+
+The revised formal matrix completed under report schema
+`unity-yaml-document-range-v4-scene-profile-v2-calibration-report-v2` and suite
+revision `unity-yaml-document-range-v4-scene-profile-v2-calibration-slice-2`.
+It emitted a distinct profile `generated-scene-profile-review-v2`, version `2`,
+with configuration hash
+`95fa2b200764b40e78dc4ca7de7aee48521cb7b12cba3d5f12ce98da37f288f2`.
+
+Independent review reproduced the canonical hash and the resource formula. The
+candidate reserves 247,463,936 bytes per lane from a two-times peak Working Set
+share, retains separate coordinator, integrity, and reduction reservations, and
+sets a 10,334,765,056-byte process ceiling. That ceiling is below both the fixed
+16 GiB generated-calibration guard and the observed 34,273,910,784-byte GC
+process-memory limit. Cumulative worker allocation remains churn telemetry and
+is not multiplied as live residency.
+
+The generated matrix passed all staged semantic, performance, storage, fault,
+and lifecycle gates through 2047 MiB. The exact evidence and decision
+`approve_document_range_v4_scene_profile_v2_candidate_for_locking` are recorded
+in the [Scene profile v2 review](unity-yaml-document-range-v4-scene-profile-v2-review.md).
+This permits only a separate immutable lock slice. It does not read a
+representative source, activate Scene, expand Prefab, change fallback or
+publication policy, or alter the v1 profile and one-shot history.
+
 ## 15. Prefab and later Provider expansion
 
 Prefab is the next independent candidate because it is structured Unity YAML,
