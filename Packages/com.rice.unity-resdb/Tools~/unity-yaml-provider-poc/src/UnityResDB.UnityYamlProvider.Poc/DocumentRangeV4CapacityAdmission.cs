@@ -699,15 +699,24 @@ internal sealed class DocumentRangeV4CapacityAdmission
             catch (Exception exception)
             {
                 context.Failed = true;
-                var failure = exception as DocumentRangeV4CapacityException ??
-                    new DocumentRangeV4CapacityException(
+                var failure = exception switch
+                {
+                    DocumentRangeV4CapacityException capacityFailure =>
+                        capacityFailure,
+                    ProviderContractException providerFailure =>
+                        new DocumentRangeV4CapacityException(
+                            providerFailure.Code,
+                            providerFailure.Message,
+                            providerFailure),
+                    _ => new DocumentRangeV4CapacityException(
                         context.ParserStarted
                             ? DocumentRangeV4CapacityCodes.WorkerExecutionFailed
                             : DocumentRangeV4CapacityCodes.WorkerStartFailed,
                         context.ParserStarted
                             ? "A Parser lane failed after the start gate was released."
                             : "A worker failed before the ready barrier.",
-                        exception);
+                        exception)
+                };
                 context.Failure = failure;
                 CaptureRootFailure(failure, $"worker:{context.WorkerIndex}");
                 context.ReadySignal.TrySetException(failure);
@@ -1851,6 +1860,7 @@ internal sealed class DocumentRangeV4CapacityAdmission
                 Identity(Resources),
                 PeerWaitCount: 0,
                 SharedQueueCount: 0,
+                spillLedger?.Snapshot() ?? DocumentRangeV4SpillReceipt.Empty,
                 Resources.Snapshot());
         }
 

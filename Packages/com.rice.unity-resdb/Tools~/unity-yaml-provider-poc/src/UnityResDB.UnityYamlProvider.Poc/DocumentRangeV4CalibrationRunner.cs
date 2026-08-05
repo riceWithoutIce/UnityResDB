@@ -6,7 +6,7 @@ namespace Rice.UnityResDB.UnityYamlProvider;
 internal sealed class DocumentRangeV4GeneratedCalibrationRunner
 {
     private const string SuiteRevision =
-        "unity-yaml-automatic-document-range-parallelism-v4-calibration-slice-1";
+        "unity-yaml-automatic-document-range-parallelism-v4-calibration-slice-2";
     private const string ReportSchema =
         "unity-yaml-document-range-v4-generated-calibration-report-v1";
     private const long Kibibyte = 1024;

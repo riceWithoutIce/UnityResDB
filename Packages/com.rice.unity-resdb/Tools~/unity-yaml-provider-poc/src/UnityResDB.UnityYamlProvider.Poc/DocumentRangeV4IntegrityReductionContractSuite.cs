@@ -9,9 +9,9 @@ namespace Rice.UnityResDB.UnityYamlProvider;
 internal sealed class DocumentRangeV4IntegrityReductionContractRunner
 {
     private const string SuiteRevision =
-        "unity-yaml-automatic-document-range-parallelism-v4-integrity-slice-1";
+        "unity-yaml-automatic-document-range-parallelism-v4-integrity-slice-2";
     private const string ReportSchema =
-        "unity-yaml-document-range-v4-integrity-reduction-contract-report-v1";
+        "unity-yaml-document-range-v4-integrity-reduction-contract-report-v2";
     private const string SourceGuid = "22222222222222222222222222222222";
     private const string TargetGuid = "11111111111111111111111111111111";
     private const long AvailableStorageBytes = 1L * 1024 * 1024 * 1024;
@@ -84,6 +84,14 @@ internal sealed class DocumentRangeV4IntegrityReductionContractRunner
                 SingleStreamOracleHasParity),
             ("logical_read_amplification_reconciles_by_owner",
                 ReadAmplificationReconciles),
+            ("spill_exact_limit_reconciles_across_lane_counts",
+                SpillExactLimitReconcilesAcrossLaneCounts),
+            ("spill_over_limit_fails_explicitly_across_lane_counts",
+                SpillOverLimitFailsExplicitlyAcrossLaneCounts),
+            ("fact_density_skew_identifies_one_hot_lane",
+                FactDensitySkewIdentifiesOneHotLane),
+            ("diagnostic_density_skew_identifies_one_hot_lane",
+                DiagnosticDensitySkewIdentifiesOneHotLane),
             ("invalid_utf8_integrity_failure_commits_zero",
                 InvalidUtf8CommitsZero),
             ("meta_drift_after_join_commits_zero_and_cleans",
@@ -233,6 +241,8 @@ internal sealed class DocumentRangeV4IntegrityReductionContractRunner
             reads.IdentityRevalidationLogicalBytes == 0 &&
             reads.IdentityMetadataOperationCount == 4 &&
             reads.SpillWriteLogicalBytes > 0 &&
+            reads.SpillAttemptedReservationBytes == reads.SpillWriteLogicalBytes &&
+            reads.SpillReservedBytes == reads.SpillWriteLogicalBytes &&
             reads.SpillWriteLogicalBytes == reads.SpillReplayLogicalBytes &&
             reads.TotalLogicalSourceReadBytes == expectedSourceReads &&
             reads.TotalLogicalBytes == checked(
@@ -250,6 +260,153 @@ internal sealed class DocumentRangeV4IntegrityReductionContractRunner
                 "not process or operating-system I/O",
                 StringComparison.Ordinal),
             "Logical read amplification was mislabeled as physical process I/O.");
+    }
+
+    private void SpillExactLimitReconcilesAcrossLaneCounts()
+    {
+        foreach (var laneCount in new[] { 1, 4, 15, 32 })
+        {
+            var shapes = Enumerable.Range(0, laneCount)
+                .Select(_ => new SpillLaneShape(
+                    ExternalReferences: 1,
+                    Diagnostics: 31))
+                .ToArray();
+            var expectedPerLaneBytes = 32L * CanonicalItemDigest.ItemDigestBytes;
+            var setup = CreateSpillSetup(
+                $"spill-exact-{laneCount}",
+                shapes,
+                checked(expectedPerLaneBytes * laneCount));
+            var result = Execute(setup);
+            RequireSuccessful(result);
+            AssertSpillAccountingReconciles(result.Receipt);
+            Require(result.Receipt.Admission.Workers.All(value => value.Spill is
+                {
+                    AttemptedItemCount: 32,
+                    ReservedItemCount: 32,
+                    WrittenItemCount: 32,
+                    FailedReservationCount: 0,
+                    Exhausted: false
+                } &&
+                value.Spill.BudgetBytes == expectedPerLaneBytes &&
+                value.Spill.AttemptedReservationBytes == expectedPerLaneBytes &&
+                value.Spill.ReservedBytes == expectedPerLaneBytes &&
+                value.Spill.WrittenBytes == expectedPerLaneBytes),
+                $"The {laneCount}-lane exact spill boundary did not reconcile.");
+        }
+    }
+
+    private void SpillOverLimitFailsExplicitlyAcrossLaneCounts()
+    {
+        foreach (var laneCount in new[] { 1, 4, 15, 32 })
+        {
+            var shapes = Enumerable.Range(0, laneCount)
+                .Select(_ => new SpillLaneShape(
+                    ExternalReferences: 1,
+                    Diagnostics: 31))
+                .ToArray();
+            var exactBytes = checked(
+                (long)laneCount * 32 * CanonicalItemDigest.ItemDigestBytes);
+            var setup = CreateSpillSetup(
+                $"spill-over-{laneCount}",
+                shapes,
+                exactBytes - 1);
+            var result = Execute(setup);
+            RequireFailedTransaction(
+                result,
+                DocumentRangeV4CapacityCodes.SpillCapacityExceeded);
+            AssertSpillAccountingReconciles(result.Receipt);
+            var exhausted = result.Receipt.Admission.Workers
+                .Where(value => value.Spill.Exhausted)
+                .ToArray();
+            var expectedWorker = laneCount - 1;
+            Require(exhausted.Length == 1 &&
+                exhausted[0].WorkerIndex == expectedWorker &&
+                exhausted[0].Spill.BudgetBytes ==
+                    32L * CanonicalItemDigest.ItemDigestBytes - 1 &&
+                exhausted[0].Spill.AttemptedReservationBytes ==
+                    32L * CanonicalItemDigest.ItemDigestBytes &&
+                exhausted[0].Spill.ReservedBytes ==
+                    31L * CanonicalItemDigest.ItemDigestBytes &&
+                exhausted[0].Spill.WrittenBytes ==
+                    31L * CanonicalItemDigest.ItemDigestBytes &&
+                exhausted[0].Spill.AttemptedItemCount == 32 &&
+                exhausted[0].Spill.ReservedItemCount == 31 &&
+                exhausted[0].Spill.WrittenItemCount == 31 &&
+                exhausted[0].Spill.FailedReservationCount == 1 &&
+                result.Receipt.Admission.PrimaryFailure is
+                {
+                    Code: DocumentRangeV4CapacityCodes.SpillCapacityExceeded,
+                    Kind: DocumentRangeV4FailureKind.Initiating
+                } primary &&
+                string.Equals(
+                    primary.Origin,
+                    $"worker:{expectedWorker}",
+                    StringComparison.Ordinal),
+                $"The {laneCount}-lane over-limit spill did not preserve its one-byte boundary and initiating worker.");
+        }
+    }
+
+    private void FactDensitySkewIdentifiesOneHotLane()
+    {
+        RunHotLaneSpillCase(
+            "spill-fact-skew",
+            new[]
+            {
+                new SpillLaneShape(1, 0),
+                new SpillLaneShape(1, 0),
+                new SpillLaneShape(29, 0),
+                new SpillLaneShape(1, 0)
+            });
+    }
+
+    private void DiagnosticDensitySkewIdentifiesOneHotLane()
+    {
+        RunHotLaneSpillCase(
+            "spill-diagnostic-skew",
+            new[]
+            {
+                new SpillLaneShape(0, 1),
+                new SpillLaneShape(0, 1),
+                new SpillLaneShape(0, 29),
+                new SpillLaneShape(0, 1)
+            });
+    }
+
+    private void RunHotLaneSpillCase(
+        string name,
+        IReadOnlyList<SpillLaneShape> shapes)
+    {
+        const int hotWorker = 2;
+        var totalDemandBytes = checked(shapes.Sum(value =>
+            (long)(value.ExternalReferences + value.Diagnostics)) *
+            CanonicalItemDigest.ItemDigestBytes);
+        var setup = CreateSpillSetup(name, shapes, totalDemandBytes);
+        var result = Execute(setup);
+        RequireFailedTransaction(
+            result,
+            DocumentRangeV4CapacityCodes.SpillCapacityExceeded);
+        AssertSpillAccountingReconciles(result.Receipt);
+        var workers = result.Receipt.Admission.Workers;
+        var hot = workers.Single(value => value.WorkerIndex == hotWorker);
+        Require(workers.Count(value => value.Spill.Exhausted) == 1 &&
+            hot.Spill.Exhausted &&
+            hot.Spill.BudgetBytes == totalDemandBytes / shapes.Count &&
+            hot.Spill.AttemptedReservationBytes ==
+                9L * CanonicalItemDigest.ItemDigestBytes &&
+            hot.Spill.ReservedBytes ==
+                8L * CanonicalItemDigest.ItemDigestBytes &&
+            hot.Spill.WrittenBytes ==
+                8L * CanonicalItemDigest.ItemDigestBytes &&
+            hot.Spill.AttemptedItemCount == 9 &&
+            hot.Spill.ReservedItemCount == 8 &&
+            hot.Spill.WrittenItemCount == 8 &&
+            hot.Spill.FailedReservationCount == 1 &&
+            result.Receipt.Admission.PrimaryFailure is
+            {
+                Code: DocumentRangeV4CapacityCodes.SpillCapacityExceeded
+            } primary &&
+            string.Equals(primary.Origin, $"worker:{hotWorker}", StringComparison.Ordinal),
+            "A density-skew fixture did not preserve its single hot-lane failure.");
     }
 
     private void InvalidUtf8CommitsZero()
@@ -481,6 +638,65 @@ internal sealed class DocumentRangeV4IntegrityReductionContractRunner
             Snapshot(source));
     }
 
+    private CapacitySetup CreateSpillSetup(
+        string name,
+        IReadOnlyList<SpillLaneShape> shapes,
+        long maximumSessionSpillBytes)
+    {
+        const int rangeBytes = 4096;
+        Require(shapes.Count is >= 1 and <= DocumentRangeV4ProfileCodec.StructuralLaneLimit,
+            "A generated spill fixture has an invalid lane count.");
+        var source = CreateSpillSource(name, shapes, rangeBytes);
+        var active = CreateActiveProfile(
+            rangeBytes,
+            maximumSessionSpillBytes,
+            workerBatchTargetBytes: 512,
+            workerBatchItemLimit: 1);
+        var identity = new DocumentRangeV4PlanningIdentity(
+            HashToken(name + ":source"),
+            HashToken(name + ":meta"),
+            HashToken(name + ":pair"));
+        var ranges = Enumerable.Range(0, shapes.Count)
+            .Select(index => new DocumentRangeV4PlannedRange(
+                index,
+                checked((long)index * rangeBytes),
+                checked((long)(index + 1) * rangeBytes),
+                OwnsDirectiveEnvelope: index == 0,
+                new[]
+                {
+                    index == 0
+                        ? source.FirstDocumentStart
+                        : checked((long)index * rangeBytes)
+                }))
+            .ToArray();
+        var plan = new DocumentRangeV4Plan(
+            DocumentRangeV4ProfileCodec.ContractIdentity,
+            DocumentRangeV4ProviderCapabilityRegistry.RegistryVersion,
+            DocumentRangeV4ProviderKinds.Scene,
+            source.Length,
+            source.FirstDocumentStart,
+            shapes.Count,
+            active.Profile.ProfileId,
+            active.Profile.ProfileVersion,
+            active.ConfigurationHash,
+            active.ProfileEpoch,
+            HashToken("generated-engine-binary"),
+            identity,
+            LogicalProbeBytes: checked(shapes.Count * 17L),
+            UniqueProbeBytes: checked(shapes.Count * 13L),
+            MaximumSingleProbeBytes: 17,
+            Array.Empty<DocumentRangeV4BoundaryProbeReceipt>(),
+            ranges,
+            HashToken(name + ":plan"));
+        return new CapacitySetup(
+            source,
+            active,
+            plan,
+            WindowsFileIdentity.CapturePath(source.SourcePath),
+            WindowsFileIdentity.CapturePath(source.MetaPath),
+            Snapshot(source));
+    }
+
     private GeneratedSource CreateSource(string name, int rangeCount, int rangeBytes)
     {
         var directory = Path.Combine(corpusRoot, name);
@@ -522,6 +738,65 @@ internal sealed class DocumentRangeV4IntegrityReductionContractRunner
             firstDocumentStart);
     }
 
+    private GeneratedSource CreateSpillSource(
+        string name,
+        IReadOnlyList<SpillLaneShape> shapes,
+        int rangeBytes)
+    {
+        var directory = Path.Combine(corpusRoot, name);
+        Directory.CreateDirectory(directory);
+        var sourcePath = Path.Combine(directory, "generated-source.unity");
+        var metaPath = sourcePath + ".meta";
+        var prefix = Encoding.UTF8.GetBytes(
+            "%YAML 1.1\n%TAG !u! tag:unity3d.com,2011:\n");
+        var firstDocumentStart = prefix.LongLength;
+        using (var stream = new MemoryStream(checked(shapes.Count * rangeBytes)))
+        {
+            stream.Write(prefix);
+            for (var index = 0; index < shapes.Count; index++)
+            {
+                var start = checked((long)index * rangeBytes);
+                if (index != 0)
+                {
+                    Require(stream.Position == start,
+                        "A generated spill document started at the wrong offset.");
+                }
+                var shape = shapes[index];
+                var document = new StringBuilder()
+                    .Append("--- !u!114 &").Append(index + 1).Append('\n')
+                    .Append("MonoBehaviour:\n");
+                for (var reference = 0;
+                    reference < shape.ExternalReferences;
+                    reference++)
+                {
+                    document.Append("  m_External").Append(reference)
+                        .Append(": {fileID: ").Append(11500000 + reference)
+                        .Append(", guid: ").Append(TargetGuid)
+                        .Append(", type: 3}\n");
+                }
+                for (var diagnostic = 0;
+                    diagnostic < shape.Diagnostics;
+                    diagnostic++)
+                {
+                    document.Append("  m_Local").Append(diagnostic)
+                        .Append(": {fileID: 0}\n");
+                }
+                stream.Write(Encoding.UTF8.GetBytes(document.ToString()));
+                PadTo(stream, checked((long)(index + 1) * rangeBytes));
+            }
+            File.WriteAllBytes(sourcePath, stream.ToArray());
+        }
+        File.WriteAllText(
+            metaPath,
+            $"fileFormatVersion: 2\nguid: {SourceGuid}\n",
+            new UTF8Encoding(false, true));
+        return new GeneratedSource(
+            sourcePath,
+            metaPath,
+            checked((long)shapes.Count * rangeBytes),
+            firstDocumentStart);
+    }
+
     private static void PadTo(Stream stream, long targetPosition)
     {
         var remaining = checked(targetPosition - stream.Position);
@@ -533,7 +808,11 @@ internal sealed class DocumentRangeV4IntegrityReductionContractRunner
         stream.Write(padding);
     }
 
-    private static DocumentRangeV4ActiveProfile CreateActiveProfile(long targetRangeBytes)
+    private static DocumentRangeV4ActiveProfile CreateActiveProfile(
+        long targetRangeBytes,
+        long maximumSessionSpillBytes = 8L * 1024 * 1024,
+        long workerBatchTargetBytes = 4 * 1024,
+        int workerBatchItemLimit = 2)
     {
         var candidate = new DocumentRangeV4ProfileCandidate(
             DocumentRangeV4ProfileCodec.ProfileSchema,
@@ -545,12 +824,12 @@ internal sealed class DocumentRangeV4IntegrityReductionContractRunner
             BoundarySearchBeforeBytes: 128,
             BoundarySearchAfterBytes: 128,
             SmallTailBytes: 256,
-            MaximumMergedRangeBytes: 1280,
+            MaximumMergedRangeBytes: checked(targetRangeBytes + 256),
             DeadlineMilliseconds: 30_000,
             MaximumProcessWorkingSetBytes: 512L * 1024 * 1024,
-            MaximumSessionSpillBytes: 8L * 1024 * 1024,
-            WorkerBatchTargetBytes: 4 * 1024,
-            WorkerBatchItemLimit: 2,
+            maximumSessionSpillBytes,
+            workerBatchTargetBytes,
+            workerBatchItemLimit,
             PerLaneMemoryReservationBytes: 256L * 1024,
             CoordinatorMemoryReservationBytes: 1L * 1024 * 1024,
             IntegrityMemoryReservationBytes: 1L * 1024 * 1024,
@@ -733,6 +1012,27 @@ internal sealed class DocumentRangeV4IntegrityReductionContractRunner
             "A terminal v4 integrity/reduction attempt retained owned resources.");
     }
 
+    private static void AssertSpillAccountingReconciles(
+        DocumentRangeV4IntegrityReductionReceipt receipt)
+    {
+        var spills = receipt.Admission.Workers.Select(value => value.Spill).ToArray();
+        Require(spills.All(value =>
+                value.BudgetBytes >= 0 &&
+                value.AttemptedReservationBytes >= value.ReservedBytes &&
+                value.ReservedBytes >= value.WrittenBytes &&
+                value.AttemptedItemCount >= value.ReservedItemCount &&
+                value.ReservedItemCount >= value.WrittenItemCount &&
+                value.FailedReservationCount >= 0 &&
+                (value.Exhausted == (value.FailedReservationCount > 0))) &&
+            receipt.ReadAccounting.SpillAttemptedReservationBytes ==
+                spills.Sum(value => value.AttemptedReservationBytes) &&
+            receipt.ReadAccounting.SpillReservedBytes ==
+                spills.Sum(value => value.ReservedBytes) &&
+            receipt.ReadAccounting.SpillWriteLogicalBytes ==
+                spills.Sum(value => value.WrittenBytes),
+            "Per-lane and top-level spill accounting do not reconcile.");
+    }
+
     private static IReadOnlyList<string> CanonicalFacts(
         IReadOnlyList<NormalizedReferenceFact> facts)
     {
@@ -833,6 +1133,10 @@ internal sealed class DocumentRangeV4IntegrityReductionContractRunner
         FileSignature LockedSourceIdentity,
         FileSignature LockedMetaIdentity,
         ImmutablePairSnapshot Before);
+
+    private sealed record SpillLaneShape(
+        int ExternalReferences,
+        int Diagnostics);
 
     private sealed record ImmutableFileSnapshot(
         long Length,

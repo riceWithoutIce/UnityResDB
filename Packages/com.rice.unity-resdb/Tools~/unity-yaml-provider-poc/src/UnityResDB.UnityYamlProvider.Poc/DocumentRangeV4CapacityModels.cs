@@ -15,6 +15,8 @@ internal static class DocumentRangeV4CapacityCodes
     public const string StartGateViolation = "parallel_start_gate_violation";
     public const string PlanIdentityChanged = "parallel_plan_identity_changed";
     public const string WorkerExecutionFailed = "parallel_worker_execution_failed";
+    public const string SpillCapacityExceeded =
+        "parallel_spill_capacity_exceeded";
     public const string IntegrityExecutionFailed = "parallel_integrity_execution_failed";
     public const string ReductionFailed = "parallel_reduction_failed";
     public const string RollbackIncomplete = "rollback_incomplete";
@@ -276,9 +278,39 @@ internal sealed record DocumentRangeV4LocalResultOwner(int WorkerIndex);
 
 internal sealed record DocumentRangeV4TerminalReceiptSlot(int WorkerIndex);
 
+internal sealed record DocumentRangeV4SpillReceipt(
+    long BudgetBytes,
+    long AttemptedReservationBytes,
+    long ReservedBytes,
+    long WrittenBytes,
+    long AttemptedItemCount,
+    long ReservedItemCount,
+    long WrittenItemCount,
+    long FailedReservationCount,
+    bool Exhausted)
+{
+    public static DocumentRangeV4SpillReceipt Empty { get; } = new(
+        BudgetBytes: 0,
+        AttemptedReservationBytes: 0,
+        ReservedBytes: 0,
+        WrittenBytes: 0,
+        AttemptedItemCount: 0,
+        ReservedItemCount: 0,
+        WrittenItemCount: 0,
+        FailedReservationCount: 0,
+        Exhausted: false);
+}
+
 internal sealed class DocumentRangeV4SpillLedger
 {
+    private long attemptedReservationBytes;
     private long reservedBytes;
+    private long writtenBytes;
+    private long attemptedItemCount;
+    private long reservedItemCount;
+    private long writtenItemCount;
+    private long failedReservationCount;
+    private int exhausted;
 
     public DocumentRangeV4SpillLedger(long maximumBytes, string directoryPath)
     {
@@ -303,15 +335,59 @@ internal sealed class DocumentRangeV4SpillLedger
         {
             throw new ArgumentOutOfRangeException(nameof(bytes));
         }
+        Interlocked.Increment(ref attemptedItemCount);
+        AddChecked(ref attemptedReservationBytes, bytes);
         while (true)
         {
             var current = Interlocked.Read(ref reservedBytes);
             var next = checked(current + bytes);
             if (next > MaximumBytes)
             {
-                throw new IOException("The worker-local spill reservation is exhausted.");
+                Interlocked.Increment(ref failedReservationCount);
+                Volatile.Write(ref exhausted, 1);
+                throw new ProviderContractException(
+                    DocumentRangeV4CapacityCodes.SpillCapacityExceeded,
+                    "The worker-local spill reservation exceeds its capacity.");
             }
             if (Interlocked.CompareExchange(ref reservedBytes, next, current) == current)
+            {
+                Interlocked.Increment(ref reservedItemCount);
+                return;
+            }
+        }
+    }
+
+    public void RecordWritten(long bytes)
+    {
+        if (bytes < 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(bytes));
+        }
+        AddChecked(ref writtenBytes, bytes);
+        Interlocked.Increment(ref writtenItemCount);
+    }
+
+    public DocumentRangeV4SpillReceipt Snapshot()
+    {
+        return new DocumentRangeV4SpillReceipt(
+            MaximumBytes,
+            Interlocked.Read(ref attemptedReservationBytes),
+            Interlocked.Read(ref reservedBytes),
+            Interlocked.Read(ref writtenBytes),
+            Interlocked.Read(ref attemptedItemCount),
+            Interlocked.Read(ref reservedItemCount),
+            Interlocked.Read(ref writtenItemCount),
+            Interlocked.Read(ref failedReservationCount),
+            Volatile.Read(ref exhausted) != 0);
+    }
+
+    private static void AddChecked(ref long destination, long value)
+    {
+        while (true)
+        {
+            var current = Interlocked.Read(ref destination);
+            var next = checked(current + value);
+            if (Interlocked.CompareExchange(ref destination, next, current) == current)
             {
                 return;
             }
@@ -428,6 +504,7 @@ internal sealed record DocumentRangeV4CapacityWorkerReceipt(
     string ResourceLedgerOwnerId,
     int PeerWaitCount,
     int SharedQueueCount,
+    DocumentRangeV4SpillReceipt Spill,
     SessionResourceReceipt Resources);
 
 internal sealed record DocumentRangeV4CapacityIntegrityReceipt(

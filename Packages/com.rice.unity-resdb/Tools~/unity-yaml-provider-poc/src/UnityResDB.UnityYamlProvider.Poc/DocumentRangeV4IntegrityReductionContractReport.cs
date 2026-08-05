@@ -80,7 +80,7 @@ internal static class DocumentRangeV4IntegrityReductionContractReportWriter
         builder.AppendLine();
         builder.AppendLine(
             "| Decision | Error | Ranges | Documents | Lines | Facts | Diagnostics | " +
-            "Source reads | Amplification | Spill write/replay | Commit | Ownership |");
+            "Source reads | Amplification | Spill attempt/reserve/write/replay | Commit | Ownership |");
         builder.AppendLine(
             "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- | " +
             "--- | ---: |");
@@ -96,6 +96,8 @@ internal static class DocumentRangeV4IntegrityReductionContractReportWriter
                 $"{receipt.ReducedDiagnosticCount} | " +
                 $"{receipt.ReadAccounting.TotalLogicalSourceReadBytes} | " +
                 $"{receipt.ReadAccounting.LogicalSourceReadAmplification:F3} | " +
+                $"{receipt.ReadAccounting.SpillAttemptedReservationBytes}/" +
+                $"{receipt.ReadAccounting.SpillReservedBytes}/" +
                 $"{receipt.ReadAccounting.SpillWriteLogicalBytes}/" +
                 $"{receipt.ReadAccounting.SpillReplayLogicalBytes} | " +
                 $"{receipt.CommittedFactCount} | " +

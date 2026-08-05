@@ -563,11 +563,12 @@ internal sealed class DocumentRangeV4IntegrityReductionSession
             var integrityResult = TryGetIntegrity();
             var reduced = success ? committedReduction : provisionalReduction;
             var parserLogicalBytes = parserBytes.Sum(value => Interlocked.Read(ref value));
-            var spillWriteBytes = workerResults
-                .Where(value => value != null)
-                .Sum(value => checked(
-                    value!.FactSpill.LogicalWriteBytes +
-                    value.DiagnosticSpill.LogicalWriteBytes));
+            var spillAttemptedReservationBytes = admission.Workers.Sum(value =>
+                value.Spill.AttemptedReservationBytes);
+            var spillReservedBytes = admission.Workers.Sum(value =>
+                value.Spill.ReservedBytes);
+            var spillWriteBytes = admission.Workers.Sum(value =>
+                value.Spill.WrittenBytes);
             var replayBytes = Interlocked.Read(ref spillReplayLogicalBytes);
             var integrityLogicalBytes = Interlocked.Read(ref integrityBytesRead);
             var totalSourceReads = checked(
@@ -581,6 +582,8 @@ internal sealed class DocumentRangeV4IntegrityReductionSession
                 integrityLogicalBytes,
                 IdentityRevalidationLogicalBytes: 0,
                 Volatile.Read(ref identityMetadataOperationCount),
+                spillAttemptedReservationBytes,
+                spillReservedBytes,
                 spillWriteBytes,
                 replayBytes,
                 totalSourceReads,
@@ -893,6 +896,7 @@ internal sealed class DocumentRangeV4IntegrityReductionSession
             ledger.Reserve(itemDigest.Length);
             stream ??= Open();
             stream.Write(itemDigest);
+            ledger.RecordWritten(itemDigest.Length);
             digest.AppendDigest(itemDigest);
             itemCount = checked(itemCount + 1);
             bytesWritten = checked(bytesWritten + itemDigest.Length);

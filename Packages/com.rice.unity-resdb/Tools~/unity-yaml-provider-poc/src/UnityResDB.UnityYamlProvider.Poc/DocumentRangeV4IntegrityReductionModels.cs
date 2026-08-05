@@ -141,6 +141,8 @@ internal sealed record DocumentRangeV4ReadAccountingReceipt(
     long IntegrityLogicalBytes,
     long IdentityRevalidationLogicalBytes,
     int IdentityMetadataOperationCount,
+    long SpillAttemptedReservationBytes,
+    long SpillReservedBytes,
     long SpillWriteLogicalBytes,
     long SpillReplayLogicalBytes,
     long TotalLogicalSourceReadBytes,

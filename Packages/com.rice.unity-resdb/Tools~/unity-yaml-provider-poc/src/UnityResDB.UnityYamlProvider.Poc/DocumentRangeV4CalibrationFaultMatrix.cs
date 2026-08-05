@@ -410,7 +410,7 @@ internal sealed class DocumentRangeV4CalibrationFaultMatrixRunner
                 WorkerBatchTargetBytes = 1024,
                 WorkerBatchItemLimit = 8
             },
-            "io_error",
+            DocumentRangeV4CapacityCodes.SpillCapacityExceeded,
             hooks: null,
             maximumSessionSpillBytes: 1024);
     }
@@ -484,6 +484,27 @@ internal sealed class DocumentRangeV4CalibrationFaultMatrixRunner
         var receipt = result.Receipt;
         var sourceUnchanged = DocumentRangeV4CalibrationGeneratedData.IsSourceUnchanged(source);
         var metaUnchanged = DocumentRangeV4CalibrationGeneratedData.IsMetaUnchanged(source);
+        var spills = receipt.Admission.Workers.Select(value => value.Spill).ToArray();
+        var spillTelemetryPassed = !string.Equals(
+                faultPoint,
+                "spill_exhaustion",
+                StringComparison.Ordinal) ||
+            (spills.Any(value => value.Exhausted) &&
+             spills.Where(value => value.Exhausted).All(value =>
+                 value.FailedReservationCount > 0) &&
+             receipt.Admission.PrimaryFailure?.Code ==
+                DocumentRangeV4CapacityCodes.SpillCapacityExceeded &&
+             receipt.ReadAccounting.SpillAttemptedReservationBytes >
+                receipt.ReadAccounting.SpillReservedBytes &&
+             receipt.ReadAccounting.SpillReservedBytes >=
+                receipt.ReadAccounting.SpillWriteLogicalBytes &&
+             receipt.ReadAccounting.SpillWriteLogicalBytes > 0 &&
+             receipt.ReadAccounting.SpillAttemptedReservationBytes ==
+                spills.Sum(value => value.AttemptedReservationBytes) &&
+             receipt.ReadAccounting.SpillReservedBytes ==
+                spills.Sum(value => value.ReservedBytes) &&
+             receipt.ReadAccounting.SpillWriteLogicalBytes ==
+                spills.Sum(value => value.WrittenBytes));
         var passed = !receipt.Success &&
             string.Equals(receipt.ErrorCode, expectedCode, StringComparison.Ordinal) &&
             receipt.CommittedFactCount == 0 &&
@@ -492,7 +513,8 @@ internal sealed class DocumentRangeV4CalibrationFaultMatrixRunner
             receipt.Admission.TerminalOwnership.Balanced &&
             receipt.ReductionResources.Balanced &&
             receipt.Admission.OutstandingGeneratedArtifactCount == 0 &&
-            sourceUnchanged && metaUnchanged;
+            AllCreatedTasksJoined(receipt.Admission) &&
+            spillTelemetryPassed && sourceUnchanged && metaUnchanged;
         cases.Add(new DocumentRangeV4FaultInjectionReceipt(
             caseId,
             faultPoint,

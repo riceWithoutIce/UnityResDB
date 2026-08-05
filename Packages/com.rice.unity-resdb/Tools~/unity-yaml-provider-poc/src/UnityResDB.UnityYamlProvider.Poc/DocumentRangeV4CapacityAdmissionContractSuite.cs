@@ -10,9 +10,9 @@ namespace Rice.UnityResDB.UnityYamlProvider;
 internal sealed partial class DocumentRangeV4CapacityAdmissionContractRunner
 {
     private const string SuiteRevision =
-        "unity-yaml-automatic-document-range-parallelism-v4-capacity-slice-5";
+        "unity-yaml-automatic-document-range-parallelism-v4-capacity-slice-6";
     private const string ReportSchema =
-        "unity-yaml-document-range-v4-capacity-admission-contract-report-v2";
+        "unity-yaml-document-range-v4-capacity-admission-contract-report-v3";
     private const long AvailableStorageBytes = 1L * 1024 * 1024 * 1024;
 
     private readonly List<DocumentRangeV4CapacityAdmissionReceipt> receipts = new();

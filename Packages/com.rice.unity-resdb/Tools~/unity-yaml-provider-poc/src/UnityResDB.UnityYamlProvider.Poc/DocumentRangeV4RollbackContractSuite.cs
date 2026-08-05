@@ -3,9 +3,9 @@ namespace Rice.UnityResDB.UnityYamlProvider;
 internal sealed partial class DocumentRangeV4CapacityAdmissionContractRunner
 {
     private const string RollbackSuiteRevision =
-        "unity-yaml-automatic-document-range-parallelism-v4-rollback-slice-5";
+        "unity-yaml-automatic-document-range-parallelism-v4-rollback-slice-6";
     private const string RollbackReportSchema =
-        "unity-yaml-document-range-v4-rollback-contract-report-v1";
+        "unity-yaml-document-range-v4-rollback-contract-report-v2";
     private const string RollbackAcceptedDecision =
         "ready_for_document_range_v4_integrity_and_reduction_slice";
 
