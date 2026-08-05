@@ -10,9 +10,9 @@ namespace Rice.UnityResDB.UnityYamlProvider;
 internal sealed class DocumentRangeV4ProfileContractRunner
 {
     private const string SuiteRevision =
-        "unity-yaml-automatic-document-range-parallelism-v4-profile-slice-1";
+        "unity-yaml-automatic-document-range-parallelism-v4-profile-slice-2";
     private const string ReportSchema =
-        "unity-yaml-document-range-v4-profile-contract-report-v1";
+        "unity-yaml-document-range-v4-profile-contract-report-v2";
     private const string SchemaFileName =
         "unity-yaml-document-range-profile-v4.schema.json";
 
@@ -39,6 +39,7 @@ internal sealed class DocumentRangeV4ProfileContractRunner
             DocumentRangeV4ProfileCodec.StructuralLaneLimit,
             DocumentRangeV4ProfileCodec.MaximumCandidateBytes,
             DocumentRangeV4ProfileCodec.MaximumProviderProfiles,
+            DocumentRangeV4ProfileCodec.MaximumDeadlineMilliseconds,
             NumericDefaultsDefined: false,
             decision,
             fixtures,
@@ -77,6 +78,8 @@ internal sealed class DocumentRangeV4ProfileContractRunner
             ("unknown_and_missing_candidate_fields_fail_closed", ForbiddenFieldsFailClosed),
             ("duplicate_json_and_provider_keys_fail_closed", DuplicateKeysFailClosed),
             ("numeric_and_cross_field_invariants_fail_closed", NumericInvariantsFailClosed),
+            ("deadline_ceiling_preserves_old_active_with_zero_parser_activity",
+                DeadlineCeilingPreservesActive),
             ("candidate_active_promotion_is_atomic_and_versioned", PromotionIsAtomicAndVersioned),
             ("same_version_drift_preserves_active_profile", SameVersionDriftPreservesActive),
             ("concurrent_identical_candidates_create_one_epoch", ConcurrentCandidatesCreateOneEpoch),
@@ -151,6 +154,11 @@ internal sealed class DocumentRangeV4ProfileContractRunner
                 .GetProperty("maxItems")
                 .GetInt32() == DocumentRangeV4ProfileCodec.MaximumProviderProfiles,
             "The Provider profile structural limit differs from runtime validation.");
+        Require(root.GetProperty("properties")
+                .GetProperty("deadline_milliseconds")
+                .GetProperty("maximum")
+                .GetInt64() == DocumentRangeV4ProfileCodec.MaximumDeadlineMilliseconds,
+            "The JSON Schema deadline maximum differs from the engine constant.");
     }
 
     private static void ValidCandidateHasCanonicalSha256()
@@ -258,6 +266,9 @@ internal sealed class DocumentRangeV4ProfileContractRunner
         RequireRejected(Mutate(CandidateJson(), root =>
             root["deadline_milliseconds"] = long.MaxValue));
         RequireRejected(Mutate(CandidateJson(), root =>
+            root["deadline_milliseconds"] =
+                DocumentRangeV4ProfileCodec.MaximumDeadlineMilliseconds + 1));
+        RequireRejected(Mutate(CandidateJson(), root =>
             root["boundary_search_before_bytes"] = root["target_range_bytes"]?.DeepClone()));
         RequireRejected(Mutate(CandidateJson(), root => root["small_tail_bytes"] = 32768));
         RequireRejected(Mutate(CandidateJson(), root =>
@@ -302,6 +313,40 @@ internal sealed class DocumentRangeV4ProfileContractRunner
             }
             root["provider_profiles"] = providers;
         }));
+    }
+
+    private void DeadlineCeilingPreservesActive()
+    {
+        var minimum = DocumentRangeV4ProfileCodec.ReadCandidate(Mutate(
+            CandidateJson(),
+            root => root["deadline_milliseconds"] = 30_000));
+        var maximum = DocumentRangeV4ProfileCodec.ReadCandidate(Mutate(
+            CandidateJson(profileVersion: 2),
+            root => root["deadline_milliseconds"] =
+                DocumentRangeV4ProfileCodec.MaximumDeadlineMilliseconds));
+        Require(minimum.Profile.DeadlineMilliseconds == 30_000 &&
+            maximum.Profile.DeadlineMilliseconds == 600_000,
+            "A reviewed deadline at the minimum or engine maximum was rejected.");
+
+        var store = new DocumentRangeV4ProfileStore();
+        var active = store.TryPromote(CandidateJson());
+        var rejected = store.TryPromote(Mutate(
+            CandidateJson(profileVersion: 2),
+            root => root["deadline_milliseconds"] =
+                DocumentRangeV4ProfileCodec.MaximumDeadlineMilliseconds + 1));
+        updates.AddRange(new[] { active, rejected });
+        Require(active.Accepted && active.Changed &&
+            !rejected.Accepted && !rejected.Changed &&
+            rejected.ErrorCode == DocumentRangeV4ProfileException.InvalidProfileCode &&
+            rejected.ActiveEpochBefore == rejected.ActiveEpochAfter &&
+            rejected.ActiveConfigurationHashBefore ==
+                rejected.ActiveConfigurationHashAfter &&
+            store.Active?.ConfigurationHash == active.ActiveConfigurationHashAfter,
+            "An above-ceiling deadline replaced or disturbed the old active profile.");
+        Require(rejected.ParserStartCount == 0 &&
+            rejected.SourceAttemptCount == 0 &&
+            rejected.FallbackCount == 0,
+            "An invalid deadline started Parser, source, or fallback work.");
     }
 
     private void PromotionIsAtomicAndVersioned()

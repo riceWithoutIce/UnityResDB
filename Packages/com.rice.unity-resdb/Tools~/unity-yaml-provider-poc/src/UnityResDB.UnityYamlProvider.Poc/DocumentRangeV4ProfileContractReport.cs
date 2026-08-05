@@ -16,6 +16,7 @@ internal sealed record DocumentRangeV4ProfileContractReport(
     int StructuralLaneLimit,
     int MaximumCandidateBytes,
     int MaximumProviderProfiles,
+    long MaximumDeadlineMilliseconds,
     bool NumericDefaultsDefined,
     string Decision,
     IReadOnlyList<ContractFixtureResult> Fixtures,
@@ -53,6 +54,8 @@ internal static class DocumentRangeV4ProfileContractReportWriter
         builder.AppendLine($"- Contract: `{report.ContractIdentity}`");
         builder.AppendLine($"- Profile schema: `{report.ProfileSchema}`");
         builder.AppendLine($"- Structural lane limit: `{report.StructuralLaneLimit}`");
+        builder.AppendLine(
+            $"- Engine maximum deadline: `{report.MaximumDeadlineMilliseconds} ms`");
         builder.AppendLine($"- Numeric defaults defined: `{Lower(report.NumericDefaultsDefined)}`");
         builder.AppendLine(
             $"- Fixtures: `{report.Fixtures.Count(value => value.Passed)}/" +

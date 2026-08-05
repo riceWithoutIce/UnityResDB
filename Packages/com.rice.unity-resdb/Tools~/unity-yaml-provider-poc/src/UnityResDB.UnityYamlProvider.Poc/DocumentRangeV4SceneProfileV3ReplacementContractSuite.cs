@@ -5,11 +5,11 @@ namespace Rice.UnityResDB.UnityYamlProvider;
 internal sealed class DocumentRangeV4SceneProfileV3ReplacementContractRunner
 {
     private const string SuiteRevision =
-        "unity-yaml-document-range-v4-scene-profile-v3-replacement-contract-slice-1";
+        "unity-yaml-document-range-v4-scene-profile-v3-replacement-contract-slice-2";
     private const string ReportSchema =
-        "unity-yaml-document-range-v4-scene-profile-v3-replacement-contract-report-v1";
+        "unity-yaml-document-range-v4-scene-profile-v3-replacement-contract-report-v2";
     private const string ReadyDecision =
-        "ready_for_document_range_v4_scene_profile_v3_deadline_gate";
+        "ready_for_document_range_v4_scene_profile_v3_formal_calibration_implementation";
     private const string StopDecision =
         "stop_document_range_v4_scene_profile_v3_replacement_contract_failure";
     private const long Mebibyte = 1024 * 1024;
@@ -88,6 +88,12 @@ internal sealed class DocumentRangeV4SceneProfileV3ReplacementContractRunner
                 MalformedLaneReceiptsAreRejected),
             ("replacement_spill_arithmetic_overflow_is_fail_closed",
                 SpillOverflowIsFailClosed),
+            ("reviewed_deadline_uses_minimum_rounding_and_engine_maximum",
+                ReviewedDeadlineFormulaIsFrozen),
+            ("above_ceiling_or_overflowed_deadline_emits_no_candidate",
+                InvalidDeadlineIsFailClosed),
+            ("command_surface_rejects_raw_deadline_argument",
+                CommandSurfaceRejectsDeadline),
             ("historical_v2_hash_and_total_spill_formula_are_unchanged",
                 HistoricalV2BehaviorIsUnchanged),
             ("replacement_receipts_exclude_source_paths_and_content",
@@ -361,6 +367,77 @@ internal sealed class DocumentRangeV4SceneProfileV3ReplacementContractRunner
             "Replacement spill overflow did not fail closed without a candidate.");
     }
 
+    private static void ReviewedDeadlineFormulaIsFrozen()
+    {
+        var minimum = RequiredFormula(BuildReplacement(WithWall(
+            CreateCell("deadline_minimum_formula", Mebibyte),
+            wallMicroseconds: 1)));
+        var rounded = RequiredFormula(BuildReplacement(WithWall(
+            CreateCell("deadline_rounding_formula", Mebibyte),
+            wallMicroseconds: 7_500_001)));
+        var maximum = RequiredFormula(BuildReplacement(WithWall(
+            CreateCell("deadline_maximum_formula", Mebibyte),
+            wallMicroseconds: 150_000_000)));
+        Require(minimum.DeadlineMilliseconds == 30_000 &&
+            rounded.DeadlineMilliseconds == 35_000 &&
+            maximum.DeadlineMilliseconds == 600_000,
+            "The reviewed deadline minimum, rounding, or engine maximum drifted.");
+        Require(maximum.ReplacementFormula is
+            {
+                DeadlineHeadroomNumerator: 4,
+                DeadlineHeadroomDenominator: 1,
+                DeadlineRoundingQuantumMilliseconds: 5_000,
+                MinimumReviewedDeadlineMilliseconds: 30_000,
+                EngineMaximumDeadlineMilliseconds: 600_000
+            },
+            "The replacement deadline formula receipt omitted a reviewed input.");
+    }
+
+    private static void InvalidDeadlineIsFailClosed()
+    {
+        var above = BuildReplacement(WithWall(
+            CreateCell("deadline_above_ceiling_formula", Mebibyte),
+            wallMicroseconds: 150_000_001));
+        Require(above.Candidate == null && above.ResourceFormula == null &&
+            above.Reasons.Contains(
+                DocumentRangeV4ProfileException.InvalidProfileCode,
+                StringComparer.Ordinal) &&
+            above.Reasons.Contains(
+                "replacement_deadline_exceeds_engine_maximum",
+                StringComparer.Ordinal),
+            "An above-ceiling reviewed deadline emitted a replacement candidate.");
+
+        var overflow = BuildReplacement(WithWall(
+            CreateCell("deadline_overflow_formula", Mebibyte),
+            wallMicroseconds: long.MaxValue / 4 + 1));
+        Require(overflow.Candidate == null && overflow.ResourceFormula == null &&
+            overflow.Reasons.Contains("replacement_formula_overflow", StringComparer.Ordinal),
+            "Deadline headroom overflow did not fail closed without a candidate.");
+    }
+
+    private void CommandSurfaceRejectsDeadline()
+    {
+        try
+        {
+            _ = PocOptions.Parse(new[]
+            {
+                "--project-root",
+                options.ProjectRoot,
+                "--run-id",
+                options.RunId,
+                "--deadline-milliseconds",
+                "600000"
+            });
+        }
+        catch (ArgumentException exception)
+            when (exception.Message.Contains("Unknown arguments", StringComparison.Ordinal))
+        {
+            return;
+        }
+        throw new InvalidOperationException(
+            "The generic command surface accepted a raw deadline argument.");
+    }
+
     private static void HistoricalV2BehaviorIsUnchanged()
     {
         var validated = DocumentRangeV4ProfileCodec.Validate(
@@ -572,6 +649,18 @@ internal sealed class DocumentRangeV4SceneProfileV3ReplacementContractRunner
             V4Attempts: new[] { attempt },
             WarmWallRatio: 0.8,
             GateFailures: Array.Empty<string>());
+    }
+
+    private static DocumentRangeV4CalibrationCell WithWall(
+        DocumentRangeV4CalibrationCell cell,
+        long wallMicroseconds)
+    {
+        var attempts = cell.V4Attempts.Select(attempt => attempt with
+            {
+                Process = attempt.Process with { WallMicroseconds = wallMicroseconds }
+            })
+            .ToArray();
+        return cell with { V4Attempts = attempts };
     }
 
     private static long ToMicroseconds(Stopwatch stopwatch)

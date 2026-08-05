@@ -114,7 +114,9 @@ serialization sorts entries by ordinal Provider kind before hashing.
 Every byte, count, and duration value is an absolute positive integer with an
 explicit unit. The schema must reject percentages, automatic values, negative
 or zero budgets, unrecognized fields, and any `worker_count`, `parser_count`,
-or configurable lane-cap field.
+or configurable lane-cap field. `deadline_milliseconds` has an engine-owned,
+non-configurable maximum of 600000. An above-ceiling value is invalid rather
+than clamped or redirected to another Parser route.
 
 Cross-field validation must prove that boundary windows, small-tail handling,
 maximum merged range size, batch limits, deadline, Working Set, spill, and
@@ -837,7 +839,8 @@ maxima remain in the report:
   that total-only rule is rejected for any later profile because it cannot
   bound a skewed worker-local lane; and
 - deadline is four times the maximum successful first-touch wall time, rounded
-  up to five seconds with a 30-second floor.
+  up to five seconds with a 30-second floor and a non-configurable 600000 ms
+  engine maximum; a derived value above that maximum emits no candidate.
 
 Allocation totals are pressure evidence, not retained-memory attribution.
 Process I/O is reported only when the operating system exposes per-process

@@ -68,16 +68,16 @@ The outer 660-second guard is not a performance target. It exists only to stop
 a stalled process and leave time for bounded cancellation, join, rollback, and
 cleanup after the 600-second session deadline.
 
-`TODO(document-range-v3)` is scheduled in the successor v4 replacement-profile
-slice. The implementation order is fixed: establish the replacement per-lane
-spill formula and generated matrix boundaries, complete reviewed profile-based
-deadline selection with a non-configurable engine upper bound, and only then
-run and freeze the final calibration candidate and canonical hash. Invalid or
-over-limit values must return `parallel_profile_invalid`, retain the previous
-active profile, and start no Parser. This work must finish before another
-representative-source authorization. It must not add a raw command-line
-deadline argument or mutate either the historical 120-second identity or this
-measurement identity.
+`TODO(document-range-v3)` is resolved by the successor v4 replacement-profile
+contract and generated implementation. The replacement path derives a reviewed
+deadline from successful first-touch evidence, and the v4 profile codec and
+JSON Schema enforce a non-configurable 600000 ms engine maximum. Invalid or
+over-limit values return `parallel_profile_invalid`, retain the previous active
+profile, and start no Parser, source attempt, or fallback. The command surface
+rejects a raw deadline argument. Generated deadline contracts pass, but the
+formal replacement calibration and candidate hash remain open and must finish
+before another representative-source authorization. Neither the historical
+120-second identity nor this measurement identity changed.
 
 ## 4. Evidence and one-attempt ownership
 

@@ -67,7 +67,7 @@
     "deadline_milliseconds": {
       "type": "integer",
       "minimum": 1,
-      "maximum": 922337203685477
+      "maximum": 600000
     },
     "maximum_process_working_set_bytes": {
       "$ref": "#/$defs/positive_int64"

@@ -31,7 +31,8 @@ internal static class DocumentRangeV4SceneProfileV3ReplacementMatrix
         DeadlineHeadroomDenominator: 1,
         DeadlineRoundingQuantumMilliseconds: 5_000,
         MinimumReviewedDeadlineMilliseconds: 30_000,
-        EngineMaximumDeadlineMilliseconds: 600_000);
+        EngineMaximumDeadlineMilliseconds:
+            DocumentRangeV4ProfileCodec.MaximumDeadlineMilliseconds);
 
     public static IReadOnlyList<int> RequiredLaneCounts { get; } =
         Array.AsReadOnly(new[] { 1, 4, 15, 32 });

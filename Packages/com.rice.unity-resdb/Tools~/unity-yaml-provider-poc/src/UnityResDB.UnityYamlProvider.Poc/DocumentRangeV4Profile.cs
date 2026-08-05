@@ -83,8 +83,7 @@ internal static class DocumentRangeV4ProfileCodec
     public const int StructuralLaneLimit = 32;
     public const int MaximumCandidateBytes = 64 * 1024;
     public const int MaximumProviderProfiles = 64;
-    public static readonly long MaximumDeadlineMilliseconds =
-        TimeSpan.MaxValue.Ticks / TimeSpan.TicksPerMillisecond;
+    public const long MaximumDeadlineMilliseconds = 600_000;
 
     private static readonly string[] CandidatePropertyNames =
     {
@@ -210,7 +209,7 @@ internal static class DocumentRangeV4ProfileCodec
         RequirePositive(candidate.DeadlineMilliseconds, "deadline_milliseconds");
         if (candidate.DeadlineMilliseconds > MaximumDeadlineMilliseconds)
         {
-            throw Invalid("deadline_milliseconds exceeds the runtime duration range.");
+            throw Invalid("deadline_milliseconds exceeds the engine maximum.");
         }
         RequirePositive(
             candidate.MaximumProcessWorkingSetBytes,

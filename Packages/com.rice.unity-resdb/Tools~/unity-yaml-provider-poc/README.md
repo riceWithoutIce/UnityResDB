@@ -262,7 +262,11 @@ headroom and 1 MiB per-lane rounding, reserves against all 32 structural lanes,
 and fixes the non-configurable deadline ceiling at 600000 ms. The lane-receipt
 and spill-formula implementation passes its compact generated contract 9/9;
 the historical profile v2 matrix remains 13/13 and capacity admission remains
-14/14. Deadline admission and formal generated calibration remain open; no
+14/14. Reviewed deadline derivation and the non-configurable 600000 ms profile
+ceiling now pass the expanded replacement contract 12/12 and profile
+schema/promotion contract 11/11. A 600001 ms candidate preserves the old active
+profile with zero Parser/source/fallback activity, and the command surface
+rejects a raw deadline argument. Formal generated calibration remains open; no
 representative read or Unity operation is authorized by this checkpoint.
 
 The generated `DocumentRangeV3RealSample` suite now covers both historical and

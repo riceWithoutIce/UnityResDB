@@ -1,6 +1,6 @@
 # Unity YAML Document-Range v4 Scene Profile v3 Replacement Calibration
 
-Status: `CONTRACT LOCKED / SPILL FORMULA GENERATED PASS / DEADLINE GATE OPEN / REPRESENTATIVE READ NOT AUTHORIZED`
+Status: `CONTRACT LOCKED / SPILL AND DEADLINE GENERATED PASS / FORMAL CALIBRATION IMPLEMENTATION OPEN / REPRESENTATIVE READ NOT AUTHORIZED`
 
 Contract identity:
 `unity-yaml-document-range-v4-scene-profile-v3-replacement-calibration/v1`
@@ -268,6 +268,26 @@ or Unity operation was executed, and no profile candidate was emitted.
 The suite decision is
 `ready_for_document_range_v4_scene_profile_v3_deadline_gate`. It does not close
 the deadline-validation or formal-calibration boundaries below.
+
+The subsequent deadline-gate checkpoint passed:
+
+| Suite | Run | Result |
+| --- | --- | --- |
+| profile v3 replacement plus deadline | `20260805T083000001Z` | `12/12` |
+| v4 profile schema and promotion | `20260805T083000002Z` | `11/11` |
+
+The profile codec and JSON Schema now share the non-configurable 600000 ms
+engine maximum. The replacement formula proves the 30000 ms minimum, 5000 ms
+rounding, exact 600000 ms boundary, above-ceiling rejection, and checked
+deadline overflow. Profile promotion accepts 600000 ms and rejects 600001 ms
+with `parallel_profile_invalid`, retaining the previous active epoch and hash
+with zero Parser, source-attempt, or fallback activity. The command surface
+rejects a raw deadline argument.
+
+The resulting decision is
+`ready_for_document_range_v4_scene_profile_v3_formal_calibration_implementation`.
+This closes only the compact generated contract. The formal matrix has not run
+and no profile candidate has been emitted.
 
 ## 10. Formal outputs and authorization boundary
 
