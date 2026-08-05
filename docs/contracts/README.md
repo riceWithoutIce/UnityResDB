@@ -10,6 +10,7 @@ These contracts freeze protocol and query behavior before later storage and MCP 
 - [Unity YAML Document-Range Parallelism v1 rejected contract](unity-yaml-document-range-parallelism-v1.md)
 - [Unity YAML Size-Targeted Document-Range Parallelism v2 contract](unity-yaml-document-range-parallelism-v2.md)
 - [Unity YAML Isolated Document-Range Parallelism v3 contract](unity-yaml-document-range-parallelism-v3.md)
+- [Unity YAML Document-Range v3 four-Parser completion baseline](unity-yaml-document-range-v3-completion-baseline.md)
 - [Unity YAML Automatic Document-Range Parallelism v4 contract](unity-yaml-document-range-parallelism-v4.md)
 - [Unity YAML Document-Range v4 spill capacity and observability](unity-yaml-document-range-v4-spill-capacity-observability.md)
 - [Unity YAML Document-Range v4 profile candidate JSON Schema](unity-yaml-document-range-profile-v4.schema.json)

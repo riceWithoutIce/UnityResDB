@@ -242,6 +242,35 @@ It recorded genuine four-worker and four-Parser overlap with zero peer or shared
 queue wait, but end-to-end completion remained the acceptance boundary. The
 attempt must not be rerun, tuned, extended, or bypassed.
 
+A separately identified four-Parser completion baseline measures the complete
+v3 path without reopening that historical attempt. It preserves the 4-worker,
+128 MiB target-range, 1 GiB spill, 1 GiB Working Set, identity, reduction, and
+cleanup boundaries. Its only changed limit is a fixed 600-second measurement
+safety deadline, protected by a 660-second external cleanup guard. Neither the
+PowerShell wrapper nor the CLI accepts a runtime deadline value; configurable
+deadline selection remains a reviewed follow-up.
+
+The generated `DocumentRangeV3RealSample` suite now covers both historical and
+completion identities and passes 9/9 without reading a representative source.
+After separate authorization, the one-shot measurement command is:
+
+```powershell
+& 'Packages/com.rice.unity-resdb/Tools~/unity-yaml-provider-poc/scripts/Run-DocumentRangeV3CompletionBaseline.ps1' `
+  -SourceProjectRoot '<read-only-source-unity-project>' `
+  -ManifestPath '<output-unity-project>/Library/ResDB/.../real-sample-manifest.json' `
+  -VerificationPath '<output-unity-project>/Library/ResDB/.../real-sample-verification.json' `
+  -ComparisonAddendumPath '<output-unity-project>/Library/ResDB/.../comparison-addendum.json' `
+  -OutputProjectRoot '<output-unity-project>' `
+  -ConfirmCompletionBaseline
+```
+
+It atomically owns
+`Library/ResDB/reports/unity-yaml-provider-v1/document-range-v3/completion-baseline/completion-attempt.json`
+and writes a distinct completion-baseline report. Success records measurement
+evidence only; it does not approve production, fallback, Provider expansion, or
+a retry. The contract is
+[`unity-yaml-document-range-v3-four-parser-completion-baseline/v1`](../../../../docs/contracts/unity-yaml-document-range-v3-completion-baseline.md).
+
 Use the generated-only closure benchmark to verify the frozen four-worker data
 path without reading project Assets or Packages or claiming a formal marker:
 

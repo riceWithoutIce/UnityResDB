@@ -413,6 +413,14 @@ Provider capability filter、32 lane 硬上限、资源 admission、一次性 st
 review 已完成，但锁定 profile 在一次性代表性 planning 中同时暴露稀疏 document boundary
 与 GiB 来源容量不兼容，因此保持拒绝且不得重试。
 
+为获得可比较的完整文件基线，已新增独立的
+[`unity-yaml-document-range-v3-four-parser-completion-baseline/v1`](contracts/unity-yaml-document-range-v3-completion-baseline.md)。
+它不重开 v3 的 120 秒 marker，不改变 4 worker/Parser、128 MiB target range、spill、内存、
+identity、reduction 或 cleanup 边界；仅使用新 identity 将完成时间测量安全上限固定为 600 秒，
+并保留 660 秒外层清理 guard。deadline 尚未开放为运行时参数，后续只能通过经过评审且有硬上限的
+profile 配置化。generated contract 已以 9/9 通过，未读取代表性 Scene、未消费正式 measurement
+marker、未启动 Unity；真实 completion baseline 仍需读取前单独明确授权。
+
 `unity-yaml-document-range-v4-scene-profile-v2-calibration-matrix/v1` 已完成两次正式生成校准。
 首个 candidate 因把 worker 生命周期累计 allocation 当作同时驻留内存而被独立审查拒绝，
 该 hash 保持不可修改、不可重试。修订实现已分离 allocation churn 与 per-lane Working Set
@@ -443,7 +451,8 @@ capacity 14/14、rollback 12/12、integrity/reduction 16/16、fault matrix 88/88
 commit、完整 join/dispose、资源平衡与 generated-artifact 清理保持成立；未读取代表性来源，也未
 启动 Unity。
 
-下一项保持 `OPEN`：为 replacement profile 建立新的正式 generated calibration。热 lane 证据已经
+完成 v3 four-Parser completion baseline 后，v4 下一项保持 `OPEN`：为 replacement profile 建立
+新的正式 generated calibration。热 lane 证据已经
 证明“最大成功 total spill × 2”无法约束单 lane 偏斜，因此后续公式必须基于成功样本的 per-lane
 峰值与不可变 32-lane 结构上限，并单独评审 headroom 与 rounding。不能根据单个现场失败直接提高
 32 MiB；只有新 profile version/hash 同时通过语义、容量、资源与性能门禁后，才可再次申请代表性

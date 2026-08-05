@@ -394,3 +394,13 @@ This contract does not approve:
 - an additional, retried, tuned, or unlocked representative attempt;
 - production integration or activation; or
 - consumer-specific names, paths, thresholds, evidence, or overrides.
+
+## 14. Separate completion measurement
+
+The historical 120-second marker and result remain immutable. A separately
+versioned [four-Parser completion baseline](unity-yaml-document-range-v3-completion-baseline.md)
+may measure complete-file time without reopening that adjudication. It retains
+the v3 worker, Parser, range, spill, memory, identity, reduction, and cleanup
+architecture; only its independently identified measurement safety deadline is
+different. Its generated contract has passed, but no representative execution
+is implied or authorized by this document.
