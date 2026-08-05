@@ -17,6 +17,13 @@ internal sealed record DocumentRangeV4SceneProfileV3ExecutionStage(
     int AttemptsPerRoute,
     string? RequiredStageId);
 
+internal sealed record DocumentRangeV4SceneProfileV3PlanningWorkload(
+    string WorkloadId,
+    long SourceBytes,
+    IReadOnlyList<int> DocumentTargetBytes,
+    string CoverageClass,
+    bool ExpectedToHaveCandidate);
+
 internal sealed record DocumentRangeV4SceneProfileV3SpillMatrixCase(
     string CaseId,
     int ExpectedLaneCount,
@@ -75,6 +82,38 @@ internal static class DocumentRangeV4SceneProfileV3ReplacementMatrix
 
     public static IReadOnlyList<int> RequiredLaneCounts { get; } =
         Array.AsReadOnly(new[] { 1, 4, 15, 32 });
+
+    public static IReadOnlyList<DocumentRangeV4SceneProfileV3PlanningWorkload>
+        PlanningWorkloads
+    { get; } = Array.AsReadOnly(new[]
+        {
+            PlanningWorkload("uniform_64k_256m", 256,
+                new[] { 64 * (int)Kibibyte }, "uniform_dense"),
+            PlanningWorkload("uniform_1m_256m", 256,
+                new[] { 1 * (int)Mebibyte }, "uniform"),
+            PlanningWorkload("uniform_8m_256m", 256,
+                new[] { 8 * (int)Mebibyte }, "uniform_sparse"),
+            PlanningWorkload("uniform_16m_256m", 256,
+                new[] { 16 * (int)Mebibyte }, "uniform_sparse"),
+            PlanningWorkload("uniform_32m_512m", 512,
+                new[] { 32 * (int)Mebibyte }, "uniform_sparse"),
+            PlanningWorkload("alternating_256m", 256, AlternatingDocuments(),
+                "alternating"),
+            PlanningWorkload("alternating_512m", 512, AlternatingDocuments(),
+                "alternating"),
+            PlanningWorkload("alternating_1g", 1024, AlternatingDocuments(),
+                "alternating"),
+            PlanningWorkload("alternating_2047m", 2047, AlternatingDocuments(),
+                "alternating"),
+            PlanningWorkload("boundary_limits_256m", 256,
+                new[] { 60 * (int)Mebibyte, 8 * (int)Mebibyte },
+                "boundary_limit_and_tie"),
+            PlanningWorkload("short_tail_288m", 288,
+                new[] { 64 * (int)Mebibyte }, "short_tail"),
+            PlanningWorkload("over_limit_256m", 256,
+                new[] { 193 * (int)Mebibyte, 63 * (int)Mebibyte },
+                "explicit_over_limit", expectedToHaveCandidate: false)
+        });
 
     public static IReadOnlyList<DocumentRangeV4SceneProfileV3ExecutionStage>
         ExecutionStages
@@ -173,5 +212,32 @@ internal static class DocumentRangeV4SceneProfileV3ReplacementMatrix
             hotExternal,
             hotDiagnostics,
             skew);
+    }
+
+    private static DocumentRangeV4SceneProfileV3PlanningWorkload PlanningWorkload(
+        string id,
+        long sourceMebibytes,
+        IReadOnlyList<int> documentTargetBytes,
+        string coverageClass,
+        bool expectedToHaveCandidate = true)
+    {
+        return new DocumentRangeV4SceneProfileV3PlanningWorkload(
+            id,
+            checked(sourceMebibytes * Mebibyte),
+            documentTargetBytes,
+            coverageClass,
+            expectedToHaveCandidate);
+    }
+
+    private static IReadOnlyList<int> AlternatingDocuments()
+    {
+        return new[]
+        {
+            64 * (int)Kibibyte,
+            1 * (int)Mebibyte,
+            8 * (int)Mebibyte,
+            16 * (int)Mebibyte,
+            32 * (int)Mebibyte
+        };
     }
 }

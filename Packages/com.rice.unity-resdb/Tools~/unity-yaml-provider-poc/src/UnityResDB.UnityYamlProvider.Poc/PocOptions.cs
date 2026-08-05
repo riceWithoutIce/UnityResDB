@@ -328,6 +328,26 @@ internal sealed record PocOptions(string ProjectRoot, string RunId)
             "runs");
     }
 
+    public string CreateDocumentRangeV4SceneProfileV3CalibrationCorpusRunRoot()
+    {
+        return CreateOwnedRunRoot(
+            "poc",
+            "unity-yaml-provider-v1",
+            "document-range-v4",
+            "scene-profile-v3-generated-calibration",
+            "runs");
+    }
+
+    public string CreateDocumentRangeV4SceneProfileV3CalibrationReportRunRoot()
+    {
+        return CreateOwnedRunRoot(
+            "reports",
+            "unity-yaml-provider-v1",
+            "document-range-v4",
+            "scene-profile-v3-generated-calibration",
+            "runs");
+    }
+
     public string CreateDocumentRangeV4RealSampleContractCorpusRunRoot()
     {
         return CreateOwnedRunRoot(

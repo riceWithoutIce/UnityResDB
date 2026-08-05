@@ -274,8 +274,32 @@ The formal v3 matrix keeps the reviewed 128 MiB candidate range axis and the
 16 MiB absolute calibration axis creates exact 1/4/15/32-lane balanced,
 Fact-hot, diagnostic-hot, and combined-hot cells. That supplemental axis feeds
 only resource evidence and cannot replace the candidate target configuration.
-The expanded compact matrix contract passes 14/14; the formal runner and large
-generated execution remain open.
+The expanded compact harness contract passes 16/16, including exact mapping of
+every hot lane to an absolute byte segment and the minimum exact session-spill
+boundary. The independent formal runner is implemented; the large generated
+execution remains open.
+
+Run the formal generated calibration explicitly:
+
+```powershell
+& 'Packages/com.rice.unity-resdb/Tools~/unity-yaml-provider-poc/scripts/Run-DocumentRangeV4SceneProfileV3Calibration.ps1' `
+  -ProjectRoot '<output-unity-project>' `
+  -HardTimeoutSeconds 7200
+```
+
+Generated corpus and reports remain under the distinct v3 identity:
+
+```text
+<output-unity-project>/Library/ResDB/poc/unity-yaml-provider-v1/document-range-v4/scene-profile-v3-generated-calibration/runs/<run-id>/
+<output-unity-project>/Library/ResDB/reports/unity-yaml-provider-v1/document-range-v4/scene-profile-v3-generated-calibration/runs/<run-id>/
+```
+
+The runner reviews the fixed candidate axes over all 12 planning workloads,
+requires the 88-case fault matrix, runs all 16 density cells plus exact and
+one-byte-over spill boundaries, and then advances through the three dependent
+semantic/performance stages. Only a complete pass may write
+`scene-profile-review-v3-candidate.json`; that file remains an unpromoted review
+artifact and grants no representative-source authorization.
 
 The generated `DocumentRangeV3RealSample` suite now covers both historical and
 completion identities and passes 9/9 without reading a representative source.

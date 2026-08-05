@@ -5,7 +5,7 @@ namespace Rice.UnityResDB.UnityYamlProvider;
 internal sealed class DocumentRangeV4SceneProfileV3ReplacementContractRunner
 {
     private const string SuiteRevision =
-        "unity-yaml-document-range-v4-scene-profile-v3-replacement-contract-slice-4";
+        "unity-yaml-document-range-v4-scene-profile-v3-replacement-contract-slice-5";
     private const string ReportSchema =
         "unity-yaml-document-range-v4-scene-profile-v3-replacement-contract-report-v3";
     private const string ReadyDecision =
@@ -81,6 +81,8 @@ internal sealed class DocumentRangeV4SceneProfileV3ReplacementContractRunner
                 FormalCandidateMatrixIsFrozen),
             ("formal_spill_matrix_covers_required_lane_density_and_skew_axes",
                 FormalSpillMatrixIsComplete),
+            ("formal_runner_maps_absolute_segments_and_distinct_evidence",
+                FormalRunnerMappingIsFrozen),
             ("generated_attempt_captures_complete_lane_spill_receipts",
                 GeneratedAttemptCapturesLaneSpills),
             ("absolute_density_segment_heats_only_the_selected_lane",
@@ -181,6 +183,25 @@ internal sealed class DocumentRangeV4SceneProfileV3ReplacementContractRunner
             stages[2] == new DocumentRangeV4SceneProfileV3ExecutionStage(
                 "final_2047m", 2047 * Mebibyte, 3, "discovery_1g"),
             "The formal replacement execution stages drifted.");
+        var planning =
+            DocumentRangeV4SceneProfileV3ReplacementMatrix.PlanningWorkloads;
+        Require(planning.Count == 12 &&
+            planning.Max(value => value.SourceBytes) == 2047 * Mebibyte &&
+            planning.Count(value => !value.ExpectedToHaveCandidate) == 1 &&
+            planning.Single(value => !value.ExpectedToHaveCandidate).WorkloadId ==
+                "over_limit_256m" &&
+            planning.Select(value => value.CoverageClass).ToHashSet(StringComparer.Ordinal)
+                .SetEquals(new[]
+                {
+                    "uniform_dense",
+                    "uniform",
+                    "uniform_sparse",
+                    "alternating",
+                    "boundary_limit_and_tie",
+                    "short_tail",
+                    "explicit_over_limit"
+                }),
+            "The fixed candidate planning review matrix drifted.");
     }
 
     private static void FormalSpillMatrixIsComplete()
@@ -229,6 +250,63 @@ internal sealed class DocumentRangeV4SceneProfileV3ReplacementContractRunner
             DocumentRangeV4SceneProfileV3ReplacementMatrix.SpillMatrixDocumentBytes ==
                 64 * 1024,
             "The formal spill matrix absolute byte axes drifted.");
+    }
+
+    private static void FormalRunnerMappingIsFrozen()
+    {
+        foreach (var definition in
+            DocumentRangeV4SceneProfileV3ReplacementMatrix.SpillMatrixCases)
+        {
+            var workload =
+                DocumentRangeV4SceneProfileV3CalibrationRunner.CreateSpillWorkload(
+                    definition);
+            Require(workload.SourceBytes ==
+                    DocumentRangeV4SceneProfileV3ReplacementMatrix.SpillMatrixSourceBytes(
+                        definition.ExpectedLaneCount) &&
+                workload.DocumentTargetBytes.SequenceEqual(new[] { 64 * 1024 }) &&
+                workload.ExternalReferencesPerDocument ==
+                    definition.BaseExternalReferencesPerDocument &&
+                workload.DiagnosticsPerDocument ==
+                    definition.BaseDiagnosticsPerDocument,
+                $"The {definition.CaseId} formal workload mapping drifted.");
+            var segments = workload.DensitySegments ??
+                Array.Empty<DocumentRangeV4CalibrationDensitySegment>();
+            if (definition.HotLaneIndex is not { } hotLane)
+            {
+                Require(segments.Count == 0,
+                    $"The {definition.CaseId} balanced cell gained a hot segment.");
+                continue;
+            }
+            var segment = segments.Single();
+            Require(segment.StartByteInclusive == hotLane * 16 * Mebibyte &&
+                segment.EndByteExclusive == (hotLane + 1L) * 16 * Mebibyte &&
+                segment.ExternalReferencesPerDocument ==
+                    definition.HotExternalReferencesPerDocument &&
+                segment.DiagnosticsPerDocument ==
+                    definition.HotDiagnosticsPerDocument,
+                $"The {definition.CaseId} absolute hot segment drifted.");
+        }
+
+        var exact = DocumentRangeV4SceneProfileV3CalibrationRunner.MinimumSessionSpill(
+            new[]
+            {
+                Lane(workerIndex: 0, writtenBytes: 10),
+                Lane(workerIndex: 1, writtenBytes: 8),
+                Lane(workerIndex: 2, writtenBytes: 9),
+                Lane(workerIndex: 3, writtenBytes: 9)
+            });
+        Require(exact == 37,
+            "The formal exact session-spill boundary is not minimal.");
+        Require(
+            DocumentRangeV4SceneProfileV3CalibrationRunner.Mode ==
+                "document-range-v4-scene-profile-v3-generated-calibration" &&
+            DocumentRangeV4SceneProfileV3CalibrationRunner.ReportSchema ==
+                "unity-yaml-document-range-v4-scene-profile-v3-calibration-report-v1" &&
+            DocumentRangeV4SceneProfileV3CalibrationReportWriter.JsonFileName ==
+                "document-range-v4-scene-profile-v3-calibration.json" &&
+            DocumentRangeV4SceneProfileV3CalibrationReportWriter.CandidateFileName ==
+                "scene-profile-review-v3-candidate.json",
+            "The formal v3 mode, report, or candidate identity drifted.");
     }
 
     private void GeneratedAttemptCapturesLaneSpills()
@@ -646,7 +724,8 @@ internal sealed class DocumentRangeV4SceneProfileV3ReplacementContractRunner
         {
             typeof(DocumentRangeV4CalibrationLaneSpillReceipt),
             typeof(DocumentRangeV4ReplacementFormulaReceipt),
-            typeof(DocumentRangeV4SceneProfileV3ReplacementContractReport)
+            typeof(DocumentRangeV4SceneProfileV3ReplacementContractReport),
+            typeof(DocumentRangeV4SceneProfileV3CalibrationReport)
         }.SelectMany(value => value.GetProperties())
             .Select(value => value.Name)
             .ToArray();
@@ -670,6 +749,23 @@ internal sealed class DocumentRangeV4SceneProfileV3ReplacementContractRunner
             DocumentRangeV4SceneProfileV3ReplacementMatrix.FormulaInputs,
             new[] { cell },
             Array.Empty<string>());
+    }
+
+    private static DocumentRangeV4CalibrationLaneSpillReceipt Lane(
+        int workerIndex,
+        long writtenBytes)
+    {
+        return new DocumentRangeV4CalibrationLaneSpillReceipt(
+            workerIndex,
+            BudgetBytes: long.MaxValue,
+            AttemptedReservationBytes: writtenBytes,
+            ReservedBytes: writtenBytes,
+            WrittenBytes: writtenBytes,
+            AttemptedItemCount: 1,
+            ReservedItemCount: 1,
+            WrittenItemCount: 1,
+            FailedReservationCount: 0,
+            Exhausted: false);
     }
 
     private static DocumentRangeV4ResourceFormulaReceipt RequiredFormula(

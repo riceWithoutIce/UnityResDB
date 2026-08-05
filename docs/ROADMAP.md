@@ -462,8 +462,10 @@ v4 replacement profile 的 generated-only 合同已经冻结在
 保持 13/13、capacity admission 保持 14/14。reviewed deadline 与不可配置的 600000 ms engine 上限
 也已实现，replacement contract 通过 12/12、profile schema/promotion 通过 11/11；正式 calibration
 矩阵进一步冻结为已评审的 128 MiB 候选轴、256 MiB/1 GiB/2047 MiB 三阶段，以及独立 16 MiB
-绝对 range 的 1/4/15/32-lane 四类 density/skew 单元，matrix contract 通过 14/14；runner 实现与
-执行仍保持 `OPEN`。热 lane 证据已经
+绝对 range 的 1/4/15/32-lane 四类 density/skew 单元。formal harness contract 现通过 16/16，
+绝对 byte density segment、精确生成 oracle、固定 planning、88-case fault、spill capacity、
+三阶段执行与独立 v3 report/candidate 路径均已实现；仅正式 generated 执行仍保持 `OPEN`。
+热 lane 证据已经
 证明“最大成功 total spill × 2”无法约束单 lane 偏斜，因此后续公式必须基于成功样本的 per-lane
 峰值与不可变 32-lane 结构上限；合同固定 2/1 headroom、1 MiB per-lane rounding，并以 checked
 `32 × reviewed_per_lane_spill_bytes` 得到 session 值。不能根据单个现场失败直接提高

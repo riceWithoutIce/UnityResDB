@@ -349,6 +349,14 @@ dependencies, all 16 lane/density/skew cells, and their absolute source-size
 arithmetic. It materialized no formal large source; runner implementation and
 formal execution remain open.
 
+The subsequent formal-harness implementation checkpoint passes 16/16. It adds
+ordered absolute-byte density segments, exact generated Fact/diagnostic oracles,
+the fixed 12-workload planning review, the 88-case fault gate, all 16 spill
+density cells, four exact/one-byte-over capacity pairs, the dependent three-stage
+execution, and the separately named v3 report and candidate outputs. This
+checkpoint used only compact generated input; the formal 256 MiB through 2047
+MiB run remains open and no candidate has been emitted.
+
 ## 10. Formal outputs and authorization boundary
 
 A complete formal generated run may emit a review candidate only when every
