@@ -9,7 +9,7 @@ namespace Rice.UnityResDB.UnityYamlProvider;
 internal sealed class DocumentRangeV4IntegrityReductionContractRunner
 {
     private const string SuiteRevision =
-        "unity-yaml-automatic-document-range-parallelism-v4-integrity-slice-2";
+        "unity-yaml-automatic-document-range-parallelism-v4-integrity-slice-3";
     private const string ReportSchema =
         "unity-yaml-document-range-v4-integrity-reduction-contract-report-v2";
     private const string SourceGuid = "22222222222222222222222222222222";
@@ -88,6 +88,8 @@ internal sealed class DocumentRangeV4IntegrityReductionContractRunner
                 SpillExactLimitReconcilesAcrossLaneCounts),
             ("spill_over_limit_fails_explicitly_across_lane_counts",
                 SpillOverLimitFailsExplicitlyAcrossLaneCounts),
+            ("representative_range_size_preserves_exact_spill_accounting",
+                RepresentativeRangeSizePreservesExactSpillAccounting),
             ("fact_density_skew_identifies_one_hot_lane",
                 FactDensitySkewIdentifiesOneHotLane),
             ("diagnostic_density_skew_identifies_one_hot_lane",
@@ -357,6 +359,43 @@ internal sealed class DocumentRangeV4IntegrityReductionContractRunner
                 new SpillLaneShape(29, 0),
                 new SpillLaneShape(1, 0)
             });
+    }
+
+    private void RepresentativeRangeSizePreservesExactSpillAccounting()
+    {
+        const int rangeBytes = 128 * 1024 * 1024;
+        const int factCount = 4096;
+        const int diagnosticCount = 4096;
+        const long batchBytes = 256 * 1024;
+        var expectedSpillBytes = checked(
+            (long)(factCount + diagnosticCount) *
+            CanonicalItemDigest.ItemDigestBytes);
+        var setup = CreateSpillSetup(
+            "spill-representative-range",
+            new[] { new SpillLaneShape(factCount, diagnosticCount) },
+            expectedSpillBytes,
+            rangeBytes,
+            batchBytes,
+            workerBatchItemLimit: 256);
+        var result = Execute(setup);
+        RequireSuccessful(result);
+        AssertSpillAccountingReconciles(result.Receipt);
+        var worker = result.Receipt.Admission.Workers.Single();
+        Require(result.Receipt.SourceLength == rangeBytes &&
+            result.Receipt.ReadAccounting.ParserRangeLogicalBytes == rangeBytes &&
+            result.Receipt.Integrity.LogicalBytesRead == rangeBytes &&
+            result.Receipt.CommittedFactCount == factCount &&
+            result.Receipt.CommittedDiagnosticCount == diagnosticCount &&
+            worker.Spill.BudgetBytes == expectedSpillBytes &&
+            worker.Spill.AttemptedReservationBytes == expectedSpillBytes &&
+            worker.Spill.ReservedBytes == expectedSpillBytes &&
+            worker.Spill.WrittenBytes == expectedSpillBytes &&
+            worker.Spill.AttemptedItemCount == factCount + diagnosticCount &&
+            worker.Spill.ReservedItemCount == factCount + diagnosticCount &&
+            worker.Spill.WrittenItemCount == factCount + diagnosticCount &&
+            worker.Spill.FailedReservationCount == 0 &&
+            !worker.Spill.Exhausted,
+            "The representative-size generated range did not preserve exact spill accounting.");
     }
 
     private void DiagnosticDensitySkewIdentifiesOneHotLane()
@@ -641,17 +680,19 @@ internal sealed class DocumentRangeV4IntegrityReductionContractRunner
     private CapacitySetup CreateSpillSetup(
         string name,
         IReadOnlyList<SpillLaneShape> shapes,
-        long maximumSessionSpillBytes)
+        long maximumSessionSpillBytes,
+        int rangeBytes = 4096,
+        long workerBatchTargetBytes = 512,
+        int workerBatchItemLimit = 1)
     {
-        const int rangeBytes = 4096;
         Require(shapes.Count is >= 1 and <= DocumentRangeV4ProfileCodec.StructuralLaneLimit,
             "A generated spill fixture has an invalid lane count.");
         var source = CreateSpillSource(name, shapes, rangeBytes);
         var active = CreateActiveProfile(
             rangeBytes,
             maximumSessionSpillBytes,
-            workerBatchTargetBytes: 512,
-            workerBatchItemLimit: 1);
+            workerBatchTargetBytes,
+            workerBatchItemLimit);
         var identity = new DocumentRangeV4PlanningIdentity(
             HashToken(name + ":source"),
             HashToken(name + ":meta"),
@@ -750,7 +791,13 @@ internal sealed class DocumentRangeV4IntegrityReductionContractRunner
         var prefix = Encoding.UTF8.GetBytes(
             "%YAML 1.1\n%TAG !u! tag:unity3d.com,2011:\n");
         var firstDocumentStart = prefix.LongLength;
-        using (var stream = new MemoryStream(checked(shapes.Count * rangeBytes)))
+        using (var stream = new FileStream(
+            sourcePath,
+            FileMode.CreateNew,
+            FileAccess.Write,
+            FileShare.None,
+            bufferSize: 64 * 1024,
+            FileOptions.SequentialScan))
         {
             stream.Write(prefix);
             for (var index = 0; index < shapes.Count; index++)
@@ -784,7 +831,9 @@ internal sealed class DocumentRangeV4IntegrityReductionContractRunner
                 stream.Write(Encoding.UTF8.GetBytes(document.ToString()));
                 PadTo(stream, checked((long)(index + 1) * rangeBytes));
             }
-            File.WriteAllBytes(sourcePath, stream.ToArray());
+            stream.Flush(flushToDisk: false);
+            Require(stream.Length == checked((long)shapes.Count * rangeBytes),
+                "A generated spill source did not reach its exact byte contract.");
         }
         File.WriteAllText(
             metaPath,
@@ -801,11 +850,17 @@ internal sealed class DocumentRangeV4IntegrityReductionContractRunner
     {
         var remaining = checked(targetPosition - stream.Position);
         Require(remaining >= 2, "A generated document exceeded its fixed interval.");
-        var padding = new byte[checked((int)remaining)];
-        padding[0] = (byte)'#';
-        Array.Fill(padding, (byte)'x', 1, padding.Length - 2);
-        padding[^1] = (byte)'\n';
-        stream.Write(padding);
+        stream.WriteByte((byte)'#');
+        remaining--;
+        var padding = new byte[64 * 1024];
+        Array.Fill(padding, (byte)'x');
+        while (remaining > 1)
+        {
+            var count = checked((int)Math.Min(padding.LongLength, remaining - 1));
+            stream.Write(padding, 0, count);
+            remaining -= count;
+        }
+        stream.WriteByte((byte)'\n');
     }
 
     private static DocumentRangeV4ActiveProfile CreateActiveProfile(
