@@ -90,6 +90,9 @@ internal sealed class DocumentRangeV3RealSampleRunner
 
         var startedUtc = DateTimeOffset.UtcNow;
         var attemptStopwatch = Stopwatch.StartNew();
+        using var process = Process.GetCurrentProcess();
+        process.Refresh();
+        var processCpuBefore = process.TotalProcessorTime;
         using var deadlineCancellation = new CancellationTokenSource(
             profile.Limits.FileDeadline);
         var stableReader = new StableFileReader();
@@ -239,6 +242,10 @@ internal sealed class DocumentRangeV3RealSampleRunner
         }
 
         attemptStopwatch.Stop();
+        process.Refresh();
+        var processCpuMilliseconds = Math.Max(
+            0,
+            (process.TotalProcessorTime - processCpuBefore).TotalMilliseconds);
         peakWorkingSetBytes = Math.Max(
             peakWorkingSetBytes,
             DocumentRangeProcessMetrics.SampleWorkingSet());
@@ -287,6 +294,7 @@ internal sealed class DocumentRangeV3RealSampleRunner
             metaGuidMatchedBefore,
             metaSealRevalidated,
             attemptStopwatch.ElapsedMilliseconds,
+            processCpuMilliseconds,
             peakWorkingSetBytes,
             passed ? "success" : "failed",
             failureCode,

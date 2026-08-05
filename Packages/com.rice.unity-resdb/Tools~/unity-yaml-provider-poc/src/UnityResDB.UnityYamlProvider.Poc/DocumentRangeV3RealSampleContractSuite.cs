@@ -252,7 +252,8 @@ internal sealed class DocumentRangeV3RealSampleContractRunner
         Observe(fixture, report, evidence, sourceBefore, metaBefore, profile);
 
         Require(report.Status == "success" && report.GateFailures.Count == 0 &&
-            report.Decision == "synthetic_completion_baseline_validated",
+            report.Decision == "synthetic_completion_baseline_validated" &&
+            report.ProcessCpuMilliseconds > 0,
             "The generated completion-measurement path did not pass every gate.");
         Require(!report.MaximumSceneExecuted &&
             report.LockedLimits.FileDeadline == TimeSpan.FromSeconds(

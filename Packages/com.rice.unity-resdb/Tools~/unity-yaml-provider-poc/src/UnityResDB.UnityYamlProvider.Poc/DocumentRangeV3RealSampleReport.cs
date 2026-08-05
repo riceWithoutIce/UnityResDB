@@ -31,6 +31,7 @@ internal sealed record DocumentRangeV3RealSampleReport(
     bool MetaGuidMatchedBefore,
     bool MetaSealRevalidatedBeforeCommit,
     long TotalAttemptElapsedMilliseconds,
+    double ProcessCpuMilliseconds,
     long PeakWorkingSetBytes,
     string Status,
     string? FailureCode,
@@ -111,6 +112,8 @@ internal static class DocumentRangeV3RealSampleReportWriter
             $"- Shared deadline: `{report.LockedLimits.FileDeadline.TotalSeconds:F0} seconds`");
         builder.AppendLine(
             $"- Total attempt elapsed: `{report.TotalAttemptElapsedMilliseconds} ms`");
+        builder.AppendLine(
+            $"- Process CPU: `{report.ProcessCpuMilliseconds:F3} ms`");
         builder.AppendLine(
             $"- Peak Working Set: `{FormatMiB(report.PeakWorkingSetBytes)} MiB` / " +
             $"`{FormatMiB(report.LockedLimits.MaximumWorkingSetBytes)} MiB`");
