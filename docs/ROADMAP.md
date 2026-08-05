@@ -456,12 +456,15 @@ capacity 14/14、rollback 12/12、integrity/reduction 16/16、fault matrix 88/88
 commit、完整 join/dispose、资源平衡与 generated-artifact 清理保持成立；未读取代表性来源，也未
 启动 Unity。
 
-v4 下一项保持 `OPEN`：为 replacement profile 建立新的正式 generated calibration。热 lane 证据已经
+v4 replacement profile 的 generated-only 合同已经冻结在
+`unity-yaml-document-range-v4-scene-profile-v3-replacement-calibration/v1`，实现与正式 calibration
+仍保持 `OPEN`。热 lane 证据已经
 证明“最大成功 total spill × 2”无法约束单 lane 偏斜，因此后续公式必须基于成功样本的 per-lane
-峰值与不可变 32-lane 结构上限，并单独评审 headroom 与 rounding。不能根据单个现场失败直接提高
+峰值与不可变 32-lane 结构上限；合同固定 2/1 headroom、1 MiB per-lane rounding，并以 checked
+`32 × reviewed_per_lane_spill_bytes` 得到 session 值。不能根据单个现场失败直接提高
 32 MiB。`TODO(document-range-v3)` 的 deadline 配置化纳入该 replacement-profile 切片：先完成
 spill 公式与 generated matrix 边界，再完成基于 reviewed profile 的 deadline 选择及不可配置的
-engine 上限，最后才允许执行正式 calibration 并冻结 profile version/hash。非法或超限 deadline
+600000 ms engine 上限，最后才允许执行正式 calibration 并冻结 profile version/hash。非法或超限 deadline
 必须返回 `parallel_profile_invalid`、保留旧 active profile 且启动零 Parser；不得增加裸 CLI
 deadline 参数，也不得修改 v3 的 120 秒或 completion baseline identity。该子切片必须在下一次
 代表性来源授权前完成。只有最终 profile version/hash 同时通过语义、容量、资源与性能门禁后，

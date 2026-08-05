@@ -255,6 +255,14 @@ canonical hash are frozen. The implementation must accept only a reviewed
 profile value below a non-configurable engine ceiling, fail closed with the old
 active profile retained, and add no raw deadline argument.
 
+The replacement contract is now fixed at
+`unity-yaml-document-range-v4-scene-profile-v3-replacement-calibration/v1`.
+It derives spill from the maximum successful worker-local receipt with 2/1
+headroom and 1 MiB per-lane rounding, reserves against all 32 structural lanes,
+and fixes the non-configurable deadline ceiling at 600000 ms. Implementation
+and formal generated calibration remain open; no representative read or Unity
+operation is authorized by the contract.
+
 The generated `DocumentRangeV3RealSample` suite now covers both historical and
 completion identities and passes 9/9 without reading a representative source.
 After separate authorization, the one-shot representative measurement
