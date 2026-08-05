@@ -170,6 +170,14 @@ For every lane count, the four fixed density cells are:
 | `diagnostic_hot_final` | empty | 128 diagnostics/document at the final lane | 2 ms |
 | `combined_hot_middle` | 1 Fact + 1 diagnostic/document | 64 Facts + 64 diagnostics/document at the middle lane | 2 ms |
 
+Each hot cell is materialized with an ordered, non-overlapping absolute byte
+segment `[lane_index * target_range_bytes, (lane_index + 1) *
+target_range_bytes)`. A generated document uses the segment containing its
+starting byte; documents outside every segment use the cell's sparse density.
+The generator records the exact expected Fact and diagnostic counts while it
+writes documents. Semantic gates compare against those recorded counts and
+must not infer a segmented workload as `document_count * global_density`.
+
 The matrix also retains exact-limit and one-byte-over failure cells at 1, 4,
 15, and 32 lanes. Failure cells prove the existing
 `parallel_spill_capacity_exceeded` origin, zero partial commit, complete

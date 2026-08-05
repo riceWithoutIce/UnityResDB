@@ -5,7 +5,7 @@ namespace Rice.UnityResDB.UnityYamlProvider;
 internal sealed class DocumentRangeV4SceneProfileV3ReplacementContractRunner
 {
     private const string SuiteRevision =
-        "unity-yaml-document-range-v4-scene-profile-v3-replacement-contract-slice-3";
+        "unity-yaml-document-range-v4-scene-profile-v3-replacement-contract-slice-4";
     private const string ReportSchema =
         "unity-yaml-document-range-v4-scene-profile-v3-replacement-contract-report-v3";
     private const string ReadyDecision =
@@ -83,6 +83,8 @@ internal sealed class DocumentRangeV4SceneProfileV3ReplacementContractRunner
                 FormalSpillMatrixIsComplete),
             ("generated_attempt_captures_complete_lane_spill_receipts",
                 GeneratedAttemptCapturesLaneSpills),
+            ("absolute_density_segment_heats_only_the_selected_lane",
+                AbsoluteDensitySegmentHeatsOnlySelectedLane),
             ("replacement_uses_hot_lane_instead_of_total_spill",
                 ReplacementUsesHotLane),
             ("replacement_rounds_after_per_lane_headroom", RoundingOrderIsFrozen),
@@ -289,6 +291,73 @@ internal sealed class DocumentRangeV4SceneProfileV3ReplacementContractRunner
             Require(release.SourceUnchanged && release.MetaUnchanged &&
                     release.DirectoryReleased && release.ErrorCode == null,
                 "The compact generated receipt source did not release cleanly.");
+        }
+    }
+
+    private void AbsoluteDensitySegmentHeatsOnlySelectedLane()
+    {
+        var workload = new DocumentRangeV4CalibrationWorkload(
+            "absolute_density_segment",
+            "profile_v3_contract_absolute_density_segment",
+            SourceBytes: 4 * Mebibyte,
+            DocumentTargetBytes: new[] { 64 * 1024 },
+            ExternalReferencesPerDocument: 0,
+            DiagnosticsPerDocument: 0,
+            WorkerSkewMilliseconds: 2,
+            SizeGrid: false,
+            Specialized: true,
+            BaselineFirst: true,
+            DensitySegments: new[]
+            {
+                new DocumentRangeV4CalibrationDensitySegment(
+                    StartByteInclusive: 2 * Mebibyte,
+                    EndByteExclusive: 3 * Mebibyte,
+                    ExternalReferencesPerDocument: 32,
+                    DiagnosticsPerDocument: 16)
+            });
+        var lease = DocumentRangeV4GeneratedSourceLease.Acquire(corpusRoot, workload);
+        try
+        {
+            Require(lease.Source.DocumentCount == 64 &&
+                lease.Source.ExpectedFactCount == 512 &&
+                lease.Source.ExpectedDiagnosticCount == 256,
+                "The absolute density segment did not retain its exact generated oracle.");
+            var axes = new DocumentRangeV4CalibrationAxes(
+                TargetRangeBytes: Mebibyte,
+                BoundarySearchBeforeBytes: 256 * 1024,
+                BoundarySearchAfterBytes: 256 * 1024,
+                SmallTailBytes: 256 * 1024,
+                MaximumMergedRangeBytes: Mebibyte + 256 * 1024,
+                WorkerBatchTargetBytes: 16 * 1024,
+                WorkerBatchItemLimit: 256);
+            var cell = new DocumentRangeV4CalibrationExecutor(
+                options.ProjectRoot,
+                "profile-v3-absolute-density-contract").RunCell(
+                    lease.Source,
+                    axes,
+                    attemptsPerRoute: 1);
+            var baseline = cell.BaselineAttempts.Single();
+            var candidate = cell.V4Attempts.Single();
+            Require(cell.GateFailures.Count == 0 && baseline.Success && candidate.Success,
+                "The compact absolute density attempt did not pass its semantic gates.");
+            Require(candidate.FinalRangeCount == 4 &&
+                candidate.Semantics.FactCount == lease.Source.ExpectedFactCount &&
+                candidate.Semantics.DiagnosticCount ==
+                    lease.Source.ExpectedDiagnosticCount,
+                "The compact absolute density attempt drifted from its exact oracle.");
+            Require(candidate.LaneSpillReceipts.Count == 4 &&
+                candidate.LaneSpillReceipts.Single(value => value.WorkerIndex == 2)
+                    .WrittenItemCount > 0 &&
+                candidate.LaneSpillReceipts.Where(value => value.WorkerIndex != 2)
+                    .All(value => value.WrittenItemCount == 0 && value.WrittenBytes == 0),
+                "Density escaped the selected absolute-byte lane.");
+        }
+        finally
+        {
+            var release = lease.Release();
+            Require(release.SourceUnchanged && release.MetaUnchanged &&
+                    release.DirectoryReleased && release.ErrorCode == null,
+                "The compact absolute density source did not release cleanly.");
         }
     }
 

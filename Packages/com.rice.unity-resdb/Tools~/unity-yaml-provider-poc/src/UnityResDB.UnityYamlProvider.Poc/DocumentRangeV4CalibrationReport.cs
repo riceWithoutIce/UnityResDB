@@ -27,7 +27,14 @@ internal sealed record DocumentRangeV4CalibrationWorkload(
     int WorkerSkewMilliseconds,
     bool SizeGrid,
     bool Specialized,
-    bool BaselineFirst);
+    bool BaselineFirst,
+    IReadOnlyList<DocumentRangeV4CalibrationDensitySegment>? DensitySegments = null);
+
+internal sealed record DocumentRangeV4CalibrationDensitySegment(
+    long StartByteInclusive,
+    long EndByteExclusive,
+    int ExternalReferencesPerDocument,
+    int DiagnosticsPerDocument);
 
 internal sealed record DocumentRangeV4CalibrationAxes(
     long TargetRangeBytes,

@@ -293,10 +293,8 @@ internal sealed class DocumentRangeV4CalibrationExecutor
         AddFailure(
             failures,
             baselines.Any(value => value.Semantics.DocumentCount != source.DocumentCount ||
-                value.Semantics.FactCount != checked(
-                    source.DocumentCount * source.Workload.ExternalReferencesPerDocument) ||
-                value.Semantics.DiagnosticCount != checked(
-                    source.DocumentCount * source.Workload.DiagnosticsPerDocument)),
+                value.Semantics.FactCount != source.ExpectedFactCount ||
+                value.Semantics.DiagnosticCount != source.ExpectedDiagnosticCount),
             "generated_oracle_shape");
         return failures;
     }

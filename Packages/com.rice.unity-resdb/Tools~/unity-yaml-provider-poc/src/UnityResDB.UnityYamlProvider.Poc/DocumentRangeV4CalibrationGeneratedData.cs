@@ -14,6 +14,8 @@ internal sealed record DocumentRangeV4GeneratedCalibrationSource(
     long FirstDocumentStart,
     int DocumentCount,
     long PhysicalLineCount,
+    int ExpectedFactCount,
+    int ExpectedDiagnosticCount,
     string SourceSha256,
     string MetaSha256,
     FileSignature LockedSourceIdentity,
@@ -42,6 +44,8 @@ internal static class DocumentRangeV4CalibrationGeneratedData
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(corpusRoot);
         ArgumentNullException.ThrowIfNull(workload);
+        var densitySegments = ValidateDensitySegments(workload);
+        workload = workload with { DensitySegments = densitySegments };
         var directory = Path.Combine(corpusRoot, workload.VariantId);
         Directory.CreateDirectory(directory);
         var sourcePath = Path.Combine(directory, "generated-source.unity");
@@ -60,6 +64,8 @@ internal static class DocumentRangeV4CalibrationGeneratedData
         var paddingBuffer = new byte[WriteBufferBytes];
         Array.Fill(paddingBuffer, (byte)'x');
         long newlineCount = 2;
+        var expectedFactCount = 0;
+        var expectedDiagnosticCount = 0;
         using (var stream = new FileStream(
             sourcePath,
             FileMode.CreateNew,
@@ -71,12 +77,18 @@ internal static class DocumentRangeV4CalibrationGeneratedData
             stream.Write(prefix);
             for (var documentIndex = 0; documentIndex < lengths.Count; documentIndex++)
             {
+                var density = ResolveDensity(workload, stream.Position);
                 newlineCount = checked(newlineCount + WriteDocument(
                     stream,
-                    workload,
                     documentIndex,
                     lengths[documentIndex],
+                    density.ExternalReferencesPerDocument,
+                    density.DiagnosticsPerDocument,
                     paddingBuffer));
+                expectedFactCount = checked(
+                    expectedFactCount + density.ExternalReferencesPerDocument);
+                expectedDiagnosticCount = checked(
+                    expectedDiagnosticCount + density.DiagnosticsPerDocument);
             }
             stream.Flush(flushToDisk: false);
             if (stream.Length != workload.SourceBytes)
@@ -100,6 +112,8 @@ internal static class DocumentRangeV4CalibrationGeneratedData
             prefix.LongLength,
             lengths.Count,
             checked(newlineCount + 1),
+            expectedFactCount,
+            expectedDiagnosticCount,
             sourceSha,
             metaSha,
             WindowsFileIdentity.CapturePath(sourcePath),
@@ -379,18 +393,34 @@ internal static class DocumentRangeV4CalibrationGeneratedData
 
     private static int MinimumDocumentBytes(DocumentRangeV4CalibrationWorkload workload)
     {
-        var body = BuildDocumentBody(workload, documentIndex: 0);
-        return checked(Encoding.UTF8.GetByteCount(body) + 2);
+        return new[]
+            {
+                new DocumentRangeV4CalibrationDensitySegment(
+                    0,
+                    workload.SourceBytes,
+                    workload.ExternalReferencesPerDocument,
+                    workload.DiagnosticsPerDocument)
+            }
+            .Concat(workload.DensitySegments ??
+                Array.Empty<DocumentRangeV4CalibrationDensitySegment>())
+            .Max(value => checked(Encoding.UTF8.GetByteCount(BuildDocumentBody(
+                documentIndex: 0,
+                value.ExternalReferencesPerDocument,
+                value.DiagnosticsPerDocument)) + 2));
     }
 
     private static long WriteDocument(
         Stream stream,
-        DocumentRangeV4CalibrationWorkload workload,
         int documentIndex,
         long intervalBytes,
+        int externalReferencesPerDocument,
+        int diagnosticsPerDocument,
         byte[] paddingBuffer)
     {
-        var body = Encoding.UTF8.GetBytes(BuildDocumentBody(workload, documentIndex));
+        var body = Encoding.UTF8.GetBytes(BuildDocumentBody(
+            documentIndex,
+            externalReferencesPerDocument,
+            diagnosticsPerDocument));
         if (body.LongLength + 2 > intervalBytes)
         {
             throw new InvalidOperationException(
@@ -403,14 +433,15 @@ internal static class DocumentRangeV4CalibrationGeneratedData
     }
 
     private static string BuildDocumentBody(
-        DocumentRangeV4CalibrationWorkload workload,
-        int documentIndex)
+        int documentIndex,
+        int externalReferencesPerDocument,
+        int diagnosticsPerDocument)
     {
         var builder = new StringBuilder();
         builder.Append("--- !u!114 &");
         builder.Append(documentIndex + 1);
         builder.Append("\nMonoBehaviour:\n");
-        for (var reference = 0; reference < workload.ExternalReferencesPerDocument; reference++)
+        for (var reference = 0; reference < externalReferencesPerDocument; reference++)
         {
             var ordinal = checked((long)documentIndex * 32 + reference + 1);
             builder.Append("  m_External");
@@ -421,7 +452,7 @@ internal static class DocumentRangeV4CalibrationGeneratedData
             builder.Append(ordinal.ToString("x32"));
             builder.Append(", type: 3}\n");
         }
-        for (var diagnostic = 0; diagnostic < workload.DiagnosticsPerDocument; diagnostic++)
+        for (var diagnostic = 0; diagnostic < diagnosticsPerDocument; diagnostic++)
         {
             builder.Append("  m_Local");
             builder.Append(diagnostic);
@@ -430,6 +461,62 @@ internal static class DocumentRangeV4CalibrationGeneratedData
             builder.Append("}\n");
         }
         return builder.ToString();
+    }
+
+    private static IReadOnlyList<DocumentRangeV4CalibrationDensitySegment>
+        ValidateDensitySegments(DocumentRangeV4CalibrationWorkload workload)
+    {
+        if (workload.ExternalReferencesPerDocument < 0 ||
+            workload.DiagnosticsPerDocument < 0)
+        {
+            throw new InvalidOperationException(
+                "Generated calibration density cannot be negative.");
+        }
+
+        var segments = (workload.DensitySegments ??
+                Array.Empty<DocumentRangeV4CalibrationDensitySegment>())
+            .ToArray();
+        long previousEnd = 0;
+        for (var index = 0; index < segments.Length; index++)
+        {
+            var segment = segments[index];
+            if (segment.StartByteInclusive < 0 ||
+                segment.StartByteInclusive >= segment.EndByteExclusive ||
+                segment.EndByteExclusive > workload.SourceBytes ||
+                segment.ExternalReferencesPerDocument < 0 ||
+                segment.DiagnosticsPerDocument < 0)
+            {
+                throw new InvalidOperationException(
+                    "A generated calibration density segment is invalid.");
+            }
+            if (index > 0 && segment.StartByteInclusive < previousEnd)
+            {
+                throw new InvalidOperationException(
+                    "Generated calibration density segments must be ordered and non-overlapping.");
+            }
+            previousEnd = segment.EndByteExclusive;
+        }
+        return Array.AsReadOnly(segments);
+    }
+
+    private static DocumentRangeV4CalibrationDensitySegment ResolveDensity(
+        DocumentRangeV4CalibrationWorkload workload,
+        long documentStartByte)
+    {
+        foreach (var segment in workload.DensitySegments ??
+            Array.Empty<DocumentRangeV4CalibrationDensitySegment>())
+        {
+            if (documentStartByte >= segment.StartByteInclusive &&
+                documentStartByte < segment.EndByteExclusive)
+            {
+                return segment;
+            }
+        }
+        return new DocumentRangeV4CalibrationDensitySegment(
+            0,
+            workload.SourceBytes,
+            workload.ExternalReferencesPerDocument,
+            workload.DiagnosticsPerDocument);
     }
 
     private static void WritePadding(Stream stream, long length, byte[] buffer)
