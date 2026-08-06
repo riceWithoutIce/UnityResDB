@@ -20,8 +20,12 @@ namespace RiceWithoutIce.UnityResDB.Editor
         };
 
         private UnityResDBExternalControlStore controlStore;
+        private UnityResDBParallelSettingsStore parallelSettingsStore;
         private UnityResDBCodexMcpRegistrationStore mcpStore;
         private UnityResDBExternalProjectConfiguration configuration;
+        private UnityResDBParallelSettingsSnapshot parallelSettingsActive;
+        private UnityResDBParallelSettingsDraft parallelSettingsDraft;
+        private UnityResDBParallelSettingsValidation parallelSettingsValidation;
         private UnityResDBExternalServiceStatus serviceStatus;
         private UnityResDBProjectRuntime projectRuntime;
         private UnityResDBCodexMcpRegistrationSnapshot mcpRegistration;
@@ -33,8 +37,12 @@ namespace RiceWithoutIce.UnityResDB.Editor
         private string requestError;
         private string runtimeError;
         private string mcpError;
+        private string parallelSettingsProjectId;
+        private string parallelSettingsError;
         private string actionMessage;
         private bool actionFailed;
+        private bool parallelSettingsAdvancedExpanded;
+        private bool parallelSettingsDraftDirty;
         private UnityResDBExternalQueryOperation queryOperation;
         private string queryMembers = string.Empty;
         private int queryTotalResultLimit = 50;
@@ -62,6 +70,7 @@ namespace RiceWithoutIce.UnityResDB.Editor
         {
             var projectRoot = Path.GetFullPath(Path.Combine(Application.dataPath, ".."));
             controlStore = new UnityResDBExternalControlStore(projectRoot);
+            parallelSettingsStore = new UnityResDBParallelSettingsStore(projectRoot);
             mcpStore = new UnityResDBCodexMcpRegistrationStore(projectRoot);
             RefreshState();
         }
@@ -191,6 +200,129 @@ namespace RiceWithoutIce.UnityResDB.Editor
                         controlStore.InitializeDefault(Application.unityVersion, DateTime.UtcNow);
                         actionMessage = "Project initialized.";
                     });
+                }
+            }
+
+            EditorGUILayout.Space(14f);
+            DrawParallelSettings();
+        }
+
+        private void DrawParallelSettings()
+        {
+            DrawSectionTitle("Large-file Processing");
+            if (parallelSettingsActive == null)
+            {
+                EditorGUILayout.HelpBox(
+                    parallelSettingsError ?? "Large-file settings are unavailable.",
+                    MessageType.Error);
+                return;
+            }
+
+            DrawValue(
+                "Reviewed default",
+                FormatReviewedDefault());
+            DrawValue("Active source", FormatParallelSettingsSource(parallelSettingsActive.Source));
+            DrawValue(
+                "Active mode",
+                UnityResDBParallelSettingsContract.ModeToString(parallelSettingsActive.Mode));
+            DrawValue(
+                "Active threshold",
+                FormatMiB(parallelSettingsActive.ActivationThresholdBytes));
+            DrawValue(
+                "Active target range",
+                FormatMiB(parallelSettingsActive.TargetRangeBytes));
+            DrawValue(
+                "Active deadline",
+                parallelSettingsActive.DeadlineMilliseconds.ToString(
+                    CultureInfo.InvariantCulture) + " ms");
+            DrawValue(
+                "Profile epoch",
+                parallelSettingsActive.ProfileEpoch.ToString(CultureInfo.InvariantCulture));
+            DrawValue("Configuration hash", parallelSettingsActive.ConfigurationHash);
+            DrawValue("Last apply", parallelSettingsActive.LastApply.Decision);
+            DrawValue("Applied at", parallelSettingsActive.LastApply.AppliedUtc);
+
+            if (parallelSettingsDraft == null)
+            {
+                return;
+            }
+
+            EditorGUILayout.Space(8f);
+            EditorGUILayout.LabelField("Draft", EditorStyles.boldLabel);
+            EditorGUI.BeginChangeCheck();
+            var mode = (UnityResDBLargeFileProcessingMode)EditorGUILayout.EnumPopup(
+                "Mode",
+                parallelSettingsDraft.Mode);
+            var thresholdMiB = EditorGUILayout.LongField(
+                "Activation threshold (MiB)",
+                parallelSettingsDraft.ActivationThresholdMiB);
+            if (EditorGUI.EndChangeCheck())
+            {
+                parallelSettingsDraft.Mode = mode;
+                parallelSettingsDraft.ActivationThresholdMiB = thresholdMiB;
+                UpdateParallelSettingsDraftState();
+            }
+
+            parallelSettingsAdvancedExpanded = EditorGUILayout.Foldout(
+                parallelSettingsAdvancedExpanded,
+                "Advanced",
+                true);
+            if (parallelSettingsAdvancedExpanded)
+            {
+                EditorGUI.BeginChangeCheck();
+                var targetRangeMiB = EditorGUILayout.LongField(
+                    "Target range (MiB)",
+                    parallelSettingsDraft.TargetRangeMiB);
+                var deadlineMilliseconds = EditorGUILayout.LongField(
+                    "Complete-file deadline (ms)",
+                    parallelSettingsDraft.DeadlineMilliseconds);
+                if (EditorGUI.EndChangeCheck())
+                {
+                    parallelSettingsDraft.TargetRangeMiB = targetRangeMiB;
+                    parallelSettingsDraft.DeadlineMilliseconds = deadlineMilliseconds;
+                    UpdateParallelSettingsDraftState();
+                }
+            }
+
+            parallelSettingsValidation = parallelSettingsDraft.Validate();
+            if (!parallelSettingsValidation.IsValid)
+            {
+                EditorGUILayout.HelpBox(
+                    parallelSettingsValidation.ErrorMessage,
+                    MessageType.Error);
+            }
+            else if (parallelSettingsDraftDirty)
+            {
+                EditorGUILayout.HelpBox(
+                    "Draft differs from the active settings. Apply to use it for a later attempt.",
+                    MessageType.Info);
+            }
+
+            if (parallelSettingsActive.LastApply.Decision == "rejected" &&
+                !string.IsNullOrEmpty(parallelSettingsActive.LastApply.ErrorMessage))
+            {
+                EditorGUILayout.HelpBox(
+                    "Last apply was rejected: " + parallelSettingsActive.LastApply.ErrorMessage,
+                    MessageType.Warning);
+            }
+
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                using (new EditorGUI.DisabledScope(
+                    !parallelSettingsDraftDirty || !parallelSettingsValidation.IsValid))
+                {
+                    if (GUILayout.Button("Apply Settings", GUILayout.Height(26f)))
+                    {
+                        ApplyParallelSettings();
+                    }
+                }
+
+                using (new EditorGUI.DisabledScope(!parallelSettingsDraftDirty))
+                {
+                    if (GUILayout.Button("Reset Draft", GUILayout.Height(26f)))
+                    {
+                        ResetParallelSettingsDraft();
+                    }
                 }
             }
         }
@@ -626,6 +758,154 @@ namespace RiceWithoutIce.UnityResDB.Editor
             }
         }
 
+        private void RefreshParallelSettings()
+        {
+            if (parallelSettingsStore == null)
+            {
+                return;
+            }
+
+            try
+            {
+                var trackedSettings = UnityResDBSettings.LoadWithoutAssetDatabase(
+                    controlStore.Paths.ProjectRoot);
+                var projectChanged = !string.Equals(
+                    parallelSettingsProjectId,
+                    trackedSettings.ProjectId,
+                    StringComparison.Ordinal);
+                parallelSettingsProjectId = trackedSettings.ProjectId;
+                if (projectChanged)
+                {
+                    parallelSettingsActive = null;
+                    parallelSettingsDraft = null;
+                    parallelSettingsDraftDirty = false;
+                }
+
+                if (!parallelSettingsStore.TryLoad(
+                        parallelSettingsProjectId,
+                        out var active,
+                        out var error))
+                {
+                    parallelSettingsActive = null;
+                    parallelSettingsDraft = null;
+                    parallelSettingsDraftDirty = false;
+                    parallelSettingsValidation = null;
+                    parallelSettingsError = error;
+                    return;
+                }
+
+                parallelSettingsError = null;
+                if (parallelSettingsDraft == null || !parallelSettingsDraftDirty)
+                {
+                    parallelSettingsDraft = UnityResDBParallelSettingsDraft.FromSnapshot(active);
+                    parallelSettingsDraftDirty = false;
+                }
+
+                parallelSettingsActive = active;
+                parallelSettingsValidation = parallelSettingsDraft == null
+                    ? null
+                    : parallelSettingsDraft.Validate();
+            }
+            catch (Exception exception) when (IsParallelSettingsFailure(exception))
+            {
+                parallelSettingsActive = null;
+                parallelSettingsDraft = null;
+                parallelSettingsDraftDirty = false;
+                parallelSettingsValidation = null;
+                parallelSettingsError =
+                    "Large-file settings could not be loaded." + System.Environment.NewLine +
+                    exception.Message;
+            }
+        }
+
+        private void UpdateParallelSettingsDraftState()
+        {
+            if (parallelSettingsDraft == null)
+            {
+                parallelSettingsDraftDirty = false;
+                parallelSettingsValidation = null;
+                return;
+            }
+
+            parallelSettingsValidation = parallelSettingsDraft.Validate();
+            if (!parallelSettingsValidation.IsValid || parallelSettingsActive == null ||
+                string.IsNullOrEmpty(parallelSettingsProjectId))
+            {
+                parallelSettingsDraftDirty = true;
+                return;
+            }
+
+            try
+            {
+                var candidateHash = UnityResDBParallelSettingsContract.ComputeConfigurationHash(
+                    parallelSettingsProjectId,
+                    parallelSettingsDraft.Mode,
+                    UnityResDBParallelSettingsContract.MiBToBytes(
+                        parallelSettingsDraft.ActivationThresholdMiB,
+                        "activation threshold"),
+                    UnityResDBParallelSettingsContract.MiBToBytes(
+                        parallelSettingsDraft.TargetRangeMiB,
+                        "target range"),
+                    parallelSettingsDraft.DeadlineMilliseconds);
+                parallelSettingsDraftDirty = !string.Equals(
+                    candidateHash,
+                    parallelSettingsActive.ConfigurationHash,
+                    StringComparison.Ordinal);
+            }
+            catch (Exception exception) when (exception is InvalidDataException ||
+                                               exception is OverflowException)
+            {
+                parallelSettingsDraftDirty = true;
+            }
+        }
+
+        private void ApplyParallelSettings()
+        {
+            if (parallelSettingsStore == null || parallelSettingsDraft == null ||
+                parallelSettingsActive == null || parallelSettingsValidation == null ||
+                !parallelSettingsValidation.IsValid)
+            {
+                return;
+            }
+
+            var candidate = parallelSettingsDraft.Clone();
+            RunAction(() =>
+            {
+                var result = parallelSettingsStore.Apply(
+                    parallelSettingsProjectId,
+                    candidate,
+                    DateTime.UtcNow);
+                parallelSettingsActive = result.Active;
+                if (result.Receipt.Accepted)
+                {
+                    parallelSettingsDraft =
+                        UnityResDBParallelSettingsDraft.FromSnapshot(result.Active);
+                    parallelSettingsDraftDirty = false;
+                    parallelSettingsValidation = parallelSettingsDraft.Validate();
+                    actionMessage = result.Receipt.Decision == "unchanged"
+                        ? "Large-file settings are unchanged."
+                        : "Large-file settings applied for later attempts.";
+                    return;
+                }
+
+                // Keep the invalid draft visible while the active profile remains intact.
+                parallelSettingsDraft = candidate;
+                parallelSettingsDraftDirty = true;
+                parallelSettingsValidation = candidate.Validate();
+                actionFailed = true;
+                actionMessage = result.Receipt.ErrorMessage;
+            });
+        }
+
+        private void ResetParallelSettingsDraft()
+        {
+            parallelSettingsDraft = UnityResDBParallelSettingsDraft.CreateDefault();
+            UpdateParallelSettingsDraftState();
+            actionFailed = false;
+            actionMessage = "Draft reset to the reviewed default.";
+            Repaint();
+        }
+
         private void Enqueue(UnityResDBExternalCommandKind kind)
         {
             RunAction(() =>
@@ -640,8 +920,8 @@ namespace RiceWithoutIce.UnityResDB.Editor
         {
             try
             {
-                action();
                 actionFailed = false;
+                action();
             }
             catch (Exception exception) when (
                 exception is IOException ||
@@ -660,6 +940,16 @@ namespace RiceWithoutIce.UnityResDB.Editor
             Repaint();
         }
 
+        private static bool IsParallelSettingsFailure(Exception exception)
+        {
+            return exception is IOException ||
+                exception is UnauthorizedAccessException ||
+                exception is InvalidDataException ||
+                exception is ArgumentException ||
+                exception is System.Text.DecoderFallbackException ||
+                exception is OverflowException;
+        }
+
         private void RefreshState()
         {
             if (controlStore == null)
@@ -667,6 +957,7 @@ namespace RiceWithoutIce.UnityResDB.Editor
                 return;
             }
 
+            RefreshParallelSettings();
             UnityResDBProjectRuntime.TryResolve(
                 controlStore.Paths.ProjectRoot,
                 out projectRuntime,
@@ -806,6 +1097,31 @@ namespace RiceWithoutIce.UnityResDB.Editor
             }
         }
 
+        private static string FormatParallelSettingsSource(string source)
+        {
+            return source == UnityResDBParallelSettingsContract.ReviewedDefaultSource
+                ? "Reviewed default"
+                : "Project override";
+        }
+
+        private static string FormatReviewedDefault()
+        {
+            return UnityResDBParallelSettingsContract.ModeToString(
+                       UnityResDBLargeFileProcessingMode.Automatic) + " / " +
+                UnityResDBParallelSettingsContract.PreviewActivationThresholdMiB.ToString(
+                    CultureInfo.InvariantCulture) + " MiB / " +
+                UnityResDBParallelSettingsContract.PreviewTargetRangeMiB.ToString(
+                    CultureInfo.InvariantCulture) + " MiB / " +
+                UnityResDBParallelSettingsContract.PreviewDeadlineMilliseconds.ToString(
+                    CultureInfo.InvariantCulture) + " ms";
+        }
+
+        private static string FormatMiB(long bytes)
+        {
+            return (bytes / UnityResDBParallelSettingsContract.BytesPerMiB).ToString(
+                CultureInfo.InvariantCulture) + " MiB";
+        }
+
         private static string FormatMilliseconds(long value)
         {
             return TimeSpan.FromMilliseconds(value).ToString("c", CultureInfo.InvariantCulture);
@@ -849,7 +1165,7 @@ namespace RiceWithoutIce.UnityResDB.Editor
                     continue;
                 }
 
-                result = result == null ? error : result + Environment.NewLine + error;
+                result = result == null ? error : result + System.Environment.NewLine + error;
             }
 
             return result;
