@@ -1201,9 +1201,13 @@ four-range/worker/Parser execution as the current-version comparison baseline.
 Five-or-more-lane optimization is deferred to a later versioned iteration. This
 does not create a four-lane engine cap, select a production optimum, activate a
 profile, or alter `target_range_bytes` planning, automatic lane derivation, or
-the immutable 32-lane safety limit. A separate contract review must decide
-which profile values, if any, become user-facing project settings; direct
-`worker_count` and `parser_count` controls remain prohibited.
+the immutable 32-lane safety limit. The separate
+[user-settings contract](unity-yaml-document-range-v4-user-settings.md) now
+exposes processing mode and activation threshold as standard controls, with
+`target_range_bytes` and bounded deadline controls under a collapsed Advanced
+section. Direct `worker_count` and `parser_count` controls remain prohibited.
+Five-or-more lanes produced by an advanced override retain correctness and
+safety support but receive no current-version performance claim.
 
 ## 15. Prefab and later Provider expansion
 

@@ -450,8 +450,11 @@ execution as the current-version comparison baseline and defers five-or-more
 lane optimization to a later versioned iteration. This is not a four-lane
 engine cap or production optimum and does not change automatic
 `target_range_bytes` planning or the immutable 32-lane safety limit. User-facing
-profile parameters require a separate reviewed contract; direct worker or
-Parser count controls remain unsupported.
+profile parameters are now bounded by
+`unity-yaml-document-range-v4-user-settings/v1`: target range and deadline are
+collapsed Advanced controls, while direct worker or Parser count controls
+remain unsupported. Five-or-more lanes caused by an override have correctness
+and safety support but no current-version performance claim.
 
 The generated `DocumentRangeV3RealSample` suite now covers both historical and
 completion identities and passes 9/9 without reading a representative source.

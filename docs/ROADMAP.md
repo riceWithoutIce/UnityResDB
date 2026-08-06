@@ -543,10 +543,13 @@ source-read amplification 从约 `2.30` 增至 `2.40`，独立 integrity lane �
 该测量数据已接受，当前版本后续开发与验收比较回归到精确 4 range/worker/Parser 作为参考基线；
 5+ lanes 的性能优化移入后续独立版本迭代。该决定不把 4 lanes 写成引擎上限或生产最优值，
 不激活 profile，也不改变 `target_range_bytes` 自动规划和不可配置的 32-lane 安全边界。
-下一切片先独立评审哪些 profile 参数可以成为用户级项目设置；在合同对齐前不开放原始
-`worker_count`、`parser_count` 或其他内部资源参数。
+用户参数边界现已冻结为 `unity-yaml-document-range-v4-user-settings/v1`：处理模式与 Provider
+触发大小属于普通设置，`target_range_bytes` 与有界 deadline 位于默认折叠的 Advanced 区域。
+高级 override 可以产生 5+ lanes，并继续受正确性、安全、32-lane capacity 与完整失败合同约束，
+但当前版本不提供对应性能承诺；原始 `worker_count`、`parser_count` 与内部资源参数仍不开放。
 `manual-large-scene/v1` 已具备资格但仍默认关闭，持续暴露
 `manual_required`、stale/unknown 和最后手动结果，并把未完成 Scene 覆盖记为 `DEFERRED`。
 
-完成用户可调参数边界的合同对齐后，再继续代表性大型项目的覆盖、资源、自动维护与恢复验收，并把功能通过、
+完成用户设置 storage/schema、effective candidate 合成、Unity Window 与生成/EditMode 验证后，
+再继续代表性大型项目的覆盖、资源、自动维护与恢复验收，并把功能通过、
 性能通过和已接受的覆盖边界分别记录。合成或仓库 fixture 结果不能替代该阶段结论。

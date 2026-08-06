@@ -292,6 +292,9 @@ four-lane engine cap, publish or activate a profile, or change the existing
 `target_range_bytes`-driven planning and immutable 32-lane safety boundary. It
 also does not expose `worker_count` or `parser_count` as configuration.
 
-The next design slice is a separate review of the user-facing parameter
-surface. Until that review is approved and recorded, profile fields remain
-reviewed candidate data rather than raw user tuning controls.
+The subsequent
+[user-settings contract](unity-yaml-document-range-v4-user-settings.md) exposes
+`target_range_bytes` in the current version under a collapsed Advanced section.
+An override may produce five-or-more lanes with correctness and safety support,
+but it does not convert this measurement into a performance recommendation or
+change the four-lane comparison baseline.
