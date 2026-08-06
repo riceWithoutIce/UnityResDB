@@ -781,7 +781,7 @@ namespace RiceWithoutIce.UnityResDB.Editor
             catch (Exception exception) when (IsControlledFailure(exception))
             {
                 settings = null;
-                error = "Parallel settings are invalid." + Environment.NewLine + exception.Message;
+                error = "Parallel settings are invalid." + System.Environment.NewLine + exception.Message;
                 return false;
             }
         }
