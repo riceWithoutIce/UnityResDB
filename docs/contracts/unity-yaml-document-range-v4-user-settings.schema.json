@@ -1,0 +1,124 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:unity-resdb:schema:document-range-user-settings:1",
+  "title": "UnityResDB document-range user settings",
+  "description": "Project-local generated settings for the bounded preview document-range route.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "settings_schema",
+    "project_id",
+    "source",
+    "mode",
+    "parallel_activation_threshold_bytes",
+    "target_range_bytes",
+    "deadline_milliseconds",
+    "configuration_hash",
+    "profile_epoch",
+    "last_apply"
+  ],
+  "properties": {
+    "settings_schema": {
+      "const": "unity-yaml-document-range-v4-user-settings-schema/v1"
+    },
+    "project_id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+    },
+    "source": {
+      "enum": [
+        "reviewed_default",
+        "project_override"
+      ]
+    },
+    "mode": {
+      "enum": [
+        "off",
+        "automatic",
+        "manual_only"
+      ]
+    },
+    "parallel_activation_threshold_bytes": {
+      "type": "integer",
+      "minimum": 268435456,
+      "maximum": 2146435072
+    },
+    "target_range_bytes": {
+      "type": "integer",
+      "minimum": 67108864,
+      "maximum": 2146435072
+    },
+    "deadline_milliseconds": {
+      "type": "integer",
+      "minimum": 1000,
+      "maximum": 599999
+    },
+    "configuration_hash": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "profile_epoch": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "last_apply": {
+      "$ref": "#/$defs/apply_receipt"
+    }
+  },
+  "$defs": {
+    "apply_receipt": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "decision",
+        "accepted",
+        "changed",
+        "candidate_configuration_hash",
+        "active_epoch_before",
+        "active_epoch_after",
+        "applied_utc",
+        "error_code",
+        "error_message"
+      ],
+      "properties": {
+        "decision": {
+          "enum": [
+            "promoted",
+            "unchanged",
+            "rejected"
+          ]
+        },
+        "accepted": {
+          "type": "boolean"
+        },
+        "changed": {
+          "type": "boolean"
+        },
+        "candidate_configuration_hash": {
+          "type": "string",
+          "pattern": "^(?:|[0-9a-f]{64})$"
+        },
+        "active_epoch_before": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "active_epoch_after": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "applied_utc": {
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
+        },
+        "error_code": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "error_message": {
+          "type": "string",
+          "maxLength": 4096
+        }
+      }
+    }
+  }
+}

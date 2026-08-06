@@ -1,9 +1,17 @@
 # Unity YAML Document-Range v4 User Settings
 
-Status: `DECIDED / IMPLEMENTATION NOT STARTED / NUMERIC DEFAULTS OPEN / PRODUCTION ACTIVATION NOT AUTHORIZED`
+Status: `DECIDED / PREVIEW IMPLEMENTATION IN PROGRESS / PREVIEW DEFAULTS FROZEN / PRODUCTION ACTIVATION NOT AUTHORIZED`
 
 Contract identity:
 `unity-yaml-document-range-v4-user-settings/v1`
+
+Preview implementation identity:
+`unity-yaml-document-range-v4-user-settings-schema/v1`
+
+The preview schema is a project-local control-plane document at
+`Library/ResDB/control/external-v1/parallel-settings.json`. It is generated
+state and is not tracked project configuration. The existing coverage settings
+document under `ProjectSettings` remains unchanged.
 
 ## 1. Purpose
 
@@ -86,14 +94,20 @@ target_range_bytes           <= maximum_merged_range_bytes
 maximum_merged_range_bytes   <= target_range_bytes + small_tail_bytes
 ```
 
-The UI expresses bytes as exact whole MiB values. The reviewed default, lower
-bound, upper bound, and input step remain `OPEN` until a production base profile
-is accepted. They cannot be inferred from the isolated 640 MiB comparison.
+The UI expresses bytes as exact whole MiB values. The preview implementation
+uses the following bounded envelope; these values are development defaults and
+do not authorize production activation:
 
-The deadline is a finite positive duration. Its reviewed lower bound and
-default remain `OPEN`; its engine-owned maximum remains exactly `600000 ms`.
-Zero, unlimited, above-ceiling, and raw command-line deadline values are
-invalid.
+| Setting | Preview default | Accepted interval |
+| --- | ---: | ---: |
+| Provider activation threshold | `256 MiB` | `256..2047 MiB` |
+| Target range size | `128 MiB` | `64..2047 MiB` |
+| Complete-file deadline | `300000 ms` | `1000..599999 ms` |
+
+The deadline is finite and remains strictly below the engine-owned maximum of
+`600000 ms`. Zero, unlimited, above-ceiling, and raw command-line deadline
+values are invalid. The envelope may be revised only by a versioned profile
+decision; the UI must not invent or clamp values outside it.
 
 ## 5. Non-user settings
 
@@ -176,8 +190,20 @@ claim.
 
 ## 9. Persistence boundary
 
-The exact desired-settings schema version and control-file integration remain
-`OPEN` for the implementation slice. That decision must preserve all of these
+The preview desired/effective document uses
+`unity-yaml-document-range-v4-user-settings-schema/v1` and is stored at
+`Library/ResDB/control/external-v1/parallel-settings.json`. Its canonical root
+contains exactly:
+
+- `settings_schema`, `project_id`, `source`, and `mode`;
+- `parallel_activation_threshold_bytes`, `target_range_bytes`, and
+  `deadline_milliseconds`;
+- `configuration_hash` and `profile_epoch`; and
+- `last_apply`, containing the decision, acceptance, changed flag, candidate
+  hash, epoch before/after, timestamp, and bounded error code/message.
+
+The candidate is composed in memory and the complete effective document is
+atomically promoted as one file. This decision preserves all of these
 boundaries:
 
 - settings are project-scoped and never stored in user-global preferences;
@@ -190,8 +216,8 @@ boundaries:
   reuse a coverage-only settings hash as the effective profile hash.
 
 The historical tracked coverage settings schema and accepted Unity Window v1
-contract remain unchanged until a separate implementation contract selects the
-new storage shape.
+contract remain unchanged. This preview document controls only the future
+document-range route and does not change coverage or invoke a build.
 
 ## 10. Required implementation validation
 
@@ -215,8 +241,7 @@ Prefab expansion, or Package release.
 
 ## 11. Next slice
 
-The next implementation slice must first freeze the desired-settings storage
-schema and effective-candidate composition contract. It may then implement the
-settings codec and Unity Window controls with generated and EditMode tests.
-Representative large-source execution remains separately notified and
-authorized.
+Implement the codec, bounded validator, atomic store, and generated contract
+tests for this schema. The Unity Window may consume the store only after those
+tests pass. Representative large-source execution remains separately notified
+and authorized.
