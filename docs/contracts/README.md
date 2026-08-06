@@ -20,6 +20,7 @@ These contracts freeze protocol and query behavior before later storage and MCP 
 - [Unity YAML Document-Range v4 crossover measurement](unity-yaml-document-range-v4-crossover-measurement.md)
 - [Unity YAML Document-Range v4 four-to-five lane measurement](unity-yaml-document-range-v4-four-to-five-lane-measurement.md)
 - [Unity YAML Document-Range v4 user settings](unity-yaml-document-range-v4-user-settings.md)
+- [Unity YAML Document-Range v4 user settings JSON Schema](unity-yaml-document-range-v4-user-settings.schema.json)
 - [Manual Large Scene v1 contract](manual-large-scene-v1.md)
 - [Project Service Lifecycle v1 contract](project-service-lifecycle-v1.md)
 - [Watcher Aggregation v1 contract](watcher-aggregation-v1.md)
