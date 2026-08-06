@@ -550,6 +550,15 @@ source-read amplification 从约 `2.30` 增至 `2.40`，独立 integrity lane �
 `manual-large-scene/v1` 已具备资格但仍默认关闭，持续暴露
 `manual_required`、stale/unknown 和最后手动结果，并把未完成 Scene 覆盖记为 `DEFERRED`。
 
+当前开发阶段将大型 Scene 路线标记为 `development_accepted`：已有的完整文件基线、
+同一 Parser 的独立 range/worker/Parser 安全合同、4 range/worker/Parser 比较基线以及
+4 到 5 lane 的控制变量测量足以支持回到主线开发，不再要求新的独立 Scene 性能实验。
+该标记只接受开发路线和当前验收策略，不等同于 `Acceptance B PASS`、生产 profile 激活、
+性能 SLO 或正式 `0.3.0` 发布批准。后续代表性工程验收只需在完整流程中验证正确性、资源
+归零、失败原子性、恢复和 Editor 共存，并记录耗时；只有明显的资源、截止时间或完整性异常
+才重新打开该边界。新的 strict Parser challenger 保持 deferred，除非出现新的、可复现的
+正确性证据触发它。
+
 完成用户设置 storage/schema、effective candidate 合成、Unity Window 与生成/EditMode 验证后，
 再继续代表性大型项目的覆盖、资源、自动维护与恢复验收，并把功能通过、
 性能通过和已接受的覆盖边界分别记录。合成或仓库 fixture 结果不能替代该阶段结论。
