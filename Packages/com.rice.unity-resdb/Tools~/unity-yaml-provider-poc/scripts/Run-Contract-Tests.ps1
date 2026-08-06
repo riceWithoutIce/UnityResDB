@@ -20,6 +20,8 @@ param(
         'DocumentRangeV4SceneProfileV3GeneratedCalibration',
         'DocumentRangeV4CrossoverMeasurementContract',
         'DocumentRangeV4CrossoverMeasurement',
+        'DocumentRangeV4FourToFiveLaneMeasurementContract',
+        'DocumentRangeV4FourToFiveLaneMeasurement',
         'DocumentRangeV4RealSample',
         'DocumentRangeV3Closure',
         'DocumentRangeV2RealSample',
@@ -42,7 +44,9 @@ if ([string]::IsNullOrWhiteSpace($RunId)) {
 if ($RunId -notmatch '^[0-9]{8}T[0-9]{9}Z$') {
     throw 'RunId must use yyyyMMddTHHmmssfffZ.'
 }
-if ($Suite -eq 'DocumentRangeV4CrossoverMeasurement' -and
+if ($Suite -in @(
+        'DocumentRangeV4CrossoverMeasurement',
+        'DocumentRangeV4FourToFiveLaneMeasurement') -and
     -not $PSBoundParameters.ContainsKey('HardTimeoutSeconds')) {
     $HardTimeoutSeconds = 14400
 }
@@ -120,6 +124,12 @@ if ($Suite -eq 'DocumentRange') {
 } elseif ($Suite -eq 'DocumentRangeV4CrossoverMeasurement') {
     $arguments.Add('--mode')
     $arguments.Add('document-range-v4-crossover-measurement')
+} elseif ($Suite -eq 'DocumentRangeV4FourToFiveLaneMeasurementContract') {
+    $arguments.Add('--mode')
+    $arguments.Add('document-range-v4-four-to-five-lane-measurement-contract')
+} elseif ($Suite -eq 'DocumentRangeV4FourToFiveLaneMeasurement') {
+    $arguments.Add('--mode')
+    $arguments.Add('document-range-v4-four-to-five-lane-measurement')
 } elseif ($Suite -eq 'DocumentRangeV4RealSample') {
     $arguments.Add('--mode')
     $arguments.Add('document-range-v4-real-sample-contract')
@@ -175,6 +185,12 @@ $logSuffix = switch ($Suite) {
     }
     'DocumentRangeV4CrossoverMeasurement' {
         '.document-range-v4-crossover-measurement'
+    }
+    'DocumentRangeV4FourToFiveLaneMeasurementContract' {
+        '.document-range-v4-four-to-five-lane-measurement-contract'
+    }
+    'DocumentRangeV4FourToFiveLaneMeasurement' {
+        '.document-range-v4-four-to-five-lane-measurement'
     }
     'DocumentRangeV4RealSample' { '.document-range-v4-real-sample-contract' }
     'DocumentRangeV3Closure' { '.document-range-v3-four-worker-closure' }
@@ -292,6 +308,28 @@ if (-not $exited) {
             profile_candidate_emitted = $false
         } | ConvertTo-Json | Set-Content -LiteralPath (
             (Join-Path $timedOutReport 'external-timeout-receipt.json')) -Encoding UTF8
+    } elseif ($Suite -eq 'DocumentRangeV4FourToFiveLaneMeasurement') {
+        $timedOutCorpus = Assert-ProviderOwnedPath -Path (
+            (Join-Path $state.Layout.PocRoot (
+                "document-range-v4\four-to-five-lane-measurement\runs\$RunId")))
+        Remove-ProviderOwnedDirectory -Path $timedOutCorpus
+        $corpusReleased = -not (Test-Path -LiteralPath $timedOutCorpus)
+        $timedOutReport = Assert-ProviderOwnedPath -Path (
+            (Join-Path $state.Layout.ReportsRoot (
+                "document-range-v4\four-to-five-lane-measurement\runs\$RunId")))
+        New-Item -ItemType Directory -Force -Path $timedOutReport | Out-Null
+        [ordered]@{
+            schema = 'unity-yaml-document-range-v4-four-to-five-lane-external-timeout-v1'
+            run_id = $RunId
+            run_status = 'measurement_aborted_by_safety_guard'
+            error_code = 'external_hard_timeout'
+            hard_timeout_seconds = $HardTimeoutSeconds
+            generated_corpus_released = $corpusReleased
+            representative_source_executed = $false
+            unity_executed = $false
+            profile_candidate_emitted = $false
+        } | ConvertTo-Json | Set-Content -LiteralPath (
+            (Join-Path $timedOutReport 'external-timeout-receipt.json')) -Encoding UTF8
     }
     throw "Unity YAML Provider contract tests exceeded the $HardTimeoutSeconds-second liveness limit."
 }
@@ -354,6 +392,12 @@ $reportRelative = switch ($Suite) {
     }
     'DocumentRangeV4CrossoverMeasurement' {
         "document-range-v4\crossover-measurement\runs\$RunId"
+    }
+    'DocumentRangeV4FourToFiveLaneMeasurementContract' {
+        "document-range-v4\four-to-five-lane-measurement-contract\runs\$RunId"
+    }
+    'DocumentRangeV4FourToFiveLaneMeasurement' {
+        "document-range-v4\four-to-five-lane-measurement\runs\$RunId"
     }
     'DocumentRangeV4RealSample' {
         "document-range-v4\representative-scene-entry-contract\runs\$RunId"

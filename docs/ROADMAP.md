@@ -512,8 +512,22 @@ measurement `20260805T125507353Z` 已在 clean commit `18e27cc` 上以
 0.881247/0.840031、0.892226/0.835202、0.898346/0.878877、0.947046/0.941209；最后一个
 high-density cell 保留一组 1.112576 的较慢样本与 0.192472 relative span。最大 Peak Working Set
 为 1316409344 bytes，最大 v4 logical source-read amplification 为 2.468981。该结果只建立基准，
-未选择 threshold 或 Parser 数量；下一步才评审是否需要独立 5 Parser 实验。报告 SHA-256 为
+未选择 threshold 或 Parser 数量；该基准自身不能隔离 4 到 5 lanes 的边际影响。报告 SHA-256 为
 `868e46535e05c6024267e4e07f67e29d64ef52f448b535218206f079a8ee69eb`。
+后续评审已接受独立、非裁决的
+`unity-yaml-document-range-v4-four-to-five-lane-measurement/v1`。该合同在每个 pair 内固定同一
+640 MiB generated source、workload、Parser/Provider、boundary/tail/merged-range、batch、spill、
+deadline、integrity、reduction、环境与遥测；唯一外部 treatment difference 是
+`target_range_bytes`：160 MiB 必须产生 4 个完整 range/worker/Parser，128 MiB 必须产生 5 个。
+range 大小、增加的 worker-local data path、planning probes、调度、CPU、I/O、内存、spill、
+reduction 输入数和 wall time 均作为 4 到 5 的因果结果记录，不作为额外实验轴。每类 low/high
+density workload 先执行 first-touch `AB`，再执行 warm `AB / BA / BA / AB`；主结果为
+`five_lane_wall / four_lane_wall`。性能不设通过阈值，只有正确性、source/meta 稳定、partial
+commit、资源与清理、32-lane 上限、storage/deadline 和 telemetry 可以中止。
+compact generated contract `20260806T023902234Z` 已通过 8/8：同一 20 MiB source 上 10 次
+attempt 精确产生 4/5 lanes 与相同的最大 Parser 并发，语义、source/meta identity、终态 ownership
+和 generated cleanup 全部通过。正式 640 MiB measurement 尚未执行，未读取代表性来源、未启动
+Unity、未产生 candidate 或 threshold。
 `manual-large-scene/v1` 已具备资格但仍默认关闭，持续暴露
 `manual_required`、stale/unknown 和最后手动结果，并把未完成 Scene 覆盖记为 `DEFERRED`。
 

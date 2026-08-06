@@ -1151,6 +1151,33 @@ was slower at `1.112576`; the raw sample remains visible and does not invalidate
 the non-adjudicating run. The result emits no profile candidate or activation
 decision and does not yet authorize a five-Parser experiment.
 
+### 14.10 Controlled four-to-five lane measurement
+
+The crossover matrix changes source size and lane count together and therefore
+cannot isolate a four-to-five marginal effect. The subsequent independent
+[four-to-five lane measurement contract](unity-yaml-document-range-v4-four-to-five-lane-measurement.md)
+holds a 640 MiB generated source and workload fixed inside each pair. Its only
+external treatment difference is `target_range_bytes`: 160 MiB produces exact
+four-range/worker/Parser execution and 128 MiB produces exact five-range/worker/
+Parser execution. Shared boundary, tail, merged-range, batch, spill, deadline,
+integrity, reduction, and cleanup contracts remain identical.
+
+Range sizes, one additional worker-local data path, planning probes, scheduling,
+Parser overlap, CPU, I/O, memory, spill, reduction input count, and wall time are
+measured consequences of that treatment rather than additional experimental
+axes. Each workload uses one first-touch `AB` pair and four balanced warm
+`AB / BA / BA / AB` pairs. The primary observation is five-lane wall time divided
+by four-lane wall time. Performance remains non-adjudicating; only correctness,
+safety, cleanup, structural capacity, deadline, storage, and telemetry can stop
+the run.
+
+Compact generated contract run `20260806T023902234Z` passed `8/8` on one 20 MiB
+same-source fixture. All ten attempts produced exact four- and five-lane plans,
+matching maximum Parser concurrency, complete semantic parity, stable source/meta
+identity, balanced ownership, and clean generated-source release. It did not
+materialize the formal 640 MiB source, read a representative source, start Unity,
+or emit a profile candidate.
+
 ## 15. Prefab and later Provider expansion
 
 Prefab is the next independent candidate because it is structured Unity YAML,

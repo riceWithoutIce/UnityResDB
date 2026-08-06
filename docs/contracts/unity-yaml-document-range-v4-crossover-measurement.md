@@ -1,6 +1,6 @@
 # Unity YAML Document-Range v4 Crossover Measurement
 
-Status: `GENERATED BASELINE RECORDED / NON-ADJUDICATING / FIVE-PARSER REVIEW OPEN / REPRESENTATIVE READ NOT AUTHORIZED`
+Status: `GENERATED BASELINE RECORDED / NON-ADJUDICATING / FOUR-TO-FIVE MEASUREMENT CONTRACT READY / REPRESENTATIVE READ NOT AUTHORIZED`
 
 Contract identity:
 `unity-yaml-document-range-v4-crossover-measurement/v1`
@@ -215,3 +215,15 @@ The JSON report SHA-256 is
 `868e46535e05c6024267e4e07f67e29d64ef52f448b535218206f079a8ee69eb`.
 No representative source, Unity operation, activation-threshold selection, or
 five-Parser experiment occurred.
+
+## 11. Subsequent controlled lane-step contract
+
+The baseline varies source size and resulting lane count together, so it cannot
+isolate the marginal effect of four versus five lanes. That review is now
+governed by the independent
+[four-to-five lane measurement](unity-yaml-document-range-v4-four-to-five-lane-measurement.md).
+It holds a 640 MiB generated source and workload fixed within each pair and
+changes only `target_range_bytes`, producing exact four- and five-range plans.
+All downstream scheduling, resource, and timing changes are measured treatment
+effects. The new identity remains non-adjudicating and does not reinterpret this
+baseline.

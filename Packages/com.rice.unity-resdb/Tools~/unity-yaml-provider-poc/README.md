@@ -384,6 +384,48 @@ the corpus was empty after cleanup, and no candidate, threshold, representative
 read, Unity operation, or five-Parser experiment occurred. The JSON report hash
 is `868e46535e05c6024267e4e07f67e29d64ef52f448b535218206f079a8ee69eb`.
 
+The independent
+`unity-yaml-document-range-v4-four-to-five-lane-measurement/v1` isolates the
+next causal question. Within each 640 MiB generated low- or high-density cell,
+both treatments read the exact same source. `A` uses a 160 MiB target and must
+produce four complete ranges/workers/Parsers; `B` uses a 128 MiB target and must
+produce five. All other profile and execution fields are identical. Range
+boundaries, the additional worker-local data path, scheduling, resource use,
+and timing are retained as treatment effects.
+
+Each cell uses `AB / BA / BA / AB` for its four warm pairs after one first-touch
+`AB` pair. The primary statistic is five-lane wall time divided by four-lane
+wall time. Performance is never adjudicated. The run stops only for source/meta
+mutation, partial commit, incomplete ownership or cleanup, structural/resource/
+storage/deadline failure, or invalid telemetry.
+
+Run the compact contract without creating the 640 MiB source:
+
+```powershell
+& 'Packages/com.rice.unity-resdb/Tools~/unity-yaml-provider-poc/scripts/Run-Contract-Tests.ps1' `
+  -ProjectRoot '<output-unity-project>' `
+  -Suite DocumentRangeV4FourToFiveLaneMeasurementContract
+```
+
+Run the formal generated measurement explicitly:
+
+```powershell
+& 'Packages/com.rice.unity-resdb/Tools~/unity-yaml-provider-poc/scripts/Run-Contract-Tests.ps1' `
+  -ProjectRoot '<output-unity-project>' `
+  -Suite DocumentRangeV4FourToFiveLaneMeasurement
+```
+
+Compact run `20260806T023902234Z` passes 8/8. It used one 20 MiB same-source
+fixture to prove exact four/five lane planning and maximum Parser concurrency,
+ten ordered attempts, semantic parity, source/meta stability, balanced
+ownership, and clean release. It did not execute the 640 MiB measurement,
+representative source access, Unity, or candidate generation. Formal reports
+are owned below:
+
+```text
+<output-unity-project>/Library/ResDB/reports/unity-yaml-provider-v1/document-range-v4/four-to-five-lane-measurement/runs/<run-id>/
+```
+
 The generated `DocumentRangeV3RealSample` suite now covers both historical and
 completion identities and passes 9/9 without reading a representative source.
 After separate authorization, the one-shot representative measurement

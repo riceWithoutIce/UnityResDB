@@ -302,12 +302,14 @@ internal sealed class DocumentRangeV4CalibrationExecutor
             process);
     }
 
-    private DocumentRangeV4CalibrationAttempt RunV4Attempt(
+    internal DocumentRangeV4CalibrationAttempt RunV4Attempt(
         DocumentRangeV4GeneratedCalibrationSource source,
         DocumentRangeV4CalibrationPlanningSetup setup,
         string cacheClass,
-        int attemptNumber)
+        int attemptNumber,
+        string route = DocumentRangeV4CalibrationRoutes.DocumentRangeV4)
     {
+        ArgumentException.ThrowIfNullOrWhiteSpace(route);
         DocumentRangeV4PlanningResult? planning = null;
         DocumentRangeV4IntegrityReductionResult? result = null;
         DocumentRangeV4CalibrationPhaseTracker? phases = null;
@@ -369,7 +371,7 @@ internal sealed class DocumentRangeV4CalibrationExecutor
         var admission = receipt?.Admission;
         var success = failure == null && receipt is { Success: true } && semantic.Success;
         return new DocumentRangeV4CalibrationAttempt(
-            DocumentRangeV4CalibrationRoutes.DocumentRangeV4,
+            route,
             cacheClass,
             attemptNumber == 1 ? "cold" : "warm",
             attemptNumber,

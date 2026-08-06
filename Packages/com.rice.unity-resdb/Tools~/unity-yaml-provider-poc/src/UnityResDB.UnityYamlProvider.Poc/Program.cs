@@ -63,6 +63,12 @@ internal static class Program
                     DocumentRangeV4CrossoverMeasurementRunner.MeasurementMode =>
                         new DocumentRangeV4CrossoverMeasurementRunner().Run(
                             PocOptions.Parse(modeArguments)),
+                    DocumentRangeV4LaneStepMeasurementRunner.ContractMode =>
+                        new DocumentRangeV4LaneStepMeasurementContractRunner().Run(
+                            PocOptions.Parse(modeArguments)),
+                    DocumentRangeV4LaneStepMeasurementRunner.MeasurementMode =>
+                        new DocumentRangeV4LaneStepMeasurementRunner().Run(
+                            PocOptions.Parse(modeArguments)),
                     "document-range-v4-real-sample-contract" =>
                         new DocumentRangeV4RealSampleContractRunner().Run(
                             DocumentRangeV4RealSampleContractOptions.Parse(modeArguments)),
