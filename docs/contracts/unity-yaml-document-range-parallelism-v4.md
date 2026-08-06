@@ -1196,6 +1196,15 @@ workloads. No representative read, Unity operation, candidate, threshold, or
 activation occurred. The report hash is
 `94cd5398300f18998c5500f6b9a986cdd2412b0980ded364d55989144dfc5cd2`.
 
+The recorded development decision accepts this measurement and retains exact
+four-range/worker/Parser execution as the current-version comparison baseline.
+Five-or-more-lane optimization is deferred to a later versioned iteration. This
+does not create a four-lane engine cap, select a production optimum, activate a
+profile, or alter `target_range_bytes` planning, automatic lane derivation, or
+the immutable 32-lane safety limit. A separate contract review must decide
+which profile values, if any, become user-facing project settings; direct
+`worker_count` and `parser_count` controls remain prohibited.
+
 ## 15. Prefab and later Provider expansion
 
 Prefab is the next independent candidate because it is structured Unity YAML,

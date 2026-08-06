@@ -1,6 +1,6 @@
 # Unity YAML Document-Range v4 Four-to-Five Lane Measurement
 
-Status: `FORMAL GENERATED BASELINE RECORDED / NON-ADJUDICATING / PROFILE DECISION NOT MADE / REPRESENTATIVE READ NOT AUTHORIZED`
+Status: `FORMAL GENERATED BASELINE RECORDED / FOUR-LANE DEVELOPMENT BASELINE SELECTED / FIVE-PLUS ITERATION DEFERRED / REPRESENTATIVE READ NOT AUTHORIZED`
 
 Contract identity:
 `unity-yaml-document-range-v4-four-to-five-lane-measurement/v1`
@@ -278,3 +278,20 @@ bytes, and maximum logical source-read amplification was 2.400001.
 No representative source, Unity operation, profile candidate, activation
 threshold, or publication occurred. The JSON report SHA-256 is
 `94cd5398300f18998c5500f6b9a986cdd2412b0980ded364d55989144dfc5cd2`.
+
+## 13. Recorded development decision
+
+The recorded measurement is accepted as the current four-to-five comparison
+baseline. Current-version development and subsequent acceptance comparisons
+retain exact four-range/worker/Parser execution as the reference treatment.
+Five-or-more-lane performance work is deferred to a later, separately versioned
+iteration.
+
+This decision does not establish four lanes as a universal optimum, introduce a
+four-lane engine cap, publish or activate a profile, or change the existing
+`target_range_bytes`-driven planning and immutable 32-lane safety boundary. It
+also does not expose `worker_count` or `parser_count` as configuration.
+
+The next design slice is a separate review of the user-facing parameter
+surface. Until that review is approved and recorded, profile fields remain
+reviewed candidate data rather than raw user tuning controls.

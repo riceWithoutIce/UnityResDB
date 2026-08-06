@@ -445,6 +445,14 @@ was empty. No representative source, Unity operation, candidate, threshold, or
 publication occurred. The JSON report hash is
 `94cd5398300f18998c5500f6b9a986cdd2412b0980ded364d55989144dfc5cd2`.
 
+The accepted development decision retains exact four-range/worker/Parser
+execution as the current-version comparison baseline and defers five-or-more
+lane optimization to a later versioned iteration. This is not a four-lane
+engine cap or production optimum and does not change automatic
+`target_range_bytes` planning or the immutable 32-lane safety limit. User-facing
+profile parameters require a separate reviewed contract; direct worker or
+Parser count controls remain unsupported.
+
 The generated `DocumentRangeV3RealSample` suite now covers both historical and
 completion identities and passes 9/9 without reading a representative source.
 After separate authorization, the one-shot representative measurement
