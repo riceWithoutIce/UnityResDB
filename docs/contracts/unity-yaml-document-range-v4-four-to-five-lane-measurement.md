@@ -1,6 +1,6 @@
 # Unity YAML Document-Range v4 Four-to-Five Lane Measurement
 
-Status: `GENERATED CONTRACT READY / FORMAL 640 MIB MEASUREMENT NOT EXECUTED / NON-ADJUDICATING / REPRESENTATIVE READ NOT AUTHORIZED`
+Status: `FORMAL GENERATED BASELINE RECORDED / NON-ADJUDICATING / PROFILE DECISION NOT MADE / REPRESENTATIVE READ NOT AUTHORIZED`
 
 Contract identity:
 `unity-yaml-document-range-v4-four-to-five-lane-measurement/v1`
@@ -220,8 +220,61 @@ a representative source, start Unity, call AssetDatabase, or emit a candidate.
 
 ## 11. Authorization boundary
 
-This contract authorizes only the separately invoked generated 640 MiB
-measurement after the required pre-execution notification. It does not
-authorize a representative Scene read, Unity operation, profile proposal,
-activation threshold, production activation, Prefab expansion, publication, or
-retry of a historical calibration identity.
+The notified generated 640 MiB measurement has now been recorded below. That
+result does not authorize an unreviewed repeat, representative Scene read,
+Unity operation, profile proposal, activation threshold, production activation,
+Prefab expansion, publication, or retry of a historical calibration identity.
+
+## 12. Recorded generated baseline
+
+Clean generated run `20260806T024306816Z` completed on commit `cf67d7f` with
+status `measurement_completed`. The report interval was `155.930` seconds. It
+completed both cells, 20/20 attempts, and 8/8 warm pairs with zero route,
+safety, telemetry, or run failures.
+
+Both cells used exact 640 MiB sources. The low-density source contained 47
+documents with 47 expected Facts and 47 diagnostics. The high-density source
+contained 10240 documents with 81920 expected Facts and 81920 diagnostics.
+Every A attempt planned and ran exactly four ranges/workers/Parsers with maximum
+Parser concurrency four. Every B attempt planned and ran exactly five with
+maximum concurrency five.
+
+Warm results are recorded below. A and B medians are independent route medians;
+the B/A columns are calculated inside each ordered pair.
+
+| Cell | A median (s) | B median (s) | Paired median B/A | Min | Max | MAD | Relative span |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `640m_low_density` | 6.390942 | 6.479156 | 1.017763 | 0.996541 | 1.029285 | 0.011054 | 0.032173 |
+| `640m_high_density` | 7.132784 | 7.269426 | 1.016555 | 1.008622 | 1.026693 | 0.005276 | 0.017778 |
+
+The low-density cell retained one faster five-lane pair at `0.996541`; the
+other three were slower. All four high-density five-lane pairs were slower.
+No sample was removed or converted into a performance failure.
+
+Median warm phase and process observations were:
+
+| Cell | Lanes | Planning (s) | Parser span (s) | Integrity (s) | Reduction (s) | Effective CPU cores | Logical source-read amplification |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `640m_low_density` | 4 | 0.286390 | 3.820680 | 6.114756 | 0.001280 | 2.628 | 2.300001 |
+| `640m_low_density` | 5 | 0.385218 | 3.041078 | 6.080078 | 0.001584 | 2.460 | 2.400001 |
+| `640m_high_density` | 4 | 0.222587 | 3.189748 | 6.113138 | 0.784125 | 2.388 | 2.300001 |
+| `640m_high_density` | 5 | 0.300942 | 3.473318 | 6.188825 | 0.776629 | 2.620 | 2.400001 |
+
+Five lanes shortened the low-density Parser span but did not shorten complete
+wall time. The additional planned boundary increased logical planning reads by
+approximately 0.1 source while the independent integrity lane remained about
+6.1 seconds. For the high-density workload, the five-lane Parser span also
+increased. These are treatment effects under this fixed matrix, not evidence
+that five lanes are universally slower or that four lanes are a production
+optimum.
+
+All 20 attempts preserved complete semantics, source/meta identity, terminal
+ownership, zero shared-data-path wait, and all-or-zero commitment. Storage
+passed 3/3, generated-source release passed 2/2, and the run corpus was empty.
+Maximum per-attempt Peak Working Set was 508940288 bytes, maximum per-attempt
+managed allocation volume was 2795332176 bytes, maximum spill write was 5242880
+bytes, and maximum logical source-read amplification was 2.400001.
+
+No representative source, Unity operation, profile candidate, activation
+threshold, or publication occurred. The JSON report SHA-256 is
+`94cd5398300f18998c5500f6b9a986cdd2412b0980ded364d55989144dfc5cd2`.

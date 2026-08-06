@@ -227,3 +227,8 @@ changes only `target_range_bytes`, producing exact four- and five-range plans.
 All downstream scheduling, resource, and timing changes are measured treatment
 effects. The new identity remains non-adjudicating and does not reinterpret this
 baseline.
+
+The subsequent clean run `20260806T024306816Z` completed both fixed 640 MiB
+workloads with exact four/five lanes. Its five/four paired medians were
+`1.017763` and `1.016555`. That result is recorded under the subsequent contract
+and does not alter this crossover report, identity, samples, or status.

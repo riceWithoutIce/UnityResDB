@@ -426,6 +426,25 @@ are owned below:
 <output-unity-project>/Library/ResDB/reports/unity-yaml-provider-v1/document-range-v4/four-to-five-lane-measurement/runs/<run-id>/
 ```
 
+Clean formal run `20260806T024306816Z` completed on commit `cf67d7f` with
+`measurement_completed`: 2/2 cells, 20/20 attempts, 8/8 warm pairs, exact 4/5
+lane counts and Parser concurrency, and zero route/safety/telemetry failures.
+The low-density five/four paired median was `1.017763` with range
+`0.996541..1.029285`; the high-density median was `1.016555` with range
+`1.008622..1.026693`. Five lanes therefore did not reduce complete wall time in
+either fixed 640 MiB generated workload, but this non-adjudicating result does
+not select a production lane count.
+
+The low-density median Parser span changed from `3.820680` to `3.041078`
+seconds, while the high-density span changed from `3.189748` to `3.473318`
+seconds. The additional boundary probe raised logical source-read amplification
+from approximately `2.30` to `2.40`; the independent integrity lane remained
+about `6.1` seconds. Maximum Peak Working Set was `508940288` bytes. Storage
+passed 3/3, both generated sources were unchanged and released, and the corpus
+was empty. No representative source, Unity operation, candidate, threshold, or
+publication occurred. The JSON report hash is
+`94cd5398300f18998c5500f6b9a986cdd2412b0980ded364d55989144dfc5cd2`.
+
 The generated `DocumentRangeV3RealSample` suite now covers both historical and
 completion identities and passes 9/9 without reading a representative source.
 After separate authorization, the one-shot representative measurement

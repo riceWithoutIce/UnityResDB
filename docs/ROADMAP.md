@@ -528,6 +528,18 @@ compact generated contract `20260806T023902234Z` 已通过 8/8：同一 20 MiB s
 attempt 精确产生 4/5 lanes 与相同的最大 Parser 并发，语义、source/meta identity、终态 ownership
 和 generated cleanup 全部通过。正式 640 MiB measurement 尚未执行，未读取代表性来源、未启动
 Unity、未产生 candidate 或 threshold。
+经提前通知后，clean commit `cf67d7f` 上的正式 generated run `20260806T024306816Z` 已以
+`measurement_completed` 完成 2/2 cells、20/20 attempts 与 8/8 warm pairs；4/5 lane 规划和
+最大 Parser 并发全部精确，route/safety/telemetry failures 为零，storage 3/3、source release
+2/2 且 corpus 为空。low/high-density 的 `five_lane_wall / four_lane_wall` paired median 分别为
+`1.017763` 与 `1.016555`，对应范围 `0.996541..1.029285` 与 `1.008622..1.026693`。在这两个
+固定 640 MiB generated workload 上，5 lanes 均未降低完整 wall time，但该 identity 不以性能
+裁决，也不据此选择生产 lane 数。low-density Parser span 中位数从 `3.820680s` 降至
+`3.041078s`，high-density 从 `3.189748s` 变为 `3.473318s`；第五个 planned boundary 使逻辑
+source-read amplification 从约 `2.30` 增至 `2.40`，独立 integrity lane 仍约 `6.1s`。这说明
+内部因果链已被完整记录，不能把结果推广为“4 lanes 全局最优”。报告 SHA-256 为
+`94cd5398300f18998c5500f6b9a986cdd2412b0980ded364d55989144dfc5cd2`，未读取代表性来源、
+未启动 Unity、未产生 candidate、threshold 或 publication。
 `manual-large-scene/v1` 已具备资格但仍默认关闭，持续暴露
 `manual_required`、stale/unknown 和最后手动结果，并把未完成 Scene 覆盖记为 `DEFERRED`。
 

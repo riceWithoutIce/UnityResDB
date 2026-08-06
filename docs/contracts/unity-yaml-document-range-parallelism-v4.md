@@ -1178,6 +1178,24 @@ identity, balanced ownership, and clean generated-source release. It did not
 materialize the formal 640 MiB source, read a representative source, start Unity,
 or emit a profile candidate.
 
+After the required notification, clean formal run `20260806T024306816Z` on
+commit `cf67d7f` completed 2/2 cells, 20/20 attempts, and 8/8 warm pairs with
+`measurement_completed`. Exact four/five lane plans and maximum Parser
+concurrency, semantic parity, source/meta identity, terminal ownership, storage,
+and cleanup all passed. Low- and high-density five/four paired medians were
+`1.017763` and `1.016555`; performance remained data rather than a gate.
+
+Low-density median Parser span improved from `3.820680` to `3.041078` seconds,
+but complete wall time did not improve. High-density Parser span changed from
+`3.189748` to `3.473318` seconds. The fifth planned boundary raised logical
+source-read amplification from about `2.30` to `2.40`, while the independent
+integrity lane remained about `6.1` seconds. This fixed generated matrix shows
+no complete-file gain from five lanes, but it neither establishes four lanes as
+a production optimum nor generalizes the result to other source sizes or
+workloads. No representative read, Unity operation, candidate, threshold, or
+activation occurred. The report hash is
+`94cd5398300f18998c5500f6b9a986cdd2412b0980ded364d55989144dfc5cd2`.
+
 ## 15. Prefab and later Provider expansion
 
 Prefab is the next independent candidate because it is structured Unity YAML,
