@@ -127,8 +127,8 @@ does not indirectly prevent normal Editor work. See the
 
 ## Test separation
 
-`Run Package Tests` is the ordinary safety gate. It must discover 310 tests,
-pass 309 regular tests, and report the one `[Explicit][Category("Capacity")]`
+`Run Package Tests` is the ordinary safety gate. It must discover 323 tests,
+pass 322 regular tests, and report the one `[Explicit][Category("Capacity")]`
 100,000-asset/500,000-edge producer test as the sole intentional exclusion.
 Any other skip is a failure. The capacity test is run only through a separate,
 explicit approval because it is intentionally resource intensive.

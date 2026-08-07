@@ -261,7 +261,7 @@ internal static class UnityResDBFixtureTestRun
     private const string TestAssembly = "RiceWithoutIce.UnityResDB.Editor.Tests";
     private const string CapacityTestAssembly =
         "RiceWithoutIce.UnityResDB.Editor.CapacityTests";
-    private const int ExpectedRegularTestCount = 309;
+    private const int ExpectedRegularTestCount = 322;
     private const int ExpectedCapacityExclusionCount = 1;
     private const int ExpectedDiscoveredTestCount =
         ExpectedRegularTestCount + ExpectedCapacityExclusionCount;
