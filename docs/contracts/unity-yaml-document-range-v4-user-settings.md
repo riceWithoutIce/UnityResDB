@@ -257,16 +257,21 @@ Generated contract tests must pass before Unity EditMode validation. Neither
 stage authorizes a representative source read, production profile activation,
 Prefab expansion, or Package release.
 
-## 11. Next slice
+## 11. Current validation status
 
 The codec, bounded validator, atomic store, generated/EditMode coverage, Unity
 Window controls, request-v2 handoff, automatic admission, planning,
-integrity/reduction, atomic Provider attempt, and bounded receipt summary are
-complete. Missing settings use the non-writing reviewed default; schema drift,
-foreign project identity, canonical drift, and admitted execution failure fail
-closed.
+integrity/reduction, atomic Provider attempt, bounded receipt summary, and
+external Worker generation publication are complete. Missing settings use the
+non-writing reviewed default; schema drift, foreign project identity, canonical
+drift, and admitted execution failure fail closed.
 
-The next integration exercises this route through a complete external Worker
-candidate and immutable generation publication using bounded generated input.
-Representative large-source execution remains separately notified and
+The full generated contract suite passes 78/78. Its end-to-end publication case
+uses one bounded 256 MiB source with two complete documents and verifies exactly
+two ranges, two workers, two concurrent Parser lanes, one reduced Provider
+attempt, one immutable `valid_complete` generation, SQLite integrity, balanced
+resource ownership, zero fallback, and immediate generated-source cleanup.
+
+Repository-fixture and representative-project acceptance remain separate next
+steps. Representative large-source execution remains separately notified and
 authorized.

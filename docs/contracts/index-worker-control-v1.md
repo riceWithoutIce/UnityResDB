@@ -228,6 +228,14 @@ and Aggregator concurrency, SQLite writer ownership, queue high-water, and
 Worker resources. Those observations remain report evidence rather than
 tracked production budgets.
 
+The generated external-Worker publication closure passes 78/78 with a bounded
+256 MiB source split into exactly two complete-document ranges. Two independent
+workers and Parser lanes completed concurrently, deterministic reduction emitted
+one atomic Provider attempt, and one immutable `valid_complete` generation was
+published. Result-v2, the detailed receipt, SQLite integrity, source/meta
+preservation, zero fallback, balanced terminal ownership, and immediate source
+release were all verified; no generated large-source residue remained.
+
 ## Out of scope
 
 - Unity Window implementation and production Project Service installation;
@@ -237,5 +245,4 @@ tracked production budgets.
 - incremental WAL transaction and compaction optimization;
 - generation retention/reclamation policy;
 - locked production resource budgets; and
-- full external-Worker v4 generation-publication acceptance, repository-fixture
-  Unity acceptance, or representative-project acceptance.
+- repository-fixture Unity acceptance or representative-project acceptance.

@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using Microsoft.Data.Sqlite;
 using Aggregator = Rice.UnityResDB.FactAggregator;
 using YamlProvider = Rice.UnityResDB.UnityYamlProvider;
@@ -71,6 +72,7 @@ internal static class IndexWorkerContractTests
             ("meta_provider_failure_preserves_active", MetaProviderFailurePreservesActiveAsync),
             ("manifest_receipt_mismatch_fails_closed", ManifestReceiptMismatchAsync),
             ("source_binding_escape_fails_closed", SourceBindingEscapeAsync),
+            ("v4_external_worker_publishes_one_atomic_generation", V4ExternalWorkerPublicationAsync),
             ("owned_staging_recovery_preserves_foreign_directory", StagingRecoveryAsync)
         };
         var results = fixtures
@@ -1220,6 +1222,149 @@ internal static class IndexWorkerContractTests
         context.WorkerProcesses++;
     }
 
+    private static async Task V4ExternalWorkerPublicationAsync(
+        IndexWorkerContractContext context)
+    {
+        const string sceneGuid = "33333333333333333333333333333333";
+        const string targetGuid = "44444444444444444444444444444444";
+        const string scenePath = "Assets/Generated/V4Publication.unity";
+        using var v4Context = new IndexWorkerContractContext(
+            context.Paths,
+            "index-worker-v4-publication");
+        v4Context.AddStandaloneAsset(
+            "Assets/Generated/V4Target.png",
+            targetGuid,
+            "opaque",
+            "generated target payload\n");
+        var fixture = v4Context.AddGeneratedV4PublicationScene(
+            scenePath,
+            sceneGuid,
+            targetGuid);
+        Aggregator.PublishedGeneration? active = null;
+
+        try
+        {
+            var manifest = v4Context.PublishManifest("manifest-v4-publication");
+            var request = v4Context.CreateRequest(
+                "worker-v4-publication",
+                manifest,
+                v4Context.DefaultLimits() with
+                {
+                    MaximumInputBytes = 300L *
+                        IndexWorkerAttemptSettingsHandoff.BytesPerMebibyte,
+                    MaximumSourceBytes =
+                        IndexWorkerAttemptSettingsHandoff.PreviewActivationThresholdBytes,
+                    MaximumWorkingSetBytes = 2L * 1024 *
+                        IndexWorkerAttemptSettingsHandoff.BytesPerMebibyte,
+                    FullBuildTargetMilliseconds = 180_000,
+                    MaximumElapsedMilliseconds = 300_000
+                });
+            var result = await v4Context.Launcher.ExecuteAsync(request).ConfigureAwait(false);
+            var summary = result.DocumentRangeV4;
+            var workerPaths = new IndexWorkerPaths(context.Paths, request.JobId);
+            var receiptFiles = Directory.GetFiles(
+                workerPaths.V4AttemptReceiptRoot,
+                "*.receipt.json",
+                SearchOption.TopDirectoryOnly);
+            Require(
+                result.Published && result.State == IndexWorkerTerminalState.Published &&
+                result.CandidateStatus == "valid_complete" &&
+                result.ManifestRecordCount == 2 && result.IdentityCount == 2 &&
+                result.ProviderAttemptCount == 1 && result.FactCount == 2 &&
+                summary.SettingsPinned && summary.Complete &&
+                summary.RoutingDecisionCount == 1 && summary.OrdinaryRouteCount == 0 &&
+                summary.ParallelAdmittedCount == 1 &&
+                summary.ParallelCompletedCount == 1 && summary.ParallelFailedCount == 0 &&
+                summary.ParserFallbackCount == 0 && summary.DetailedReceiptCount == 1 &&
+                summary.ReceiptWriteFailureCount == 0 &&
+                summary.DecisionCounts.Count == 1 &&
+                summary.DecisionCounts[0] == new IndexWorkerV4DecisionCount(
+                    IndexWorkerV4RoutingCodes.ParallelCompleted,
+                    Count: 1) &&
+                receiptFiles.Length == 1,
+                "The external v4 Worker did not publish one complete result-v2 generation.");
+
+            var receiptInfo = new FileInfo(receiptFiles[0]);
+            using var receiptDocument = JsonDocument.Parse(
+                File.ReadAllBytes(receiptInfo.FullName));
+            var receipt = receiptDocument.RootElement;
+            var planning = receipt.GetProperty("planning");
+            var execution = receipt.GetProperty("execution");
+            var executionAdmission = execution.GetProperty("admission");
+            var aggregator = receipt.GetProperty("aggregator");
+            Require(
+                receiptInfo.Length <= IndexWorkerV4ReceiptStore.MaximumAttemptReceiptBytes &&
+                receipt.GetProperty("schema").GetString() ==
+                    IndexWorkerV4AttemptReceipt.ExpectedSchema &&
+                receipt.GetProperty("job_id").GetString() == request.JobId &&
+                receipt.GetProperty("logical_path").GetString() == scenePath &&
+                receipt.GetProperty("source_guid").GetString() == sceneGuid &&
+                receipt.GetProperty("source_identity_sha256").GetString() ==
+                    fixture.SourceSha256 &&
+                receipt.GetProperty("meta_identity_sha256").GetString() ==
+                    fixture.MetaSha256 &&
+                receipt.GetProperty("identity_read_bytes").GetInt64() >=
+                    fixture.SourceLength + fixture.MetaLength &&
+                receipt.GetProperty("terminal_decision").GetString() ==
+                    IndexWorkerV4RoutingCodes.ParallelCompleted &&
+                receipt.GetProperty("failure_code").ValueKind == JsonValueKind.Null &&
+                receipt.GetProperty("parser_fallback_count").GetInt32() == 0 &&
+                planning.GetProperty("success").GetBoolean() &&
+                planning.GetProperty("final_range_count").GetInt32() == 2 &&
+                planning.GetProperty("worker_count").GetInt32() == 2 &&
+                planning.GetProperty("parser_count").GetInt32() == 2 &&
+                execution.GetProperty("success").GetBoolean() &&
+                execution.GetProperty("integrity").GetProperty("sha256").GetString() ==
+                    fixture.SourceSha256 &&
+                execution.GetProperty("parity").GetProperty("complete").GetBoolean() &&
+                execution.GetProperty("committed_fact_count").GetInt32() == 2 &&
+                execution.GetProperty("all_or_zero_commit").GetBoolean() &&
+                executionAdmission.GetProperty("maximum_concurrent_parser_lanes")
+                    .GetInt32() == 2 &&
+                executionAdmission.GetProperty("fallback_count").GetInt32() == 0 &&
+                executionAdmission.GetProperty("terminal_ownership")
+                    .GetProperty("balanced").GetBoolean() &&
+                aggregator.GetProperty("state").GetString() == "completed" &&
+                aggregator.GetProperty("fact_count").GetInt32() == 2,
+                "The external v4 receipt lost planning, identity, atomicity, or cleanup evidence.");
+
+            var sourceInfo = new FileInfo(fixture.SourcePath);
+            var metaInfo = new FileInfo(fixture.MetaPath);
+            Require(
+                sourceInfo.Length == fixture.SourceLength &&
+                metaInfo.Length == fixture.MetaLength &&
+                sourceInfo.LastWriteTimeUtc.Ticks == fixture.SourceLastWriteUtcTicks &&
+                metaInfo.LastWriteTimeUtc.Ticks == fixture.MetaLastWriteUtcTicks,
+                "The external v4 Worker changed the generated source or meta file.");
+            active = v4Context.CreatePublisher().ReadActive();
+            Require(
+                active != null && active.Generation == request.Generation &&
+                result.ActiveGenerationAfter == request.Generation,
+                "The external v4 Worker result and active generation pointer diverged.");
+            context.WorkerProcesses++;
+        }
+        finally
+        {
+            v4Context.DeleteGeneratedFixture(fixture);
+        }
+
+        Require(
+            !File.Exists(fixture.SourcePath) && !File.Exists(fixture.MetaPath),
+            "The generated v4 source pair remained open or was not released after Worker exit.");
+        var inspected = Aggregator.AggregatorDatabase.Inspect(active!.DatabasePath);
+        var attempt = inspected.Attempts.Single();
+        Require(
+            inspected.CandidateStatus == "valid_complete" &&
+            inspected.AssetCount == 2 && inspected.AttemptCount == 1 &&
+            inspected.CompletedAttemptCount == 1 && inspected.FailedAttemptCount == 0 &&
+            inspected.CancelledAttemptCount == 0 && inspected.ProvisionalFactCount == 0 &&
+            inspected.EvidenceCount == 2 && inspected.EdgeCount == 1 &&
+            inspected.IntegrityResults.SequenceEqual(new[] { "ok" }) &&
+            attempt.Provider == "unity_yaml_v1" && attempt.State == "completed" &&
+            attempt.CommittedFactCount == 2,
+            "The immutable generation did not retain one complete atomic v4 Provider attempt.");
+    }
+
     private static async Task StagingRecoveryAsync(IndexWorkerContractContext context)
     {
         var workerPaths = new IndexWorkerPaths(context.Paths, "worker-recovery");
@@ -1667,10 +1812,13 @@ internal static class IndexWorkerContractTests
         private readonly ManifestReconcilePlan plan;
         private readonly List<CorpusAsset> assets = new();
 
-        public IndexWorkerContractContext(ProjectServicePaths paths)
+        public IndexWorkerContractContext(
+            ProjectServicePaths paths,
+            string caseName = "index-worker-integration")
         {
+            ArgumentException.ThrowIfNullOrWhiteSpace(caseName);
             Paths = paths;
-            caseRoot = paths.CreateCaseRoot("index-worker-integration");
+            caseRoot = paths.CreateCaseRoot(caseName);
             sourceRoot = Path.Combine(caseRoot, "source-root");
             paths.AssertOwned(sourceRoot);
             Directory.CreateDirectory(sourceRoot);
@@ -1805,6 +1953,112 @@ internal static class IndexWorkerContractTests
                 resourceClass,
                 Encoding.UTF8.GetBytes(content),
                 externalTarget: null);
+        }
+
+        public V4GeneratedFixture AddGeneratedV4PublicationScene(
+            string logicalPath,
+            string guid,
+            string targetGuid)
+        {
+            if (!logicalPath.StartsWith("Assets/", StringComparison.Ordinal) ||
+                !logicalPath.EndsWith(".unity", StringComparison.Ordinal) ||
+                !IndexWorkerProtocol.IsLowerHex(guid, 32) ||
+                !IndexWorkerProtocol.IsLowerHex(targetGuid, 32))
+            {
+                throw new InvalidOperationException(
+                    "The generated v4 publication fixture identity is invalid.");
+            }
+
+            var relative = logicalPath["Assets/".Length..]
+                .Replace('/', Path.DirectorySeparatorChar);
+            var physical = Path.Combine(sourceRoot, relative);
+            var metaPath = physical + ".meta";
+            Paths.AssertOwned(physical);
+            Paths.AssertOwned(metaPath);
+            Directory.CreateDirectory(Path.GetDirectoryName(physical) ?? sourceRoot);
+            if (File.Exists(physical) || File.Exists(metaPath))
+            {
+                throw new InvalidOperationException(
+                    "The generated v4 publication fixture already exists.");
+            }
+
+            var sourceLength =
+                IndexWorkerAttemptSettingsHandoff.PreviewActivationThresholdBytes;
+            var cut = IndexWorkerAttemptSettingsHandoff.PreviewTargetRangeBytes;
+            string sourceSha256;
+            using (var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256))
+            using (var stream = new FileStream(
+                physical,
+                FileMode.CreateNew,
+                FileAccess.Write,
+                FileShare.None,
+                1024 * 1024,
+                FileOptions.SequentialScan))
+            {
+                WriteHashed(
+                    stream,
+                    hash,
+                    Encoding.UTF8.GetBytes(
+                        "%YAML 1.1\n%TAG !u! tag:unity3d.com,2011:\n"));
+                WriteGeneratedV4PublicationDocument(
+                    stream,
+                    hash,
+                    fileId: 1,
+                    name: "GeneratedFirst",
+                    targetGuid);
+                PadGeneratedV4PublicationSource(stream, hash, cut);
+                WriteGeneratedV4PublicationDocument(
+                    stream,
+                    hash,
+                    fileId: 2,
+                    name: "GeneratedSecond",
+                    targetGuid);
+                PadGeneratedV4PublicationSource(stream, hash, sourceLength);
+                stream.Flush(flushToDisk: true);
+                sourceSha256 = Convert.ToHexString(hash.GetHashAndReset())
+                    .ToLowerInvariant();
+            }
+
+            File.WriteAllText(
+                metaPath,
+                "fileFormatVersion: 2\nguid: " + guid +
+                "\nNativeFormatImporter:\n  externalObjects: {}\n",
+                new UTF8Encoding(false, true));
+            var sourceInfo = new FileInfo(physical);
+            var metaInfo = new FileInfo(metaPath);
+            if (sourceInfo.Length != sourceLength)
+            {
+                throw new InvalidOperationException(
+                    "The generated v4 publication fixture has the wrong source length.");
+            }
+
+            assets.Add(new CorpusAsset(logicalPath, physical, guid, "yaml_candidate"));
+            return new V4GeneratedFixture(
+                logicalPath,
+                physical,
+                metaPath,
+                guid,
+                sourceInfo.Length,
+                metaInfo.Length,
+                sourceInfo.LastWriteTimeUtc.Ticks,
+                metaInfo.LastWriteTimeUtc.Ticks,
+                sourceSha256,
+                IndexWorkerProtocol.ComputeSha256(metaPath),
+                StableReader.WindowsFileIdentity.CapturePath(physical),
+                StableReader.WindowsFileIdentity.CapturePath(metaPath));
+        }
+
+        public void DeleteGeneratedFixture(V4GeneratedFixture fixture)
+        {
+            ArgumentNullException.ThrowIfNull(fixture);
+            RequireGeneratedSourcePath(fixture.SourcePath);
+            RequireGeneratedSourcePath(fixture.MetaPath);
+            File.Delete(fixture.SourcePath);
+            File.Delete(fixture.MetaPath);
+            assets.RemoveAll(value => string.Equals(
+                value.PhysicalPath,
+                fixture.SourcePath,
+                StringComparison.OrdinalIgnoreCase));
         }
 
         public void AddMetaLimitAsset(
@@ -1959,6 +2213,75 @@ internal static class IndexWorkerContractTests
                 """;
             File.WriteAllText(physical + ".meta", meta, new UTF8Encoding(false));
             assets.Add(new CorpusAsset(logicalPath, physical, guid, resourceClass));
+        }
+
+        private void RequireGeneratedSourcePath(string path)
+        {
+            Paths.AssertOwned(path);
+            var relative = Path.GetRelativePath(sourceRoot, path);
+            if (Path.IsPathFullyQualified(relative) || relative == ".." ||
+                relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal))
+            {
+                throw new InvalidOperationException(
+                    "The generated v4 fixture path escaped its synthetic source root.");
+            }
+        }
+
+        private static void WriteGeneratedV4PublicationDocument(
+            FileStream stream,
+            IncrementalHash hash,
+            long fileId,
+            string name,
+            string targetGuid)
+        {
+            WriteHashed(
+                stream,
+                hash,
+                Encoding.UTF8.GetBytes(
+                    $"--- !u!1 &{fileId}\nGameObject:\n" +
+                    $"  m_Name: {name}\n" +
+                    "  m_Target: {fileID: 2100000, guid: " + targetGuid +
+                    ", type: 2}\n"));
+        }
+
+        private static void PadGeneratedV4PublicationSource(
+            FileStream stream,
+            IncrementalHash hash,
+            long targetPosition)
+        {
+            var remaining = checked(targetPosition - stream.Position);
+            if (remaining < 0)
+            {
+                throw new InvalidOperationException(
+                    "A generated v4 publication document crossed its fixed boundary.");
+            }
+
+            var buffer = new byte[64 * 1024];
+            Array.Fill(buffer, (byte)'x');
+            while (remaining != 0)
+            {
+                var count = checked((int)Math.Min(buffer.Length, remaining));
+                if (count == 1)
+                {
+                    buffer[0] = (byte)'\n';
+                }
+                else
+                {
+                    buffer[0] = (byte)'#';
+                    buffer[count - 1] = (byte)'\n';
+                }
+                WriteHashed(stream, hash, buffer.AsSpan(0, count));
+                remaining -= count;
+            }
+        }
+
+        private static void WriteHashed(
+            FileStream stream,
+            IncrementalHash hash,
+            ReadOnlySpan<byte> bytes)
+        {
+            stream.Write(bytes);
+            hash.AppendData(bytes);
         }
 
         private static ManifestRecord CreateRecord(CorpusAsset asset)

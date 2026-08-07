@@ -130,11 +130,21 @@ reduction_memory_reservation_bytes   = 268435456
 These are immutable preview composition values, not user settings, production
 budgets, or permission to widen the existing outer Worker resource guard.
 
-## Next Slice
+## Generated Validation Closure
 
-Exercise the connected route through one complete external Worker candidate and
-immutable generation publication using bounded generated input. That validation
-must inspect the result-v2 summary, detailed receipt, zero-fallback behavior,
-source preservation, and terminal cleanup. It does not authorize a
-representative large-source read; that remains a separately notified and
-approved acceptance step.
+The complete external Worker route has been exercised with one bounded 256 MiB
+generated Unity YAML source containing two complete documents. The pinned
+128 MiB target produced exactly two ranges, two workers, and two concurrent
+Parser lanes. One admitted v4 attempt reduced both ranges into one
+`unity_yaml_v1` Aggregator attempt and atomically published one immutable
+`valid_complete` generation.
+
+The full contract suite passes 78/78. The result-v2 summary, bounded detailed
+receipt, source/meta identities, zero-fallback terminal, balanced ownership,
+SQLite `integrity_check`, and zero provisional Facts were all verified. The
+generated source/meta pair was deletable immediately after Worker exit and left
+no large-source residue.
+
+This generated closure is integration evidence, not representative-source
+acceptance or a production performance budget. Any representative large-source
+read remains a separately notified and approved acceptance step.
