@@ -559,6 +559,9 @@ source-read amplification 从约 `2.30` 增至 `2.40`，独立 integrity lane �
 才重新打开该边界。新的 strict Parser challenger 保持 deferred，除非出现新的、可复现的
 正确性证据触发它。
 
-完成用户设置 storage/schema、effective candidate 合成、Unity Window 与生成/EditMode 验证后，
-再继续代表性大型项目的覆盖、资源、自动维护与恢复验收，并把功能通过、
-性能通过和已接受的覆盖边界分别记录。合成或仓库 fixture 结果不能替代该阶段结论。
+用户设置 storage/schema、effective candidate 合成、Unity Window 与生成/EditMode 覆盖已经完成；
+`resdb-index-worker-request-v2` 也已在 Manifest 工作前固定设置 hash、epoch 与独立的 effective-profile
+hash。下一切片把 automatic admission、planning、integrity/reduction 与有界收据连接到该固定请求，
+但仍不读取代表性大型来源。完成生成与 EditMode 集成验证后，再继续代表性大型项目的覆盖、资源、
+自动维护与恢复验收，并把功能通过、性能通过和已接受的覆盖边界分别记录。合成或仓库 fixture
+结果不能替代该阶段结论。

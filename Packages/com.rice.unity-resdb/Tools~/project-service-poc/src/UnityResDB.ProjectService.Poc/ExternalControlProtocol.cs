@@ -732,11 +732,12 @@ internal sealed class ExternalControlPaths
             : Path.Combine(ControlRoot, "service-state");
         ConfigurationPath = Path.Combine(ControlRoot, "project.json");
         EditorSessionPath = Path.Combine(ControlRoot, "editor-session.json");
+        ParallelSettingsPath = Path.Combine(ControlRoot, "parallel-settings.json");
         ServiceStatusPath = Path.Combine(StatusRoot, "project-service.json");
         foreach (var path in new[]
         {
             ControlRoot, RequestsRoot, ClaimsRoot, AcksRoot, StatusRoot, ServiceStateRoot,
-            ConfigurationPath, EditorSessionPath, ServiceStatusPath
+            ConfigurationPath, EditorSessionPath, ParallelSettingsPath, ServiceStatusPath
         })
         {
             RequireOwned(path, "external control path");
@@ -751,6 +752,7 @@ internal sealed class ExternalControlPaths
     public string ServiceStateRoot { get; }
     public string ConfigurationPath { get; }
     public string EditorSessionPath { get; }
+    public string ParallelSettingsPath { get; }
     public string ServiceStatusPath { get; }
 
     public string GetRequestPath(ExternalCommandSlot slot) =>

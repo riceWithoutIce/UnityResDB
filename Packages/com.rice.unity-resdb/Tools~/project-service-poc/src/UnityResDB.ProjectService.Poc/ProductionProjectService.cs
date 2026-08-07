@@ -371,6 +371,8 @@ internal static class ProductionIndexJob
                 "A recovered Index Worker request has no terminal result yet.");
         }
 
+        var attemptSettings = new IndexWorkerAttemptSettingsStore(paths)
+            .LoadOrDefault(configuration.ProjectId);
         var roots = ProductionSourceRootResolver.Resolve(paths.ProjectRoot, configuration);
         var scope = new ManifestScopeDescriptor(
             configuration.ConfigurationHash,
@@ -407,6 +409,7 @@ internal static class ProductionIndexJob
             plan,
             receipt,
             roots.Select(value => value.Binding).ToArray(),
+            attemptSettings,
             WorkerLimits,
             RequireCompleteCandidate: true);
         return await new IndexWorkerLauncher(paths, assemblyPath)

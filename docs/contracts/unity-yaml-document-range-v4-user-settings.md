@@ -241,9 +241,13 @@ Prefab expansion, or Package release.
 
 ## 11. Next slice
 
-The codec, bounded validator, atomic store, generated/EditMode tests, and Unity
-Window controls are complete. The next integration uses the
-`resdb-index-worker-attempt-settings-v1` handoff to pin settings and the
-separately hashed effective v4 profile into a versioned Worker request.
-Representative large-source execution remains separately notified and
-authorized.
+The codec, bounded validator, atomic store, generated/EditMode coverage, and
+Unity Window controls are complete. `resdb-index-worker-request-v2` now pins one
+`resdb-index-worker-attempt-settings-v1` handoff, including the independently
+hashed effective v4 profile, before manifest work begins. Missing settings use
+the non-writing reviewed default; schema drift, foreign project identity, and
+canonical drift fail closed.
+
+The next integration connects automatic admission, planning,
+integrity/reduction, and bounded receipts to that pinned request. Representative
+large-source execution remains separately notified and authorized.

@@ -2,6 +2,11 @@
 
 Status: accepted Integration B Worker baseline on 2026-07-27.
 
+The v1 request envelope is retained as historical protocol. Document-range
+settings integration uses the required handoff in
+`resdb-index-worker-request-v2`; see
+[Index Worker Attempt Settings Handoff v1](index-worker-attempt-settings-handoff-v1.md).
+
 This contract freezes how one project-local Project Service launches and
 controls one external Index Worker after a complete Manifest Reconcile. It
 connects the reviewed Stable Reader, Unity YAML Provider, Fact Aggregator, and
@@ -35,7 +40,7 @@ and the first full job still require the visible Unity Window control surface.
 The service writes one immutable canonical request:
 
 ```text
-resdb-index-worker-request-v1
+resdb-index-worker-request-v2
 ```
 
 It binds:
@@ -46,6 +51,8 @@ It binds:
 - a complete Manifest receipt containing scope, descriptor, record-count, and
   indexed-count bindings;
 - an exact logical-to-physical binding for every Manifest root;
+- one validated, immutable attempt-settings handoff with independent settings
+  and effective-profile hashes plus the pinned settings epoch;
 - Parser, queue, FactBatch, input-byte, Working Set, available-memory,
   elapsed-time, heartbeat, and test-delay bounds; and
 - whether publication requires `valid_complete` rather than

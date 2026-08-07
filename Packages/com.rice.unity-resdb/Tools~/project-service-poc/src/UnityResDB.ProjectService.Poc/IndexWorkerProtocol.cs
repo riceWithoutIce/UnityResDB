@@ -354,10 +354,11 @@ internal sealed record IndexWorkerRequest(
     ManifestReconcilePlan Plan,
     IndexWorkerManifestReceipt ManifestReceipt,
     IReadOnlyList<IndexWorkerSourceRoot> SourceRoots,
+    IndexWorkerAttemptSettingsHandoff AttemptSettings,
     IndexWorkerLimits Limits,
     bool RequireCompleteCandidate)
 {
-    public const string ExpectedSchema = "resdb-index-worker-request-v1";
+    public const string ExpectedSchema = "resdb-index-worker-request-v2";
 
     public void Validate(ProjectServicePaths paths)
     {
@@ -373,7 +374,9 @@ internal sealed record IndexWorkerRequest(
         ArgumentNullException.ThrowIfNull(Plan);
         ArgumentNullException.ThrowIfNull(ManifestReceipt);
         ArgumentNullException.ThrowIfNull(SourceRoots);
+        ArgumentNullException.ThrowIfNull(AttemptSettings);
         ArgumentNullException.ThrowIfNull(Limits);
+        AttemptSettings.Validate();
         Limits.Validate();
         IndexWorkerProtocol.RequireRunOwnedPath(paths, ManifestDescriptorPath);
         if (!File.Exists(ManifestDescriptorPath))

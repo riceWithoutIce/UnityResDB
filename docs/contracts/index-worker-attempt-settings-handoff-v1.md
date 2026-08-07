@@ -1,6 +1,6 @@
 # Index Worker Attempt Settings Handoff v1
 
-Status: `ACCEPTED HANDOFF CONTRACT / EXECUTION INTEGRATION IN PROGRESS / PRODUCTION ACTIVATION NOT AUTHORIZED`
+Status: `ACCEPTED HANDOFF CONTRACT / REQUEST V2 INTEGRATED / EXECUTION ROUTE NOT CONNECTED / PRODUCTION ACTIVATION NOT AUTHORIZED`
 
 Contract identity:
 `resdb-index-worker-attempt-settings-v1`
@@ -12,9 +12,9 @@ Project Service scheduling decision to one Index Worker job. It is the bridge
 between the project-local document-range user settings and the Provider's
 validated v4 profile. It does not by itself authorize document-range execution.
 
-The existing `resdb-index-worker-request-v1` remains unchanged. The next
-versioned Worker request must carry exactly one handoff object; a running job
-never re-reads mutable settings to alter an existing attempt.
+The historical `resdb-index-worker-request-v1` remains unchanged. Its successor
+`resdb-index-worker-request-v2` carries exactly one handoff object; a running
+job never re-reads mutable settings to alter an existing attempt.
 
 ## Identity
 
@@ -70,9 +70,34 @@ hash.
 the validated reviewed profile solely as pinned control evidence; they cannot
 be interpreted as permission to start the v4 route.
 
+## Preview Effective Profile
+
+The request-v2 integration composes one immutable preview base profile. It uses
+the already exercised generated-probe envelope rather than a new resource
+formula:
+
+```text
+boundary_search_before_bytes = 4194304
+boundary_search_after_bytes  = 4194304
+small_tail_bytes             = 16777216
+maximum_merged_range_bytes   = target_range_bytes + small_tail_bytes
+maximum_process_working_set_bytes = 17179869184
+maximum_session_spill_bytes       = 1073741824
+worker_batch_target_bytes         = 262144
+worker_batch_item_limit           = 4096
+per_lane_memory_reservation_bytes = 134217728
+coordinator_memory_reservation_bytes = 268435456
+integrity_memory_reservation_bytes   = 268435456
+reduction_memory_reservation_bytes   = 268435456
+```
+
+These are immutable preview composition values, not user settings, production
+budgets, or permission to widen the existing outer Worker resource guard.
+
 ## Next Slice
 
-Introduce a versioned Worker request that requires this handoff, load or compose
-the snapshot once in the Project Service before launch, and prove canonical
-round-trip, missing/foreign/drifted settings failure, and running-attempt
-pinning. That slice still does not require a representative large-source read.
+Connect automatic mode, Provider admission, planning, integrity/reduction, and
+bounded attempt receipts to the pinned request-v2 profile. `off` and
+`manual_only` must retain the ordinary route without starting a v4 Parser, and
+an admitted v4 attempt must retain its existing no-fallback terminal behavior.
+That slice still does not require a representative large-source read.

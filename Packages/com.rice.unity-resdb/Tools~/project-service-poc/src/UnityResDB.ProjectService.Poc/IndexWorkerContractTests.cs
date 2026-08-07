@@ -44,6 +44,11 @@ internal static class IndexWorkerContractTests
             ("attempt_settings_handoff_separates_configuration_identities", AttemptSettingsIdentitiesAsync),
             ("attempt_settings_handoff_rejects_settings_drift", AttemptSettingsDriftAsync),
             ("attempt_settings_handoff_rejects_effective_profile_drift", EffectiveProfileDriftAsync),
+            ("attempt_settings_store_missing_uses_reviewed_default", MissingAttemptSettingsAsync),
+            ("attempt_settings_store_reads_editor_canonical_fixture", EditorCanonicalAttemptSettingsAsync),
+            ("attempt_settings_store_rejects_schema_drift", AttemptSettingsSchemaDriftAsync),
+            ("attempt_settings_store_rejects_foreign_project", ForeignAttemptSettingsAsync),
+            ("attempt_settings_store_pins_loaded_epoch", AttemptSettingsPinningAsync),
             ("worker_manifest_reader_provider_aggregator_publication", FirstPublicationAsync),
             ("replacement_keeps_old_reader_pinned", ReplacementKeepsOldReaderPinnedAsync),
             ("one_worker_launch_gate_and_cancellation", OneWorkerLaunchGateAndCancellationAsync),
@@ -129,6 +134,138 @@ internal static class IndexWorkerContractTests
             exception.Code == "index_worker_attempt_settings_invalid" &&
             handoff.EffectiveProfileConfigurationHash != new string('b', 64),
             "Effective profile drift did not fail closed while preserving its independent hash.");
+        return Task.CompletedTask;
+    }
+
+    private static Task MissingAttemptSettingsAsync(IndexWorkerContractContext context)
+    {
+        var controlRoot = context.Paths.CreateCaseRoot("attempt-settings-missing");
+        var store = new IndexWorkerAttemptSettingsStore(context.Paths, controlRoot);
+        var handoff = store.LoadOrDefault(IndexWorkerContractContext.ProjectId);
+        Require(
+            handoff.SettingsSource == IndexWorkerAttemptSettingsHandoff.ReviewedDefaultSource &&
+            handoff.Mode == IndexWorkerAttemptSettingsHandoff.AutomaticMode &&
+            handoff.SettingsProfileEpoch == 0 &&
+            !File.Exists(store.SettingsPath),
+            "Missing parallel settings did not remain a non-writing reviewed default.");
+        return Task.CompletedTask;
+    }
+
+    private static Task EditorCanonicalAttemptSettingsAsync(IndexWorkerContractContext context)
+    {
+        const string hash =
+            "6f5182b860360271a987bfe30be702353fdf407bc785361aec927bf2dff7b5c0";
+        var controlRoot = context.Paths.CreateCaseRoot("attempt-settings-editor-canonical");
+        var store = new IndexWorkerAttemptSettingsStore(context.Paths, controlRoot);
+        var json =
+            "{\"configuration_hash\":\"" + hash +
+            "\",\"deadline_milliseconds\":300000,\"last_apply\":{" +
+            "\"accepted\":true,\"active_epoch_after\":0," +
+            "\"active_epoch_before\":0,\"applied_utc\":\"1970-01-01T00:00:00Z\"," +
+            "\"candidate_configuration_hash\":\"" + hash +
+            "\",\"changed\":false,\"decision\":\"unchanged\"," +
+            "\"error_code\":\"\",\"error_message\":\"\"}," +
+            "\"mode\":\"automatic\"," +
+            "\"parallel_activation_threshold_bytes\":268435456," +
+            "\"profile_epoch\":0," +
+            "\"project_id\":\"" + IndexWorkerContractContext.ProjectId +
+            "\",\"settings_schema\":\"" +
+            IndexWorkerAttemptSettingsHandoff.ExpectedSettingsSchema +
+            "\",\"source\":\"reviewed_default\"," +
+            "\"target_range_bytes\":134217728}\n";
+        File.WriteAllBytes(store.SettingsPath, Encoding.UTF8.GetBytes(json));
+
+        var handoff = store.LoadOrDefault(IndexWorkerContractContext.ProjectId);
+        Require(
+            handoff.SettingsConfigurationHash == hash &&
+            handoff.SettingsProfileEpoch == 0 &&
+            handoff.TargetRangeBytes ==
+                IndexWorkerAttemptSettingsHandoff.PreviewTargetRangeBytes,
+            "The Worker could not consume the Editor's canonical settings bytes.");
+        return Task.CompletedTask;
+    }
+
+    private static Task AttemptSettingsSchemaDriftAsync(IndexWorkerContractContext context)
+    {
+        var controlRoot = context.Paths.CreateCaseRoot("attempt-settings-schema-drift");
+        var drifted = IndexWorkerParallelSettingsDocument.CreateDefault(
+            IndexWorkerContractContext.ProjectId) with
+        {
+            SettingsSchema = "unity-yaml-document-range-v4-user-settings-schema/v2"
+        };
+        context.WriteParallelSettings(controlRoot, drifted, replace: false);
+        var store = new IndexWorkerAttemptSettingsStore(context.Paths, controlRoot);
+        var exception = RequireThrows<IndexWorkerContractException>(() =>
+            store.LoadOrDefault(IndexWorkerContractContext.ProjectId));
+        Require(
+            exception.Code == "index_worker_attempt_settings_invalid",
+            "A drifted parallel settings schema did not fail closed.");
+        return Task.CompletedTask;
+    }
+
+    private static Task ForeignAttemptSettingsAsync(IndexWorkerContractContext context)
+    {
+        var controlRoot = context.Paths.CreateCaseRoot("attempt-settings-foreign");
+        context.WriteParallelSettings(
+            controlRoot,
+            IndexWorkerParallelSettingsDocument.CreateDefault(
+                "84224f24-e03a-42ed-9705-d236456575ca"),
+            replace: false);
+        var store = new IndexWorkerAttemptSettingsStore(context.Paths, controlRoot);
+        var exception = RequireThrows<IndexWorkerContractException>(() =>
+            store.LoadOrDefault(IndexWorkerContractContext.ProjectId));
+        Require(
+            exception.Code == "index_worker_attempt_settings_invalid",
+            "Foreign parallel settings did not fail closed before request construction.");
+        return Task.CompletedTask;
+    }
+
+    private static Task AttemptSettingsPinningAsync(IndexWorkerContractContext context)
+    {
+        var controlRoot = context.Paths.CreateCaseRoot("attempt-settings-pinning");
+        var firstDocument = IndexWorkerParallelSettingsDocument.CreateDefault(
+            IndexWorkerContractContext.ProjectId);
+        context.WriteParallelSettings(controlRoot, firstDocument, replace: false);
+        var store = new IndexWorkerAttemptSettingsStore(context.Paths, controlRoot);
+        var pinned = store.LoadOrDefault(IndexWorkerContractContext.ProjectId);
+
+        var target = 160L * IndexWorkerAttemptSettingsHandoff.BytesPerMebibyte;
+        var replacementHash = IndexWorkerAttemptSettingsHandoff.ComputeSettingsConfigurationHash(
+            IndexWorkerContractContext.ProjectId,
+            IndexWorkerAttemptSettingsHandoff.AutomaticMode,
+            firstDocument.ParallelActivationThresholdBytes,
+            target,
+            firstDocument.DeadlineMilliseconds);
+        var replacement = firstDocument with
+        {
+            ConfigurationHash = replacementHash,
+            LastApply = new IndexWorkerParallelSettingsApplyReceipt(
+                Accepted: true,
+                ActiveEpochAfter: 1,
+                ActiveEpochBefore: 0,
+                AppliedUtc: "2026-08-07T00:00:00Z",
+                CandidateConfigurationHash: replacementHash,
+                Changed: true,
+                Decision: "promoted",
+                ErrorCode: string.Empty,
+                ErrorMessage: string.Empty),
+            ProfileEpoch = 1,
+            Source = IndexWorkerAttemptSettingsHandoff.ProjectOverrideSource,
+            TargetRangeBytes = target
+        };
+        context.WriteParallelSettings(controlRoot, replacement, replace: true);
+        var next = store.LoadOrDefault(IndexWorkerContractContext.ProjectId);
+
+        Require(
+            pinned.SettingsProfileEpoch == 0 &&
+            pinned.TargetRangeBytes ==
+                IndexWorkerAttemptSettingsHandoff.PreviewTargetRangeBytes &&
+            next.SettingsProfileEpoch == 1 &&
+            next.TargetRangeBytes == target &&
+            pinned.SettingsConfigurationHash != next.SettingsConfigurationHash &&
+            pinned.EffectiveProfileConfigurationHash !=
+                next.EffectiveProfileConfigurationHash,
+            "A later settings promotion mutated an already pinned attempt snapshot.");
         return Task.CompletedTask;
     }
 
@@ -865,6 +1002,8 @@ internal static class IndexWorkerContractTests
 
     private sealed class IndexWorkerContractContext : IDisposable
     {
+        public const string ProjectId = "420f8e7b-358b-4a26-a3cd-5d6cd4ff3d47";
+
         private readonly string caseRoot;
         private readonly string sourceRoot;
         private readonly ManifestScopeDescriptor scope;
@@ -1054,52 +1193,28 @@ internal static class IndexWorkerContractTests
                     Complete: true,
                     Failure: null),
                 new[] { SourceBinding },
+                CreateAttemptSettings(),
                 limits,
                 RequireCompleteCandidate: true);
         }
 
         public IndexWorkerAttemptSettingsHandoff CreateAttemptSettings()
         {
-            const long mebibyte = IndexWorkerAttemptSettingsHandoff.BytesPerMebibyte;
-            var threshold = 256L * mebibyte;
-            var target = 128L * mebibyte;
-            var deadline = 300_000L;
-            var profile = new YamlProvider.DocumentRangeV4ProfileCandidate(
-                YamlProvider.DocumentRangeV4ProfileCodec.ProfileSchema,
-                YamlProvider.DocumentRangeV4ProfileCodec.ContractIdentity,
-                IndexWorkerAttemptSettingsHandoff.PreviewBaseProfileId,
-                IndexWorkerAttemptSettingsHandoff.PreviewBaseProfileVersion,
-                Enabled: true,
-                target,
-                BoundarySearchBeforeBytes: 4L * mebibyte,
-                BoundarySearchAfterBytes: 4L * mebibyte,
-                SmallTailBytes: 16L * mebibyte,
-                MaximumMergedRangeBytes: 144L * mebibyte,
-                deadline,
-                MaximumProcessWorkingSetBytes: 16L * 1024 * mebibyte,
-                MaximumSessionSpillBytes: 1024L * mebibyte,
-                WorkerBatchTargetBytes: 256L * 1024,
-                WorkerBatchItemLimit: 4096,
-                PerLaneMemoryReservationBytes: 128L * mebibyte,
-                CoordinatorMemoryReservationBytes: 256L * mebibyte,
-                IntegrityMemoryReservationBytes: 256L * mebibyte,
-                ReductionMemoryReservationBytes: 256L * mebibyte,
-                new[]
-                {
-                    new YamlProvider.DocumentRangeV4ProviderProfile(
-                        YamlProvider.DocumentRangeV4ProviderKinds.Scene,
-                        Enabled: true,
-                        threshold)
-                });
-            return IndexWorkerAttemptSettingsHandoff.Create(
-                "420f8e7b-358b-4a26-a3cd-5d6cd4ff3d47",
-                IndexWorkerAttemptSettingsHandoff.ReviewedDefaultSource,
-                IndexWorkerAttemptSettingsHandoff.AutomaticMode,
-                threshold,
-                target,
-                deadline,
-                settingsProfileEpoch: 0,
-                profile);
+            return IndexWorkerPreviewProfileComposer.Compose(
+                IndexWorkerParallelSettingsDocument.CreateDefault(ProjectId));
+        }
+
+        public void WriteParallelSettings(
+            string controlRoot,
+            IndexWorkerParallelSettingsDocument settings,
+            bool replace)
+        {
+            var controlPaths = new ExternalControlPaths(Paths, controlRoot);
+            ExternalControlProtocol.WriteCanonical(
+                controlPaths,
+                controlPaths.ParallelSettingsPath,
+                settings,
+                replace);
         }
 
         public IndexWorkerLimits DefaultLimits()
