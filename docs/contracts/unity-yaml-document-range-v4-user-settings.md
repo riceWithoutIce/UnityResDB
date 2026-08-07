@@ -241,7 +241,9 @@ Prefab expansion, or Package release.
 
 ## 11. Next slice
 
-Implement the codec, bounded validator, atomic store, and generated contract
-tests for this schema. The Unity Window may consume the store only after those
-tests pass. Representative large-source execution remains separately notified
-and authorized.
+The codec, bounded validator, atomic store, generated/EditMode tests, and Unity
+Window controls are complete. The next integration uses the
+`resdb-index-worker-attempt-settings-v1` handoff to pin settings and the
+separately hashed effective v4 profile into a versioned Worker request.
+Representative large-source execution remains separately notified and
+authorized.

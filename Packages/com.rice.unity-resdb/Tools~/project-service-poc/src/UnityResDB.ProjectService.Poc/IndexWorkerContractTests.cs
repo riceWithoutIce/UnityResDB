@@ -41,6 +41,9 @@ internal static class IndexWorkerContractTests
         var context = new IndexWorkerContractContext(paths);
         var fixtures = new (string Name, Func<IndexWorkerContractContext, Task> Run)[]
         {
+            ("attempt_settings_handoff_separates_configuration_identities", AttemptSettingsIdentitiesAsync),
+            ("attempt_settings_handoff_rejects_settings_drift", AttemptSettingsDriftAsync),
+            ("attempt_settings_handoff_rejects_effective_profile_drift", EffectiveProfileDriftAsync),
             ("worker_manifest_reader_provider_aggregator_publication", FirstPublicationAsync),
             ("replacement_keeps_old_reader_pinned", ReplacementKeepsOldReaderPinnedAsync),
             ("one_worker_launch_gate_and_cancellation", OneWorkerLaunchGateAndCancellationAsync),
@@ -70,6 +73,63 @@ internal static class IndexWorkerContractTests
             context.Observation ?? new IndexWorkerIntegrationObservation(
                 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
                 false, false, false, false, false, 0));
+    }
+
+    private static Task AttemptSettingsIdentitiesAsync(IndexWorkerContractContext context)
+    {
+        var handoff = context.CreateAttemptSettings();
+        handoff.Validate();
+        Require(
+            handoff.SettingsConfigurationHash != handoff.EffectiveProfileConfigurationHash &&
+            handoff.SettingsConfigurationHash ==
+                "6f5182b860360271a987bfe30be702353fdf407bc785361aec927bf2dff7b5c0" &&
+            handoff.SettingsProfileEpoch == 0 &&
+            handoff.TargetRangeBytes == handoff.EffectiveProfile.TargetRangeBytes &&
+            handoff.ParallelActivationThresholdBytes ==
+                handoff.EffectiveProfile.ProviderProfiles.Single()
+                    .ParallelActivationThresholdBytes,
+            "Attempt settings conflated the user-settings and effective-profile identities.");
+        var provenanceDrift = handoff with
+        {
+            SettingsSource = IndexWorkerAttemptSettingsHandoff.ProjectOverrideSource
+        };
+        Require(
+            RequireThrows<IndexWorkerContractException>(provenanceDrift.Validate).Code ==
+                "index_worker_attempt_settings_invalid",
+            "Attempt settings accepted provenance that did not match the pinned values.");
+        return Task.CompletedTask;
+    }
+
+    private static Task AttemptSettingsDriftAsync(IndexWorkerContractContext context)
+    {
+        var handoff = context.CreateAttemptSettings();
+        var drifted = handoff with
+        {
+            TargetRangeBytes = handoff.TargetRangeBytes +
+                IndexWorkerAttemptSettingsHandoff.BytesPerMebibyte
+        };
+        var exception = RequireThrows<IndexWorkerContractException>(drifted.Validate);
+        Require(
+            exception.Code == "index_worker_attempt_settings_invalid" &&
+            handoff.TargetRangeBytes == 128L *
+                IndexWorkerAttemptSettingsHandoff.BytesPerMebibyte,
+            "Attempt settings drift did not fail closed while preserving the pinned snapshot.");
+        return Task.CompletedTask;
+    }
+
+    private static Task EffectiveProfileDriftAsync(IndexWorkerContractContext context)
+    {
+        var handoff = context.CreateAttemptSettings();
+        var drifted = handoff with
+        {
+            EffectiveProfileConfigurationHash = new string('b', 64)
+        };
+        var exception = RequireThrows<IndexWorkerContractException>(drifted.Validate);
+        Require(
+            exception.Code == "index_worker_attempt_settings_invalid" &&
+            handoff.EffectiveProfileConfigurationHash != new string('b', 64),
+            "Effective profile drift did not fail closed while preserving its independent hash.");
+        return Task.CompletedTask;
     }
 
     private static async Task FirstPublicationAsync(IndexWorkerContractContext context)
@@ -773,6 +833,21 @@ internal static class IndexWorkerContractTests
         throw new InvalidOperationException($"Expected {typeof(TException).Name}.");
     }
 
+    private static TException RequireThrows<TException>(Action action)
+        where TException : Exception
+    {
+        try
+        {
+            action();
+        }
+        catch (TException exception)
+        {
+            return exception;
+        }
+
+        throw new InvalidOperationException($"Expected {typeof(TException).Name}.");
+    }
+
     private static void Require(bool condition, string message)
     {
         if (!condition)
@@ -981,6 +1056,50 @@ internal static class IndexWorkerContractTests
                 new[] { SourceBinding },
                 limits,
                 RequireCompleteCandidate: true);
+        }
+
+        public IndexWorkerAttemptSettingsHandoff CreateAttemptSettings()
+        {
+            const long mebibyte = IndexWorkerAttemptSettingsHandoff.BytesPerMebibyte;
+            var threshold = 256L * mebibyte;
+            var target = 128L * mebibyte;
+            var deadline = 300_000L;
+            var profile = new YamlProvider.DocumentRangeV4ProfileCandidate(
+                YamlProvider.DocumentRangeV4ProfileCodec.ProfileSchema,
+                YamlProvider.DocumentRangeV4ProfileCodec.ContractIdentity,
+                IndexWorkerAttemptSettingsHandoff.PreviewBaseProfileId,
+                IndexWorkerAttemptSettingsHandoff.PreviewBaseProfileVersion,
+                Enabled: true,
+                target,
+                BoundarySearchBeforeBytes: 4L * mebibyte,
+                BoundarySearchAfterBytes: 4L * mebibyte,
+                SmallTailBytes: 16L * mebibyte,
+                MaximumMergedRangeBytes: 144L * mebibyte,
+                deadline,
+                MaximumProcessWorkingSetBytes: 16L * 1024 * mebibyte,
+                MaximumSessionSpillBytes: 1024L * mebibyte,
+                WorkerBatchTargetBytes: 256L * 1024,
+                WorkerBatchItemLimit: 4096,
+                PerLaneMemoryReservationBytes: 128L * mebibyte,
+                CoordinatorMemoryReservationBytes: 256L * mebibyte,
+                IntegrityMemoryReservationBytes: 256L * mebibyte,
+                ReductionMemoryReservationBytes: 256L * mebibyte,
+                new[]
+                {
+                    new YamlProvider.DocumentRangeV4ProviderProfile(
+                        YamlProvider.DocumentRangeV4ProviderKinds.Scene,
+                        Enabled: true,
+                        threshold)
+                });
+            return IndexWorkerAttemptSettingsHandoff.Create(
+                "420f8e7b-358b-4a26-a3cd-5d6cd4ff3d47",
+                IndexWorkerAttemptSettingsHandoff.ReviewedDefaultSource,
+                IndexWorkerAttemptSettingsHandoff.AutomaticMode,
+                threshold,
+                target,
+                deadline,
+                settingsProfileEpoch: 0,
+                profile);
         }
 
         public IndexWorkerLimits DefaultLimits()

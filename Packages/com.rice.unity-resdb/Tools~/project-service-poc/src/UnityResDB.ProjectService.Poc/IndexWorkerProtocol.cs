@@ -1,9 +1,11 @@
+using System.Buffers;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using Aggregator = Rice.UnityResDB.FactAggregator;
+using YamlProvider = Rice.UnityResDB.UnityYamlProvider;
 
 namespace Rice.UnityResDB.ProjectService;
 
@@ -33,6 +35,259 @@ internal sealed record IndexWorkerManifestReceipt(
     ManifestObservationFailure? Failure)
 {
     public const string ExpectedSchema = "resdb-index-worker-manifest-receipt-v1";
+}
+
+internal sealed record IndexWorkerAttemptSettingsHandoff(
+    string Schema,
+    string SettingsSchema,
+    string ProjectId,
+    string SettingsSource,
+    string Mode,
+    long ParallelActivationThresholdBytes,
+    long TargetRangeBytes,
+    long DeadlineMilliseconds,
+    string SettingsConfigurationHash,
+    long SettingsProfileEpoch,
+    YamlProvider.DocumentRangeV4ProfileCandidate EffectiveProfile,
+    string EffectiveProfileConfigurationHash)
+{
+    public const string ExpectedSchema = "resdb-index-worker-attempt-settings-v1";
+    public const string ExpectedSettingsSchema =
+        "unity-yaml-document-range-v4-user-settings-schema/v1";
+    public const string ReviewedDefaultSource = "reviewed_default";
+    public const string ProjectOverrideSource = "project_override";
+    public const string AutomaticMode = "automatic";
+    public const string OffMode = "off";
+    public const string ManualOnlyMode = "manual_only";
+    public const string PreviewBaseProfileId = "unity_yaml_scene_preview";
+    public const int PreviewBaseProfileVersion = 1;
+    public const long BytesPerMebibyte = 1024L * 1024L;
+    public const long MinimumActivationThresholdBytes = 256L * BytesPerMebibyte;
+    public const long MaximumActivationThresholdBytes = 2047L * BytesPerMebibyte;
+    public const long MinimumTargetRangeBytes = 64L * BytesPerMebibyte;
+    public const long MaximumTargetRangeBytes = 2047L * BytesPerMebibyte;
+    public const long PreviewActivationThresholdBytes = 256L * BytesPerMebibyte;
+    public const long PreviewTargetRangeBytes = 128L * BytesPerMebibyte;
+    public const long PreviewDeadlineMilliseconds = 300_000;
+    public const long MinimumDeadlineMilliseconds = 1_000;
+    public const long MaximumDeadlineMilliseconds = 599_999;
+
+    public static IndexWorkerAttemptSettingsHandoff Create(
+        string projectId,
+        string settingsSource,
+        string mode,
+        long parallelActivationThresholdBytes,
+        long targetRangeBytes,
+        long deadlineMilliseconds,
+        long settingsProfileEpoch,
+        YamlProvider.DocumentRangeV4ProfileCandidate effectiveProfile)
+    {
+        var validated = ValidateEffectiveProfile(effectiveProfile);
+        var handoff = new IndexWorkerAttemptSettingsHandoff(
+            ExpectedSchema,
+            ExpectedSettingsSchema,
+            projectId,
+            settingsSource,
+            mode,
+            parallelActivationThresholdBytes,
+            targetRangeBytes,
+            deadlineMilliseconds,
+            ComputeSettingsConfigurationHash(
+                projectId,
+                mode,
+                parallelActivationThresholdBytes,
+                targetRangeBytes,
+                deadlineMilliseconds),
+            settingsProfileEpoch,
+            validated.Profile,
+            validated.ConfigurationHash);
+        handoff.Validate();
+        return handoff;
+    }
+
+    public void Validate()
+    {
+        try
+        {
+            ValidateCore();
+        }
+        catch (IndexWorkerContractException)
+        {
+            throw;
+        }
+        catch (Exception exception) when (
+            exception is ArgumentException or InvalidOperationException or
+            OverflowException or ProjectServiceContractException or
+            YamlProvider.DocumentRangeV4ProfileException)
+        {
+            throw Invalid("Index Worker attempt settings are invalid.", exception);
+        }
+    }
+
+    public static string ComputeSettingsConfigurationHash(
+        string projectId,
+        string mode,
+        long parallelActivationThresholdBytes,
+        long targetRangeBytes,
+        long deadlineMilliseconds)
+    {
+        ExternalControlProtocol.RequireUuidV4(projectId, "attempt_settings.project_id");
+        RequireMode(mode);
+        var buffer = new ArrayBufferWriter<byte>();
+        using (var writer = new Utf8JsonWriter(
+            buffer,
+            new JsonWriterOptions { Indented = false, SkipValidation = false }))
+        {
+            writer.WriteStartObject();
+            writer.WriteString("base_profile_id", PreviewBaseProfileId);
+            writer.WriteNumber("base_profile_version", PreviewBaseProfileVersion);
+            writer.WriteNumber("deadline_milliseconds", deadlineMilliseconds);
+            writer.WriteString("mode", mode);
+            writer.WriteNumber(
+                "parallel_activation_threshold_bytes",
+                parallelActivationThresholdBytes);
+            writer.WriteString("project_id", projectId);
+            writer.WriteString("settings_schema", ExpectedSettingsSchema);
+            writer.WriteNumber("target_range_bytes", targetRangeBytes);
+            writer.WriteEndObject();
+            writer.Flush();
+        }
+
+        return Convert.ToHexString(SHA256.HashData(buffer.WrittenSpan)).ToLowerInvariant();
+    }
+
+    private void ValidateCore()
+    {
+        if (Schema != ExpectedSchema || SettingsSchema != ExpectedSettingsSchema ||
+            SettingsSource is not (ReviewedDefaultSource or ProjectOverrideSource))
+        {
+            throw Invalid("Index Worker attempt settings schema or source is unsupported.");
+        }
+
+        ExternalControlProtocol.RequireUuidV4(ProjectId, "attempt_settings.project_id");
+        RequireMode(Mode);
+        RequireWholeMebibytes(
+            ParallelActivationThresholdBytes,
+            MinimumActivationThresholdBytes,
+            MaximumActivationThresholdBytes,
+            "parallel_activation_threshold_bytes");
+        RequireWholeMebibytes(
+            TargetRangeBytes,
+            MinimumTargetRangeBytes,
+            MaximumTargetRangeBytes,
+            "target_range_bytes");
+        if (DeadlineMilliseconds is < MinimumDeadlineMilliseconds or
+            > MaximumDeadlineMilliseconds ||
+            SettingsProfileEpoch is < 0 or > ExternalControlProtocol.MaximumSafeInteger)
+        {
+            throw Invalid("Index Worker attempt settings numeric values are outside the preview envelope.");
+        }
+
+        var reviewedDefault = Mode == AutomaticMode &&
+            ParallelActivationThresholdBytes == PreviewActivationThresholdBytes &&
+            TargetRangeBytes == PreviewTargetRangeBytes &&
+            DeadlineMilliseconds == PreviewDeadlineMilliseconds;
+        if (reviewedDefault != string.Equals(
+                SettingsSource,
+                ReviewedDefaultSource,
+                StringComparison.Ordinal))
+        {
+            throw Invalid("Index Worker attempt settings provenance does not match its pinned values.");
+        }
+
+        ExternalControlProtocol.RequireSha256(
+            SettingsConfigurationHash,
+            "attempt_settings.settings_configuration_hash");
+        var expectedSettingsHash = ComputeSettingsConfigurationHash(
+            ProjectId,
+            Mode,
+            ParallelActivationThresholdBytes,
+            TargetRangeBytes,
+            DeadlineMilliseconds);
+        if (!string.Equals(
+                SettingsConfigurationHash,
+                expectedSettingsHash,
+                StringComparison.Ordinal))
+        {
+            throw Invalid("Index Worker attempt settings hash does not match its pinned values.");
+        }
+
+        ArgumentNullException.ThrowIfNull(EffectiveProfile);
+        ExternalControlProtocol.RequireSha256(
+            EffectiveProfileConfigurationHash,
+            "attempt_settings.effective_profile_configuration_hash");
+        var validated = ValidateEffectiveProfile(EffectiveProfile);
+        if (!string.Equals(
+                validated.ConfigurationHash,
+                EffectiveProfileConfigurationHash,
+                StringComparison.Ordinal) ||
+            !string.Equals(
+                validated.Profile.ProfileId,
+                PreviewBaseProfileId,
+                StringComparison.Ordinal) ||
+            validated.Profile.ProfileVersion != PreviewBaseProfileVersion ||
+            !validated.Profile.Enabled ||
+            validated.Profile.TargetRangeBytes != TargetRangeBytes ||
+            validated.Profile.DeadlineMilliseconds != DeadlineMilliseconds ||
+            validated.Profile.ProviderProfiles.Count != 1)
+        {
+            throw Invalid("Index Worker effective profile does not match the pinned settings.");
+        }
+
+        var provider = validated.Profile.ProviderProfiles[0];
+        if (!string.Equals(
+                provider.ProviderKind,
+                YamlProvider.DocumentRangeV4ProviderKinds.Scene,
+                StringComparison.Ordinal) ||
+            !provider.Enabled ||
+            provider.ParallelActivationThresholdBytes != ParallelActivationThresholdBytes)
+        {
+            throw Invalid("Index Worker effective Provider profile does not match the pinned settings.");
+        }
+    }
+
+    private static YamlProvider.DocumentRangeV4ValidatedProfile ValidateEffectiveProfile(
+        YamlProvider.DocumentRangeV4ProfileCandidate effectiveProfile)
+    {
+        try
+        {
+            return YamlProvider.DocumentRangeV4ProfileCodec.Validate(effectiveProfile);
+        }
+        catch (YamlProvider.DocumentRangeV4ProfileException exception)
+        {
+            throw Invalid("Index Worker effective profile failed v4 validation.", exception);
+        }
+    }
+
+    private static void RequireMode(string mode)
+    {
+        if (mode is not (OffMode or AutomaticMode or ManualOnlyMode))
+        {
+            throw Invalid("Index Worker attempt settings mode is unsupported.");
+        }
+    }
+
+    private static void RequireWholeMebibytes(
+        long value,
+        long minimum,
+        long maximum,
+        string name)
+    {
+        if (value < minimum || value > maximum || value % BytesPerMebibyte != 0)
+        {
+            throw Invalid(name + " is outside the whole-MiB preview envelope.");
+        }
+    }
+
+    private static IndexWorkerContractException Invalid(
+        string message,
+        Exception? inner = null)
+    {
+        return new IndexWorkerContractException(
+            "index_worker_attempt_settings_invalid",
+            message,
+            inner);
+    }
 }
 
 internal sealed record IndexWorkerLimits(

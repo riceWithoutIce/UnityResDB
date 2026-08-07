@@ -26,6 +26,7 @@ These contracts freeze protocol and query behavior before later storage and MCP 
 - [Watcher Aggregation v1 contract](watcher-aggregation-v1.md)
 - [Manifest Reconcile v1 contract](manifest-reconcile-v1.md)
 - [Index Worker Control v1 contract](index-worker-control-v1.md)
+- [Index Worker Attempt Settings Handoff v1 contract](index-worker-attempt-settings-handoff-v1.md)
 - [Unity Window Control v1 contract](unity-window-control-v1.md)
 - [Project Service Control Adapter v1 contract](project-service-control-adapter-v1.md)
 - [Project Query Manager v1 contract](project-query-manager-v1.md)

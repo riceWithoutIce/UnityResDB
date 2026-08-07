@@ -62,6 +62,21 @@ namespace RiceWithoutIce.UnityResDB.Editor.Tests
         }
 
         [Test]
+        public void SettingsHashMatchesWorkerHandoffGoldenVector()
+        {
+            var hash = UnityResDBParallelSettingsContract.ComputeConfigurationHash(
+                "420f8e7b-358b-4a26-a3cd-5d6cd4ff3d47",
+                UnityResDBLargeFileProcessingMode.Automatic,
+                256L * UnityResDBParallelSettingsContract.BytesPerMiB,
+                128L * UnityResDBParallelSettingsContract.BytesPerMiB,
+                300000L);
+
+            Assert.That(
+                hash,
+                Is.EqualTo("6f5182b860360271a987bfe30be702353fdf407bc785361aec927bf2dff7b5c0"));
+        }
+
+        [Test]
         public void ValidOverridePromotesAndChangesOnlyTheEffectiveSettings()
         {
             var defaults = UnityResDBParallelSettingsSnapshot.CreateDefault(projectId);
