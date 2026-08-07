@@ -117,6 +117,8 @@ internal sealed class IndexWorkerLauncher
                     "Index Worker result does not belong to the launched request.");
             }
 
+            result.DocumentRangeV4.ValidateAgainst(request.AttemptSettings);
+
             return result;
         }
     }
@@ -229,6 +231,12 @@ internal static class IndexWorkerProcess
         }
 
         var paths = new IndexWorkerPaths(projectPaths, request.JobId);
+        var pinnedV4Settings = IndexWorkerV4PinnedSettings.FromHandoff(
+            request.AttemptSettings);
+        var v4Receipts = new IndexWorkerV4ReceiptStore(
+            projectPaths,
+            paths,
+            pinnedV4Settings);
         Directory.CreateDirectory(paths.WorkerRoot);
         Directory.CreateDirectory(paths.ControlRoot);
         Directory.CreateDirectory(paths.StagingRoot);
@@ -248,7 +256,8 @@ internal static class IndexWorkerProcess
                 paths,
                 request,
                 "index_worker_already_active",
-                exception.Message);
+                exception.Message,
+                v4Receipts.Snapshot());
             return 0;
         }
 
@@ -260,6 +269,9 @@ internal static class IndexWorkerProcess
             request.ManifestReceipt.RecordCount,
             request.Limits.HeartbeatIntervalMilliseconds);
         using var cancellation = new CancellationTokenSource();
+        using var v4SessionGate = new SemaphoreSlim(1, 1);
+        var v4Executor = new IndexWorkerDocumentRangeV4Executor(v4SessionGate);
+        var v4EngineBinaryHash = ComputeV4EngineBinaryHash();
         var cancellationMonitor = MonitorCancellationAsync(paths.CancelPath, cancellation);
         using var guard = new IndexWorkerResourceGuard(
             request.Limits,
@@ -271,6 +283,7 @@ internal static class IndexWorkerProcess
         IndexWorkerResult result;
         try
         {
+            v4Receipts.PrepareForRun();
             heartbeat.Update("recovering", 0, cancellation.IsCancellationRequested);
             recoveredStagingCount = RecoverOwnedStaging(projectPaths, paths);
             CreateOwnedStaging(projectPaths, paths.JobStagingRoot);
@@ -280,6 +293,9 @@ internal static class IndexWorkerProcess
                 request,
                 heartbeat,
                 guard,
+                v4Executor,
+                v4Receipts,
+                v4EngineBinaryHash,
                 recoveredStagingCount,
                 guard.CancellationToken).ConfigureAwait(false);
         }
@@ -294,6 +310,7 @@ internal static class IndexWorkerProcess
                     guardFailure.Message,
                     guard,
                     heartbeat,
+                    v4Receipts.Snapshot(),
                     recoveredStagingCount,
                     activeAtStart,
                     TryReadActiveGeneration(projectPaths, paths));
@@ -307,6 +324,7 @@ internal static class IndexWorkerProcess
                     exception.Message,
                     guard,
                     heartbeat,
+                    v4Receipts.Snapshot(),
                     recoveredStagingCount,
                     activeAtStart,
                     TryReadActiveGeneration(projectPaths, paths));
@@ -321,6 +339,7 @@ internal static class IndexWorkerProcess
                 exception.Message,
                 guard,
                 heartbeat,
+                v4Receipts.Snapshot(),
                 recoveredStagingCount,
                 activeAtStart,
                 TryReadActiveGeneration(projectPaths, paths));
@@ -334,6 +353,7 @@ internal static class IndexWorkerProcess
                 exception.ToString().ReplaceLineEndings(" "),
                 guard,
                 heartbeat,
+                v4Receipts.Snapshot(),
                 recoveredStagingCount,
                 activeAtStart,
                 TryReadActiveGeneration(projectPaths, paths));
@@ -372,6 +392,9 @@ internal static class IndexWorkerProcess
         IndexWorkerRequest request,
         IndexWorkerHeartbeat heartbeat,
         IndexWorkerResourceGuard guard,
+        IndexWorkerDocumentRangeV4Executor v4Executor,
+        IndexWorkerV4ReceiptStore v4Receipts,
+        string v4EngineBinaryHash,
         int recoveredStagingCount,
         CancellationToken cancellationToken)
     {
@@ -480,9 +503,17 @@ internal static class IndexWorkerProcess
                                         request,
                                         record,
                                         resolved.SourcePath,
+                                        projectPaths.ProjectRoot,
                                         resolved.SyntheticYamlReadDelayMilliseconds,
                                         outcome.Node,
+                                        outcome.SourceSeal!,
+                                        outcome.MetaSeal!,
+                                        outcome.Telemetry.BytesRead,
                                         stableFileReader,
+                                        guard,
+                                        v4Executor,
+                                        v4Receipts,
+                                        v4EngineBinaryHash,
                                         token).ConfigureAwait(false);
                                     Interlocked.Increment(ref providerAttemptCount);
                                 }
@@ -565,7 +596,8 @@ internal static class IndexWorkerProcess
             heartbeat.Sequence,
             recoveredStagingCount,
             guard.ElapsedMilliseconds,
-            guard.PeakWorkingSetBytes);
+            guard.PeakWorkingSetBytes,
+            v4Receipts.Snapshot());
     }
 
     private static async Task<StableReader.AssetReadOutcome> ReadStablePairAsync(
@@ -580,6 +612,7 @@ internal static class IndexWorkerProcess
             new StableReader.AssetReadScenario(record.LogicalPath, physicalPath),
             cancellationToken).ConfigureAwait(false);
         if (!outcome.Success || outcome.Node == null ||
+            outcome.SourceSeal == null || outcome.MetaSeal == null ||
             !string.Equals(outcome.Node.Guid, record.Guid, StringComparison.Ordinal))
         {
             throw new IndexWorkerContractException(
@@ -705,11 +738,51 @@ internal static class IndexWorkerProcess
         IndexWorkerRequest request,
         ManifestRecord record,
         string physicalPath,
+        string projectRoot,
         int syntheticYamlReadDelayMilliseconds,
         StableReader.AssetIdentityNode initialNode,
+        StableReader.FileSeal lockedSource,
+        StableReader.FileSeal lockedMeta,
+        long identityReadBytes,
         StableReader.StableFileReader stableFileReader,
+        IndexWorkerResourceGuard guard,
+        IndexWorkerDocumentRangeV4Executor v4Executor,
+        IndexWorkerV4ReceiptStore v4Receipts,
+        string v4EngineBinaryHash,
         CancellationToken cancellationToken)
     {
+        var v4Route = await v4Executor.ExecuteAsync(
+            new IndexWorkerV4ExecutionRequest(
+                request.JobId,
+                record.LogicalPath,
+                physicalPath,
+                record.Guid!,
+                initialNode.SourceSha256,
+                initialNode.MetaSha256,
+                lockedSource.Signature,
+                lockedMeta.Signature,
+                projectRoot,
+                SessionId: request.JobId + "-" + record.Guid,
+                v4EngineBinaryHash,
+                v4Receipts.Settings),
+            cancellationToken).ConfigureAwait(false);
+        v4Receipts.RecordDecision(record.LogicalPath, record.Guid!, v4Route);
+        if (v4Route.ParallelAttemptAdmitted)
+        {
+            await PublishDocumentRangeV4FactsAsync(
+                aggregator,
+                aggregatorLimits,
+                request,
+                record,
+                initialNode,
+                identityReadBytes,
+                guard,
+                v4Receipts,
+                v4Route,
+                cancellationToken).ConfigureAwait(false);
+            return;
+        }
+
         using var fileCancellation = CancellationTokenSource.CreateLinkedTokenSource(
             cancellationToken);
         if (request.Limits.YamlFileTimeoutMilliseconds != 0)
@@ -921,6 +994,183 @@ internal static class IndexWorkerProcess
         throw FatalYamlFailure(stabilityFailureCode, record.LogicalPath);
     }
 
+    private static Task PublishDocumentRangeV4FactsAsync(
+        Aggregator.SingleWriterFactAggregator aggregator,
+        Aggregator.FactBatchLimits aggregatorLimits,
+        IndexWorkerRequest request,
+        ManifestRecord record,
+        StableReader.AssetIdentityNode initialNode,
+        long identityReadBytes,
+        IndexWorkerResourceGuard guard,
+        IndexWorkerV4ReceiptStore receipts,
+        IndexWorkerV4RouteResult route,
+        CancellationToken cancellationToken)
+    {
+        if (!route.ParallelAttemptAdmitted || route.Admission == null)
+        {
+            throw new IndexWorkerContractException(
+                "index_worker_v4_route_invalid",
+                "A v4 Provider attempt requires one admitted route receipt.");
+        }
+
+        var bridge = new Aggregator.ProviderAttemptAggregatorBridge(
+            aggregator,
+            aggregatorLimits,
+            cancellationToken);
+        var providerLimits = new YamlProvider.FactBatchLimits(
+            request.Limits.MaximumFactCountPerBatch,
+            request.Limits.MaximumFactBytesPerBatch);
+        var evidence = new Aggregator.ProviderAttemptEvidence(
+            route.ElapsedMilliseconds,
+            route.V4LogicalSourceReadBytes,
+            route.Execution?.Diagnostics.Count ?? 0);
+        var attemptId = request.JobId + "-yaml-v4-" + record.Guid;
+        IndexWorkerV4AggregatorAttemptReceipt aggregatorReceipt;
+        string? failureCode = route.FailureCode;
+        string? failureMessage = route.FailureMessage;
+        try
+        {
+            if (route.Success)
+            {
+                aggregatorReceipt = IndexWorkerV4ProviderAttemptEmitter.Complete(
+                    attemptId,
+                    record.LogicalPath,
+                    record.Guid!,
+                    route.Execution?.Facts ?? throw new IndexWorkerContractException(
+                        "index_worker_v4_result_missing",
+                        "A successful v4 route returned no reduced Facts."),
+                    providerLimits,
+                    evidence,
+                    (message, terminalEvidence) => bridge.Accept(message, terminalEvidence));
+            }
+            else
+            {
+                aggregatorReceipt = IndexWorkerV4ProviderAttemptEmitter.Fail(
+                    attemptId,
+                    record.LogicalPath,
+                    record.Guid!,
+                    failureCode ?? YamlProvider.DocumentRangeV4IntegrityReductionCodes.Rejected,
+                    failureMessage ?? "The admitted v4 attempt failed closed.",
+                    route.Cancelled,
+                    providerLimits,
+                    evidence,
+                    (message, terminalEvidence) => bridge.Accept(message, terminalEvidence));
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            failureCode = YamlProvider.DocumentRangeV4CapacityCodes.Cancelled;
+            failureMessage = "The admitted v4 attempt was cancelled during aggregation.";
+            aggregatorReceipt = new IndexWorkerV4AggregatorAttemptReceipt(
+                "cancelled",
+                bridge.BatchCount,
+                bridge.FactCount,
+                bridge.AggregatorSerializedFactBytes,
+                route.ElapsedMilliseconds,
+                route.V4LogicalSourceReadBytes,
+                route.Execution?.Diagnostics.Count ?? 0);
+            receipts.RecordAttempt(CreateV4AttemptReceipt(
+                request,
+                record,
+                initialNode,
+                identityReadBytes,
+                route,
+                aggregatorReceipt,
+                failureCode,
+                failureMessage));
+            throw;
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            failureCode = IndexWorkerV4RoutingCodes.AggregatorCommitFailed;
+            failureMessage = "The reduced v4 attempt could not cross the bounded Aggregator bridge.";
+            aggregatorReceipt = new IndexWorkerV4AggregatorAttemptReceipt(
+                "failed",
+                bridge.BatchCount,
+                bridge.FactCount,
+                bridge.AggregatorSerializedFactBytes,
+                route.ElapsedMilliseconds,
+                route.V4LogicalSourceReadBytes,
+                route.Execution?.Diagnostics.Count ?? 0);
+            receipts.RecordAttempt(CreateV4AttemptReceipt(
+                request,
+                record,
+                initialNode,
+                identityReadBytes,
+                route,
+                aggregatorReceipt,
+                failureCode,
+                failureMessage));
+            throw new IndexWorkerContractException(
+                failureCode,
+                failureMessage,
+                exception);
+        }
+
+        receipts.RecordAttempt(CreateV4AttemptReceipt(
+            request,
+            record,
+            initialNode,
+            identityReadBytes,
+            route,
+            aggregatorReceipt,
+            failureCode,
+            failureMessage));
+        guard.Checkpoint("document_range_v4_after_aggregator");
+        if (!route.Success)
+        {
+            if (cancellationToken.IsCancellationRequested)
+            {
+                throw new OperationCanceledException(cancellationToken);
+            }
+            throw new IndexWorkerContractException(
+                failureCode ?? YamlProvider.DocumentRangeV4IntegrityReductionCodes.Rejected,
+                failureMessage ??
+                    $"The admitted v4 attempt failed for {record.LogicalPath}.");
+        }
+
+        return Task.CompletedTask;
+    }
+
+    private static IndexWorkerV4AttemptReceipt CreateV4AttemptReceipt(
+        IndexWorkerRequest request,
+        ManifestRecord record,
+        StableReader.AssetIdentityNode initialNode,
+        long identityReadBytes,
+        IndexWorkerV4RouteResult route,
+        IndexWorkerV4AggregatorAttemptReceipt aggregatorReceipt,
+        string? failureCode,
+        string? failureMessage)
+    {
+        var handoff = request.AttemptSettings;
+        return new IndexWorkerV4AttemptReceipt(
+            IndexWorkerV4AttemptReceipt.ExpectedSchema,
+            request.JobId,
+            record.LogicalPath,
+            record.Guid!,
+            handoff.SettingsSource,
+            handoff.Mode,
+            handoff.SettingsConfigurationHash,
+            handoff.SettingsProfileEpoch,
+            handoff.EffectiveProfileConfigurationHash,
+            initialNode.SourceSha256,
+            initialNode.MetaSha256,
+            IndexWorkerDocumentRangeV4Executor.ComputeIdentityPairHash(
+                initialNode.SourceSha256,
+                initialNode.MetaSha256),
+            identityReadBytes,
+            failureCode ?? IndexWorkerV4RoutingCodes.ParallelCompleted,
+            failureCode,
+            failureMessage,
+            route.ParserFallbackCount,
+            route.Admission ?? throw new IndexWorkerContractException(
+                "index_worker_v4_admission_receipt_missing",
+                "An admitted v4 attempt has no admission receipt."),
+            route.Planning,
+            route.Execution?.Receipt,
+            aggregatorReceipt);
+    }
+
     private static void ValidateCandidateDegradationPolicy(
         Aggregator.StagingDatabaseSnapshot candidate,
         IndexWorkerRequest request)
@@ -988,6 +1238,19 @@ internal static class IndexWorkerProcess
             "unity_yaml_" + failureCode,
             $"Unity YAML Provider failed for {logicalPath}: {failureCode}.",
             inner);
+    }
+
+    private static string ComputeV4EngineBinaryHash()
+    {
+        var path = typeof(YamlProvider.DocumentRangeV4AutomaticPlanner).Assembly.Location;
+        if (!string.IsNullOrWhiteSpace(path) && File.Exists(path))
+        {
+            return IndexWorkerProtocol.ComputeSha256(path);
+        }
+
+        return Convert.ToHexString(SHA256.HashData(
+                Encoding.ASCII.GetBytes("unity-resdb-document-range-v4-engine")))
+            .ToLowerInvariant();
     }
 
     private static void RejectNonUtf8Bom(FileStream stream)
@@ -1326,7 +1589,8 @@ internal static class IndexWorkerProcess
         IndexWorkerPaths paths,
         IndexWorkerRequest request,
         string code,
-        string message)
+        string message,
+        IndexWorkerV4AttemptSummary v4Summary)
     {
         var active = TryReadActiveGeneration(projectPaths, paths);
         var result = new IndexWorkerResult(
@@ -1354,7 +1618,8 @@ internal static class IndexWorkerProcess
             HeartbeatSequence: 0,
             RecoveredStagingCount: 0,
             ElapsedMilliseconds: 0,
-            PeakWorkingSetBytes: 0);
+            PeakWorkingSetBytes: 0,
+            v4Summary);
         IndexWorkerProtocol.WriteResult(projectPaths, paths.ResultPath, result);
     }
 
@@ -1365,6 +1630,7 @@ internal static class IndexWorkerProcess
         string message,
         IndexWorkerResourceGuard guard,
         IndexWorkerHeartbeat heartbeat,
+        IndexWorkerV4AttemptSummary v4Summary,
         int recoveredStagingCount,
         string? activeGenerationBefore,
         string? activeGenerationAfter)
@@ -1394,7 +1660,8 @@ internal static class IndexWorkerProcess
             heartbeat.Sequence,
             recoveredStagingCount,
             guard.ElapsedMilliseconds,
-            guard.PeakWorkingSetBytes);
+            guard.PeakWorkingSetBytes,
+            v4Summary);
     }
 
     private static string? TryReadActiveGeneration(

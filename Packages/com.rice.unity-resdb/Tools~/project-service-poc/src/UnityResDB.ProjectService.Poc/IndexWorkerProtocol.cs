@@ -478,9 +478,10 @@ internal sealed record IndexWorkerResult(
     long HeartbeatSequence,
     int RecoveredStagingCount,
     long ElapsedMilliseconds,
-    long PeakWorkingSetBytes)
+    long PeakWorkingSetBytes,
+    IndexWorkerV4AttemptSummary DocumentRangeV4)
 {
-    public const string ExpectedSchema = "resdb-index-worker-result-v1";
+    public const string ExpectedSchema = "resdb-index-worker-result-v2";
 
     public void Validate()
     {
@@ -496,7 +497,7 @@ internal sealed record IndexWorkerResult(
             AggregatorWriterConnectionCount < 0 || AggregatorQueueHighWater < 0 ||
             AggregatorBackpressureWaitCount < 0 || HeartbeatSequence < 0 ||
             RecoveredStagingCount < 0 || ElapsedMilliseconds < 0 ||
-            PeakWorkingSetBytes < 0)
+            PeakWorkingSetBytes < 0 || DocumentRangeV4 == null)
         {
             throw new ProjectServiceContractException(
                 "index_worker_result_invalid",
@@ -512,6 +513,14 @@ internal sealed record IndexWorkerResult(
         if (ActiveGenerationAfter != null)
         {
             Aggregator.GenerationControlDocument.RequireGeneration(ActiveGenerationAfter);
+        }
+
+        DocumentRangeV4.Validate();
+        if (Published && !DocumentRangeV4.Complete)
+        {
+            throw new ProjectServiceContractException(
+                "index_worker_result_invalid",
+                "A published Worker result requires complete v4 decision receipts.");
         }
     }
 }
@@ -551,6 +560,7 @@ internal sealed class IndexWorkerPaths
         CandidateDatabasePath = Path.Combine(JobStagingRoot, "candidate", "resdb.sqlite");
         StdoutPath = Path.Combine(ControlRoot, jobId + ".stdout.log");
         StderrPath = Path.Combine(ControlRoot, jobId + ".stderr.log");
+        V4AttemptReceiptRoot = Path.Combine(ControlRoot, jobId + ".v4-attempts");
 
         foreach (var path in new[]
         {
@@ -567,7 +577,8 @@ internal sealed class IndexWorkerPaths
             JobStagingRoot,
             CandidateDatabasePath,
             StdoutPath,
-            StderrPath
+            StderrPath,
+            V4AttemptReceiptRoot
         })
         {
             projectPaths.AssertOwned(path);
@@ -601,6 +612,8 @@ internal sealed class IndexWorkerPaths
     public string StdoutPath { get; }
 
     public string StderrPath { get; }
+
+    public string V4AttemptReceiptRoot { get; }
 }
 
 internal static partial class IndexWorkerProtocol

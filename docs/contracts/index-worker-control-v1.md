@@ -1,6 +1,7 @@
 # Index Worker Control v1 Contract
 
-Status: accepted Integration B Worker baseline on 2026-07-27.
+Status: accepted Integration B Worker baseline; request-v2 document-range route
+connected with generated contract coverage.
 
 The v1 request envelope is retained as historical protocol. Document-range
 settings integration uses the required handoff in
@@ -72,11 +73,26 @@ Status records the job and launch identity, PID, process start time, monotonic
 heartbeat sequence, UTC heartbeat time, phase, processed/total records, and
 cancellation observation. PID alone is not an owner identity.
 
-The Worker writes one terminal result:
+The historical Worker terminal result is:
 
 ```text
 resdb-index-worker-result-v1
 ```
+
+The request-v2 Worker writes its successor:
+
+```text
+resdb-index-worker-result-v2
+```
+
+The v2 result retains the v1 terminal fields and adds one bounded
+`resdb-index-worker-v4-attempt-summary-v1`. The summary binds the pinned
+settings hash, epoch, and effective-profile hash; counts ordinary, admitted,
+completed, and failed decisions; retains bounded reason counts; and carries
+order-independent decision and detailed-receipt set digests. Ordinary routes
+do not add per-file payloads to the result. Every admitted source has one
+separate detailed receipt capped at 256 KiB, and a published result requires
+the summary to be complete.
 
 The result distinguishes `published`, `failed`, and `cancelled`, binds the
 requested generation, records active generation before/after publication, and
@@ -117,14 +133,29 @@ One accepted job runs this sequence:
 6. use the Stable Reader for meta-first identity, streaming source/meta SHA,
    pair sealing, bounded retry, and cancellation;
 7. publish each accepted identity to one bounded Fact Aggregator;
-8. stream reviewed `.meta externalObjects` and Unity YAML FactBatch messages
-   through attempt-scoped provisional staging;
-9. hash the same source handle consumed by the Provider, re-read `.meta`, and
-   compare the sealed pair before the completion terminal may commit
-   provisional facts;
-10. seal the complete candidate catalog, validate SQLite and candidate
+8. for structured Unity YAML, evaluate the pinned mode, Provider capability,
+   absolute activation threshold, and source/meta identity. An ordinary
+   decision uses the existing Provider path. An admitted decision enters the
+   single v4 session gate, plans complete-document ranges, runs independent
+   Parser lanes with the integrity/reduction lane, and never falls back;
+9. stream reviewed `.meta externalObjects` and ordinary Unity YAML FactBatch
+   messages through attempt-scoped provisional staging. A successful admitted
+   v4 reduction emits its complete reduced Fact set as one `unity_yaml_v1`
+   Provider attempt; an admitted failure emits no committed Facts and fails the
+   Worker job;
+10. hash the same source handle consumed by an ordinary Provider, re-read
+   `.meta`, and compare the sealed pair before its completion terminal may
+   commit provisional facts. The v4 integrity/reduction receipt performs the
+   corresponding complete identity and parity checks before reduction commit;
+11. seal the complete candidate catalog, validate SQLite and candidate
     completeness, and enforce all hard limits before publication; and
-11. copy, validate, commit, and atomically select one immutable generation.
+12. copy, validate, commit, and atomically select one immutable generation.
+
+The Stable Reader currently completes one full source/meta identity read before
+the routing decision. An admitted v4 attempt then performs its own planning,
+Parser, integrity, and reduction reads. Detailed receipts separate
+`identity_read_bytes` from v4 logical source-read accounting; isolated v4
+measurements therefore cannot be reported as complete Worker timings.
 
 The current full/replacement Worker streams the complete Manifest. Incremental
 transaction optimization remains a later measured decision; it cannot weaken
@@ -137,6 +168,11 @@ the complete identity/catalog terminal or create one Worker per changed file.
 - FactBatch boundaries are bounded transport, not graph truth.
 - Provider failure or cancellation deletes provisional facts. A structured
   identity cannot validate while its required Provider attempt is open.
+- Internal v4 ranges never become independent Aggregator attempts. Only the
+  complete deterministic reduction may emit one completion terminal.
+- Planning or execution failure after v4 admission emits one failed Provider
+  terminal, records one bounded detailed receipt, and aborts the candidate
+  without ordinary Parser fallback.
 - A validated baseline uses one generation-scoped read-only connection for
   last-known-good semantics.
 - Queries continue reading the prior immutable generation until the active
@@ -177,6 +213,12 @@ the complete identity/catalog terminal or create one Worker per changed file.
 - cooperative cancellation preserving the previous active generation;
 - hard input pressure preserving the previous active generation;
 - receipt mismatch and source-root escape failing before publication;
+- `off`, `manual_only`, below-threshold, and unsupported-capability decisions
+  retaining the ordinary route without v4 Parser start;
+- admitted v4 success producing one atomic Provider attempt, and planning or
+  execution failure producing zero committed Facts with balanced ownership;
+- fixed-size, order-independent summary behavior across large ordinary-decision
+  counts and a 256 KiB hard limit for each admitted detailed receipt;
 - cleanup of one accurately marked abandoned staging directory while an
   unmarked sibling is preserved; and
 - all writes remaining below project `Library/ResDB`.
@@ -195,4 +237,5 @@ tracked production budgets.
 - incremental WAL transaction and compaction optimization;
 - generation retention/reclamation policy;
 - locked production resource budgets; and
-- repository-fixture Unity acceptance or representative-project acceptance.
+- full external-Worker v4 generation-publication acceptance, repository-fixture
+  Unity acceptance, or representative-project acceptance.

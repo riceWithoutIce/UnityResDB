@@ -1,6 +1,6 @@
 # Unity YAML Document-Range v4 User Settings
 
-Status: `DECIDED / PREVIEW IMPLEMENTATION IN PROGRESS / PREVIEW DEFAULTS FROZEN / PRODUCTION ACTIVATION NOT AUTHORIZED`
+Status: `DECIDED / PREVIEW SETTINGS AND GENERATED WORKER ROUTE IMPLEMENTED / PREVIEW DEFAULTS FROZEN / PRODUCTION ACTIVATION NOT AUTHORIZED`
 
 Contract identity:
 `unity-yaml-document-range-v4-user-settings/v1`
@@ -167,6 +167,18 @@ The engine does not reduce final range count to four, clamp it to 32, enlarge
 `target_range_bytes`, start worker waves, reuse Parsers, or select a serial
 fallback to make an override succeed.
 
+The connected Worker records every structured Unity YAML routing decision in a
+fixed-shape result-v2 summary. Ordinary decisions do not create per-file
+receipt files. Once a source is admitted, success requires complete
+integrity/reduction followed by exactly one atomic Provider attempt; any
+planning, execution, cancellation, cleanup, receipt, or Aggregator failure
+fails the Worker job with zero v4 Facts and no ordinary Parser fallback.
+
+Each admitted source has one detailed receipt capped at 256 KiB. It exposes the
+pinned settings hash/epoch/effective-profile hash, source/meta/pair identity,
+admission, final lane count, execution ownership and rollback, Aggregator
+terminal, and stable failure code without including source content.
+
 ## 8. UI and observability
 
 The Unity Window keeps standard controls visible and the Advanced section
@@ -221,7 +233,8 @@ document-range route and does not change coverage or invoke a build.
 
 ## 10. Required implementation validation
 
-The later schema, settings model, and Unity Window slice must prove:
+The schema, settings model, Unity Window, request handoff, and generated Worker
+route coverage prove:
 
 - default values compose byte-for-byte with the reviewed base profile;
 - a target-range override changes only the intended effective field and hash;
@@ -235,19 +248,25 @@ The later schema, settings model, and Unity Window slice must prove:
 - unsupported Provider enablement remains impossible; and
 - reports distinguish default and advanced-override execution.
 
+The generated Worker route additionally proves that disabled/ineligible inputs
+retain the ordinary route, admitted success emits one atomic attempt, admitted
+planning and execution failures do not fall back, and a 2,000-decision ordinary
+set retains fixed-size order-independent summary behavior.
+
 Generated contract tests must pass before Unity EditMode validation. Neither
 stage authorizes a representative source read, production profile activation,
 Prefab expansion, or Package release.
 
 ## 11. Next slice
 
-The codec, bounded validator, atomic store, generated/EditMode coverage, and
-Unity Window controls are complete. `resdb-index-worker-request-v2` now pins one
-`resdb-index-worker-attempt-settings-v1` handoff, including the independently
-hashed effective v4 profile, before manifest work begins. Missing settings use
-the non-writing reviewed default; schema drift, foreign project identity, and
-canonical drift fail closed.
+The codec, bounded validator, atomic store, generated/EditMode coverage, Unity
+Window controls, request-v2 handoff, automatic admission, planning,
+integrity/reduction, atomic Provider attempt, and bounded receipt summary are
+complete. Missing settings use the non-writing reviewed default; schema drift,
+foreign project identity, canonical drift, and admitted execution failure fail
+closed.
 
-The next integration connects automatic admission, planning,
-integrity/reduction, and bounded receipts to that pinned request. Representative
-large-source execution remains separately notified and authorized.
+The next integration exercises this route through a complete external Worker
+candidate and immutable generation publication using bounded generated input.
+Representative large-source execution remains separately notified and
+authorized.

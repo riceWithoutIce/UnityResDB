@@ -49,6 +49,11 @@ internal static class IndexWorkerContractTests
             ("attempt_settings_store_rejects_schema_drift", AttemptSettingsSchemaDriftAsync),
             ("attempt_settings_store_rejects_foreign_project", ForeignAttemptSettingsAsync),
             ("attempt_settings_store_pins_loaded_epoch", AttemptSettingsPinningAsync),
+            ("v4_modes_threshold_and_provider_keep_ordinary_route", V4OrdinaryRoutingAsync),
+            ("v4_admitted_success_emits_one_atomic_attempt", V4AdmittedSuccessAsync),
+            ("v4_planning_failure_records_fail_closed_receipt", V4PlanningFailureAsync),
+            ("v4_session_failure_rolls_back_without_fallback", V4SessionFailureAsync),
+            ("v4_summary_is_bounded_and_order_independent", V4SummaryBoundedAsync),
             ("status_observers_allow_atomic_heartbeat_replace", StatusObserversAllowReplaceAsync),
             ("worker_manifest_reader_provider_aggregator_publication", FirstPublicationAsync),
             ("replacement_keeps_old_reader_pinned", ReplacementKeepsOldReaderPinnedAsync),
@@ -268,6 +273,353 @@ internal static class IndexWorkerContractTests
                 next.EffectiveProfileConfigurationHash,
             "A later settings promotion mutated an already pinned attempt snapshot.");
         return Task.CompletedTask;
+    }
+
+    private static async Task V4OrdinaryRoutingAsync(IndexWorkerContractContext context)
+    {
+        var fixture = CreateV4GeneratedFixture(context, "v4-ordinary-routing", withCuts: true);
+        using var gate = new SemaphoreSlim(1, 1);
+        var executor = new IndexWorkerDocumentRangeV4Executor(gate);
+        var active = CreateGeneratedV4Profile(activationThresholdBytes: 1, profileEpoch: 7);
+        var off = await executor.ExecuteAsync(
+            CreateV4ExecutionRequest(
+                context,
+                fixture,
+                "v4-mode-off",
+                fixture.LogicalPath,
+                CreateGeneratedV4Settings(active, IndexWorkerAttemptSettingsHandoff.OffMode)),
+            CancellationToken.None).ConfigureAwait(false);
+        var manual = await executor.ExecuteAsync(
+            CreateV4ExecutionRequest(
+                context,
+                fixture,
+                "v4-mode-manual",
+                fixture.LogicalPath,
+                CreateGeneratedV4Settings(
+                    active,
+                    IndexWorkerAttemptSettingsHandoff.ManualOnlyMode)),
+            CancellationToken.None).ConfigureAwait(false);
+        var belowProfile = CreateGeneratedV4Profile(
+            fixture.SourceLength + 1,
+            profileEpoch: 8);
+        var below = await executor.ExecuteAsync(
+            CreateV4ExecutionRequest(
+                context,
+                fixture,
+                "v4-below-threshold",
+                fixture.LogicalPath,
+                CreateGeneratedV4Settings(
+                    belowProfile,
+                    IndexWorkerAttemptSettingsHandoff.AutomaticMode)),
+            CancellationToken.None).ConfigureAwait(false);
+        var unsupported = await executor.ExecuteAsync(
+            CreateV4ExecutionRequest(
+                context,
+                fixture,
+                "v4-prefab-disabled",
+                "Assets/Generated/Route.prefab",
+                CreateGeneratedV4Settings(
+                    active,
+                    IndexWorkerAttemptSettingsHandoff.AutomaticMode)),
+            CancellationToken.None).ConfigureAwait(false);
+
+        Require(
+            new[] { off, manual, below, unsupported }.All(value =>
+                value.OrdinaryRouteSelected &&
+                !value.ParallelAttemptAdmitted &&
+                value.ParserFallbackCount == 0 &&
+                value.Planning == null &&
+                value.Execution == null) &&
+            off.ReasonCode == IndexWorkerV4RoutingCodes.ModeOff &&
+            manual.ReasonCode == IndexWorkerV4RoutingCodes.ModeManualOnly &&
+            below.ReasonCode ==
+                YamlProvider.DocumentRangeV4AdmissionReasons.BelowActivationThreshold &&
+            unsupported.ReasonCode ==
+                YamlProvider.DocumentRangeV4AdmissionReasons.ProviderCapabilityDenied &&
+            below.Admission is { ParserStartCount: 0, SourceAttemptCount: 0 } &&
+            unsupported.Admission is { ParserStartCount: 0, SourceAttemptCount: 0 },
+            "A disabled, below-threshold, or unsupported v4 route started parallel work.");
+        RequireV4FixtureUnchanged(fixture);
+    }
+
+    private static async Task V4AdmittedSuccessAsync(IndexWorkerContractContext context)
+    {
+        const string jobId = "v4-admitted-success";
+        var fixture = CreateV4GeneratedFixture(context, jobId, withCuts: true);
+        var active = CreateGeneratedV4Profile(activationThresholdBytes: 1, profileEpoch: 7);
+        var settings = CreateGeneratedV4Settings(
+            active,
+            IndexWorkerAttemptSettingsHandoff.AutomaticMode);
+        using var gate = new SemaphoreSlim(1, 1);
+        var route = await new IndexWorkerDocumentRangeV4Executor(gate).ExecuteAsync(
+            CreateV4ExecutionRequest(
+                context,
+                fixture,
+                jobId,
+                fixture.LogicalPath,
+                settings),
+            CancellationToken.None).ConfigureAwait(false);
+        var execution = route.Execution ?? throw new InvalidOperationException(
+            "The admitted generated route returned no integrity/reduction result.");
+        Require(
+            route.Success && route.ParallelAttemptAdmitted &&
+            !route.OrdinaryRouteSelected && route.ParserFallbackCount == 0 &&
+            route.Admission is
+            {
+                ConfigurationHash: not null,
+                ProfileEpoch: 7,
+                ParserFallbackAllowed: false
+            } &&
+            route.Planning is
+            {
+                Success: true,
+                FinalRangeCount: 3,
+                WorkerCount: 3,
+                ParserCount: 3,
+                ProfileEpoch: 7
+            } &&
+            execution.Receipt.Success &&
+            execution.Receipt.Parity.Complete &&
+            execution.Receipt.AllOrZeroCommit &&
+            execution.Receipt.CommittedFactCount == execution.Facts.Count &&
+            execution.Receipt.Integrity.Sha256 == fixture.SourceSha256 &&
+            execution.Receipt.Admission.StartedParserCount == 3 &&
+            execution.Receipt.Admission.FallbackCount == 0 &&
+            execution.Receipt.Admission.TerminalOwnership.Balanced,
+            "The admitted generated route did not complete three independent ranges atomically.");
+
+        var messages = new List<YamlProvider.ProviderFileMessage>();
+        var lifecycle = new YamlProvider.ProviderAttemptLifecycleValidator(
+            new YamlProvider.FactBatchLimits(2, 64 * 1024));
+        YamlProvider.ProviderAttemptTerminal? terminal = null;
+        var aggregatorReceipt = IndexWorkerV4ProviderAttemptEmitter.Complete(
+            "v4-atomic-attempt",
+            fixture.LogicalPath,
+            fixture.SourceGuid,
+            execution.Facts,
+            new YamlProvider.FactBatchLimits(2, 64 * 1024),
+            new Aggregator.ProviderAttemptEvidence(
+                route.ElapsedMilliseconds,
+                route.V4LogicalSourceReadBytes,
+                execution.Diagnostics.Count),
+            (message, evidence) =>
+            {
+                Require(
+                    (message is YamlProvider.FileCompleted) == (evidence != null),
+                    "v4 terminal evidence crossed the Provider boundary at the wrong phase.");
+                messages.Add(message);
+                terminal = lifecycle.Accept(message) ?? terminal;
+            });
+        Require(
+            terminal is { CanCommit: true } &&
+            aggregatorReceipt.State == "completed" &&
+            aggregatorReceipt.FactCount == execution.Facts.Count &&
+            messages.Count(value => value is YamlProvider.FileStarted) == 1 &&
+            messages.Count(value => value is YamlProvider.FileCompleted) == 1 &&
+            messages.All(value => value.AttemptId == "v4-atomic-attempt"),
+            "Reduced v4 Facts leaked worker-local attempts instead of one atomic attempt.");
+
+        var paths = new IndexWorkerPaths(context.Paths, jobId);
+        var store = new IndexWorkerV4ReceiptStore(context.Paths, paths, settings);
+        store.PrepareForRun();
+        store.RecordDecision(fixture.LogicalPath, fixture.SourceGuid, route);
+        var receipt = CreateGeneratedV4AttemptReceipt(
+            jobId,
+            fixture,
+            settings,
+            route,
+            aggregatorReceipt);
+        store.RecordAttempt(receipt);
+        var summary = store.Snapshot();
+        var receiptFiles = Directory.GetFiles(paths.V4AttemptReceiptRoot, "*.receipt.json");
+        var receiptBytes = File.ReadAllBytes(receiptFiles.Single());
+        Require(
+            summary.Complete && summary.RoutingDecisionCount == 1 &&
+            summary.ParallelAdmittedCount == 1 &&
+            summary.ParallelCompletedCount == 1 &&
+            summary.DetailedReceiptCount == 1 &&
+            summary.ParserFallbackCount == 0 &&
+            receiptBytes.Length <= IndexWorkerV4ReceiptStore.MaximumAttemptReceiptBytes &&
+            Encoding.UTF8.GetString(receiptBytes).Contains(
+                settings.SettingsConfigurationHash,
+                StringComparison.Ordinal) &&
+            Encoding.UTF8.GetString(receiptBytes).Contains(
+                settings.EffectiveProfileConfigurationHash,
+                StringComparison.Ordinal),
+            "The admitted attempt did not persist one bounded provenance-complete receipt.");
+        RequireV4FixtureUnchanged(fixture);
+    }
+
+    private static async Task V4PlanningFailureAsync(IndexWorkerContractContext context)
+    {
+        const string jobId = "v4-planning-failure";
+        var fixture = CreateV4GeneratedFixture(context, jobId, withCuts: false);
+        var active = CreateGeneratedV4Profile(activationThresholdBytes: 1, profileEpoch: 9);
+        var settings = CreateGeneratedV4Settings(
+            active,
+            IndexWorkerAttemptSettingsHandoff.AutomaticMode);
+        using var gate = new SemaphoreSlim(1, 1);
+        var route = await new IndexWorkerDocumentRangeV4Executor(gate).ExecuteAsync(
+            CreateV4ExecutionRequest(
+                context,
+                fixture,
+                jobId,
+                fixture.LogicalPath,
+                settings),
+            CancellationToken.None).ConfigureAwait(false);
+        Require(
+            route.ParallelAttemptAdmitted && !route.Success &&
+            !route.OrdinaryRouteSelected && route.ParserFallbackCount == 0 &&
+            route.FailureCode == YamlProvider.DocumentRangeV4PlanningCodes.PlanFailed &&
+            route.Planning is
+            {
+                Success: false,
+                WorkerStartCount: 0,
+                ParserStartCount: 0,
+                FallbackCount: 0
+            } &&
+            route.Execution == null,
+            "A planning failure did not remain fail-closed before Parser start.");
+
+        var lifecycle = new YamlProvider.ProviderAttemptLifecycleValidator(
+            new YamlProvider.FactBatchLimits(2, 64 * 1024));
+        YamlProvider.ProviderAttemptTerminal? terminal = null;
+        var aggregatorReceipt = IndexWorkerV4ProviderAttemptEmitter.Fail(
+            "v4-planning-failed-attempt",
+            fixture.LogicalPath,
+            fixture.SourceGuid,
+            route.FailureCode!,
+            route.FailureMessage!,
+            cancelled: false,
+            new YamlProvider.FactBatchLimits(2, 64 * 1024),
+            new Aggregator.ProviderAttemptEvidence(
+                route.ElapsedMilliseconds,
+                route.V4LogicalSourceReadBytes,
+                DiagnosticCount: 0),
+            (message, _) => terminal = lifecycle.Accept(message) ?? terminal);
+        var paths = new IndexWorkerPaths(context.Paths, jobId);
+        var store = new IndexWorkerV4ReceiptStore(context.Paths, paths, settings);
+        store.PrepareForRun();
+        store.RecordDecision(fixture.LogicalPath, fixture.SourceGuid, route);
+        store.RecordAttempt(CreateGeneratedV4AttemptReceipt(
+            jobId,
+            fixture,
+            settings,
+            route,
+            aggregatorReceipt));
+        var summary = store.Snapshot();
+        Require(
+            terminal is { CanCommit: false } &&
+            summary.Complete && summary.ParallelFailedCount == 1 &&
+            summary.ParallelCompletedCount == 0 &&
+            summary.ParserFallbackCount == 0,
+            "The planning failure did not produce one bounded terminal failure receipt.");
+        RequireV4FixtureUnchanged(fixture);
+    }
+
+    private static async Task V4SessionFailureAsync(IndexWorkerContractContext context)
+    {
+        var fixture = CreateV4GeneratedFixture(
+            context,
+            "v4-session-failure",
+            withCuts: true);
+        var active = CreateGeneratedV4Profile(activationThresholdBytes: 1, profileEpoch: 11);
+        var settings = CreateGeneratedV4Settings(
+            active,
+            IndexWorkerAttemptSettingsHandoff.AutomaticMode);
+        using var gate = new SemaphoreSlim(1, 1);
+        var request = CreateV4ExecutionRequest(
+            context,
+            fixture,
+            "v4-session-failure",
+            fixture.LogicalPath,
+            settings) with
+        {
+            CapacityFault = new YamlProvider.DocumentRangeV4CapacityFaultInjection(
+                YamlProvider.DocumentRangeV4CapacityFaultPoint.WorkerExecution,
+                WorkerIndex: 0)
+        };
+        var route = await new IndexWorkerDocumentRangeV4Executor(gate).ExecuteAsync(
+            request,
+            CancellationToken.None).ConfigureAwait(false);
+        var receipt = route.Execution?.Receipt ?? throw new InvalidOperationException(
+            "The session-failure fixture returned no execution receipt.");
+        Require(
+            route.ParallelAttemptAdmitted && !route.Success &&
+            !route.OrdinaryRouteSelected && route.ParserFallbackCount == 0 &&
+            route.FailureCode == YamlProvider.DocumentRangeV4CapacityCodes.WorkerExecutionFailed &&
+            !receipt.Success && receipt.CommittedFactCount == 0 &&
+            receipt.AllOrZeroCommit && !receipt.ProvisionalResultDiscarded &&
+            receipt.Admission.Rollback.Completed &&
+            receipt.Admission.FallbackCount == 0 &&
+            receipt.Admission.TerminalOwnership.Balanced &&
+            receipt.Admission.LifecycleValid,
+            "A v4 execution failure did not fully roll back without Parser fallback.");
+        RequireV4FixtureUnchanged(fixture);
+    }
+
+    private static async Task V4SummaryBoundedAsync(IndexWorkerContractContext context)
+    {
+        var fixture = CreateV4GeneratedFixture(
+            context,
+            "v4-summary-bounded",
+            withCuts: true);
+        var active = CreateGeneratedV4Profile(
+            fixture.SourceLength + 1,
+            profileEpoch: 13);
+        var settings = CreateGeneratedV4Settings(
+            active,
+            IndexWorkerAttemptSettingsHandoff.AutomaticMode);
+        using var gate = new SemaphoreSlim(1, 1);
+        var ordinary = await new IndexWorkerDocumentRangeV4Executor(gate).ExecuteAsync(
+            CreateV4ExecutionRequest(
+                context,
+                fixture,
+                "v4-summary-probe",
+                fixture.LogicalPath,
+                settings),
+            CancellationToken.None).ConfigureAwait(false);
+        const int decisionCount = 2000;
+        var first = new IndexWorkerV4ReceiptStore(
+            context.Paths,
+            new IndexWorkerPaths(context.Paths, "v4-summary-forward"),
+            settings);
+        var second = new IndexWorkerV4ReceiptStore(
+            context.Paths,
+            new IndexWorkerPaths(context.Paths, "v4-summary-reverse"),
+            settings);
+        first.PrepareForRun();
+        second.PrepareForRun();
+        for (var index = 0; index < decisionCount; index++)
+        {
+            first.RecordDecision(
+                $"Assets/Generated/Scene{index:D4}.unity",
+                fixture.SourceGuid,
+                ordinary);
+        }
+        for (var index = decisionCount - 1; index >= 0; index--)
+        {
+            second.RecordDecision(
+                $"Assets/Generated/Scene{index:D4}.unity",
+                fixture.SourceGuid,
+                ordinary);
+        }
+
+        var forward = first.Snapshot();
+        var reverse = second.Snapshot();
+        Require(
+            forward.Complete && reverse.Complete &&
+            forward.RoutingDecisionCount == decisionCount &&
+            forward.OrdinaryRouteCount == decisionCount &&
+            forward.DetailedReceiptCount == 0 &&
+            forward.DecisionCounts.Count == 1 &&
+            forward.DecisionSetSha256 == reverse.DecisionSetSha256 &&
+            IndexWorkerV4ReceiptStore.SerializeSummary(forward).Length < 4096 &&
+            !Directory.Exists(new IndexWorkerPaths(
+                context.Paths,
+                "v4-summary-forward").V4AttemptReceiptRoot),
+            "The v4 routing summary grew with manifest size or depended on execution order.");
+        RequireV4FixtureUnchanged(fixture);
     }
 
     private static async Task StatusObserversAllowReplaceAsync(
@@ -936,6 +1288,245 @@ internal static class IndexWorkerContractTests
                 Math.Max(
                     context.ReplacementResult?.PeakWorkingSetBytes ?? 0,
                     result.PeakWorkingSetBytes)));
+    }
+
+    private static IndexWorkerV4ExecutionRequest CreateV4ExecutionRequest(
+        IndexWorkerContractContext context,
+        V4GeneratedFixture fixture,
+        string jobId,
+        string logicalPath,
+        IndexWorkerV4PinnedSettings settings)
+    {
+        return new IndexWorkerV4ExecutionRequest(
+            jobId,
+            logicalPath,
+            fixture.SourcePath,
+            fixture.SourceGuid,
+            fixture.SourceSha256,
+            fixture.MetaSha256,
+            fixture.SourceIdentity,
+            fixture.MetaIdentity,
+            context.Paths.ProjectRoot,
+            jobId,
+            HashV4Token("generated-v4-engine-v1"),
+            settings,
+            new V4GeneratedResourceProbe(),
+            CapacityFault: null);
+    }
+
+    private static IndexWorkerV4PinnedSettings CreateGeneratedV4Settings(
+        YamlProvider.DocumentRangeV4ActiveProfile active,
+        string mode)
+    {
+        var settings = new IndexWorkerV4PinnedSettings(
+            IndexWorkerAttemptSettingsHandoff.ProjectOverrideSource,
+            mode,
+            HashV4Token(
+                "generated-v4-settings:" + mode + ":" +
+                active.ProfileEpoch.ToString(System.Globalization.CultureInfo.InvariantCulture) +
+                ":" + active.ConfigurationHash),
+            active.ProfileEpoch,
+            active.ConfigurationHash,
+            active);
+        settings.Validate();
+        return settings;
+    }
+
+    private static YamlProvider.DocumentRangeV4ActiveProfile CreateGeneratedV4Profile(
+        long activationThresholdBytes,
+        long profileEpoch)
+    {
+        var candidate = new YamlProvider.DocumentRangeV4ProfileCandidate(
+            YamlProvider.DocumentRangeV4ProfileCodec.ProfileSchema,
+            YamlProvider.DocumentRangeV4ProfileCodec.ContractIdentity,
+            "generated-index-worker-v4-route",
+            ProfileVersion: 1,
+            Enabled: true,
+            TargetRangeBytes: 4_096,
+            BoundarySearchBeforeBytes: 512,
+            BoundarySearchAfterBytes: 512,
+            SmallTailBytes: 512,
+            MaximumMergedRangeBytes: 4_608,
+            DeadlineMilliseconds: 30_000,
+            MaximumProcessWorkingSetBytes: 64L * 1024 * 1024,
+            MaximumSessionSpillBytes: 16L * 1024 * 1024,
+            WorkerBatchTargetBytes: 1_024,
+            WorkerBatchItemLimit: 64,
+            PerLaneMemoryReservationBytes: 4L * 1024 * 1024,
+            CoordinatorMemoryReservationBytes: 2L * 1024 * 1024,
+            IntegrityMemoryReservationBytes: 2L * 1024 * 1024,
+            ReductionMemoryReservationBytes: 2L * 1024 * 1024,
+            new[]
+            {
+                new YamlProvider.DocumentRangeV4ProviderProfile(
+                    YamlProvider.DocumentRangeV4ProviderKinds.Scene,
+                    Enabled: true,
+                    activationThresholdBytes)
+            });
+        var validated = YamlProvider.DocumentRangeV4ProfileCodec.Validate(candidate);
+        return new YamlProvider.DocumentRangeV4ActiveProfile(
+            validated.Profile,
+            validated.ConfigurationHash,
+            profileEpoch,
+            validated.CanonicalJson);
+    }
+
+    private static IndexWorkerV4AttemptReceipt CreateGeneratedV4AttemptReceipt(
+        string jobId,
+        V4GeneratedFixture fixture,
+        IndexWorkerV4PinnedSettings settings,
+        IndexWorkerV4RouteResult route,
+        IndexWorkerV4AggregatorAttemptReceipt aggregatorReceipt)
+    {
+        return new IndexWorkerV4AttemptReceipt(
+            IndexWorkerV4AttemptReceipt.ExpectedSchema,
+            jobId,
+            fixture.LogicalPath,
+            fixture.SourceGuid,
+            settings.SettingsSource,
+            settings.Mode,
+            settings.SettingsConfigurationHash,
+            settings.SettingsProfileEpoch,
+            settings.EffectiveProfileConfigurationHash,
+            fixture.SourceSha256,
+            fixture.MetaSha256,
+            IndexWorkerDocumentRangeV4Executor.ComputeIdentityPairHash(
+                fixture.SourceSha256,
+                fixture.MetaSha256),
+            checked(fixture.SourceLength + fixture.MetaLength),
+            route.FailureCode ?? IndexWorkerV4RoutingCodes.ParallelCompleted,
+            route.FailureCode,
+            route.FailureMessage,
+            route.ParserFallbackCount,
+            route.Admission ?? throw new InvalidOperationException(
+                "The generated v4 receipt has no admission receipt."),
+            route.Planning,
+            route.Execution?.Receipt,
+            aggregatorReceipt);
+    }
+
+    private static V4GeneratedFixture CreateV4GeneratedFixture(
+        IndexWorkerContractContext context,
+        string name,
+        bool withCuts)
+    {
+        const int sourceLength = 10_000;
+        const string sourceGuid = "11111111111111111111111111111111";
+        const string targetGuid = "22222222222222222222222222222222";
+        var root = context.Paths.CreateCaseRoot(name);
+        var sourcePath = Path.Combine(root, "generated-source.unity");
+        var metaPath = sourcePath + ".meta";
+        context.Paths.AssertOwned(sourcePath);
+        context.Paths.AssertOwned(metaPath);
+        var prefix = Encoding.UTF8.GetBytes(
+            "%YAML 1.1\n%TAG !u! tag:unity3d.com,2011:\n");
+        var starts = withCuts
+            ? new[] { (long)prefix.Length, 4_096L, 8_192L }
+            : new[] { (long)prefix.Length };
+        using (var stream = new MemoryStream(sourceLength))
+        {
+            stream.Write(prefix);
+            for (var index = 0; index < starts.Length; index++)
+            {
+                Require(stream.Position == starts[index],
+                    "A generated v4 document did not start at its requested offset.");
+                var document = Encoding.UTF8.GetBytes(
+                    $"--- !u!1 &{index + 1}\nGameObject:\n" +
+                    $"  m_Name: Generated{index}\n" +
+                    "  m_Target: {fileID: 2100000, guid: " + targetGuid +
+                    ", type: 2}\n");
+                stream.Write(document);
+                var next = index + 1 < starts.Length ? starts[index + 1] : sourceLength;
+                PadGeneratedV4Source(stream, next);
+            }
+            File.WriteAllBytes(sourcePath, stream.ToArray());
+        }
+        File.WriteAllText(
+            metaPath,
+            "fileFormatVersion: 2\nguid: " + sourceGuid +
+            "\nNativeFormatImporter:\n  externalObjects: {}\n",
+            new UTF8Encoding(false, true));
+        var sourceInfo = new FileInfo(sourcePath);
+        var metaInfo = new FileInfo(metaPath);
+        return new V4GeneratedFixture(
+            "Assets/Generated/" + name + ".unity",
+            sourcePath,
+            metaPath,
+            sourceGuid,
+            sourceInfo.Length,
+            metaInfo.Length,
+            sourceInfo.LastWriteTimeUtc.Ticks,
+            metaInfo.LastWriteTimeUtc.Ticks,
+            IndexWorkerProtocol.ComputeSha256(sourcePath),
+            IndexWorkerProtocol.ComputeSha256(metaPath),
+            StableReader.WindowsFileIdentity.CapturePath(sourcePath),
+            StableReader.WindowsFileIdentity.CapturePath(metaPath));
+    }
+
+    private static void PadGeneratedV4Source(Stream stream, long targetPosition)
+    {
+        var remaining = checked(targetPosition - stream.Position);
+        Require(remaining >= 0, "A generated v4 document exceeded its range.");
+        if (remaining == 0)
+        {
+            return;
+        }
+        if (remaining == 1)
+        {
+            stream.WriteByte((byte)'\n');
+            return;
+        }
+
+        var padding = new byte[checked((int)remaining)];
+        padding[0] = (byte)'#';
+        Array.Fill(padding, (byte)'x', 1, padding.Length - 2);
+        padding[^1] = (byte)'\n';
+        stream.Write(padding);
+    }
+
+    private static void RequireV4FixtureUnchanged(V4GeneratedFixture fixture)
+    {
+        var source = new FileInfo(fixture.SourcePath);
+        var meta = new FileInfo(fixture.MetaPath);
+        Require(
+            source.Length == fixture.SourceLength &&
+            meta.Length == fixture.MetaLength &&
+            source.LastWriteTimeUtc.Ticks == fixture.SourceLastWriteUtcTicks &&
+            meta.LastWriteTimeUtc.Ticks == fixture.MetaLastWriteUtcTicks &&
+            IndexWorkerProtocol.ComputeSha256(fixture.SourcePath) == fixture.SourceSha256 &&
+            IndexWorkerProtocol.ComputeSha256(fixture.MetaPath) == fixture.MetaSha256,
+            "The generated v4 source or meta file was modified by a route attempt.");
+    }
+
+    private static string HashV4Token(string value)
+    {
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value)))
+            .ToLowerInvariant();
+    }
+
+    private sealed record V4GeneratedFixture(
+        string LogicalPath,
+        string SourcePath,
+        string MetaPath,
+        string SourceGuid,
+        long SourceLength,
+        long MetaLength,
+        long SourceLastWriteUtcTicks,
+        long MetaLastWriteUtcTicks,
+        string SourceSha256,
+        string MetaSha256,
+        StableReader.FileSignature SourceIdentity,
+        StableReader.FileSignature MetaIdentity);
+
+    private sealed class V4GeneratedResourceProbe :
+        YamlProvider.IDocumentRangeV4CapacityResourceProbe
+    {
+        public long ObserveWorkingSetBytes() => 1024 * 1024;
+
+        public long ObserveAvailableProcessMemoryBytes() => 1024L * 1024 * 1024;
+
+        public long ObserveAvailableStorageBytes(string generatedStorageRoot) =>
+            1024L * 1024 * 1024;
     }
 
     private static async Task<ContractFixtureResult> RunOneAsync(

@@ -444,7 +444,8 @@ internal static class ProductionIndexJob
             HeartbeatSequence: 0,
             RecoveredStagingCount: 0,
             ElapsedMilliseconds: 0,
-            PeakWorkingSetBytes: 0);
+            PeakWorkingSetBytes: 0,
+            IndexWorkerV4AttemptSummary.Unpinned());
     }
 
     private static string HashFile(string path)

@@ -1,6 +1,6 @@
 # Index Worker Attempt Settings Handoff v1
 
-Status: `ACCEPTED HANDOFF CONTRACT / REQUEST V2 INTEGRATED / EXECUTION ROUTE NOT CONNECTED / PRODUCTION ACTIVATION NOT AUTHORIZED`
+Status: `ACCEPTED HANDOFF CONTRACT / REQUEST V2 AND GENERATED EXECUTION ROUTE INTEGRATED / PRODUCTION ACTIVATION NOT AUTHORIZED`
 
 Contract identity:
 `resdb-index-worker-attempt-settings-v1`
@@ -70,6 +70,42 @@ hash.
 the validated reviewed profile solely as pinned control evidence; they cannot
 be interpreted as permission to start the v4 route.
 
+## Connected Worker Route
+
+The Worker converts the handoff to one immutable runtime profile before
+Manifest work begins. Every structured Unity YAML source then records one
+bounded routing decision against that same profile:
+
+- `off` and `manual_only` select the ordinary route before v4 Parser start;
+- an automatic source below the threshold or outside an enabled Provider
+  capability retains the ordinary route;
+- an admitted source completes planning and one session-gated
+  integrity/reduction execution before it can emit Facts; and
+- a successful reduction crosses the Aggregator boundary as exactly one
+  `unity_yaml_v1` Provider attempt, regardless of the internal range count.
+
+An admitted planning, execution, cancellation, cleanup, or Aggregator failure
+is terminal for the Worker job. It commits no v4 Facts and never selects the
+ordinary Parser as a retry or fallback.
+
+Only admitted sources write detailed
+`resdb-index-worker-v4-attempt-receipt-v1` documents. Each document has a hard
+256 KiB serialized limit and binds the source/meta/pair identities, all three
+settings identities, admission, planning, execution, Aggregator terminal, and
+failure state. Ordinary decisions do not create per-file receipt files.
+
+`resdb-index-worker-result-v2` carries one fixed-shape
+`resdb-index-worker-v4-attempt-summary-v1`. It contains pinned settings
+identity, aggregate route/terminal counts, bounded reason counts, and
+order-independent decision/receipt-set digests. A published result requires a
+complete summary, including one detailed terminal receipt for every admitted
+source.
+
+The current Worker still performs its complete Stable Reader source/meta pair
+seal before v4 admission. The detailed receipt records that work separately as
+`identity_read_bytes`; v4 logical read accounting begins after it. Consequently,
+an isolated v4 measurement is not an end-to-end Worker timing measurement.
+
 ## Preview Effective Profile
 
 The request-v2 integration composes one immutable preview base profile. It uses
@@ -96,8 +132,9 @@ budgets, or permission to widen the existing outer Worker resource guard.
 
 ## Next Slice
 
-Connect automatic mode, Provider admission, planning, integrity/reduction, and
-bounded attempt receipts to the pinned request-v2 profile. `off` and
-`manual_only` must retain the ordinary route without starting a v4 Parser, and
-an admitted v4 attempt must retain its existing no-fallback terminal behavior.
-That slice still does not require a representative large-source read.
+Exercise the connected route through one complete external Worker candidate and
+immutable generation publication using bounded generated input. That validation
+must inspect the result-v2 summary, detailed receipt, zero-fallback behavior,
+source preservation, and terminal cleanup. It does not authorize a
+representative large-source read; that remains a separately notified and
+approved acceptance step.

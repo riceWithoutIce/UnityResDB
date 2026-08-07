@@ -561,7 +561,17 @@ source-read amplification 从约 `2.30` 增至 `2.40`，独立 integrity lane �
 
 用户设置 storage/schema、effective candidate 合成、Unity Window 与生成/EditMode 覆盖已经完成；
 `resdb-index-worker-request-v2` 也已在 Manifest 工作前固定设置 hash、epoch 与独立的 effective-profile
-hash。下一切片把 automatic admission、planning、integrity/reduction 与有界收据连接到该固定请求，
-但仍不读取代表性大型来源。完成生成与 EditMode 集成验证后，再继续代表性大型项目的覆盖、资源、
-自动维护与恢复验收，并把功能通过、性能通过和已接受的覆盖边界分别记录。合成或仓库 fixture
-结果不能替代该阶段结论。
+hash。automatic admission、planning、单 session gate、integrity/reduction、单次原子 Provider attempt
+与有界收据现已接入 Worker：`off`、`manual_only`、阈值以下和 Provider capability 未授权均保留普通
+路线且不启动 v4 Parser；一旦准入，planning、执行、取消、cleanup、receipt 或 Aggregator 失败均以
+零 v4 Facts 终止 Worker，不允许退回普通 Parser。`resdb-index-worker-result-v2` 只携带固定形状的
+settings identity、路由/终态计数、有限 reason counts 和顺序无关摘要；只有成功准入的来源写独立
+详细收据，单份硬上限为 256 KiB。新增生成合同与既有回归已连续两次通过 77/77，未读取代表性
+大型来源，也未启动 Unity。
+
+当前完整 Worker 在 v4 admission 前仍先通过 Stable Reader 完整读取并封存 source/meta pair，随后
+v4 执行自己的 planning、Parser、integrity 与 reduction 读取；详细收据以 `identity_read_bytes` 单独
+记录前者。因此独立 v4 measurement 不能直接视为完整 Worker 耗时。下一切片先用有界生成输入补齐
+完整 external Worker 到 immutable generation publication 的接通证据，再继续仓库 fixture 与代表性
+大型项目的覆盖、资源、自动维护和恢复验收。任何代表性大型来源读取仍需提前通知并单独授权，且
+功能通过、性能通过和已接受的覆盖边界必须分别记录；合成或仓库 fixture 结果不能替代该阶段结论。
