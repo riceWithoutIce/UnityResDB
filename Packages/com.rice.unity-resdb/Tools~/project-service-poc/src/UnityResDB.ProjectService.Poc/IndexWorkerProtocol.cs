@@ -726,7 +726,7 @@ internal static partial class IndexWorkerProtocol
                 description + " is missing, empty, or oversized.");
         }
 
-        var bytes = File.ReadAllBytes(fullPath);
+        var bytes = ReadStable(fullPath, checked((int)info.Length), description);
         if (bytes[^1] != (byte)'\n')
         {
             throw new ProjectServiceContractException(
@@ -757,6 +757,40 @@ internal static partial class IndexWorkerProtocol
         }
 
         return value;
+    }
+
+    private static byte[] ReadStable(string path, int length, string description)
+    {
+        var bytes = new byte[length];
+        using var stream = new FileStream(
+            path,
+            FileMode.Open,
+            FileAccess.Read,
+            FileShare.ReadWrite | FileShare.Delete,
+            4096,
+            FileOptions.SequentialScan);
+        var offset = 0;
+        while (offset < bytes.Length)
+        {
+            var read = stream.Read(bytes, offset, bytes.Length - offset);
+            if (read == 0)
+            {
+                throw new ProjectServiceContractException(
+                    "index_worker_control_changed",
+                    description + " changed while being read.");
+            }
+
+            offset += read;
+        }
+
+        if (stream.ReadByte() != -1)
+        {
+            throw new ProjectServiceContractException(
+                "index_worker_control_changed",
+                description + " changed while being read.");
+        }
+
+        return bytes;
     }
 
     private static void WriteCanonical<T>(

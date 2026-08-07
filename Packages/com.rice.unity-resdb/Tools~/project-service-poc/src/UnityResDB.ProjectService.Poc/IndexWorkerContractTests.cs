@@ -49,6 +49,7 @@ internal static class IndexWorkerContractTests
             ("attempt_settings_store_rejects_schema_drift", AttemptSettingsSchemaDriftAsync),
             ("attempt_settings_store_rejects_foreign_project", ForeignAttemptSettingsAsync),
             ("attempt_settings_store_pins_loaded_epoch", AttemptSettingsPinningAsync),
+            ("status_observers_allow_atomic_heartbeat_replace", StatusObserversAllowReplaceAsync),
             ("worker_manifest_reader_provider_aggregator_publication", FirstPublicationAsync),
             ("replacement_keeps_old_reader_pinned", ReplacementKeepsOldReaderPinnedAsync),
             ("one_worker_launch_gate_and_cancellation", OneWorkerLaunchGateAndCancellationAsync),
@@ -267,6 +268,71 @@ internal static class IndexWorkerContractTests
                 next.EffectiveProfileConfigurationHash,
             "A later settings promotion mutated an already pinned attempt snapshot.");
         return Task.CompletedTask;
+    }
+
+    private static async Task StatusObserversAllowReplaceAsync(
+        IndexWorkerContractContext context)
+    {
+        var statusPath = new IndexWorkerPaths(
+            context.Paths,
+            "worker-status-sharing").StatusPath;
+        var status = new IndexWorkerStatus(
+            IndexWorkerStatus.ExpectedSchema,
+            "worker-status-sharing",
+            "c9eb7512-fcf6-475f-b526-b69714828d75",
+            Environment.ProcessId,
+            DateTime.UtcNow.Ticks,
+            "building_candidate",
+            HeartbeatSequence: 1,
+            DateTimeOffset.Parse("2026-08-07T00:00:00Z"),
+            ProcessedRecords: 0,
+            TotalRecords: 1,
+            CancellationRequested: false);
+        IndexWorkerProtocol.WriteStatus(context.Paths, statusPath, status);
+
+        using var stop = new CancellationTokenSource();
+        var successfulReads = 0;
+        var readers = Enumerable.Range(0, 4)
+            .Select(_ => Task.Run(() =>
+            {
+                while (!stop.IsCancellationRequested)
+                {
+                    try
+                    {
+                        IndexWorkerProtocol.ReadStatus(context.Paths, statusPath);
+                        Interlocked.Increment(ref successfulReads);
+                    }
+                    catch (ProjectServiceContractException)
+                    {
+                    }
+                    catch (IOException)
+                    {
+                    }
+                }
+            }))
+            .ToArray();
+
+        try
+        {
+            for (var sequence = 2; sequence <= 129; sequence++)
+            {
+                IndexWorkerProtocol.WriteStatus(
+                    context.Paths,
+                    statusPath,
+                    status with { HeartbeatSequence = sequence });
+            }
+        }
+        finally
+        {
+            stop.Cancel();
+            await Task.WhenAll(readers).ConfigureAwait(false);
+        }
+
+        var final = IndexWorkerProtocol.ReadStatus(context.Paths, statusPath);
+        Require(
+            final.HeartbeatSequence == 129 &&
+            Volatile.Read(ref successfulReads) > 0,
+            "Status observation blocked atomic heartbeat replacement or lost the terminal value.");
     }
 
     private static async Task FirstPublicationAsync(IndexWorkerContractContext context)
