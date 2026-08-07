@@ -153,6 +153,99 @@ namespace RiceWithoutIce.UnityResDB.Editor.Tests
         }
 
         [Test]
+        public void ExternalConfigurationIdentityWinsWhenTrackedIdentityDiffers()
+        {
+            const string externalProjectId = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+            var binding = UnityResDBParallelSettingsIdentityBinding.Create(
+                externalProjectId,
+                projectId);
+
+            Assert.That(binding.CanonicalProjectId, Is.EqualTo(externalProjectId));
+            Assert.That(binding.KnownGeneratedProjectId, Is.EqualTo(projectId));
+            Assert.That(binding.HasKnownGeneratedMismatch, Is.True);
+        }
+
+        [Test]
+        public void KnownGeneratedIdentityCanBeExplicitlyRepaired()
+        {
+            const string externalProjectId = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+            var draft = UnityResDBParallelSettingsDraft.CreateDefault();
+            draft.TargetRangeMiB = 160;
+            var generated = store.Apply(projectId, draft, Utc(10)).Active;
+
+            Assert.That(
+                store.TryLoad(externalProjectId, out _, out var mismatchError),
+                Is.False);
+            Assert.That(mismatchError, Does.Contain("different project identity"));
+            Assert.That(
+                store.CanRepairKnownGeneratedIdentity(externalProjectId, projectId),
+                Is.True);
+
+            var repaired = store.RepairKnownGeneratedIdentity(
+                externalProjectId,
+                projectId,
+                Utc(11));
+
+            Assert.That(repaired.ProjectId, Is.EqualTo(externalProjectId));
+            Assert.That(repaired.TargetRangeBytes, Is.EqualTo(
+                160L * UnityResDBParallelSettingsContract.BytesPerMiB));
+            Assert.That(repaired.Source, Is.EqualTo(
+                UnityResDBParallelSettingsContract.ProjectOverrideSource));
+            Assert.That(repaired.LastApply.Decision, Is.EqualTo("promoted"));
+            Assert.That(repaired.ProfileEpoch, Is.EqualTo(generated.ProfileEpoch + 1));
+            Assert.That(repaired.LastApply.ActiveEpochBefore, Is.EqualTo(
+                generated.ProfileEpoch));
+            Assert.That(store.TryLoad(externalProjectId, out var loaded, out var error),
+                Is.True,
+                error);
+            Assert.That(loaded.ConfigurationHash, Is.EqualTo(repaired.ConfigurationHash));
+        }
+
+        [Test]
+        public void ReviewedDefaultRepairStillRecordsIdentityChange()
+        {
+            const string externalProjectId = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+            var generated = store.Apply(
+                projectId,
+                UnityResDBParallelSettingsDraft.CreateDefault(),
+                Utc(10)).Active;
+
+            var repaired = store.RepairKnownGeneratedIdentity(
+                externalProjectId,
+                projectId,
+                Utc(11));
+
+            Assert.That(repaired.Source, Is.EqualTo(
+                UnityResDBParallelSettingsContract.ReviewedDefaultSource));
+            Assert.That(repaired.LastApply.Decision, Is.EqualTo("promoted"));
+            Assert.That(repaired.LastApply.Changed, Is.True);
+            Assert.That(repaired.ProfileEpoch, Is.EqualTo(generated.ProfileEpoch + 1));
+            Assert.That(repaired.ConfigurationHash, Is.Not.EqualTo(
+                generated.ConfigurationHash));
+        }
+
+        [Test]
+        public void ArbitraryForeignIdentityCannotBeRepaired()
+        {
+            const string externalProjectId = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+            const string unrelatedProjectId = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+            store.Apply(projectId, UnityResDBParallelSettingsDraft.CreateDefault(), Utc(10));
+            var before = File.ReadAllBytes(store.SettingsPath);
+
+            Assert.That(
+                store.CanRepairKnownGeneratedIdentity(
+                    externalProjectId,
+                    unrelatedProjectId),
+                Is.False);
+            Assert.Throws<InvalidDataException>(() =>
+                store.RepairKnownGeneratedIdentity(
+                    externalProjectId,
+                    unrelatedProjectId,
+                    Utc(11)));
+            CollectionAssert.AreEqual(before, File.ReadAllBytes(store.SettingsPath));
+        }
+
+        [Test]
         public void DeadlineAtEngineCeilingIsRejectedBeforeWrite()
         {
             var draft = UnityResDBParallelSettingsDraft.CreateDefault();

@@ -605,6 +605,52 @@ namespace RiceWithoutIce.UnityResDB.Editor
                 receipt);
         }
 
+        public static UnityResDBParallelSettingsSnapshot RebindProjectIdentity(
+            UnityResDBParallelSettingsSnapshot previous,
+            string projectId,
+            DateTime reboundUtc)
+        {
+            if (previous == null)
+            {
+                throw new ArgumentNullException(nameof(previous));
+            }
+
+            projectId = UnityResDBProtocol.RequireUuidV4(projectId, nameof(projectId));
+            if (string.Equals(previous.ProjectId, projectId, StringComparison.Ordinal))
+            {
+                throw new InvalidDataException(
+                    "Parallel settings already use the requested project identity.");
+            }
+
+            var hash = UnityResDBParallelSettingsContract.ComputeConfigurationHash(
+                projectId,
+                previous.Mode,
+                previous.ActivationThresholdBytes,
+                previous.TargetRangeBytes,
+                previous.DeadlineMilliseconds);
+            var epoch = checked(previous.ProfileEpoch + 1L);
+            var receipt = new UnityResDBParallelSettingsApplyReceipt(
+                "promoted",
+                true,
+                true,
+                hash,
+                previous.ProfileEpoch,
+                epoch,
+                UnityResDBProtocol.FormatCreatedUtc(reboundUtc),
+                string.Empty,
+                string.Empty);
+            return new UnityResDBParallelSettingsSnapshot(
+                projectId,
+                previous.Source,
+                previous.Mode,
+                previous.ActivationThresholdBytes,
+                previous.TargetRangeBytes,
+                previous.DeadlineMilliseconds,
+                hash,
+                epoch,
+                receipt);
+        }
+
         public UnityResDBParallelSettingsSnapshot WithReceipt(
             UnityResDBParallelSettingsApplyReceipt receipt)
         {
@@ -710,6 +756,39 @@ namespace RiceWithoutIce.UnityResDB.Editor
         public UnityResDBParallelSettingsSnapshot Active { get; }
 
         public UnityResDBParallelSettingsApplyReceipt Receipt { get; }
+    }
+
+    internal sealed class UnityResDBParallelSettingsIdentityBinding
+    {
+        private UnityResDBParallelSettingsIdentityBinding(
+            string canonicalProjectId,
+            string knownGeneratedProjectId)
+        {
+            CanonicalProjectId = UnityResDBProtocol.RequireUuidV4(
+                canonicalProjectId,
+                nameof(canonicalProjectId));
+            KnownGeneratedProjectId = UnityResDBProtocol.RequireUuidV4(
+                knownGeneratedProjectId,
+                nameof(knownGeneratedProjectId));
+        }
+
+        public string CanonicalProjectId { get; }
+
+        public string KnownGeneratedProjectId { get; }
+
+        public bool HasKnownGeneratedMismatch => !string.Equals(
+            CanonicalProjectId,
+            KnownGeneratedProjectId,
+            StringComparison.Ordinal);
+
+        public static UnityResDBParallelSettingsIdentityBinding Create(
+            string externalConfigurationProjectId,
+            string trackedSettingsProjectId)
+        {
+            return new UnityResDBParallelSettingsIdentityBinding(
+                externalConfigurationProjectId,
+                trackedSettingsProjectId);
+        }
     }
 
     internal sealed class UnityResDBParallelSettingsStore
@@ -832,6 +911,101 @@ namespace RiceWithoutIce.UnityResDB.Editor
                 appliedUtc);
             Write(next);
             return new UnityResDBParallelSettingsApplyResult(next, next.LastApply);
+        }
+
+        public bool CanRepairKnownGeneratedIdentity(
+            string canonicalProjectId,
+            string knownGeneratedProjectId)
+        {
+            UnityResDBProtocol.RequireUuidV4(canonicalProjectId, nameof(canonicalProjectId));
+            UnityResDBProtocol.RequireUuidV4(
+                knownGeneratedProjectId,
+                nameof(knownGeneratedProjectId));
+            if (string.Equals(
+                    canonicalProjectId,
+                    knownGeneratedProjectId,
+                    StringComparison.Ordinal))
+            {
+                return false;
+            }
+
+            UnityResDBAtomicFile.RequireNoReparsePointsBelow(
+                settingsPath,
+                resDbRoot,
+                "parallel settings");
+            var fileSystemPath = UnityResDBAtomicFile.GetFileSystemPath(settingsPath);
+            if (!File.Exists(fileSystemPath))
+            {
+                return false;
+            }
+
+            try
+            {
+                var stored = ReadStored();
+                return string.Equals(
+                    stored.ProjectId,
+                    knownGeneratedProjectId,
+                    StringComparison.Ordinal);
+            }
+            catch (Exception exception) when (IsControlledFailure(exception))
+            {
+                return false;
+            }
+        }
+
+        public UnityResDBParallelSettingsSnapshot RepairKnownGeneratedIdentity(
+            string canonicalProjectId,
+            string knownGeneratedProjectId,
+            DateTime repairedUtc)
+        {
+            UnityResDBProtocol.RequireUuidV4(canonicalProjectId, nameof(canonicalProjectId));
+            UnityResDBProtocol.RequireUuidV4(
+                knownGeneratedProjectId,
+                nameof(knownGeneratedProjectId));
+            if (string.Equals(
+                    canonicalProjectId,
+                    knownGeneratedProjectId,
+                    StringComparison.Ordinal))
+            {
+                throw new InvalidDataException(
+                    "Parallel settings already use the active project identity.");
+            }
+
+            UnityResDBAtomicFile.RequireNoReparsePointsBelow(
+                settingsPath,
+                resDbRoot,
+                "parallel settings");
+            if (!File.Exists(UnityResDBAtomicFile.GetFileSystemPath(settingsPath)))
+            {
+                throw new InvalidDataException("Parallel settings do not exist.");
+            }
+
+            var stored = ReadStored();
+            if (!string.Equals(
+                    stored.ProjectId,
+                    knownGeneratedProjectId,
+                    StringComparison.Ordinal))
+            {
+                throw new InvalidDataException(
+                    "Parallel settings do not use the known generated project identity.");
+            }
+
+            // Only this explicit repair path may rebind a recognized generated identity.
+            var repaired = UnityResDBParallelSettingsSnapshot.RebindProjectIdentity(
+                stored,
+                canonicalProjectId,
+                repairedUtc);
+            Write(repaired);
+            return repaired;
+        }
+
+        private UnityResDBParallelSettingsSnapshot ReadStored()
+        {
+            return UnityResDBParallelSettingsSnapshot.ParseCanonical(
+                UnityResDBExternalControlProtocol.ReadBoundedCanonicalFile(
+                    settingsPath,
+                    resDbRoot,
+                    "parallel settings"));
         }
 
         private void Write(UnityResDBParallelSettingsSnapshot settings)
