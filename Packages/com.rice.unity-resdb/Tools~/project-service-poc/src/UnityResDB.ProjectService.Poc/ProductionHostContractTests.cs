@@ -188,10 +188,30 @@ internal static class ProductionHostContractTests
             string previousGeneration,
             CancellationToken cancellationToken)
         {
+            var transientReadFailures = 0;
             while (true)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                var status = store.ReadStatus(configuration);
+                ExternalServiceStatus? status;
+                try
+                {
+                    status = store.ReadStatus(configuration);
+                    transientReadFailures = 0;
+                }
+                catch (ProjectServiceContractException exception) when (
+                    exception.Code is "external_control_size_invalid" or
+                        "external_control_changed")
+                {
+                    transientReadFailures++;
+                    if (transientReadFailures >= 4)
+                    {
+                        throw;
+                    }
+
+                    Thread.Sleep(1);
+                    continue;
+                }
+
                 if (status != null &&
                     status.ServiceState == "idle" &&
                     !status.Dirty &&
