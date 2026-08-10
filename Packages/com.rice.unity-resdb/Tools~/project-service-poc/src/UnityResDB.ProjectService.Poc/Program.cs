@@ -8,6 +8,14 @@ internal static class Program
         {
             if (args.Length != 0 && string.Equals(
                 args[0],
+                "representative-prepare-manifest",
+                StringComparison.Ordinal))
+            {
+                return RunRepresentativeManifestPreparation(args[1..]);
+            }
+
+            if (args.Length != 0 && string.Equals(
+                args[0],
                 "representative-preflight",
                 StringComparison.Ordinal))
             {
@@ -65,6 +73,54 @@ internal static class Program
         {
             Console.Error.WriteLine(exception);
             return 1;
+        }
+    }
+
+    private static int RunRepresentativeManifestPreparation(string[] args)
+    {
+        using var cancellation = new CancellationTokenSource();
+        ConsoleCancelEventHandler cancelHandler = (_, eventArgs) =>
+        {
+            eventArgs.Cancel = true;
+            cancellation.Cancel();
+        };
+        Console.CancelKeyPress += cancelHandler;
+        try
+        {
+            var options = RepresentativeDatasetPrepareOptions.Parse(args);
+            _ = new RepresentativeDatasetPreparer()
+                .PrepareAsync(options, cancellation.Token)
+                .GetAwaiter()
+                .GetResult();
+            Console.WriteLine("Representative dataset capture: published.");
+            return 0;
+        }
+        catch (OperationCanceledException)
+        {
+            Console.Error.WriteLine("Representative dataset capture failed: cancelled.");
+            return 1;
+        }
+        catch (ProjectServiceContractException exception)
+        {
+            Console.Error.WriteLine(
+                "Representative dataset capture failed: " + exception.Code + ".");
+            return 1;
+        }
+        catch (ArgumentException)
+        {
+            Console.Error.WriteLine(
+                "Representative dataset capture failed: invalid_arguments.");
+            return 1;
+        }
+        catch (Exception)
+        {
+            Console.Error.WriteLine(
+                "Representative dataset capture failed: unexpected_failure.");
+            return 1;
+        }
+        finally
+        {
+            Console.CancelKeyPress -= cancelHandler;
         }
     }
 }

@@ -471,7 +471,16 @@ internal static class ProductionSourceRootResolver
         string projectRoot,
         ExternalProjectConfiguration configuration)
     {
-        return configuration.Roots
+        ArgumentNullException.ThrowIfNull(configuration);
+        return Resolve(projectRoot, configuration.Roots);
+    }
+
+    public static IReadOnlyList<ProductionSourceRoot> Resolve(
+        string projectRoot,
+        IReadOnlyList<string> logicalRoots)
+    {
+        ArgumentNullException.ThrowIfNull(logicalRoots);
+        return logicalRoots
             .Select(root => ResolveOne(projectRoot, root))
             .ToArray();
     }
