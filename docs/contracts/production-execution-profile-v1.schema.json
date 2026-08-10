@@ -1,0 +1,89 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.example.invalid/unity-resdb/production-execution-profile-v1.schema.json",
+  "title": "UnityResDB Production Execution Profile v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "profile_id",
+    "profile_version",
+    "limits"
+  ],
+  "properties": {
+    "schema": { "const": "resdb-production-execution-profile-v1" },
+    "profile_id": { "$ref": "#/$defs/profile_id" },
+    "profile_version": { "type": "integer", "minimum": 1, "maximum": 1000000 },
+    "limits": { "$ref": "#/$defs/limits" }
+  },
+  "$defs": {
+    "profile_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "^[a-z0-9](?:[a-z0-9_-]{0,62}[a-z0-9])?$"
+    },
+    "safe_positive_integer": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9007199254740991
+    },
+    "safe_nonnegative_integer": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    },
+    "limits": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "parser_concurrency",
+        "aggregator_channel_capacity",
+        "maximum_open_attempts",
+        "maximum_fact_count_per_batch",
+        "maximum_fact_bytes_per_batch",
+        "maximum_target_catalog_entries_per_batch",
+        "maximum_target_catalog_bytes_per_batch",
+        "maximum_input_bytes",
+        "maximum_source_bytes",
+        "maximum_working_set_bytes",
+        "minimum_available_memory_bytes",
+        "maximum_worker_cpu_milli_cores",
+        "cpu_sample_window_milliseconds",
+        "minimum_launch_disk_bytes",
+        "minimum_available_disk_bytes",
+        "maximum_candidate_database_bytes",
+        "full_build_target_milliseconds",
+        "maximum_elapsed_milliseconds",
+        "yaml_file_timeout_milliseconds",
+        "heartbeat_interval_milliseconds",
+        "cancellation_grace_milliseconds",
+        "artificial_file_delay_milliseconds"
+      ],
+      "properties": {
+        "parser_concurrency": { "type": "integer", "minimum": 1, "maximum": 16 },
+        "aggregator_channel_capacity": { "type": "integer", "minimum": 1, "maximum": 256 },
+        "maximum_open_attempts": { "type": "integer", "minimum": 1, "maximum": 64 },
+        "maximum_fact_count_per_batch": { "type": "integer", "minimum": 1, "maximum": 4096 },
+        "maximum_fact_bytes_per_batch": { "type": "integer", "minimum": 1024, "maximum": 4194304 },
+        "maximum_target_catalog_entries_per_batch": { "type": "integer", "minimum": 1, "maximum": 4096 },
+        "maximum_target_catalog_bytes_per_batch": { "type": "integer", "minimum": 1024, "maximum": 4194304 },
+        "maximum_input_bytes": { "$ref": "#/$defs/safe_positive_integer" },
+        "maximum_source_bytes": { "$ref": "#/$defs/safe_positive_integer" },
+        "maximum_working_set_bytes": { "$ref": "#/$defs/safe_positive_integer" },
+        "minimum_available_memory_bytes": { "$ref": "#/$defs/safe_nonnegative_integer" },
+        "maximum_worker_cpu_milli_cores": { "type": "integer", "minimum": 0, "maximum": 64000 },
+        "cpu_sample_window_milliseconds": { "type": "integer", "minimum": 1000, "maximum": 300000 },
+        "minimum_launch_disk_bytes": { "$ref": "#/$defs/safe_nonnegative_integer" },
+        "minimum_available_disk_bytes": { "$ref": "#/$defs/safe_nonnegative_integer" },
+        "maximum_candidate_database_bytes": { "$ref": "#/$defs/safe_positive_integer" },
+        "full_build_target_milliseconds": { "type": "integer", "minimum": 100, "maximum": 7200000 },
+        "maximum_elapsed_milliseconds": { "type": "integer", "minimum": 100, "maximum": 7200000 },
+        "yaml_file_timeout_milliseconds": { "type": "integer", "minimum": 0, "maximum": 7200000 },
+        "heartbeat_interval_milliseconds": { "type": "integer", "minimum": 25, "maximum": 10000 },
+        "cancellation_grace_milliseconds": { "type": "integer", "minimum": 100, "maximum": 60000 },
+        "artificial_file_delay_milliseconds": { "const": 0 }
+      }
+    }
+  }
+}

@@ -614,3 +614,11 @@ routing、profile、资源余量或授权，也不启动 Unity/Service/Worker/Pa
 通过 102/102，Sidecar 离线生产嵌入回归通过 44/44，编译为 0 warning/0 error。独立授权的私有 dataset
 capture 仍保持本地且未被 composer fixture 消费；真实 entry 组合与完整构建仍是分离步骤，并继续服从
 各自的 observation、通知、授权和 fail-closed 边界。
+
+当前切片冻结 `resdb-production-execution-profile/v1`：package-owned registry 中的每个 ID/version/hash/完整
+Worker limits tuple 均不可变，项目本地只保存原子 active binding 与单调 epoch，Worker request 固定完整快照，
+Composer 与生产 request creation 必须解析同一个 active tuple。当前 `acceptance_pending/v1` 保持原值作为
+bootstrap；开发阶段允许通过新的审核 profile 放宽累计 input、单 source、candidate database 与完整构建
+deadline，以先跑通 package 完整链路，但不得放宽单 Worker、lane capacity、实时 memory/disk、取消、句柄
+释放、staging ownership、源不可变、原子发布和回滚边界。未知、损坏、漂移或激活失败必须保留旧 profile
+并明确失败，不允许静默回退。
