@@ -107,6 +107,7 @@ internal sealed record RepresentativeEntryCompositionExecutionProfile(
     long MaximumWorkingSetBytes,
     long MinimumAvailableMemoryBytes,
     long MaximumCandidateDatabaseBytes,
+    long MaximumSessionSpillBytes,
     long MinimumLaunchDiskBytes,
     long MinimumRuntimeDiskBytes,
     int MaximumWorkerCpuMillicores,
@@ -114,6 +115,7 @@ internal sealed record RepresentativeEntryCompositionExecutionProfile(
     int FullBuildTargetMilliseconds,
     int MaximumElapsedMilliseconds,
     int OrdinaryYamlFileTimeoutMilliseconds,
+    int DocumentRangeDeadlineMilliseconds,
     int CancellationGraceMilliseconds);
 
 internal sealed record RepresentativeEntryCompositionResources(
@@ -441,28 +443,29 @@ internal static class RepresentativeProjectEntryComposer
         var identity = request.Identity;
         var observedDeadline = checked((int)settings.DeadlineMilliseconds);
         var executionRequest = request.ExecutionProfile;
+        var limits = ProductionIndexJob.ObserveWorkerLimits();
         var execution = new RepresentativeEntryExecutionProfile(
-            executionRequest.ProfileId,
-            executionRequest.ProfileVersion,
+            ProductionIndexJob.WorkerLimitsProfileId,
+            ProductionIndexJob.WorkerLimitsProfileVersion,
             executionRequest.LockedConfigurationSha256,
             ObservedConfigurationSha256: new string('0', 64),
-            executionRequest.OrdinaryParserConcurrency,
-            executionRequest.MaximumOpenAttempts,
-            executionRequest.MaximumInputBytes,
-            executionRequest.MaximumSourceBytes,
-            executionRequest.MaximumWorkingSetBytes,
-            executionRequest.MinimumAvailableMemoryBytes,
-            executionRequest.MaximumCandidateDatabaseBytes,
+            limits.ParserConcurrency,
+            limits.MaximumOpenAttempts,
+            limits.MaximumInputBytes,
+            limits.MaximumSourceBytes,
+            limits.MaximumWorkingSetBytes,
+            limits.MinimumAvailableMemoryBytes,
+            limits.MaximumCandidateDatabaseBytes,
             settings.EffectiveProfile.MaximumSessionSpillBytes,
-            executionRequest.MinimumLaunchDiskBytes,
-            executionRequest.MinimumRuntimeDiskBytes,
-            executionRequest.MaximumWorkerCpuMillicores,
-            executionRequest.CpuSampleWindowMilliseconds,
-            executionRequest.FullBuildTargetMilliseconds,
-            executionRequest.MaximumElapsedMilliseconds,
-            executionRequest.OrdinaryYamlFileTimeoutMilliseconds,
+            limits.MinimumLaunchDiskBytes,
+            limits.MinimumAvailableDiskBytes,
+            limits.MaximumWorkerCpuMilliCores,
+            limits.CpuSampleWindowMilliseconds,
+            limits.FullBuildTargetMilliseconds,
+            limits.MaximumElapsedMilliseconds,
+            limits.YamlFileTimeoutMilliseconds,
             observedDeadline,
-            executionRequest.CancellationGraceMilliseconds);
+            limits.CancellationGraceMilliseconds);
         execution = execution with
         {
             ObservedConfigurationSha256 =
@@ -610,12 +613,14 @@ internal static class RepresentativeProjectEntryComposer
             profile.MaximumWorkingSetBytes <= 0 ||
             profile.MinimumAvailableMemoryBytes < 0 ||
             profile.MaximumCandidateDatabaseBytes <= 0 ||
+            profile.MaximumSessionSpillBytes <= 0 ||
             profile.MinimumLaunchDiskBytes < 0 || profile.MinimumRuntimeDiskBytes < 0 ||
             profile.MaximumWorkerCpuMillicores is < 0 or > 64000 ||
             profile.CpuSampleWindowMilliseconds is < 1000 or > 300000 ||
             profile.FullBuildTargetMilliseconds is < 100 or > 1800000 ||
             profile.MaximumElapsedMilliseconds is < 100 or > 1800000 ||
             profile.OrdinaryYamlFileTimeoutMilliseconds is < 0 or > 1800000 ||
+            profile.DocumentRangeDeadlineMilliseconds is < 1000 or > 599999 ||
             profile.CancellationGraceMilliseconds is < 100 or > 60000 ||
             request.Resources.ObservedAvailableMemoryBytes < 0 ||
             request.Resources.ObservedAvailableDiskBytes < 0)
@@ -626,6 +631,25 @@ internal static class RepresentativeProjectEntryComposer
         try
         {
             _ = ParseUtc(request.CapturedUtc).AddSeconds(request.FreshnessWindowSeconds);
+            var lockedProfile = CreateLockedExecutionProfile(profile);
+            if (!string.Equals(
+                    RepresentativeProjectEntryHarness.ComputeExecutionProfileHash(
+                        lockedProfile),
+                    profile.LockedConfigurationSha256,
+                    StringComparison.Ordinal) ||
+                profile.MaximumOpenAttempts < profile.OrdinaryParserConcurrency ||
+                profile.MaximumSourceBytes > profile.MaximumInputBytes ||
+                profile.FullBuildTargetMilliseconds > profile.MaximumElapsedMilliseconds ||
+                profile.OrdinaryYamlFileTimeoutMilliseconds >
+                    profile.MaximumElapsedMilliseconds ||
+                profile.DocumentRangeDeadlineMilliseconds >
+                    profile.MaximumElapsedMilliseconds ||
+                profile.CancellationGraceMilliseconds >
+                    profile.MaximumElapsedMilliseconds)
+            {
+                throw InvalidRequest();
+            }
+
             ValidateSafetyShape(request.Safety);
             ValidateAuthorizationShape(request.Authorization);
         }
@@ -788,6 +812,33 @@ internal static class RepresentativeProjectEntryComposer
             observed,
             required,
             observed >= required ? checked(observed - required) : 0);
+    }
+
+    private static RepresentativeEntryExecutionProfile CreateLockedExecutionProfile(
+        RepresentativeEntryCompositionExecutionProfile profile)
+    {
+        return new RepresentativeEntryExecutionProfile(
+            profile.ProfileId,
+            profile.ProfileVersion,
+            profile.LockedConfigurationSha256,
+            ObservedConfigurationSha256: new string('0', 64),
+            profile.OrdinaryParserConcurrency,
+            profile.MaximumOpenAttempts,
+            profile.MaximumInputBytes,
+            profile.MaximumSourceBytes,
+            profile.MaximumWorkingSetBytes,
+            profile.MinimumAvailableMemoryBytes,
+            profile.MaximumCandidateDatabaseBytes,
+            profile.MaximumSessionSpillBytes,
+            profile.MinimumLaunchDiskBytes,
+            profile.MinimumRuntimeDiskBytes,
+            profile.MaximumWorkerCpuMillicores,
+            profile.CpuSampleWindowMilliseconds,
+            profile.FullBuildTargetMilliseconds,
+            profile.MaximumElapsedMilliseconds,
+            profile.OrdinaryYamlFileTimeoutMilliseconds,
+            profile.DocumentRangeDeadlineMilliseconds,
+            profile.CancellationGraceMilliseconds);
     }
 
     private static byte[] ReadBoundedFile(string path, int maximumBytes)

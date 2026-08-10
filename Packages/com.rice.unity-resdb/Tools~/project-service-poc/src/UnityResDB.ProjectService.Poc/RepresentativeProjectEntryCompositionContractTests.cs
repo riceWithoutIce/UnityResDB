@@ -89,10 +89,13 @@ internal static class RepresentativeProjectEntryCompositionContractTests
         Require(lane.EstimatedLaneCount == 4 && lane.FileCount == 1 &&
             lane.SourceBytes == 512L * MiB && lane.LargestSourceBytes == 512L * MiB,
             "Composition produced the wrong size-derived lane bucket.");
-        Require(evidence.Resources.Memory.RequiredAvailableBytes == 3L * GiB &&
-            evidence.Resources.Memory.RemainingHeadroomBytes == 13L * GiB &&
-            evidence.Resources.Disk.RequiredAvailableBytes == 8L * GiB &&
-            evidence.Resources.Disk.RemainingHeadroomBytes == 56L * GiB,
+        Require(evidence.ExecutionProfile.MaximumInputBytes == 4L * GiB &&
+            evidence.ExecutionProfile.MaximumSourceBytes == 4L * GiB,
+            "Composition did not retain the observed production Worker limits.");
+        Require(evidence.Resources.Memory.RequiredAvailableBytes == 5L * GiB / 2 &&
+            evidence.Resources.Memory.RemainingHeadroomBytes == 27L * GiB / 2 &&
+            evidence.Resources.Disk.RequiredAvailableBytes == 3L * GiB &&
+            evidence.Resources.Disk.RemainingHeadroomBytes == 61L * GiB,
             "Composition produced incorrect exact resource arithmetic.");
         Require(evidence.CapturedUtc == "2026-08-10T05:00:00Z" &&
             evidence.ExpiresUtc == "2026-08-10T05:15:00Z",
@@ -128,10 +131,7 @@ internal static class RepresentativeProjectEntryCompositionContractTests
                 LockedSettingsProfileEpoch = checked(context.Settings.SettingsProfileEpoch + 1),
                 LockedEffectiveProfileSha256 = new string('d', 64)
             },
-            ExecutionProfile = driftRequest.ExecutionProfile with
-            {
-                LockedConfigurationSha256 = new string('c', 64)
-            }
+            ExecutionProfile = context.CreateReviewedReplacementProfile()
         };
         context.WriteRequest(driftCapture, driftRequest);
         var driftEvidence = context.Compose(driftCapture);
@@ -152,10 +152,7 @@ internal static class RepresentativeProjectEntryCompositionContractTests
         var capacityCapture = context.CreateLargeCapture(
             "capacity",
             33L * 128L * MiB);
-        var capacityRequest = context.CreateReadyRequest(
-            capacityCapture.ManifestSha256,
-            maximumInputBytes: 4L * GiB,
-            maximumSourceBytes: 4L * GiB);
+        var capacityRequest = context.CreateReadyRequest(capacityCapture.ManifestSha256);
         context.WriteRequest(capacityCapture, capacityRequest);
         var capacityEvidence = context.Compose(capacityCapture);
         Require(capacityEvidence.Routing.MaximumEstimatedLaneCount == 33 &&
@@ -520,13 +517,9 @@ internal static class RepresentativeProjectEntryCompositionContractTests
         }
 
         public RepresentativeEntryCompositionRequest CreateReadyRequest(
-            string manifestSha256,
-            long maximumInputBytes = 16L * GiB,
-            long maximumSourceBytes = 8L * GiB)
+            string manifestSha256)
         {
-            var execution = CreateExecutionProfile(
-                maximumInputBytes,
-                maximumSourceBytes);
+            var execution = CreateExecutionProfile();
             return new RepresentativeEntryCompositionRequest(
                 RepresentativeProjectEntryComposer.RequestContractId,
                 SchemaVersion: 1,
@@ -580,6 +573,19 @@ internal static class RepresentativeProjectEntryCompositionContractTests
                     FullBuildAuthorized: true));
         }
 
+        public RepresentativeEntryCompositionExecutionProfile
+            CreateReviewedReplacementProfile()
+        {
+            return CreateExecutionProfile(
+                maximumInputBytes: 16L * GiB,
+                maximumSourceBytes: 8L * GiB,
+                minimumAvailableMemoryBytes: 1L * GiB,
+                minimumLaunchDiskBytes: 8L * GiB,
+                minimumRuntimeDiskBytes: 4L * GiB,
+                maximumWorkerCpuMillicores: 6000,
+                maximumElapsedMilliseconds: 330_000);
+        }
+
         public void WriteRequest(
             DatasetCapture capture,
             RepresentativeEntryCompositionRequest request)
@@ -617,31 +623,37 @@ internal static class RepresentativeProjectEntryCompositionContractTests
         }
 
         private RepresentativeEntryCompositionExecutionProfile CreateExecutionProfile(
-            long maximumInputBytes,
-            long maximumSourceBytes)
+            long? maximumInputBytes = null,
+            long? maximumSourceBytes = null,
+            long? minimumAvailableMemoryBytes = null,
+            long? minimumLaunchDiskBytes = null,
+            long? minimumRuntimeDiskBytes = null,
+            int? maximumWorkerCpuMillicores = null,
+            int? maximumElapsedMilliseconds = null)
         {
+            var limits = ProductionIndexJob.ObserveWorkerLimits();
             var profile = new RepresentativeEntryExecutionProfile(
-                ProfileId: "representative-entry-v1",
-                ProfileVersion: 1,
+                ProductionIndexJob.WorkerLimitsProfileId,
+                ProductionIndexJob.WorkerLimitsProfileVersion,
                 LockedConfigurationSha256: new string('0', 64),
                 ObservedConfigurationSha256: new string('0', 64),
-                OrdinaryParserConcurrency: 2,
-                MaximumOpenAttempts: 4,
-                maximumInputBytes,
-                maximumSourceBytes,
-                MaximumWorkingSetBytes: 2L * GiB,
-                MinimumAvailableMemoryBytes: 1L * GiB,
-                MaximumCandidateDatabaseBytes: 4L * GiB,
+                limits.ParserConcurrency,
+                limits.MaximumOpenAttempts,
+                maximumInputBytes ?? limits.MaximumInputBytes,
+                maximumSourceBytes ?? limits.MaximumSourceBytes,
+                limits.MaximumWorkingSetBytes,
+                minimumAvailableMemoryBytes ?? limits.MinimumAvailableMemoryBytes,
+                limits.MaximumCandidateDatabaseBytes,
                 Settings.EffectiveProfile.MaximumSessionSpillBytes,
-                MinimumLaunchDiskBytes: 8L * GiB,
-                MinimumRuntimeDiskBytes: 4L * GiB,
-                MaximumWorkerCpuMillicores: 6000,
-                CpuSampleWindowMilliseconds: 30_000,
-                FullBuildTargetMilliseconds: 300_000,
-                MaximumElapsedMilliseconds: 330_000,
-                OrdinaryYamlFileTimeoutMilliseconds: 0,
+                minimumLaunchDiskBytes ?? limits.MinimumLaunchDiskBytes,
+                minimumRuntimeDiskBytes ?? limits.MinimumAvailableDiskBytes,
+                maximumWorkerCpuMillicores ?? limits.MaximumWorkerCpuMilliCores,
+                limits.CpuSampleWindowMilliseconds,
+                limits.FullBuildTargetMilliseconds,
+                maximumElapsedMilliseconds ?? limits.MaximumElapsedMilliseconds,
+                limits.YamlFileTimeoutMilliseconds,
                 DocumentRangeDeadlineMilliseconds: checked((int)Settings.DeadlineMilliseconds),
-                CancellationGraceMilliseconds: 5_000);
+                limits.CancellationGraceMilliseconds);
             var hash = RepresentativeProjectEntryHarness.ComputeExecutionProfileHash(profile);
             return new RepresentativeEntryCompositionExecutionProfile(
                 profile.ProfileId,
@@ -654,6 +666,7 @@ internal static class RepresentativeProjectEntryCompositionContractTests
                 profile.MaximumWorkingSetBytes,
                 profile.MinimumAvailableMemoryBytes,
                 profile.MaximumCandidateDatabaseBytes,
+                profile.MaximumSessionSpillBytes,
                 profile.MinimumLaunchDiskBytes,
                 profile.MinimumRuntimeDiskBytes,
                 profile.MaximumWorkerCpuMillicores,
@@ -661,6 +674,7 @@ internal static class RepresentativeProjectEntryCompositionContractTests
                 profile.FullBuildTargetMilliseconds,
                 profile.MaximumElapsedMilliseconds,
                 profile.OrdinaryYamlFileTimeoutMilliseconds,
+                profile.DocumentRangeDeadlineMilliseconds,
                 profile.CancellationGraceMilliseconds);
         }
 

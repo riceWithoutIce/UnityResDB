@@ -317,6 +317,8 @@ internal static class ProductionProjectServiceHost
 internal static class ProductionIndexJob
 {
     internal const int MaximumMetaBytesForScanner = 4 * 1024 * 1024;
+    internal const string WorkerLimitsProfileId = ExternalControlProtocol.LimitsProfile;
+    internal const int WorkerLimitsProfileVersion = 1;
 
     private static readonly ManifestStoreOptions ManifestOptions = new(
         new ExternalSortOptions(
@@ -347,6 +349,12 @@ internal static class ProductionIndexJob
         HeartbeatIntervalMilliseconds: 250,
         CancellationGraceMilliseconds: 5_000,
         ArtificialFileDelayMilliseconds: 0);
+
+    internal static IndexWorkerLimits ObserveWorkerLimits()
+    {
+        WorkerLimits.Validate();
+        return WorkerLimits;
+    }
 
     public static async Task<IndexWorkerResult> RunAsync(
         ProjectServicePaths paths,
