@@ -145,8 +145,10 @@ during preparation. It does not establish:
 - representative build or query acceptance.
 
 Those values remain independent inputs to
+[Representative Project Entry Composition v1](representative-project-entry-composition-v1.md),
+which produces evidence governed by
 [Representative Project Entry v1](representative-project-entry-v1.md). Missing
-inputs must block later composition rather than receive guessed defaults.
+inputs must block composition rather than receive guessed defaults.
 
 ## 7. CLI and validation
 

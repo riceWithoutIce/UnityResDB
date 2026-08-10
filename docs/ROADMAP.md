@@ -599,6 +599,17 @@ identity。失败、取消、reparse、同长度漂移、越界或既有输出�
 routing、profile、资源余量或授权，也不启动 Unity/Service/Worker/Parser。
 
 8 个纯生成、项目本地 fixture 已覆盖确定性、聚合、missing/orphan、源不可变与句柄释放、identity drift、
-取消清理、containment/nonreplacement 和 reparse 拒绝；完整 Project Service 合同通过 97/97，Sidecar
-离线回归通过 44/44。synthetic 验收不读取或替代任何真实代表性来源；真实数据集捕获、entry evidence
-组合与完整构建仍是分离步骤，并继续服从各自的读取通知、授权和 fail-closed 边界。
+取消清理、containment/nonreplacement 和 reparse 拒绝。独立的
+`resdb-representative-project-entry-composition-request/v1` 现已把同一 capture 下的锁定 dataset、显式审核
+输入和生产 Project Control/parallel settings 只读 observation 合成为 `entry.json`：composer 只推导
+Provider/routing/lane projection、canonical dataset/profile lock、精确资源需求/非负余量和 freshness expiry；
+不读取 project source，不猜 database estimate、safety、authorization 或 execution limits，不 clamp 33-lane
+estimate，也不覆盖既有 entry。现有 4 GiB Worker input limit 等阻断会原样进入 entry 并由 preflight 返回
+稳定 reason，而不是被 composer 自动抬高。
+
+5 个 composition fixture 已覆盖 100k-resource 投影、源文件独占时零 source access、实际 4-lane 与保留的
+33-lane 估算、settings/profile drift、input/resource pressure、严格 request/JSONL、manifest lock、canonical
+顺序、同 capture containment、nonreplacement、staging cleanup 与 CLI dispatch。完整 Project Service 合同
+通过 102/102，Sidecar 离线生产嵌入回归通过 44/44，编译为 0 warning/0 error。独立授权的私有 dataset
+capture 仍保持本地且未被 composer fixture 消费；真实 entry 组合与完整构建仍是分离步骤，并继续服从
+各自的 observation、通知、授权和 fail-closed 边界。

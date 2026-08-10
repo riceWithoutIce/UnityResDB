@@ -21,13 +21,21 @@ offline-interval full reconcile after each start, widens Watcher batches to a
 correctness-first full reconcile, and coalesces changes during a Worker into
 one bounded follow-up tail.
 
-Acceptance B Stage 4A adds two offline commands. The content-reading
+Acceptance B Stage 4A adds three offline commands. The content-reading
 `representative-prepare-manifest` command captures one explicitly selected
 root/exclude scope into a private, project-local dataset. It uses the production
 scanner, bounded external sorting, one active source stream, strong Windows
 file identities, pre/post inventory equality, final identity revalidation, and
 same-volume atomic publication. It never starts Unity, a Service, a Worker, or
 a Parser, and it never emits paths, hashes, or dataset identity on the console.
+
+The non-source-reading `representative-compose-entry` command verifies one
+locked dataset, reads the project-local production configuration and parallel
+settings, and joins them with a strict reviewed composition request. It derives
+the sanitized Provider/routing/lane projection, canonical locks, exact resource
+arithmetic, and freshness expiry, then atomically publishes a new `entry.json`.
+It does not inspect `Assets` or `Packages`, infer database size or safety,
+create authorization, change a Worker limit, run preflight, or start Stage 4.
 
 The non-content-reading `representative-preflight` command consumes one already
 prepared, sanitized evidence JSON, validates the locked external-Worker entry
@@ -119,6 +127,24 @@ final `dataset` directory must not exist. Exit `0` means exactly `manifest.json`
 and `records-by-path.jsonl` were atomically published; exit `1` means no
 trustworthy final capture was published. Detailed records and all descriptor
 identities remain private local evidence.
+
+Compose an entry only after the independent observations in the strict request
+have been reviewed. The dataset, request, and new entry must share one direct
+capture directory:
+
+```powershell
+& dotnet '<project-service-runtime.dll>' representative-compose-entry `
+  --project-root '<unity-project-root>' `
+  --dataset '<unity-project-root>\Library\ResDB\reports\representative-project-entry-v1\<capture>\dataset' `
+  --request '<unity-project-root>\Library\ResDB\reports\representative-project-entry-v1\<capture>\composition-request.json' `
+  --entry '<unity-project-root>\Library\ResDB\reports\representative-project-entry-v1\<capture>\entry.json'
+```
+
+Exit `0` means an entry was published; exit `1` means no trustworthy entry was
+published. Composition success is not a readiness decision. Locked/observed
+drift, a lane estimate above 32, the current 4 GiB Worker input limit, resource
+pressure, or incomplete authorization remain visible to preflight. The command
+does not overwrite an existing entry or print private identities and totals.
 
 Invoke preflight only with project-local evidence and result paths:
 

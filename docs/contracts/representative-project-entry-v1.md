@@ -317,6 +317,13 @@ operator must provide advance notice and obtain the explicit authorization
 required above. Fixture or generated results cannot be copied into a
 representative entry and cannot be reported as Acceptance B PASS.
 
+The accepted offline preparation path is
+[Representative Project Entry Composition v1](representative-project-entry-composition-v1.md).
+It verifies the locked dataset and current production settings, derives only
+the bounded routing/lock/resource/freshness fields, and preserves all explicit
+identity, safety, execution-profile, resource-observation, and authorization
+inputs. Composition success does not replace this preflight decision.
+
 ## 12. Current implementation status
 
 The Project Service POC implements the strict evidence codec, duplicate and
@@ -324,13 +331,18 @@ unknown-property rejection, canonical dataset and execution-profile hashes,
 all cross-field gates, project-local/reparse-safe report ownership, atomic
 result replacement, stable decisions, and CLI exit codes.
 
-The focused entry closure passes 11/11 fixtures. The complete Project Service
-suite passes 89/89, and the production-embedding Sidecar suite passes 44/44
-offline with zero compiler warnings or errors. The CLI distribution path also
+The focused entry closure passes 11/11 fixtures. Dataset preparation passes 8/8
+fixtures, and entry composition passes 5/5 fixtures including strict request
+and dataset rejection, production-settings drift retention, exact 4- and
+33-lane projections, input/resource pressure, source non-access, atomic
+nonreplacement, and CLI dispatch. The complete Project Service suite passes
+102/102, and the production-embedding Sidecar suite passes 44/44 offline with
+zero compiler warnings or errors. The preflight CLI distribution path also
 produced a bounded blocked report with the expected exit code for intentionally
 stale synthetic evidence and did not expose its project path.
 
 All validation inputs were generated below the repository fixture's ignored
-`Library/ResDB`. No representative evidence record has been prepared, no
-representative source or large Scene has been read, no Unity operation or full
-build has started, and no Stage 4 authorization has been granted or consumed.
+`Library/ResDB`. A separately authorized private dataset capture remains local
+and was not consumed by the composition fixtures. No representative entry has
+been composed, no Unity operation or full build has started, and no Stage 4
+authorization has been granted or consumed by this implementation slice.
