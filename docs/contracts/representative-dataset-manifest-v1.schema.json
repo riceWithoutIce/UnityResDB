@@ -1,0 +1,256 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:unity-resdb:schema:representative-dataset-manifest:1",
+  "title": "UnityResDB representative dataset manifest v1",
+  "description": "Private descriptor for a stable, read-only representative dataset capture.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "schema_version",
+    "dataset_id",
+    "captured_utc",
+    "scope",
+    "integrity",
+    "aggregate",
+    "telemetry"
+  ],
+  "properties": {
+    "schema": { "const": "resdb-representative-dataset-manifest/v1" },
+    "schema_version": { "const": 1 },
+    "dataset_id": { "$ref": "#/$defs/uuid_v4" },
+    "captured_utc": { "$ref": "#/$defs/utc_seconds" },
+    "scope": { "$ref": "#/$defs/scope" },
+    "integrity": { "$ref": "#/$defs/integrity" },
+    "aggregate": { "$ref": "#/$defs/aggregate" },
+    "telemetry": { "$ref": "#/$defs/telemetry" }
+  },
+  "$defs": {
+    "nonnegative_int64": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9223372036854775807
+    },
+    "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "uuid_v4": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+    },
+    "utc_seconds": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
+    },
+    "symbol": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[a-z][a-z0-9_]*$"
+    },
+    "logical_root": {
+      "type": "string",
+      "minLength": 6,
+      "maxLength": 512,
+      "pattern": "^(?:Assets(?:/[^\\/:]+)*|Packages/[^\\/:]+(?:/[^\\/:]+)*)$"
+    },
+    "exclude": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 512,
+      "pattern": "^[^\\\\:\u0000]+$"
+    },
+    "scope": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "logical_roots",
+        "excludes",
+        "resource_class_policy",
+        "provider_mapping",
+        "scope_sha256"
+      ],
+      "properties": {
+        "logical_roots": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 256,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/logical_root" }
+        },
+        "excludes": {
+          "type": "array",
+          "maxItems": 1024,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/exclude" }
+        },
+        "resource_class_policy": { "const": "stable-resource-class-v1" },
+        "provider_mapping": { "const": "representative-provider-bucket-v1" },
+        "scope_sha256": { "$ref": "#/$defs/sha256" }
+      }
+    },
+    "integrity": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "records_file",
+        "records_bytes",
+        "records_sha256",
+        "pre_inventory_sha256",
+        "post_inventory_sha256",
+        "strong_identity_required",
+        "all_records_revalidated"
+      ],
+      "properties": {
+        "records_file": { "const": "records-by-path.jsonl" },
+        "records_bytes": { "$ref": "#/$defs/nonnegative_int64" },
+        "records_sha256": { "$ref": "#/$defs/sha256" },
+        "pre_inventory_sha256": { "$ref": "#/$defs/sha256" },
+        "post_inventory_sha256": { "$ref": "#/$defs/sha256" },
+        "strong_identity_required": { "const": true },
+        "all_records_revalidated": { "const": true }
+      }
+    },
+    "provider_bucket": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "provider_kind",
+        "resource_class",
+        "file_count",
+        "source_bytes",
+        "meta_bytes",
+        "largest_source_bytes"
+      ],
+      "properties": {
+        "provider_kind": { "$ref": "#/$defs/symbol" },
+        "resource_class": { "$ref": "#/$defs/symbol" },
+        "file_count": { "$ref": "#/$defs/nonnegative_int64" },
+        "source_bytes": { "$ref": "#/$defs/nonnegative_int64" },
+        "meta_bytes": { "$ref": "#/$defs/nonnegative_int64" },
+        "largest_source_bytes": { "$ref": "#/$defs/nonnegative_int64" }
+      }
+    },
+    "aggregate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "record_count",
+        "resource_count",
+        "missing_meta_count",
+        "orphan_meta_count",
+        "source_bytes",
+        "meta_bytes",
+        "largest_source_bytes",
+        "provider_buckets"
+      ],
+      "properties": {
+        "record_count": { "$ref": "#/$defs/nonnegative_int64" },
+        "resource_count": { "$ref": "#/$defs/nonnegative_int64" },
+        "missing_meta_count": { "$ref": "#/$defs/nonnegative_int64" },
+        "orphan_meta_count": { "$ref": "#/$defs/nonnegative_int64" },
+        "source_bytes": { "$ref": "#/$defs/nonnegative_int64" },
+        "meta_bytes": { "$ref": "#/$defs/nonnegative_int64" },
+        "largest_source_bytes": { "$ref": "#/$defs/nonnegative_int64" },
+        "provider_buckets": {
+          "type": "array",
+          "maxItems": 256,
+          "items": { "$ref": "#/$defs/provider_bucket" }
+        }
+      }
+    },
+    "telemetry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "source_content_bytes_read",
+        "meta_content_bytes_read",
+        "stable_hash_pass_count",
+        "final_identity_check_count",
+        "maximum_open_streams",
+        "elapsed_milliseconds"
+      ],
+      "properties": {
+        "source_content_bytes_read": { "$ref": "#/$defs/nonnegative_int64" },
+        "meta_content_bytes_read": { "$ref": "#/$defs/nonnegative_int64" },
+        "stable_hash_pass_count": { "$ref": "#/$defs/nonnegative_int64" },
+        "final_identity_check_count": { "$ref": "#/$defs/nonnegative_int64" },
+        "maximum_open_streams": { "const": 1 },
+        "elapsed_milliseconds": { "$ref": "#/$defs/nonnegative_int64" }
+      }
+    },
+    "content_lock": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": ["bytes", "sha256"],
+      "properties": {
+        "bytes": { "$ref": "#/$defs/nonnegative_int64" },
+        "sha256": { "$ref": "#/$defs/sha256" }
+      }
+    },
+    "record": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "logical_path",
+        "scope_root",
+        "state",
+        "provider_kind",
+        "resource_class",
+        "guid",
+        "source",
+        "meta"
+      ],
+      "properties": {
+        "logical_path": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 4096,
+          "pattern": "^(?:Assets|Packages/[^/]+)/.+$"
+        },
+        "scope_root": { "$ref": "#/$defs/logical_root" },
+        "state": { "enum": ["indexed", "missing_meta", "orphan_meta"] },
+        "provider_kind": { "$ref": "#/$defs/symbol" },
+        "resource_class": { "$ref": "#/$defs/symbol" },
+        "guid": {
+          "type": ["string", "null"],
+          "pattern": "^[0-9a-f]{32}$"
+        },
+        "source": { "$ref": "#/$defs/content_lock" },
+        "meta": { "$ref": "#/$defs/content_lock" }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "state": { "const": "indexed" } } },
+          "then": {
+            "properties": {
+              "guid": { "type": "string", "pattern": "^[0-9a-f]{32}$" },
+              "source": { "type": "object" },
+              "meta": { "type": "object" }
+            }
+          }
+        },
+        {
+          "if": { "properties": { "state": { "const": "missing_meta" } } },
+          "then": {
+            "properties": {
+              "guid": { "type": "null" },
+              "source": { "type": "object" },
+              "meta": { "type": "null" }
+            }
+          }
+        },
+        {
+          "if": { "properties": { "state": { "const": "orphan_meta" } } },
+          "then": {
+            "properties": {
+              "source": { "type": "null" },
+              "meta": { "type": "object" }
+            }
+          }
+        }
+      ]
+    }
+  }
+}

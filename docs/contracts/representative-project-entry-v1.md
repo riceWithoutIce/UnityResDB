@@ -33,8 +33,10 @@ The harness:
 It does not enumerate `Assets` or `Packages`, discover a consumer, hash source
 files, open a Scene or Prefab, inspect YAML boundaries, call Unity or
 AssetDatabase, start a service or Worker, query SQLite, or modify project
-configuration. A separate evidence-preparation operation owns any read-only
-manifest and environment capture and remains independently reviewed.
+configuration. The independently reviewed
+[Representative Dataset Manifest v1](representative-dataset-manifest-v1.md)
+operation owns read-only source locking. Environment, identity, execution
+profile, and authorization capture remain separate inputs.
 
 ## 2. Sanitized evidence boundary
 
