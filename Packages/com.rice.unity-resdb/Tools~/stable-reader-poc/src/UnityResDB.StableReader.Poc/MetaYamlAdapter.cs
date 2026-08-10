@@ -230,13 +230,17 @@ internal sealed class MetaYamlAdapter
         cursor.MoveRequired();
         while (cursor.Current is not SequenceEnd)
         {
-            builder.ExternalObjects.Add(ParseExternalObject(cursor));
+            var externalObject = ParseExternalObject(cursor);
+            if (externalObject != null)
+            {
+                builder.ExternalObjects.Add(externalObject);
+            }
         }
 
         cursor.MoveRequired();
     }
 
-    private static MetaExternalObject ParseExternalObject(EventCursor cursor)
+    private static MetaExternalObject? ParseExternalObject(EventCursor cursor)
     {
         if (cursor.Current is not MappingStart)
         {
@@ -267,11 +271,23 @@ internal sealed class MetaYamlAdapter
             }
         });
 
-        if (!firstSeen || !secondSeen || second.Guid == null)
+        if (!firstSeen || !secondSeen)
         {
             throw new MetaParserException(
                 "invalid_external_object",
-                "Each external object requires first and second mappings with a target guid.");
+                "Each external object requires first and second mappings.");
+        }
+
+        if (second.Guid == null)
+        {
+            if (second.InstanceIdSeen || second.FileId != null)
+            {
+                return null;
+            }
+
+            throw new MetaParserException(
+                "invalid_external_object",
+                "An external object requires a target guid or a local/null reference.");
         }
 
         return new MetaExternalObject(
@@ -364,6 +380,20 @@ internal sealed class MetaYamlAdapter
 
                     builder.SerializedType = serializedType;
                     break;
+                case "instanceID":
+                    if (!long.TryParse(
+                        scalar.Value,
+                        NumberStyles.Integer,
+                        CultureInfo.InvariantCulture,
+                        out _))
+                    {
+                        throw new MetaParserException(
+                            "invalid_external_object_instance_id",
+                            "externalObjects.second.instanceID must be an Int64 scalar.");
+                    }
+
+                    builder.InstanceIdSeen = true;
+                    break;
             }
         });
     }
@@ -426,7 +456,7 @@ internal sealed class MetaYamlAdapter
                 cursor.MoveRequired();
                 return;
             case MappingStart:
-                ParseMapping(cursor, (_, valueCursor) => SkipNode(valueCursor));
+                SkipMapping(cursor);
                 return;
             case SequenceStart sequence:
                 ValidateNode(sequence);
@@ -500,6 +530,57 @@ internal sealed class MetaYamlAdapter
                 "invalid_utf8",
                 ".meta files must use strict UTF-8; UTF-16 and UTF-32 BOMs are rejected.");
         }
+    }
+
+    private static void SkipMapping(EventCursor cursor)
+    {
+        var start = cursor.Require<MappingStart>("mapping_expected");
+        ValidateNode(start);
+        cursor.MoveRequired();
+        var keys = new HashSet<string>(StringComparer.Ordinal);
+        while (cursor.Current is not MappingEnd)
+        {
+            if (cursor.Current is AnchorAlias)
+            {
+                throw new MetaParserException(
+                    "alias_not_supported",
+                    "Aliases are not supported in .meta files.");
+            }
+
+            if (cursor.Current is not Scalar keyScalar)
+            {
+                throw new MetaParserException(
+                    "complex_mapping_key_not_supported",
+                    "Complex mapping keys are not supported in .meta files.");
+            }
+
+            ValidateNode(keyScalar);
+            var key = keyScalar.Value;
+            if (string.Equals(key, "<<", StringComparison.Ordinal))
+            {
+                throw new MetaParserException(
+                    "merge_key_not_supported",
+                    "YAML merge keys are not supported in .meta files.");
+            }
+
+            if (!keys.Add(key))
+            {
+                throw new MetaParserException(
+                    "duplicate_key",
+                    $"Duplicate .meta mapping key: {Bounded(key)}");
+            }
+
+            cursor.MoveRequired();
+            if (key.Length == 0 && cursor.Current is MappingEnd)
+            {
+                cursor.MoveRequired();
+                return;
+            }
+
+            SkipNode(cursor);
+        }
+
+        cursor.MoveRequired();
     }
 
     private static void RejectNonUtf8Bom(Stream content)
@@ -581,6 +662,8 @@ internal sealed class MetaYamlAdapter
         public long? FileId { get; set; }
 
         public int? SerializedType { get; set; }
+
+        public bool InstanceIdSeen { get; set; }
 
         public long SourceLine { get; set; }
 

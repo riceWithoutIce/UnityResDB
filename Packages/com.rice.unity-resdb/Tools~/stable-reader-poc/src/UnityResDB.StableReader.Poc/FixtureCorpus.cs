@@ -63,6 +63,7 @@ internal sealed class FixtureCorpus
         var results = new List<FixtureResult>
         {
             await RunStablePrefabAsync().ConfigureAwait(false),
+            await RunPluginImporterEmptyKeyAsync().ConfigureAwait(false),
             await RunOpaqueExternalObjectAsync().ConfigureAwait(false),
             await RunCodeTargetsAsync().ConfigureAwait(false),
             await RunMissingMetaAsync().ConfigureAwait(false),
@@ -88,6 +89,45 @@ internal sealed class FixtureCorpus
             await RunUnstableWorkspaceAsync().ConfigureAwait(false)
         };
         return results;
+    }
+
+    private Task<FixtureResult> RunPluginImporterEmptyKeyAsync()
+    {
+        return MeasureAsync("plugin_importer_empty_key", "success", async () =>
+        {
+            const string guid = "10101010101010101010101010101010";
+            var root = CreateFixtureRoot("plugin-importer-empty-key");
+            var source = Path.Combine(root, "plugin.dll");
+            WriteBinary(source, 4 * 1024, 0x19);
+            WriteMeta(source, $$"""
+                fileFormatVersion: 2
+                guid: {{guid}}
+                PluginImporter:
+                  externalObjects: {}
+                  platformData:
+                  - first:
+                      : Platform
+                    second:
+                      enabled: 0
+                      settings:
+                        CPU: AnyCPU
+                """);
+            AddPairToManifest(
+                source,
+                "opaque",
+                "PluginImporter platform map with an empty key");
+
+            var outcome = await coordinator.ProcessAsync(
+                new AssetReadScenario("plugin_importer_empty_key", source),
+                CancellationToken.None).ConfigureAwait(false);
+            var differences = new List<string>();
+            Require(outcome.Success, "PluginImporter empty key was rejected.", differences);
+            Require(outcome.Node?.Guid == guid, "PluginImporter GUID was not retained.", differences);
+            Require(outcome.Node?.ExternalObjectEdges.Count == 0,
+                "Skipped PluginImporter platform data created an external edge.",
+                differences);
+            return Assertion("success", differences, new[] { outcome });
+        });
     }
 
     private Task<FixtureResult> RunStablePrefabAsync()
@@ -145,6 +185,11 @@ internal sealed class FixtureCorpus
                       fileID: 2100000
                       guid: {{blockTargetGuid}}
                       type: 2
+                  - first:
+                      type: "UnityEngine:Material"
+                      assembly: UnityEngine.CoreModule
+                      name: NullTarget
+                    second: {instanceID: 0}
                   defaultReferences:
                   - guid: {{decoyGuid}}
                 NonImporterData:
