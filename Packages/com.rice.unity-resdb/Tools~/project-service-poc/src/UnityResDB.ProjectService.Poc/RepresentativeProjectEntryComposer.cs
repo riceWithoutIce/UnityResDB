@@ -265,7 +265,7 @@ internal static class RepresentativeProjectEntryComposer
         var paths = new RepresentativeEntryCompositionPaths(options);
         paths.ValidateInputsAndOutput();
         var request = ReadRequest(paths.RequestPath);
-        var settings = ReadObservedSettings(
+        var observed = ReadObservedControl(
             paths.ProjectRoot,
             request.ExpectedProjectConfigurationSha256,
             request.Identity.PackageVersion);
@@ -273,8 +273,12 @@ internal static class RepresentativeProjectEntryComposer
             paths,
             request.ExpectedManifestSha256,
             request.EstimatedCandidateDatabaseBytes,
-            settings);
-        var evidence = CreateEvidence(request, settings, projection);
+            observed.Settings);
+        var evidence = CreateEvidence(
+            request,
+            observed.Settings,
+            observed.ExecutionProfile,
+            projection);
         WriteEntry(paths, evidence);
         return evidence;
     }
@@ -308,7 +312,7 @@ internal static class RepresentativeProjectEntryComposer
         }
     }
 
-    private static IndexWorkerAttemptSettingsHandoff ReadObservedSettings(
+    private static RepresentativeEntryObservedControl ReadObservedControl(
         string projectRoot,
         string expectedConfigurationSha256,
         string expectedPackageVersion)
@@ -349,7 +353,8 @@ internal static class RepresentativeProjectEntryComposer
                     "Representative entry v1 requires the observed automatic settings mode.");
             }
 
-            return settings;
+            var executionProfile = ProductionIndexJob.ObserveExecutionProfile(projectPaths);
+            return new RepresentativeEntryObservedControl(settings, executionProfile);
         }
         catch (ProjectServiceContractException)
         {
@@ -436,6 +441,7 @@ internal static class RepresentativeProjectEntryComposer
     private static RepresentativeProjectEntryEvidence CreateEvidence(
         RepresentativeEntryCompositionRequest request,
         IndexWorkerAttemptSettingsHandoff settings,
+        ProductionExecutionProfileSnapshot executionProfile,
         RepresentativeEntryDatasetProjection projection)
     {
         var captured = ParseUtc(request.CapturedUtc);
@@ -443,10 +449,10 @@ internal static class RepresentativeProjectEntryComposer
         var identity = request.Identity;
         var observedDeadline = checked((int)settings.DeadlineMilliseconds);
         var executionRequest = request.ExecutionProfile;
-        var limits = ProductionIndexJob.ObserveWorkerLimits();
+        var limits = executionProfile.Limits;
         var execution = new RepresentativeEntryExecutionProfile(
-            ProductionIndexJob.WorkerLimitsProfileId,
-            ProductionIndexJob.WorkerLimitsProfileVersion,
+            executionProfile.ProfileId,
+            executionProfile.ProfileVersion,
             executionRequest.LockedConfigurationSha256,
             ObservedConfigurationSha256: new string('0', 64),
             limits.ParserConcurrency,
@@ -1379,6 +1385,10 @@ internal static class RepresentativeProjectEntryComposer
         }
     }
 }
+
+internal sealed record RepresentativeEntryObservedControl(
+    IndexWorkerAttemptSettingsHandoff Settings,
+    ProductionExecutionProfileSnapshot ExecutionProfile);
 
 internal static class StrictJson
 {

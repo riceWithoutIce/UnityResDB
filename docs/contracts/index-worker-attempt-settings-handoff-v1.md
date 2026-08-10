@@ -1,6 +1,6 @@
 # Index Worker Attempt Settings Handoff v1
 
-Status: `ACCEPTED HANDOFF CONTRACT / REQUEST V2 AND GENERATED EXECUTION ROUTE INTEGRATED / PRODUCTION ACTIVATION NOT AUTHORIZED`
+Status: `ACCEPTED HANDOFF CONTRACT / RETAINED BY REQUEST V3 / GENERATED EXECUTION ROUTE INTEGRATED / PRODUCTION ACTIVATION NOT AUTHORIZED`
 
 Contract identity:
 `resdb-index-worker-attempt-settings-v1`
@@ -15,6 +15,8 @@ validated v4 profile. It does not by itself authorize document-range execution.
 The historical `resdb-index-worker-request-v1` remains unchanged. Its successor
 `resdb-index-worker-request-v2` carries exactly one handoff object; a running
 job never re-reads mutable settings to alter an existing attempt.
+`resdb-index-worker-request-v3` retains that exact handoff and additionally pins
+the independently versioned production execution profile.
 
 ## Identity
 

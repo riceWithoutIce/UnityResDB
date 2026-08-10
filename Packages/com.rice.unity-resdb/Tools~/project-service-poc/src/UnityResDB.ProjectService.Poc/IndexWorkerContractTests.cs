@@ -57,6 +57,7 @@ internal static class IndexWorkerContractTests
             ("v4_summary_is_bounded_and_order_independent", V4SummaryBoundedAsync),
             ("status_observers_allow_atomic_heartbeat_replace", StatusObserversAllowReplaceAsync),
             ("worker_manifest_reader_provider_aggregator_publication", FirstPublicationAsync),
+            ("execution_profile_snapshot_rejects_hash_drift", ExecutionProfileHashDriftAsync),
             ("replacement_keeps_old_reader_pinned", ReplacementKeepsOldReaderPinnedAsync),
             ("one_worker_launch_gate_and_cancellation", OneWorkerLaunchGateAndCancellationAsync),
             ("hard_pressure_rolls_back_and_preserves_active", HardPressurePreservesActiveAsync),
@@ -86,6 +87,27 @@ internal static class IndexWorkerContractTests
             context.Observation ?? new IndexWorkerIntegrationObservation(
                 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
                 false, false, false, false, false, 0));
+    }
+
+    private static Task ExecutionProfileHashDriftAsync(IndexWorkerContractContext context)
+    {
+        var request = context.CreateRequest(
+            "worker-profile-drift",
+            context.Manifest!,
+            context.DefaultLimits());
+        request = request with
+        {
+            ExecutionProfile = request.ExecutionProfile with
+            {
+                ConfigurationSha256 = new string('0', 64)
+            }
+        };
+        var exception = RequireThrows<ProjectServiceContractException>(
+            () => request.Validate(context.Paths));
+        Require(exception.Code == "production_profile_hash_mismatch" &&
+            !File.Exists(new IndexWorkerPaths(context.Paths, request.JobId).RequestPath),
+            "A drifted execution profile crossed request validation.");
+        return Task.CompletedTask;
     }
 
     private static Task AttemptSettingsIdentitiesAsync(IndexWorkerContractContext context)
@@ -2105,7 +2127,7 @@ internal static class IndexWorkerContractTests
                     Failure: null),
                 new[] { SourceBinding },
                 CreateAttemptSettings(),
-                limits,
+                ProductionExecutionProfileSnapshot.CreatePoc(limits),
                 RequireCompleteCandidate: true);
         }
 

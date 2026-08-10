@@ -447,7 +447,7 @@ internal static class RepresentativeProjectEntryContractTests
                     RuntimeVersion: "0.3.0-preview.1",
                     RuntimeIdentity,
                     RuntimeIdentity,
-                    WorkerRequestSchema: "resdb-index-worker-request-v2",
+                    WorkerRequestSchema: "resdb-index-worker-request-v3",
                     SettingsSchema:
                         "unity-yaml-document-range-v4-user-settings-schema/v1",
                     SettingsIdentity,

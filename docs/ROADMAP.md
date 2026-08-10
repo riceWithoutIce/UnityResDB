@@ -560,8 +560,9 @@ source-read amplification 从约 `2.30` 增至 `2.40`，独立 integrity lane �
 正确性证据触发它。
 
 用户设置 storage/schema、effective candidate 合成、Unity Window 与生成/EditMode 覆盖已经完成；
-`resdb-index-worker-request-v2` 也已在 Manifest 工作前固定设置 hash、epoch 与独立的 effective-profile
-hash。automatic admission、planning、单 session gate、integrity/reduction、单次原子 Provider attempt
+`resdb-index-worker-request-v3` 已在 Manifest 工作前同时固定 execution profile 的 ID/version/hash/epoch/完整
+limits 快照，以及 settings hash/epoch 与独立的 effective-profile hash。automatic admission、planning、
+单 session gate、integrity/reduction、单次原子 Provider attempt
 与有界收据现已接入 Worker：`off`、`manual_only`、阈值以下和 Provider capability 未授权均保留普通
 路线且不启动 v4 Parser；一旦准入，planning、执行、取消、cleanup、receipt 或 Aggregator 失败均以
 零 v4 Facts 终止 Worker，不允许退回普通 Parser。`resdb-index-worker-result-v2` 只携带固定形状的

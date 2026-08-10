@@ -131,6 +131,20 @@ internal static class ProductionHostContractTests
                 .GetResult();
             Require(result.Published && result.State == IndexWorkerTerminalState.Published,
                 "The production scan did not publish one complete immutable generation.");
+            var request = IndexWorkerProtocol.ReadRequest(
+                paths,
+                new IndexWorkerPaths(paths, result.JobId).RequestPath);
+            var registered = ProductionExecutionProfileRegistry.Package.Resolve(
+                ProductionExecutionProfileRegistry.BootstrapProfileId,
+                ProductionExecutionProfileRegistry.BootstrapProfileVersion);
+            Require(request.Schema == "resdb-index-worker-request-v3" &&
+                request.ExecutionProfile.ProfileId == registered.ProfileId &&
+                request.ExecutionProfile.ProfileVersion == registered.ProfileVersion &&
+                request.ExecutionProfile.ConfigurationSha256 ==
+                    registered.ComputeConfigurationSha256() &&
+                request.ExecutionProfile.ActivationEpoch == 0 &&
+                request.Limits == registered.Limits,
+                "Production request did not pin the active package execution profile.");
             activeGeneration = result.Generation;
         }
 

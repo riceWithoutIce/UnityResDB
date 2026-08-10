@@ -32,8 +32,8 @@ The composer may only:
 - read and validate the project-local Project Control configuration and
   parallel-settings handoff used by the production Worker route;
 - derive the sanitized dataset and routing projection;
-- read the immutable production Worker limits and compute their observed
-  execution-profile hash;
+- resolve the same active package-registered production execution profile used
+  by request-v3 creation and compute the entry's observed execution-profile hash;
 - compute the dataset aggregate lock;
 - compute exact required memory/disk and nonnegative remaining headroom;
 - add the reviewed freshness duration to `captured_utc`; and
@@ -159,11 +159,11 @@ including its expected document-range deadline and maximum session spill. The
 composer first recomputes that canonical hash and rejects an incoherent request.
 
 The generated entry's execution fields are observations, not copies of those
-locked values. The composer reads the same immutable `ProductionIndexJob`
-Worker limits used to create production requests, and obtains the observed
-document-range deadline and maximum session spill from the validated effective
-settings profile. It computes the observed canonical profile hash while
-retaining the reviewed locked hash. Any difference remains an
+locked values. The composer resolves the same project-local active binding and
+package registry used by production request-v3 creation, and obtains the
+observed document-range deadline and maximum session spill from the validated
+effective settings profile. It computes the observed canonical entry-profile
+hash while retaining the reviewed locked hash. Any difference remains an
 `execution_profile_drift` preflight result.
 
 This split is mandatory: for example, the current production 4 GiB total-input

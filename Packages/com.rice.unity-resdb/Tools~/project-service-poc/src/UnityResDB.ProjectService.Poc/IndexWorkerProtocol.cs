@@ -355,10 +355,13 @@ internal sealed record IndexWorkerRequest(
     IndexWorkerManifestReceipt ManifestReceipt,
     IReadOnlyList<IndexWorkerSourceRoot> SourceRoots,
     IndexWorkerAttemptSettingsHandoff AttemptSettings,
-    IndexWorkerLimits Limits,
+    ProductionExecutionProfileSnapshot ExecutionProfile,
     bool RequireCompleteCandidate)
 {
-    public const string ExpectedSchema = "resdb-index-worker-request-v2";
+    public const string ExpectedSchema = "resdb-index-worker-request-v3";
+
+    [JsonIgnore]
+    public IndexWorkerLimits Limits => ExecutionProfile.Limits;
 
     public void Validate(ProjectServicePaths paths)
     {
@@ -375,9 +378,13 @@ internal sealed record IndexWorkerRequest(
         ArgumentNullException.ThrowIfNull(ManifestReceipt);
         ArgumentNullException.ThrowIfNull(SourceRoots);
         ArgumentNullException.ThrowIfNull(AttemptSettings);
-        ArgumentNullException.ThrowIfNull(Limits);
+        ArgumentNullException.ThrowIfNull(ExecutionProfile);
         AttemptSettings.Validate();
-        Limits.Validate();
+        ExecutionProfile.Validate();
+        if (paths.IsProduction)
+        {
+            ProductionExecutionProfileRegistry.Package.RequireRegistered(ExecutionProfile);
+        }
         IndexWorkerProtocol.RequireRunOwnedPath(paths, ManifestDescriptorPath);
         if (!File.Exists(ManifestDescriptorPath))
         {

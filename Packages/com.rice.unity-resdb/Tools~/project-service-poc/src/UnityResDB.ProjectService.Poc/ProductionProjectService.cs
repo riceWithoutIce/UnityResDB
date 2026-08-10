@@ -317,10 +317,6 @@ internal static class ProductionProjectServiceHost
 internal static class ProductionIndexJob
 {
     internal const int MaximumMetaBytesForScanner = 4 * 1024 * 1024;
-    internal const string WorkerLimitsProfileId =
-        ProductionExecutionProfileRegistry.BootstrapProfileId;
-    internal const int WorkerLimitsProfileVersion =
-        ProductionExecutionProfileRegistry.BootstrapProfileVersion;
 
     private static readonly ManifestStoreOptions ManifestOptions = new(
         new ExternalSortOptions(
@@ -328,11 +324,11 @@ internal static class ProductionIndexJob
             MaximumMergeFanIn: 8,
             MaximumRecordBytes: 256 * 1024));
 
-    internal static IndexWorkerLimits ObserveWorkerLimits()
+    internal static ProductionExecutionProfileSnapshot ObserveExecutionProfile(
+        ProjectServicePaths paths)
     {
-        return ProductionExecutionProfileRegistry.Package.Resolve(
-            ProductionExecutionProfileRegistry.BootstrapProfileId,
-            ProductionExecutionProfileRegistry.BootstrapProfileVersion).Limits;
+        ArgumentNullException.ThrowIfNull(paths);
+        return new ProductionExecutionProfileStore(paths).ObserveActive();
     }
 
     public static async Task<IndexWorkerResult> RunAsync(
@@ -357,6 +353,8 @@ internal static class ProductionIndexJob
                 "index_worker_recovery_pending",
                 "A recovered Index Worker request has no terminal result yet.");
         }
+
+        var executionProfile = ObserveExecutionProfile(paths);
 
         var attemptSettings = new IndexWorkerAttemptSettingsStore(paths)
             .LoadOrDefault(configuration.ProjectId);
@@ -397,7 +395,7 @@ internal static class ProductionIndexJob
             receipt,
             roots.Select(value => value.Binding).ToArray(),
             attemptSettings,
-            ObserveWorkerLimits(),
+            executionProfile,
             RequireCompleteCandidate: true);
         return await new IndexWorkerLauncher(paths, assemblyPath)
             .ExecuteAsync(request, cancellationToken)

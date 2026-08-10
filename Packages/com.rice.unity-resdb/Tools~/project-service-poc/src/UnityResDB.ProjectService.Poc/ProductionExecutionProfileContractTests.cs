@@ -52,9 +52,8 @@ internal static class ProductionExecutionProfileContractTests
             "Package profile serialization was not compact and deterministic.");
         Require(IndexWorkerProtocol.IsLowerHex(hash, 64),
             "Package profile hash was not lowercase SHA-256.");
-        Require(profile.ProfileId == ExternalControlProtocol.LimitsProfile &&
-            profile.Limits == ProductionIndexJob.ObserveWorkerLimits(),
-            "Production Worker limits diverged from the package registry.");
+        Require(profile.ProfileId == ExternalControlProtocol.LimitsProfile,
+            "Project configuration bootstrap identity diverged from the package registry.");
     }
 
     private static void RegistryRejectsDuplicates()

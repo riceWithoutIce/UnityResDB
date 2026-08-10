@@ -31,8 +31,8 @@ a Parser, and it never emits paths, hashes, or dataset identity on the console.
 
 The non-source-reading `representative-compose-entry` command verifies one
 locked dataset, reads the project-local production configuration and parallel
-settings plus the immutable production Worker limits, and joins them with a
-strict reviewed composition request. It derives the sanitized
+settings plus the active package-registered production execution profile, and
+joins them with a strict reviewed composition request. It derives the sanitized
 Provider/routing/lane projection, locked-versus-observed profile hashes, exact
 resource arithmetic, and freshness expiry, then atomically publishes a new
 `entry.json`.
@@ -144,9 +144,9 @@ capture directory:
 
 Exit `0` means an entry was published; exit `1` means no trustworthy entry was
 published. Composition success is not a readiness decision. Locked/observed
-drift, a lane estimate above 32, the current 4 GiB Worker input limit, resource
-pressure, or incomplete authorization remain visible to preflight. The command
-does not overwrite an existing entry or print private identities and totals.
+drift, a lane estimate above 32, active-profile input capacity, resource pressure,
+or incomplete authorization remain visible to preflight. The command does not
+overwrite an existing entry or print private identities and totals.
 
 Invoke preflight only with project-local evidence and result paths:
 

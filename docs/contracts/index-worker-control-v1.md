@@ -1,11 +1,12 @@
 # Index Worker Control v1 Contract
 
-Status: accepted Integration B Worker baseline; request-v2 document-range route
-connected with generated contract coverage.
+Status: accepted Integration B Worker baseline; request-v3 execution-profile
+and document-range route connected with generated contract coverage.
 
-The v1 request envelope is retained as historical protocol. Document-range
-settings integration uses the required handoff in
-`resdb-index-worker-request-v2`; see
+The v1 and v2 request envelopes are retained as historical protocols.
+Document-range settings integration first added the required handoff in
+`resdb-index-worker-request-v2`; request v3 retains it and adds the immutable
+production execution profile; see
 [Index Worker Attempt Settings Handoff v1](index-worker-attempt-settings-handoff-v1.md).
 
 This contract freezes how one project-local Project Service launches and
@@ -41,7 +42,7 @@ and the first full job still require the visible Unity Window control surface.
 The service writes one immutable canonical request:
 
 ```text
-resdb-index-worker-request-v2
+resdb-index-worker-request-v3
 ```
 
 It binds:
@@ -54,14 +55,17 @@ It binds:
 - an exact logical-to-physical binding for every Manifest root;
 - one validated, immutable attempt-settings handoff with independent settings
   and effective-profile hashes plus the pinned settings epoch;
-- Parser, queue, FactBatch, input-byte, Working Set, available-memory,
-  elapsed-time, heartbeat, and test-delay bounds; and
+- one registered execution-profile ID, version, canonical hash, activation
+  epoch, and complete Parser, queue, FactBatch, input-byte, Working Set,
+  available-memory, elapsed-time, heartbeat, and test-delay bounds; and
 - whether publication requires `valid_complete` rather than
   `valid_degraded`.
 
-Unknown members, alternate casing, noncanonical JSON, missing final LF,
-oversized controls, incomplete receipts, and mismatched plan or Manifest
-identities fail closed.
+Before source access, the parent and production child both recompute the profile
+hash and require the exact package registry tuple. Unknown members, alternate
+casing, noncanonical JSON, missing final LF, oversized controls, unregistered or
+drifted profiles, incomplete receipts, and mismatched plan or Manifest identities
+fail closed.
 
 The Worker atomically replaces one status document:
 

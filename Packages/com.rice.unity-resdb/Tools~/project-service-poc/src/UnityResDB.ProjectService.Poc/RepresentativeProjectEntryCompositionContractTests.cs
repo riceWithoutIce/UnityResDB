@@ -631,10 +631,13 @@ internal static class RepresentativeProjectEntryCompositionContractTests
             int? maximumWorkerCpuMillicores = null,
             int? maximumElapsedMilliseconds = null)
         {
-            var limits = ProductionIndexJob.ObserveWorkerLimits();
+            var registered = ProductionExecutionProfileRegistry.Package.Resolve(
+                ProductionExecutionProfileRegistry.BootstrapProfileId,
+                ProductionExecutionProfileRegistry.BootstrapProfileVersion);
+            var limits = registered.Limits;
             var profile = new RepresentativeEntryExecutionProfile(
-                ProductionIndexJob.WorkerLimitsProfileId,
-                ProductionIndexJob.WorkerLimitsProfileVersion,
+                registered.ProfileId,
+                registered.ProfileVersion,
                 LockedConfigurationSha256: new string('0', 64),
                 ObservedConfigurationSha256: new string('0', 64),
                 limits.ParserConcurrency,

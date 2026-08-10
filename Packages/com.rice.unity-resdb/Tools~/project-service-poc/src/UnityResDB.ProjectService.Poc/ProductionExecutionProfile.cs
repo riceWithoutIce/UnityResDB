@@ -100,7 +100,10 @@ internal sealed record ProductionExecutionProfileSnapshot(
 
     public void Validate()
     {
-        if (ActivationEpoch is < 0 or > ProductionExecutionProfileDocument.MaximumSafeInteger ||
+        ArgumentNullException.ThrowIfNull(Limits);
+        if (!ProductionExecutionProfileProtocol.IsProfileId(ProfileId) ||
+            ProfileVersion is < 1 or > ProductionExecutionProfileDocument.MaximumProfileVersion ||
+            ActivationEpoch is < 0 or > ProductionExecutionProfileDocument.MaximumSafeInteger ||
             !IndexWorkerProtocol.IsLowerHex(ConfigurationSha256, 64))
         {
             throw new ProjectServiceContractException(
@@ -108,16 +111,39 @@ internal sealed record ProductionExecutionProfileSnapshot(
                 "Production execution profile snapshot identity is invalid.");
         }
 
-        Document.Validate();
+        Limits.Validate();
         if (!string.Equals(
                 ConfigurationSha256,
-                Document.ComputeConfigurationSha256(),
+                ComputeEmbeddedConfigurationSha256(),
                 StringComparison.Ordinal))
         {
             throw new ProjectServiceContractException(
                 "production_profile_hash_mismatch",
                 "Production execution profile snapshot hash does not match its limits.");
         }
+    }
+
+    public static ProductionExecutionProfileSnapshot CreatePoc(IndexWorkerLimits limits)
+    {
+        ArgumentNullException.ThrowIfNull(limits);
+        var snapshot = new ProductionExecutionProfileSnapshot(
+            "contract_fixture",
+            1,
+            new string('0', 64),
+            0,
+            limits);
+        snapshot = snapshot with
+        {
+            ConfigurationSha256 = snapshot.ComputeEmbeddedConfigurationSha256()
+        };
+        snapshot.Validate();
+        return snapshot;
+    }
+
+    private string ComputeEmbeddedConfigurationSha256()
+    {
+        return ProductionExecutionProfileProtocol.ComputeSha256(
+            ProductionExecutionProfileProtocol.SerializeCanonical(Document));
     }
 }
 

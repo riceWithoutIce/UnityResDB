@@ -709,7 +709,7 @@ internal static class RepresentativeProjectEntryHarness
         Require(IsLowerHex(value.ObservedProductCommit, 40) ||
             IsLowerHex(value.ObservedProductCommit, 64));
         Require(IsVersion(value.PackageVersion) && IsVersion(value.RuntimeVersion));
-        Require(value.WorkerRequestSchema == "resdb-index-worker-request-v2");
+        Require(value.WorkerRequestSchema == "resdb-index-worker-request-v3");
         Require(value.SettingsSchema ==
             "unity-yaml-document-range-v4-user-settings-schema/v1");
         Require(value.LockedSettingsProfileEpoch >= 0 &&

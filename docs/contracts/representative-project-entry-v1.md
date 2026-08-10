@@ -69,7 +69,7 @@ The evidence binds four identity groups:
 Each drift-sensitive value has independently locked and observed fields. Every
 pair must match byte-for-byte. Hashes are lowercase SHA-256 except the source
 commit, which may be a lowercase 40- or 64-hex VCS object identity. The Worker
-request schema is exactly `resdb-index-worker-request-v2` and the settings
+request schema is exactly `resdb-index-worker-request-v3` and the settings
 schema is exactly
 `unity-yaml-document-range-v4-user-settings-schema/v1`.
 

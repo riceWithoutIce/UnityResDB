@@ -151,7 +151,7 @@
         "runtime_version": { "$ref": "#/$defs/version" },
         "locked_runtime_manifest_sha256": { "$ref": "#/$defs/sha256" },
         "observed_runtime_manifest_sha256": { "$ref": "#/$defs/sha256" },
-        "worker_request_schema": { "const": "resdb-index-worker-request-v2" },
+        "worker_request_schema": { "const": "resdb-index-worker-request-v3" },
         "settings_schema": { "const": "unity-yaml-document-range-v4-user-settings-schema/v1" },
         "locked_settings_configuration_sha256": { "$ref": "#/$defs/sha256" },
         "observed_settings_configuration_sha256": { "$ref": "#/$defs/sha256" },
