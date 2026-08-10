@@ -317,8 +317,10 @@ internal static class ProductionProjectServiceHost
 internal static class ProductionIndexJob
 {
     internal const int MaximumMetaBytesForScanner = 4 * 1024 * 1024;
-    internal const string WorkerLimitsProfileId = ExternalControlProtocol.LimitsProfile;
-    internal const int WorkerLimitsProfileVersion = 1;
+    internal const string WorkerLimitsProfileId =
+        ProductionExecutionProfileRegistry.BootstrapProfileId;
+    internal const int WorkerLimitsProfileVersion =
+        ProductionExecutionProfileRegistry.BootstrapProfileVersion;
 
     private static readonly ManifestStoreOptions ManifestOptions = new(
         new ExternalSortOptions(
@@ -326,34 +328,11 @@ internal static class ProductionIndexJob
             MaximumMergeFanIn: 8,
             MaximumRecordBytes: 256 * 1024));
 
-    private static readonly IndexWorkerLimits WorkerLimits = new(
-        ParserConcurrency: 2,
-        AggregatorChannelCapacity: 16,
-        MaximumOpenAttempts: 4,
-        MaximumFactCountPerBatch: 512,
-        MaximumFactBytesPerBatch: 512 * 1024,
-        MaximumTargetCatalogEntriesPerBatch: 512,
-        MaximumTargetCatalogBytesPerBatch: 512 * 1024,
-        MaximumInputBytes: 4L * 1024 * 1024 * 1024,
-        MaximumSourceBytes: 4L * 1024 * 1024 * 1024,
-        MaximumWorkingSetBytes: 2L * 1024 * 1024 * 1024,
-        MinimumAvailableMemoryBytes: 512L * 1024 * 1024,
-        MaximumWorkerCpuMilliCores: 0,
-        CpuSampleWindowMilliseconds: 30_000,
-        MinimumLaunchDiskBytes: 0,
-        MinimumAvailableDiskBytes: 0,
-        MaximumCandidateDatabaseBytes: 4L * 1024 * 1024 * 1024,
-        FullBuildTargetMilliseconds: 5 * 60 * 1000,
-        MaximumElapsedMilliseconds: 5 * 60 * 1000,
-        YamlFileTimeoutMilliseconds: 0,
-        HeartbeatIntervalMilliseconds: 250,
-        CancellationGraceMilliseconds: 5_000,
-        ArtificialFileDelayMilliseconds: 0);
-
     internal static IndexWorkerLimits ObserveWorkerLimits()
     {
-        WorkerLimits.Validate();
-        return WorkerLimits;
+        return ProductionExecutionProfileRegistry.Package.Resolve(
+            ProductionExecutionProfileRegistry.BootstrapProfileId,
+            ProductionExecutionProfileRegistry.BootstrapProfileVersion).Limits;
     }
 
     public static async Task<IndexWorkerResult> RunAsync(
@@ -418,7 +397,7 @@ internal static class ProductionIndexJob
             receipt,
             roots.Select(value => value.Binding).ToArray(),
             attemptSettings,
-            WorkerLimits,
+            ObserveWorkerLimits(),
             RequireCompleteCandidate: true);
         return await new IndexWorkerLauncher(paths, assemblyPath)
             .ExecuteAsync(request, cancellationToken)
