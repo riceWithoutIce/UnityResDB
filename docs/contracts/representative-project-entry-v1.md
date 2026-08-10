@@ -186,6 +186,11 @@ hardcoded by this entry contract except protocol/schema bounds and the 32-lane
 engine capacity. A reviewed execution profile may evolve independently, but a
 drifted profile cannot reuse an earlier entry record.
 
+The full-build target, hard elapsed value, and ordinary YAML timeout each have
+a protocol ceiling of `7200000` milliseconds so the entry can represent the
+same registered production profile as request-v3. The independently configured
+document-range deadline retains its narrower `599999` millisecond ceiling.
+
 Preflight requires:
 
 - source plus meta bytes at or below `maximum_input_bytes`;

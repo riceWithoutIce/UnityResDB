@@ -245,6 +245,8 @@ internal sealed class ProductionExecutionProfileRegistry
 {
     public const string BootstrapProfileId = "acceptance_pending";
     public const int BootstrapProfileVersion = 1;
+    public const string DevelopmentValidationProfileId = "development_validation";
+    public const int DevelopmentValidationProfileVersion = 1;
 
     private readonly IReadOnlyDictionary<(string Id, int Version),
         ProductionExecutionProfileDocument> profiles;
@@ -280,33 +282,8 @@ internal sealed class ProductionExecutionProfileRegistry
     public static ProductionExecutionProfileRegistry Package { get; } = new(
         new[]
         {
-            new ProductionExecutionProfileDocument(
-                ProductionExecutionProfileDocument.ExpectedSchema,
-                BootstrapProfileId,
-                BootstrapProfileVersion,
-                new IndexWorkerLimits(
-                    ParserConcurrency: 2,
-                    AggregatorChannelCapacity: 16,
-                    MaximumOpenAttempts: 4,
-                    MaximumFactCountPerBatch: 512,
-                    MaximumFactBytesPerBatch: 512 * 1024,
-                    MaximumTargetCatalogEntriesPerBatch: 512,
-                    MaximumTargetCatalogBytesPerBatch: 512 * 1024,
-                    MaximumInputBytes: 4L * 1024 * 1024 * 1024,
-                    MaximumSourceBytes: 4L * 1024 * 1024 * 1024,
-                    MaximumWorkingSetBytes: 2L * 1024 * 1024 * 1024,
-                    MinimumAvailableMemoryBytes: 512L * 1024 * 1024,
-                    MaximumWorkerCpuMilliCores: 0,
-                    CpuSampleWindowMilliseconds: 30_000,
-                    MinimumLaunchDiskBytes: 0,
-                    MinimumAvailableDiskBytes: 0,
-                    MaximumCandidateDatabaseBytes: 4L * 1024 * 1024 * 1024,
-                    FullBuildTargetMilliseconds: 5 * 60 * 1000,
-                    MaximumElapsedMilliseconds: 5 * 60 * 1000,
-                    YamlFileTimeoutMilliseconds: 0,
-                    HeartbeatIntervalMilliseconds: 250,
-                    CancellationGraceMilliseconds: 5_000,
-                    ArtificialFileDelayMilliseconds: 0))
+            CreateBootstrapProfile(),
+            CreateDevelopmentValidationProfile()
         });
 
     public ProductionExecutionProfileDocument Resolve(string profileId, int profileVersion)
@@ -357,6 +334,57 @@ internal sealed class ProductionExecutionProfileRegistry
                 "production_profile_hash_mismatch",
                 "Pinned production execution profile differs from the package registry.");
         }
+    }
+
+    private static ProductionExecutionProfileDocument CreateBootstrapProfile()
+    {
+        return new ProductionExecutionProfileDocument(
+            ProductionExecutionProfileDocument.ExpectedSchema,
+            BootstrapProfileId,
+            BootstrapProfileVersion,
+            CreateBootstrapLimits());
+    }
+
+    private static ProductionExecutionProfileDocument CreateDevelopmentValidationProfile()
+    {
+        return new ProductionExecutionProfileDocument(
+            ProductionExecutionProfileDocument.ExpectedSchema,
+            DevelopmentValidationProfileId,
+            DevelopmentValidationProfileVersion,
+            CreateBootstrapLimits() with
+            {
+                MaximumInputBytes = 128L * 1024 * 1024 * 1024,
+                MaximumCandidateDatabaseBytes = 8L * 1024 * 1024 * 1024,
+                FullBuildTargetMilliseconds = 30 * 60 * 1000,
+                MaximumElapsedMilliseconds = 2 * 60 * 60 * 1000
+            });
+    }
+
+    private static IndexWorkerLimits CreateBootstrapLimits()
+    {
+        return new IndexWorkerLimits(
+            ParserConcurrency: 2,
+            AggregatorChannelCapacity: 16,
+            MaximumOpenAttempts: 4,
+            MaximumFactCountPerBatch: 512,
+            MaximumFactBytesPerBatch: 512 * 1024,
+            MaximumTargetCatalogEntriesPerBatch: 512,
+            MaximumTargetCatalogBytesPerBatch: 512 * 1024,
+            MaximumInputBytes: 4L * 1024 * 1024 * 1024,
+            MaximumSourceBytes: 4L * 1024 * 1024 * 1024,
+            MaximumWorkingSetBytes: 2L * 1024 * 1024 * 1024,
+            MinimumAvailableMemoryBytes: 512L * 1024 * 1024,
+            MaximumWorkerCpuMilliCores: 0,
+            CpuSampleWindowMilliseconds: 30_000,
+            MinimumLaunchDiskBytes: 0,
+            MinimumAvailableDiskBytes: 0,
+            MaximumCandidateDatabaseBytes: 4L * 1024 * 1024 * 1024,
+            FullBuildTargetMilliseconds: 5 * 60 * 1000,
+            MaximumElapsedMilliseconds: 5 * 60 * 1000,
+            YamlFileTimeoutMilliseconds: 0,
+            HeartbeatIntervalMilliseconds: 250,
+            CancellationGraceMilliseconds: 5_000,
+            ArtificialFileDelayMilliseconds: 0);
     }
 }
 

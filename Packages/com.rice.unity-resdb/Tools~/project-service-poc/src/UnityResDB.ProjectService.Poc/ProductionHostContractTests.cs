@@ -120,6 +120,8 @@ internal static class ProductionHostContractTests
                     .ResourceClass == "code_target",
                 "A MonoScript did not remain an identity-only target.");
 
+            var activated = ActivateDevelopmentExecutionProfile();
+
             var result = ProductionIndexJob.RunAsync(
                     paths,
                     configuration,
@@ -135,14 +137,15 @@ internal static class ProductionHostContractTests
                 paths,
                 new IndexWorkerPaths(paths, result.JobId).RequestPath);
             var registered = ProductionExecutionProfileRegistry.Package.Resolve(
-                ProductionExecutionProfileRegistry.BootstrapProfileId,
-                ProductionExecutionProfileRegistry.BootstrapProfileVersion);
+                ProductionExecutionProfileRegistry.DevelopmentValidationProfileId,
+                ProductionExecutionProfileRegistry.DevelopmentValidationProfileVersion);
             Require(request.Schema == "resdb-index-worker-request-v3" &&
+                request.ExecutionProfile == activated &&
                 request.ExecutionProfile.ProfileId == registered.ProfileId &&
                 request.ExecutionProfile.ProfileVersion == registered.ProfileVersion &&
                 request.ExecutionProfile.ConfigurationSha256 ==
                     registered.ComputeConfigurationSha256() &&
-                request.ExecutionProfile.ActivationEpoch == 0 &&
+                request.ExecutionProfile.ActivationEpoch == 1 &&
                 request.Limits == registered.Limits,
                 "Production request did not pin the active package execution profile.");
             activeGeneration = result.Generation;
@@ -200,6 +203,23 @@ internal static class ProductionHostContractTests
 
                 Thread.Sleep(50);
             }
+        }
+
+        private ProductionExecutionProfileSnapshot ActivateDevelopmentExecutionProfile()
+        {
+            var coordinator = new ProjectServiceCoordinator(
+                initialized: true,
+                hasCompleteActiveIndex: true);
+            Require(coordinator.TryStart(ServiceStartOrigin.EditorOpened),
+                "The production fixture could not enter the idle service state.");
+            var result = new ProductionExecutionProfileStore(paths).Activate(
+                coordinator.Snapshot(),
+                ProductionExecutionProfileRegistry.DevelopmentValidationProfileId,
+                ProductionExecutionProfileRegistry.DevelopmentValidationProfileVersion);
+            Require(result.Disposition == "activated" &&
+                result.Snapshot.ActivationEpoch == 1,
+                "The production fixture did not publish the development binding.");
+            return result.Snapshot;
         }
 
         private JsonElement CallStatusWithRetry(

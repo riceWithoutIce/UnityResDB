@@ -166,10 +166,16 @@ effective settings profile. It computes the observed canonical entry-profile
 hash while retaining the reviewed locked hash. Any difference remains an
 `execution_profile_drift` preflight result.
 
-This split is mandatory: for example, the current production 4 GiB total-input
-limit remains 4 GiB in generated evidence even when a reviewed replacement
-profile proposes a larger value. The composer cannot activate that replacement
-or report it as observed before the production route actually uses it.
+This split is mandatory: for example, while the bootstrap tuple is active, its
+4 GiB total-input limit remains 4 GiB in generated evidence even when a reviewed
+replacement profile proposes a larger value. The composer cannot activate that
+replacement or report it as observed before the production route actually uses
+it.
+
+The request and generated entry accept the same `7200000` millisecond ceiling
+for full-build target, hard elapsed time, and ordinary YAML timeout as the
+production-profile and request-v3 protocols. The document-range deadline keeps
+its separate `599999` millisecond ceiling.
 
 The exact resource requirements are:
 

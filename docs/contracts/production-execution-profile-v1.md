@@ -57,9 +57,21 @@ The registry must:
 - return `production_profile_unknown`, `production_profile_invalid`, or
   `production_profile_hash_mismatch` rather than selecting another profile.
 
-The initial registry contains the existing `acceptance_pending/v1` values
-without changing their behavior. Later development or production profiles are
-new immutable tuples, not edits to this baseline.
+The package registry currently contains these immutable tuples:
+
+| Tuple | Configuration SHA-256 | Input | Source | Candidate database | Build target | Hard elapsed |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| `acceptance_pending/v1` | `7aa849f1f125fed55f10cd03f96c08c4c3908bc66933eb16f565db9774319043` | 4 GiB | 4 GiB | 4 GiB | 5 min | 5 min |
+| `development_validation/v1` | `f3ba4c90ae76950ec804ae4f40a74d0c661a69f62f6ef51689b3090eebc0a9b9` | 128 GiB | 4 GiB | 8 GiB | 30 min | 2 h |
+
+All other limits in `development_validation/v1` are byte-equivalent to the
+baseline. In particular, the single-source limit remains 4 GiB and the Working
+Set limit remains 2 GiB. The development tuple is registered but not active by
+default. Missing generated state still selects `acceptance_pending/v1` at epoch
+`0`; registration alone never changes that selection.
+
+Later development or production profiles are new immutable tuples, not edits
+to either registered tuple.
 
 ## 4. Active binding
 
@@ -187,6 +199,14 @@ Relaxation does not remove:
 Observed elapsed time, peak memory, database bytes, and failure reasons are
 recorded during the canary. Production limits are calibrated only after the
 complete route has produced trustworthy measurements.
+
+`development_validation/v1` applies this policy narrowly: it raises cumulative
+input, candidate database, build target, and hard elapsed time only. It does not
+raise the single-source limit, Working Set, Parser concurrency, open-attempt,
+queue, batch, CPU, disk, heartbeat, cancellation, or artificial-delay bounds.
+It is intended only to close and measure the complete development route. It is
+not selected automatically, and this contract does not itself provide a CLI,
+Unity Window, Service command, or MCP activation surface.
 
 ## 9. Non-goals
 

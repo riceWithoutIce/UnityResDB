@@ -4,11 +4,17 @@ namespace Rice.UnityResDB.ProjectService;
 
 internal static class ProductionExecutionProfileContractTests
 {
+    private const string BootstrapConfigurationSha256 =
+        "7aa849f1f125fed55f10cd03f96c08c4c3908bc66933eb16f565db9774319043";
+    private const string DevelopmentValidationConfigurationSha256 =
+        "f3ba4c90ae76950ec804ae4f40a74d0c661a69f62f6ef51689b3090eebc0a9b9";
+
     public static IReadOnlyList<ContractFixtureResult> Run(ProjectServicePaths suitePaths)
     {
         return new[]
         {
             RunOne("production_profile_registry_is_canonical", RegistryIsCanonical),
+            RunOne("production_profile_development_limits_are_scoped", DevelopmentLimitsAreScoped),
             RunOne("production_profile_registry_rejects_duplicates", RegistryRejectsDuplicates),
             RunOne("production_profile_bootstrap_is_epoch_zero", () => BootstrapIsEpochZero(suitePaths)),
             RunOne("production_profile_activation_is_atomic", () => ActivationIsAtomic(suitePaths)),
@@ -42,17 +48,29 @@ internal static class ProductionExecutionProfileContractTests
 
     private static void RegistryIsCanonical()
     {
-        var profile = ProductionExecutionProfileRegistry.Package.Resolve(
+        var bootstrap = ProductionExecutionProfileRegistry.Package.Resolve(
             ProductionExecutionProfileRegistry.BootstrapProfileId,
             ProductionExecutionProfileRegistry.BootstrapProfileVersion);
-        var first = profile.ToCanonicalBytes();
-        var second = profile.ToCanonicalBytes();
-        var hash = profile.ComputeConfigurationSha256();
-        Require(first.SequenceEqual(second) && first[^1] != (byte)'\n',
-            "Package profile serialization was not compact and deterministic.");
-        Require(IndexWorkerProtocol.IsLowerHex(hash, 64),
-            "Package profile hash was not lowercase SHA-256.");
-        Require(profile.ProfileId == ExternalControlProtocol.LimitsProfile,
+        var development = ProductionExecutionProfileRegistry.Package.Resolve(
+            ProductionExecutionProfileRegistry.DevelopmentValidationProfileId,
+            ProductionExecutionProfileRegistry.DevelopmentValidationProfileVersion);
+        foreach (var profile in new[] { bootstrap, development })
+        {
+            var first = profile.ToCanonicalBytes();
+            var second = profile.ToCanonicalBytes();
+            Require(first.SequenceEqual(second) && first[^1] != (byte)'\n',
+                "Package profile serialization was not compact and deterministic.");
+            Require(IndexWorkerProtocol.IsLowerHex(profile.ComputeConfigurationSha256(), 64),
+                "Package profile hash was not lowercase SHA-256.");
+        }
+
+        var bootstrapHash = bootstrap.ComputeConfigurationSha256();
+        var developmentHash = development.ComputeConfigurationSha256();
+        Require(bootstrapHash == BootstrapConfigurationSha256 &&
+            developmentHash == DevelopmentValidationConfigurationSha256,
+            "Package profile content changed without a new immutable tuple. " +
+            $"Observed {bootstrapHash} and {developmentHash}.");
+        Require(bootstrap.ProfileId == ExternalControlProtocol.LimitsProfile,
             "Project configuration bootstrap identity diverged from the package registry.");
     }
 
@@ -64,6 +82,35 @@ internal static class ProductionExecutionProfileContractTests
         RequireCode(
             "production_profile_registry_duplicate",
             () => _ = new ProductionExecutionProfileRegistry(new[] { profile, profile }));
+    }
+
+    private static void DevelopmentLimitsAreScoped()
+    {
+        var baseline = ProductionExecutionProfileRegistry.Package.Resolve(
+            ProductionExecutionProfileRegistry.BootstrapProfileId,
+            ProductionExecutionProfileRegistry.BootstrapProfileVersion);
+        var development = ProductionExecutionProfileRegistry.Package.Resolve(
+            ProductionExecutionProfileRegistry.DevelopmentValidationProfileId,
+            ProductionExecutionProfileRegistry.DevelopmentValidationProfileVersion);
+        var changed = new[]
+        {
+            development.Limits.MaximumInputBytes != baseline.Limits.MaximumInputBytes,
+            development.Limits.MaximumCandidateDatabaseBytes !=
+                baseline.Limits.MaximumCandidateDatabaseBytes,
+            development.Limits.FullBuildTargetMilliseconds !=
+                baseline.Limits.FullBuildTargetMilliseconds,
+            development.Limits.MaximumElapsedMilliseconds !=
+                baseline.Limits.MaximumElapsedMilliseconds
+        };
+        Require(changed.All(value => value) &&
+            development.Limits == baseline.Limits with
+            {
+                MaximumInputBytes = 128L * 1024 * 1024 * 1024,
+                MaximumCandidateDatabaseBytes = 8L * 1024 * 1024 * 1024,
+                FullBuildTargetMilliseconds = 30 * 60 * 1000,
+                MaximumElapsedMilliseconds = 2 * 60 * 60 * 1000
+            },
+            "Development validation profile changed an unreviewed safety dimension.");
     }
 
     private static void BootstrapIsEpochZero(ProjectServicePaths suitePaths)
@@ -255,19 +302,10 @@ internal static class ProductionExecutionProfileContractTests
     private static (ProductionExecutionProfileRegistry Registry,
         ProductionExecutionProfileDocument Replacement) CreateReplacementRegistry()
     {
-        var baseline = ProductionExecutionProfileRegistry.Package.Resolve(
-            ProductionExecutionProfileRegistry.BootstrapProfileId,
-            ProductionExecutionProfileRegistry.BootstrapProfileVersion);
-        var replacement = new ProductionExecutionProfileDocument(
-            ProductionExecutionProfileDocument.ExpectedSchema,
-            "generated_validation",
-            1,
-            baseline.Limits with
-            {
-                MaximumInputBytes = 8L * 1024 * 1024 * 1024,
-                MaximumSourceBytes = 8L * 1024 * 1024 * 1024
-            });
-        return (new ProductionExecutionProfileRegistry(new[] { baseline, replacement }), replacement);
+        var replacement = ProductionExecutionProfileRegistry.Package.Resolve(
+            ProductionExecutionProfileRegistry.DevelopmentValidationProfileId,
+            ProductionExecutionProfileRegistry.DevelopmentValidationProfileVersion);
+        return (ProductionExecutionProfileRegistry.Package, replacement);
     }
 
     private static void RequireCode(string code, Action action)

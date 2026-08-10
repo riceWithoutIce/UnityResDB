@@ -349,17 +349,17 @@
         "full_build_target_milliseconds": {
           "type": "integer",
           "minimum": 100,
-          "maximum": 1800000
+          "maximum": 7200000
         },
         "maximum_elapsed_milliseconds": {
           "type": "integer",
           "minimum": 100,
-          "maximum": 1800000
+          "maximum": 7200000
         },
         "ordinary_yaml_file_timeout_milliseconds": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 1800000
+          "maximum": 7200000
         },
         "document_range_deadline_milliseconds": {
           "type": "integer",

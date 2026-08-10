@@ -623,9 +623,9 @@ internal static class RepresentativeProjectEntryComposer
             profile.MinimumLaunchDiskBytes < 0 || profile.MinimumRuntimeDiskBytes < 0 ||
             profile.MaximumWorkerCpuMillicores is < 0 or > 64000 ||
             profile.CpuSampleWindowMilliseconds is < 1000 or > 300000 ||
-            profile.FullBuildTargetMilliseconds is < 100 or > 1800000 ||
-            profile.MaximumElapsedMilliseconds is < 100 or > 1800000 ||
-            profile.OrdinaryYamlFileTimeoutMilliseconds is < 0 or > 1800000 ||
+            profile.FullBuildTargetMilliseconds is < 100 or > 2 * 60 * 60 * 1000 ||
+            profile.MaximumElapsedMilliseconds is < 100 or > 2 * 60 * 60 * 1000 ||
+            profile.OrdinaryYamlFileTimeoutMilliseconds is < 0 or > 2 * 60 * 60 * 1000 ||
             profile.DocumentRangeDeadlineMilliseconds is < 1000 or > 599999 ||
             profile.CancellationGraceMilliseconds is < 100 or > 60000 ||
             request.Resources.ObservedAvailableMemoryBytes < 0 ||

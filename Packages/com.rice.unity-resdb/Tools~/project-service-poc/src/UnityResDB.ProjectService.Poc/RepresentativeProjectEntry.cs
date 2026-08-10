@@ -781,9 +781,9 @@ internal static class RepresentativeProjectEntryHarness
             value.MinimumRuntimeDiskBytes >= 0);
         Require(value.MaximumWorkerCpuMillicores is >= 0 and <= 64000);
         Require(value.CpuSampleWindowMilliseconds is >= 1000 and <= 300000);
-        Require(value.FullBuildTargetMilliseconds is >= 100 and <= 1800000 &&
-            value.MaximumElapsedMilliseconds is >= 100 and <= 1800000);
-        Require(value.OrdinaryYamlFileTimeoutMilliseconds is >= 0 and <= 1800000);
+        Require(value.FullBuildTargetMilliseconds is >= 100 and <= 2 * 60 * 60 * 1000 &&
+            value.MaximumElapsedMilliseconds is >= 100 and <= 2 * 60 * 60 * 1000);
+        Require(value.OrdinaryYamlFileTimeoutMilliseconds is >= 0 and <= 2 * 60 * 60 * 1000);
         Require(value.DocumentRangeDeadlineMilliseconds is >= 1000 and <= 599999);
         Require(value.CancellationGraceMilliseconds is >= 100 and <= 60000);
     }

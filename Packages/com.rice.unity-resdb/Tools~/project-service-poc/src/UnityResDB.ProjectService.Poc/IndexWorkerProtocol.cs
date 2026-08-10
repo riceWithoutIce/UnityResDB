@@ -331,10 +331,10 @@ internal sealed record IndexWorkerLimits(
             MinimumLaunchDiskBytes < 0 || MinimumAvailableDiskBytes < 0 ||
             MinimumAvailableDiskBytes > MinimumLaunchDiskBytes ||
             MaximumCandidateDatabaseBytes < 1 ||
-            FullBuildTargetMilliseconds is < 100 or > 30 * 60 * 1000 ||
-            MaximumElapsedMilliseconds is < 100 or > 30 * 60 * 1000 ||
+            FullBuildTargetMilliseconds is < 100 or > 2 * 60 * 60 * 1000 ||
+            MaximumElapsedMilliseconds is < 100 or > 2 * 60 * 60 * 1000 ||
             FullBuildTargetMilliseconds > MaximumElapsedMilliseconds ||
-            YamlFileTimeoutMilliseconds is < 0 or > 30 * 60 * 1000 ||
+            YamlFileTimeoutMilliseconds is < 0 or > 2 * 60 * 60 * 1000 ||
             HeartbeatIntervalMilliseconds is < 25 or > 10_000 ||
             CancellationGraceMilliseconds is < 100 or > 60_000 ||
             ArtificialFileDelayMilliseconds is < 0 or > 10_000)

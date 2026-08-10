@@ -33,7 +33,9 @@ internal static class RepresentativeProjectEntryCompositionContractTests
             ("representative_composition_confines_and_never_replaces",
                 ConfinesAndNeverReplaces),
             ("representative_composition_cli_publishes_entry",
-                CliPublishesEntry)
+                CliPublishesEntry),
+            ("representative_composition_observes_activated_execution_profile",
+                ObservesActivatedExecutionProfile)
         }.Select(value => RunOne(context, value.Name, value.Run)).ToArray();
     }
 
@@ -115,6 +117,36 @@ internal static class RepresentativeProjectEntryCompositionContractTests
             !output.Contains("Assets/", StringComparison.Ordinal) &&
             !output.Contains(context.Configuration.ProjectId, StringComparison.Ordinal),
             "Generated entry exposed a project path, logical path, or local project identity.");
+        context.RequireNoComposerStaging(capture);
+    }
+
+    private static void ObservesActivatedExecutionProfile(TestContext context)
+    {
+        var activated = context.ActivateDevelopmentExecutionProfile();
+        var registered = ProductionExecutionProfileRegistry.Package.Resolve(
+            ProductionExecutionProfileRegistry.DevelopmentValidationProfileId,
+            ProductionExecutionProfileRegistry.DevelopmentValidationProfileVersion);
+        Require(activated == registered.CreateSnapshot(activationEpoch: 1),
+            "The composition fixture did not activate the registered development tuple.");
+
+        var capture = context.CreateLargeCapture("activated-profile", 512L * MiB);
+        var request = context.CreateReadyRequest(capture.ManifestSha256, registered);
+        context.WriteRequest(capture, request);
+        var evidence = context.Compose(capture);
+        var observed = evidence.ExecutionProfile;
+        Require(observed.ProfileId == activated.ProfileId &&
+            observed.ProfileVersion == activated.ProfileVersion &&
+            observed.LockedConfigurationSha256 ==
+                request.ExecutionProfile.LockedConfigurationSha256 &&
+            observed.ObservedConfigurationSha256 == observed.LockedConfigurationSha256,
+            "Composition did not retain one locked and observed development tuple.");
+        Require(observed.MaximumInputBytes == 128L * GiB &&
+            observed.MaximumSourceBytes == 4L * GiB &&
+            observed.MaximumWorkingSetBytes == 2L * GiB &&
+            observed.MaximumCandidateDatabaseBytes == 8L * GiB &&
+            observed.FullBuildTargetMilliseconds == 30 * 60 * 1000 &&
+            observed.MaximumElapsedMilliseconds == 2 * 60 * 60 * 1000,
+            "Composition did not project the exact scoped development limits.");
         context.RequireNoComposerStaging(capture);
     }
 
@@ -517,9 +549,10 @@ internal static class RepresentativeProjectEntryCompositionContractTests
         }
 
         public RepresentativeEntryCompositionRequest CreateReadyRequest(
-            string manifestSha256)
+            string manifestSha256,
+            ProductionExecutionProfileDocument? registeredProfile = null)
         {
-            var execution = CreateExecutionProfile();
+            var execution = CreateExecutionProfile(registeredProfile: registeredProfile);
             return new RepresentativeEntryCompositionRequest(
                 RepresentativeProjectEntryComposer.RequestContractId,
                 SchemaVersion: 1,
@@ -612,6 +645,24 @@ internal static class RepresentativeProjectEntryCompositionContractTests
                     capture.EntryPath));
         }
 
+        public ProductionExecutionProfileSnapshot ActivateDevelopmentExecutionProfile()
+        {
+            var coordinator = new ProjectServiceCoordinator(
+                initialized: true,
+                hasCompleteActiveIndex: true);
+            Require(coordinator.TryStart(ServiceStartOrigin.EditorOpened),
+                "The composition fixture could not enter the idle service state.");
+            var result = new ProductionExecutionProfileStore(
+                    ProjectServicePaths.Production(ProjectRoot))
+                .Activate(
+                    coordinator.Snapshot(),
+                    ProductionExecutionProfileRegistry.DevelopmentValidationProfileId,
+                    ProductionExecutionProfileRegistry.DevelopmentValidationProfileVersion);
+            Require(result.Disposition == "activated",
+                "The composition fixture did not publish the development binding.");
+            return result.Snapshot;
+        }
+
         public void RequireNoComposerStaging(DatasetCapture capture)
         {
             Require(!Directory.EnumerateFileSystemEntries(capture.CaptureDirectory)
@@ -629,11 +680,13 @@ internal static class RepresentativeProjectEntryCompositionContractTests
             long? minimumLaunchDiskBytes = null,
             long? minimumRuntimeDiskBytes = null,
             int? maximumWorkerCpuMillicores = null,
-            int? maximumElapsedMilliseconds = null)
+            int? maximumElapsedMilliseconds = null,
+            ProductionExecutionProfileDocument? registeredProfile = null)
         {
-            var registered = ProductionExecutionProfileRegistry.Package.Resolve(
-                ProductionExecutionProfileRegistry.BootstrapProfileId,
-                ProductionExecutionProfileRegistry.BootstrapProfileVersion);
+            var registered = registeredProfile ??
+                ProductionExecutionProfileRegistry.Package.Resolve(
+                    ProductionExecutionProfileRegistry.BootstrapProfileId,
+                    ProductionExecutionProfileRegistry.BootstrapProfileVersion);
             var limits = registered.Limits;
             var profile = new RepresentativeEntryExecutionProfile(
                 registered.ProfileId,

@@ -39,6 +39,16 @@ resource arithmetic, and freshness expiry, then atomically publishes a new
 It does not inspect `Assets` or `Packages`, infer database size or safety,
 create authorization, change a Worker limit, run preflight, or start Stage 4.
 
+The package-owned execution-profile registry retains the unchanged
+`acceptance_pending/v1` bootstrap tuple and the opt-in
+`development_validation/v1` tuple. The latter raises only cumulative input to
+128 GiB, candidate database to 8 GiB, build target to 30 minutes, and hard
+elapsed time to 2 hours; the 4 GiB single-source and 2 GiB Working Set limits
+remain unchanged. A missing active binding always selects the bootstrap tuple
+at epoch zero. Registration does not activate the development tuple, and this
+slice exposes no CLI, Unity Window, Service-command, or MCP activation surface.
+See [Production Execution Profile v1](../../../../docs/contracts/production-execution-profile-v1.md).
+
 The non-content-reading `representative-preflight` command consumes one already
 prepared, sanitized evidence JSON, validates the locked external-Worker entry
 boundary, and writes one atomic result below

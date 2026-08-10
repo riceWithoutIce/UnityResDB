@@ -623,3 +623,15 @@ bootstrap；开发阶段允许通过新的审核 profile 放宽累计 input、�
 deadline，以先跑通 package 完整链路，但不得放宽单 Worker、lane capacity、实时 memory/disk、取消、句柄
 释放、staging ownership、源不可变、原子发布和回滚边界。未知、损坏、漂移或激活失败必须保留旧 profile
 并明确失败，不允许静默回退。
+
+package registry 现已加入默认不激活的 `development_validation/v1`：其 canonical hash 为
+`f3ba4c90ae76950ec804ae4f40a74d0c661a69f62f6ef51689b3090eebc0a9b9`，只把累计 input 提升到
+128 GiB、candidate database 提升到 8 GiB、完整构建目标提升到 30 分钟、hard elapsed 提升到 2 小时；
+单 source 仍为 4 GiB、Working Set 仍为 2 GiB，其余并发、内存、磁盘、取消、发布边界与 bootstrap
+逐项相同。缺失 active binding 时仍严格选择 `acceptance_pending/v1` epoch 0。生成 Composer fixture 与
+生产 external Worker fixture 均通过 activation kernel 观察并固定同一个 development tuple；注册本身不
+激活 profile。Representative Entry 与 composition request 的时间协议上限已同步到 2 小时，避免 Worker
+接受而 evidence 拒绝同一 tuple；当前仍未提供 Unity Window、CLI、Service command 或 MCP 的实际激活入口。
+完整 Project Service 生成合同通过 114/114，发布编译为 0 warning/0 error；测试中的 Composer 与 external
+Worker 均未读取代表性大型来源、未启动 Unity 或 AssetDatabase。真实工程 profile 激活和完整构建仍需独立入口、
+通知与授权。
