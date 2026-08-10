@@ -587,4 +587,7 @@ identity、数据集聚合锁、`target_range_bytes` 驱动的自动 lane 预估
 执行 profile、memory/disk/deadline headroom、rollback/freshness 与单次授权。4 lane 仍只是当前比较
 基线，不是固定 worker/Parser 数；任何 capacity、资源、identity、freshness 或授权失败均返回明确的
 fail-closed reason，不 clamp、改 target 或 fallback。该合同本身不扫描工程、不读取大型来源、不启动
-Unity/Worker 或完整构建；离线 harness 与合同测试是后续独立实现切片。
+Unity/Worker 或完整构建。离线 harness、严格 codec、canonical aggregate/profile hash、项目本地原子
+报告与 11 个入口合同用例现已接通；完整 Project Service 合同通过 89/89，Sidecar 离线回归通过
+44/44。当前仍未准备真实 entry evidence、未读取代表性来源、未启动完整构建，也没有 Stage 4 canary
+授权；这些边界必须在后续独立步骤中重新对齐。

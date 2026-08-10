@@ -21,6 +21,14 @@ offline-interval full reconcile after each start, widens Watcher batches to a
 correctness-first full reconcile, and coalesces changes during a Worker into
 one bounded follow-up tail.
 
+Acceptance B Stage 4A adds one offline `representative-preflight` command. It
+consumes one already prepared, sanitized evidence JSON, validates the locked
+external-Worker entry boundary, and writes one atomic result below
+`Library/ResDB/reports/representative-project-entry-v1/`. It does not enumerate
+project resources, read a Scene, start Unity, launch a Worker, or grant canary
+authority. The target range drives automatic lane estimates; four lanes are a
+comparison baseline while 32 remains the non-configurable engine limit.
+
 The contract requires visible Unity Window authority for project initialization
 and the first full index. Editor-open automatic start is allowed only after a
 complete active index exists. MCP observations cannot start the service, submit
@@ -86,6 +94,21 @@ Run from the repository root:
 & 'Packages/com.rice.unity-resdb/Tools~/project-service-poc/scripts/Restore.ps1' -Initial
 & 'Packages/com.rice.unity-resdb/Tools~/project-service-poc/scripts/Run-Contract-Tests.ps1'
 ```
+
+After publishing the POC runtime, invoke only with project-local evidence and
+result paths:
+
+```powershell
+& dotnet '<project-service-runtime.dll>' representative-preflight `
+  --project-root '<unity-project-root>' `
+  --evidence '<unity-project-root>\Library\ResDB\reports\representative-project-entry-v1\<entry>\entry.json' `
+  --report '<unity-project-root>\Library\ResDB\reports\representative-project-entry-v1\<entry>\result.json'
+```
+
+Exit `0` means entry-ready, exit `2` means a fail-closed result was written,
+and exit `1` means no trustworthy result could be established. None of these
+codes starts the canary. A real representative-source read and full build still
+require separately recorded, single-run authorization.
 
 The contract suite does not start Unity or activate production maintenance.
 C-4 hosts the production Service only against a synthetic Unity

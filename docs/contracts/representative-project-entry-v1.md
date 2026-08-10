@@ -314,3 +314,21 @@ Before a representative project is inspected or a large source is opened, the
 operator must provide advance notice and obtain the explicit authorization
 required above. Fixture or generated results cannot be copied into a
 representative entry and cannot be reported as Acceptance B PASS.
+
+## 12. Current implementation status
+
+The Project Service POC implements the strict evidence codec, duplicate and
+unknown-property rejection, canonical dataset and execution-profile hashes,
+all cross-field gates, project-local/reparse-safe report ownership, atomic
+result replacement, stable decisions, and CLI exit codes.
+
+The focused entry closure passes 11/11 fixtures. The complete Project Service
+suite passes 89/89, and the production-embedding Sidecar suite passes 44/44
+offline with zero compiler warnings or errors. The CLI distribution path also
+produced a bounded blocked report with the expected exit code for intentionally
+stale synthetic evidence and did not expose its project path.
+
+All validation inputs were generated below the repository fixture's ignored
+`Library/ResDB`. No representative evidence record has been prepared, no
+representative source or large Scene has been read, no Unity operation or full
+build has started, and no Stage 4 authorization has been granted or consumed.
