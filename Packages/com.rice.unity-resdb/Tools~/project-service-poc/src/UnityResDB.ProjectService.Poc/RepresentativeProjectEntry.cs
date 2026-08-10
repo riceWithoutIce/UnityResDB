@@ -320,6 +320,7 @@ internal static class RepresentativeProjectEntryHarness
     public const string BlockedDecision = "blocked_before_stage_4_canary";
     public const int MaximumEvidenceBytes = 1024 * 1024;
     public const int HardLaneLimit = 32;
+    public const long MinimumResourceCount = 100_000;
     private const long BytesPerMebibyte = 1024L * 1024L;
 
     private static readonly string[] CheckNames =
@@ -723,7 +724,7 @@ internal static class RepresentativeProjectEntryHarness
         Require(IsUuidV4(value.DatasetId));
         Require(IsLowerHex(value.ManifestSha256, 64));
         Require(IsLowerHex(value.AggregateLockSha256, 64));
-        Require(value.ResourceCount >= 100_000 && value.SourceBytes > 0 &&
+        Require(value.ResourceCount >= MinimumResourceCount && value.SourceBytes > 0 &&
             value.MetaBytes >= 0 && value.LargestSourceBytes > 0 &&
             value.EstimatedCandidateDatabaseBytes > 0);
         ArgumentNullException.ThrowIfNull(value.ProviderBuckets);

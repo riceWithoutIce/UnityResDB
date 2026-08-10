@@ -223,8 +223,15 @@ entry was published. Console output contains only a stable outcome/code and
 never prints paths, identities, hashes, authorization values, dataset totals,
 or resource observations. No exit code runs preflight or starts Stage 4.
 
+An internally consistent locked dataset with fewer than 100,000 indexed
+resources is valid capture evidence but does not qualify for representative
+entry composition. It fails before output staging with
+`representative_entry_composition_dataset_below_minimum`; it is not reported as
+dataset corruption or `unexpected_failure`.
+
 Contract tests must cover a complete deterministic projection, settings drift,
 33-lane retention, Worker input-capacity retention, resource arithmetic,
 manifest/JSONL tampering, canonical-order rejection, strict request JSON,
-same-capture containment, nonreplacement, staging cleanup, output
+below-minimum classification, same-capture containment, nonreplacement,
+staging cleanup, output
 sanitization, and confirmation that no project source is opened.

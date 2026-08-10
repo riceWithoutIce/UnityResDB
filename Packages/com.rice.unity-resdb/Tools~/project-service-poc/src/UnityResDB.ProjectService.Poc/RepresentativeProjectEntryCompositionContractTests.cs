@@ -30,6 +30,8 @@ internal static class RepresentativeProjectEntryCompositionContractTests
                 RetainsDriftAndCapacity),
             ("representative_composition_rejects_request_and_dataset_tampering",
                 RejectsRequestAndDatasetTampering),
+            ("representative_composition_rejects_below_minimum_dataset",
+                RejectsBelowMinimumDataset),
             ("representative_composition_confines_and_never_replaces",
                 ConfinesAndNeverReplaces),
             ("representative_composition_cli_publishes_entry",
@@ -284,6 +286,47 @@ internal static class RepresentativeProjectEntryCompositionContractTests
         context.RequireNoComposerStaging(capture);
     }
 
+    private static void RejectsBelowMinimumDataset(TestContext context)
+    {
+        var capture = context.CreateSmallCapture("below-minimum");
+        context.WriteRequest(
+            capture,
+            context.CreateReadyRequest(capture.ManifestSha256));
+        RequireThrows(
+            () => context.Compose(capture),
+            "representative_entry_composition_dataset_below_minimum");
+        Require(!File.Exists(capture.EntryPath),
+            "Below-minimum composition published an entry.");
+
+        var originalError = Console.Error;
+        using var error = new StringWriter(CultureInfo.InvariantCulture);
+        int exitCode;
+        try
+        {
+            Console.SetError(error);
+            exitCode = Program.Main(new[]
+            {
+                "representative-compose-entry",
+                "--project-root", context.ProjectRoot,
+                "--dataset", capture.DatasetDirectory,
+                "--request", capture.RequestPath,
+                "--entry", capture.EntryPath
+            });
+        }
+        finally
+        {
+            Console.SetError(originalError);
+        }
+
+        Require(exitCode == 1 && error.ToString().Trim() ==
+            "Representative entry composition failed: " +
+            "representative_entry_composition_dataset_below_minimum.",
+            "The CLI did not preserve the below-minimum dataset failure code.");
+        Require(!File.Exists(capture.EntryPath),
+            "Below-minimum CLI composition published an entry.");
+        context.RequireNoComposerStaging(capture);
+    }
+
     private static void CliPublishesEntry(TestContext context)
     {
         var capture = context.CreateLargeCapture("cli", 512L * MiB);
@@ -481,6 +524,48 @@ internal static class RepresentativeProjectEntryCompositionContractTests
                     "opaque"));
                 writer.Write(Indexed(
                     "Assets/a.bin",
+                    2,
+                    sourceBytes: 1,
+                    "opaque_identity_v1",
+                    "opaque"));
+            }
+
+            return PublishManifest(
+                capture,
+                resourceCount: 2,
+                sourceBytes: 2,
+                metaBytes: 2,
+                largestSourceBytes: 1,
+                new[]
+                {
+                    new RepresentativeDatasetProviderBucket(
+                        "opaque_identity_v1",
+                        "opaque",
+                        FileCount: 2,
+                        SourceBytes: 2,
+                        MetaBytes: 2,
+                        LargestSourceBytes: 1)
+                });
+        }
+
+        public DatasetCapture CreateSmallCapture(string name)
+        {
+            var capture = CreateCaptureDirectories(name);
+            var recordsPath = Path.Combine(
+                capture.DatasetDirectory,
+                RepresentativeDatasetPreparer.RecordsFileName);
+            using (var writer = new BoundedJsonlWriter<RepresentativeDatasetRecord>(
+                recordsPath,
+                RepresentativeDatasetPreparer.MaximumRecordBytes))
+            {
+                writer.Write(Indexed(
+                    "Assets/a.bin",
+                    1,
+                    sourceBytes: 1,
+                    "opaque_identity_v1",
+                    "opaque"));
+                writer.Write(Indexed(
+                    "Assets/b.bin",
                     2,
                     sourceBytes: 1,
                     "opaque_identity_v1",

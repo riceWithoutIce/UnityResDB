@@ -1052,6 +1052,13 @@ internal static class RepresentativeProjectEntryComposer
                 throw DatasetInvalid("Dataset records do not match manifest Provider buckets.");
             }
 
+            if (resourceCount < RepresentativeProjectEntryHarness.MinimumResourceCount)
+            {
+                throw new ProjectServiceContractException(
+                    "representative_entry_composition_dataset_below_minimum",
+                    "The locked dataset does not meet the representative resource minimum.");
+            }
+
             var entryBuckets = observedBuckets.Select(value =>
                 new RepresentativeEntryProviderBucket(
                     value.ProviderKind,
