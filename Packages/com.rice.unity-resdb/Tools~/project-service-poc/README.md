@@ -21,9 +21,17 @@ offline-interval full reconcile after each start, widens Watcher batches to a
 correctness-first full reconcile, and coalesces changes during a Worker into
 one bounded follow-up tail.
 
-Acceptance B Stage 4A adds one offline `representative-preflight` command. It
-consumes one already prepared, sanitized evidence JSON, validates the locked
-external-Worker entry boundary, and writes one atomic result below
+Acceptance B Stage 4A adds two offline commands. The content-reading
+`representative-prepare-manifest` command captures one explicitly selected
+root/exclude scope into a private, project-local dataset. It uses the production
+scanner, bounded external sorting, one active source stream, strong Windows
+file identities, pre/post inventory equality, final identity revalidation, and
+same-volume atomic publication. It never starts Unity, a Service, a Worker, or
+a Parser, and it never emits paths, hashes, or dataset identity on the console.
+
+The non-content-reading `representative-preflight` command consumes one already
+prepared, sanitized evidence JSON, validates the locked external-Worker entry
+boundary, and writes one atomic result below
 `Library/ResDB/reports/representative-project-entry-v1/`. It does not enumerate
 project resources, read a Scene, start Unity, launch a Worker, or grant canary
 authority. The target range drives automatic lane estimates; four lanes are a
@@ -95,8 +103,24 @@ Run from the repository root:
 & 'Packages/com.rice.unity-resdb/Tools~/project-service-poc/scripts/Run-Contract-Tests.ps1'
 ```
 
-After publishing the POC runtime, invoke only with project-local evidence and
-result paths:
+After publishing the POC runtime, prepare a private dataset only after the
+selected content-read scope has been reviewed and authorized:
+
+```powershell
+& dotnet '<project-service-runtime.dll>' representative-prepare-manifest `
+  --project-root '<unity-project-root>' `
+  --output '<unity-project-root>\Library\ResDB\reports\representative-project-entry-v1\<capture>\dataset' `
+  --root 'Assets' `
+  --exclude 'Assets/Generated'
+```
+
+Repeat `--root` and `--exclude` as needed. Roots must be non-overlapping and the
+final `dataset` directory must not exist. Exit `0` means exactly `manifest.json`
+and `records-by-path.jsonl` were atomically published; exit `1` means no
+trustworthy final capture was published. Detailed records and all descriptor
+identities remain private local evidence.
+
+Invoke preflight only with project-local evidence and result paths:
 
 ```powershell
 & dotnet '<project-service-runtime.dll>' representative-preflight `

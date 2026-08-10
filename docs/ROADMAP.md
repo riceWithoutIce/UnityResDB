@@ -588,6 +588,17 @@ identity、数据集聚合锁、`target_range_bytes` 驱动的自动 lane 预估
 基线，不是固定 worker/Parser 数；任何 capacity、资源、identity、freshness 或授权失败均返回明确的
 fail-closed reason，不 clamp、改 target 或 fallback。该合同本身不扫描工程、不读取大型来源、不启动
 Unity/Worker 或完整构建。离线 harness、严格 codec、canonical aggregate/profile hash、项目本地原子
-报告与 11 个入口合同用例现已接通；完整 Project Service 合同通过 89/89，Sidecar 离线回归通过
-44/44。当前仍未准备真实 entry evidence、未读取代表性来源、未启动完整构建，也没有 Stage 4 canary
-授权；这些边界必须在后续独立步骤中重新对齐。
+报告与 11 个入口合同用例现已接通。
+
+Stage 4A 的私有数据集准备器现按
+`resdb-representative-dataset-manifest/v1` 接通：调用方显式提供非重叠 root 与 production exclude，
+pre/post inventory 经有界外部排序后必须逐字节一致；每个 `.meta`/source 以单一活动内容流和强 Windows
+file identity 完整哈希，indexed pair 在 source 后再次复核 `.meta` seal，最后逐路径重新打开并比较强
+identity。失败、取消、reparse、同长度漂移、越界或既有输出均清理 owned staging 且不替换最终目录；
+成功只通过同卷目录 rename 发布 `manifest.json` 与 `records-by-path.jsonl`。该命令不推导 settings、
+routing、profile、资源余量或授权，也不启动 Unity/Service/Worker/Parser。
+
+8 个纯生成、项目本地 fixture 已覆盖确定性、聚合、missing/orphan、源不可变与句柄释放、identity drift、
+取消清理、containment/nonreplacement 和 reparse 拒绝；完整 Project Service 合同通过 97/97，Sidecar
+离线回归通过 44/44。synthetic 验收不读取或替代任何真实代表性来源；真实数据集捕获、entry evidence
+组合与完整构建仍是分离步骤，并继续服从各自的读取通知、授权和 fail-closed 边界。
