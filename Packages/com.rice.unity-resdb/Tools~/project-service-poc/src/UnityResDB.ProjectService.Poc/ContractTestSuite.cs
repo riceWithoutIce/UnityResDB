@@ -94,6 +94,7 @@ internal static class ContractTestSuite
         var externalControl = ExternalControlContractTests.Run(paths);
         var externalQuery = ExternalQueryContractTests.Run(paths);
         var productionHost = ProductionHostContractTests.Run(paths);
+        var representativeEntry = RepresentativeProjectEntryContractTests.Run(paths);
         var results = lifecycleResults
             .Concat(watcher.Fixtures)
             .Concat(manifest.Fixtures)
@@ -101,6 +102,7 @@ internal static class ContractTestSuite
             .Concat(externalControl.Fixtures)
             .Concat(externalQuery.Fixtures)
             .Concat(productionHost)
+            .Concat(representativeEntry)
             .ToArray();
         suiteStopwatch.Stop();
         var process = Process.GetCurrentProcess();
@@ -112,7 +114,8 @@ internal static class ContractTestSuite
             "project-service-lifecycle-v1+watcher-aggregation-v1+manifest-reconcile-v1+" +
             "index-worker-control-v1+index-worker-attempt-settings-v1+" +
             "project-service-control-adapter-v1+" +
-            "project-query-manager-v1+project-service-host-v1",
+            "project-query-manager-v1+project-service-host-v1+" +
+            "representative-project-entry-v1",
             DateTimeOffset.UtcNow,
             results,
             context.Lifecycle ?? new LifecycleObservation(0, 0, 0, 0, false),

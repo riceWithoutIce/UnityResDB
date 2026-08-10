@@ -6,6 +6,22 @@ internal static class Program
     {
         try
         {
+            if (args.Length != 0 && string.Equals(
+                args[0],
+                "representative-preflight",
+                StringComparison.Ordinal))
+            {
+                var preflightOptions = RepresentativePreflightOptions.Parse(args[1..]);
+                var result = RepresentativeProjectEntryHarness.Run(
+                    preflightOptions.ProjectRoot,
+                    preflightOptions.EvidencePath,
+                    preflightOptions.ReportPath);
+                Console.WriteLine(
+                    $"Representative entry decision: {result.Decision}; " +
+                    $"reasons={string.Join(',', result.ReasonCodes)}");
+                return result.Ready ? 0 : 2;
+            }
+
             if (args.Length != 0 && string.Equals(args[0], "service", StringComparison.Ordinal))
             {
                 var service = ServiceOptions.Parse(args[1..]);
