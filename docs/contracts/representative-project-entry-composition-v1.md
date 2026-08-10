@@ -22,7 +22,7 @@ The generated evidence remains governed by
 
 Composition is a deterministic evidence operation, not an environmental
 inspection or an execution gate. The operator supplies the reviewed project,
-checkout, product, runtime, execution-profile, resource, safety, and
+checkout, product, runtime, locked execution profile, resource, safety, and
 authorization observations. The composer does not invent, refresh, or improve
 those claims.
 
@@ -32,7 +32,9 @@ The composer may only:
 - read and validate the project-local Project Control configuration and
   parallel-settings handoff used by the production Worker route;
 - derive the sanitized dataset and routing projection;
-- compute the dataset aggregate lock and observed execution-profile hash;
+- read the immutable production Worker limits and compute their observed
+  execution-profile hash;
+- compute the dataset aggregate lock;
 - compute exact required memory/disk and nonnegative remaining headroom;
 - add the reviewed freshness duration to `captured_utc`; and
 - atomically publish one new `entry.json`.
@@ -78,7 +80,7 @@ The request must explicitly provide:
 - opaque locked and observed project/checkout/product/runtime identities;
 - the locked settings configuration hash, epoch, and effective-profile hash;
 - one positive estimated candidate database size;
-- one reviewed execution profile and its locked canonical hash;
+- one complete reviewed locked execution profile and its canonical hash;
 - instantaneous available memory and disk observations;
 - the complete safety observation; and
 - the complete Stage 4 authorization observation.
@@ -152,11 +154,22 @@ request. The composer then computes the v1 canonical dataset aggregate lock.
 
 ## 6. Execution profile and resources
 
-Execution-profile values are explicit request fields. The composer derives
-only the observed document-range deadline and maximum session spill from the
-validated effective settings profile. It computes the observed canonical
-profile hash while retaining the supplied locked hash. Any mismatch remains an
+The request carries every field in the reviewed locked execution profile,
+including its expected document-range deadline and maximum session spill. The
+composer first recomputes that canonical hash and rejects an incoherent request.
+
+The generated entry's execution fields are observations, not copies of those
+locked values. The composer reads the same immutable `ProductionIndexJob`
+Worker limits used to create production requests, and obtains the observed
+document-range deadline and maximum session spill from the validated effective
+settings profile. It computes the observed canonical profile hash while
+retaining the reviewed locked hash. Any difference remains an
 `execution_profile_drift` preflight result.
+
+This split is mandatory: for example, the current production 4 GiB total-input
+limit remains 4 GiB in generated evidence even when a reviewed replacement
+profile proposes a larger value. The composer cannot activate that replacement
+or report it as observed before the production route actually uses it.
 
 The exact resource requirements are:
 

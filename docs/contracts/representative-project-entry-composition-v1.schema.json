@@ -137,6 +137,7 @@
         "maximum_working_set_bytes",
         "minimum_available_memory_bytes",
         "maximum_candidate_database_bytes",
+        "maximum_session_spill_bytes",
         "minimum_launch_disk_bytes",
         "minimum_runtime_disk_bytes",
         "maximum_worker_cpu_millicores",
@@ -144,6 +145,7 @@
         "full_build_target_milliseconds",
         "maximum_elapsed_milliseconds",
         "ordinary_yaml_file_timeout_milliseconds",
+        "document_range_deadline_milliseconds",
         "cancellation_grace_milliseconds"
       ],
       "properties": {
@@ -169,6 +171,7 @@
         "maximum_working_set_bytes": { "$ref": "#/$defs/positive_int64" },
         "minimum_available_memory_bytes": { "$ref": "#/$defs/nonnegative_int64" },
         "maximum_candidate_database_bytes": { "$ref": "#/$defs/positive_int64" },
+        "maximum_session_spill_bytes": { "$ref": "#/$defs/positive_int64" },
         "minimum_launch_disk_bytes": { "$ref": "#/$defs/nonnegative_int64" },
         "minimum_runtime_disk_bytes": { "$ref": "#/$defs/nonnegative_int64" },
         "maximum_worker_cpu_millicores": {
@@ -195,6 +198,11 @@
           "type": "integer",
           "minimum": 0,
           "maximum": 1800000
+        },
+        "document_range_deadline_milliseconds": {
+          "type": "integer",
+          "minimum": 1000,
+          "maximum": 599999
         },
         "cancellation_grace_milliseconds": {
           "type": "integer",
