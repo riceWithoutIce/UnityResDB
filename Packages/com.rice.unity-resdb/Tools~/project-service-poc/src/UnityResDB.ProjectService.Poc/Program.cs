@@ -30,6 +30,14 @@ internal static class Program
                 return result.Ready ? 0 : 2;
             }
 
+            if (args.Length != 0 && string.Equals(
+                args[0],
+                "representative-compose-entry",
+                StringComparison.Ordinal))
+            {
+                return RunRepresentativeEntryComposition(args[1..]);
+            }
+
             if (args.Length != 0 && string.Equals(args[0], "service", StringComparison.Ordinal))
             {
                 var service = ServiceOptions.Parse(args[1..]);
@@ -121,6 +129,35 @@ internal static class Program
         finally
         {
             Console.CancelKeyPress -= cancelHandler;
+        }
+    }
+
+    private static int RunRepresentativeEntryComposition(string[] args)
+    {
+        try
+        {
+            var options = RepresentativeEntryComposeOptions.Parse(args);
+            _ = RepresentativeProjectEntryComposer.Compose(options);
+            Console.WriteLine("Representative entry composition: published.");
+            return 0;
+        }
+        catch (ProjectServiceContractException exception)
+        {
+            Console.Error.WriteLine(
+                "Representative entry composition failed: " + exception.Code + ".");
+            return 1;
+        }
+        catch (ArgumentException)
+        {
+            Console.Error.WriteLine(
+                "Representative entry composition failed: invalid_arguments.");
+            return 1;
+        }
+        catch (Exception)
+        {
+            Console.Error.WriteLine(
+                "Representative entry composition failed: unexpected_failure.");
+            return 1;
         }
     }
 }

@@ -419,7 +419,7 @@ internal static class RepresentativeProjectEntryHarness
         RepresentativeProjectEntryEvidence evidence;
         try
         {
-            RejectDuplicateProperties(evidenceBytes);
+            StrictJson.RejectDuplicateProperties(evidenceBytes);
             evidence = JsonSerializer.Deserialize<RepresentativeProjectEntryEvidence>(
                 evidenceBytes,
                 EvidenceJsonOptions) ?? throw new JsonException("Evidence JSON was null.");
@@ -1222,48 +1222,6 @@ internal static class RepresentativeProjectEntryHarness
             {
                 File.Delete(temporaryPath);
             }
-        }
-    }
-
-    private static void RejectDuplicateProperties(ReadOnlySpan<byte> json)
-    {
-        var reader = new Utf8JsonReader(json, new JsonReaderOptions
-        {
-            AllowTrailingCommas = false,
-            CommentHandling = JsonCommentHandling.Disallow,
-            MaxDepth = 32
-        });
-        var objectProperties = new Stack<HashSet<string>>();
-        while (reader.Read())
-        {
-            switch (reader.TokenType)
-            {
-                case JsonTokenType.StartObject:
-                    objectProperties.Push(new HashSet<string>(StringComparer.Ordinal));
-                    break;
-                case JsonTokenType.PropertyName:
-                    var name = reader.GetString() ?? throw new JsonException(
-                        "JSON property name was null.");
-                    if (objectProperties.Count == 0 || !objectProperties.Peek().Add(name))
-                    {
-                        throw new JsonException("JSON contains a duplicate property.");
-                    }
-
-                    break;
-                case JsonTokenType.EndObject:
-                    if (objectProperties.Count == 0)
-                    {
-                        throw new JsonException("JSON object stack underflowed.");
-                    }
-
-                    objectProperties.Pop();
-                    break;
-            }
-        }
-
-        if (objectProperties.Count != 0)
-        {
-            throw new JsonException("JSON object was incomplete.");
         }
     }
 
