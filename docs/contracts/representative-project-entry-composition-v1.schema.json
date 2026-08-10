@@ -1,0 +1,279 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:unity-resdb:schema:representative-project-entry-composition-request:1",
+  "title": "UnityResDB representative-project entry composition request",
+  "description": "Explicit reviewed inputs for offline composition of one sanitized Stage 4 entry evidence file.",
+  "$comment": "Runtime validation additionally binds the project-local configuration and settings, verifies the locked dataset, derives routing and resource arithmetic, and preserves blocking observations.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "contract_id",
+    "schema_version",
+    "entry_id",
+    "captured_utc",
+    "freshness_window_seconds",
+    "expected_project_configuration_sha256",
+    "expected_manifest_sha256",
+    "identity",
+    "estimated_candidate_database_bytes",
+    "execution_profile",
+    "resources",
+    "safety",
+    "authorization"
+  ],
+  "properties": {
+    "contract_id": {
+      "const": "resdb-representative-project-entry-composition-request/v1"
+    },
+    "schema_version": { "const": 1 },
+    "entry_id": { "$ref": "#/$defs/uuid_v4" },
+    "captured_utc": { "$ref": "#/$defs/utc_seconds" },
+    "freshness_window_seconds": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 900
+    },
+    "expected_project_configuration_sha256": { "$ref": "#/$defs/sha256" },
+    "expected_manifest_sha256": { "$ref": "#/$defs/sha256" },
+    "identity": { "$ref": "#/$defs/identity" },
+    "estimated_candidate_database_bytes": { "$ref": "#/$defs/positive_int64" },
+    "execution_profile": { "$ref": "#/$defs/execution_profile" },
+    "resources": { "$ref": "#/$defs/resources" },
+    "safety": { "$ref": "#/$defs/safety" },
+    "authorization": { "$ref": "#/$defs/authorization" }
+  },
+  "$defs": {
+    "nonnegative_int64": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9223372036854775807
+    },
+    "positive_int64": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9223372036854775807
+    },
+    "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "commit": {
+      "type": "string",
+      "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$"
+    },
+    "uuid_v4": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+    },
+    "optional_uuid_v4": {
+      "type": "string",
+      "pattern": "^(?:|[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$"
+    },
+    "utc_seconds": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
+    },
+    "optional_utc_seconds": {
+      "type": "string",
+      "pattern": "^(?:|[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z)$"
+    },
+    "version": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._+-]*$"
+    },
+    "profile_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[a-z0-9][a-z0-9._/-]*$"
+    },
+    "identity": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "locked_project_identity_sha256",
+        "observed_project_identity_sha256",
+        "locked_checkout_identity_sha256",
+        "observed_checkout_identity_sha256",
+        "locked_product_commit",
+        "observed_product_commit",
+        "package_version",
+        "runtime_version",
+        "locked_runtime_manifest_sha256",
+        "observed_runtime_manifest_sha256",
+        "locked_settings_configuration_sha256",
+        "locked_settings_profile_epoch",
+        "locked_effective_profile_sha256"
+      ],
+      "properties": {
+        "locked_project_identity_sha256": { "$ref": "#/$defs/sha256" },
+        "observed_project_identity_sha256": { "$ref": "#/$defs/sha256" },
+        "locked_checkout_identity_sha256": { "$ref": "#/$defs/sha256" },
+        "observed_checkout_identity_sha256": { "$ref": "#/$defs/sha256" },
+        "locked_product_commit": { "$ref": "#/$defs/commit" },
+        "observed_product_commit": { "$ref": "#/$defs/commit" },
+        "package_version": { "$ref": "#/$defs/version" },
+        "runtime_version": { "$ref": "#/$defs/version" },
+        "locked_runtime_manifest_sha256": { "$ref": "#/$defs/sha256" },
+        "observed_runtime_manifest_sha256": { "$ref": "#/$defs/sha256" },
+        "locked_settings_configuration_sha256": { "$ref": "#/$defs/sha256" },
+        "locked_settings_profile_epoch": { "$ref": "#/$defs/nonnegative_int64" },
+        "locked_effective_profile_sha256": { "$ref": "#/$defs/sha256" }
+      }
+    },
+    "execution_profile": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "profile_id",
+        "profile_version",
+        "locked_configuration_sha256",
+        "ordinary_parser_concurrency",
+        "maximum_open_attempts",
+        "maximum_input_bytes",
+        "maximum_source_bytes",
+        "maximum_working_set_bytes",
+        "minimum_available_memory_bytes",
+        "maximum_candidate_database_bytes",
+        "minimum_launch_disk_bytes",
+        "minimum_runtime_disk_bytes",
+        "maximum_worker_cpu_millicores",
+        "cpu_sample_window_milliseconds",
+        "full_build_target_milliseconds",
+        "maximum_elapsed_milliseconds",
+        "ordinary_yaml_file_timeout_milliseconds",
+        "cancellation_grace_milliseconds"
+      ],
+      "properties": {
+        "profile_id": { "$ref": "#/$defs/profile_id" },
+        "profile_version": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        },
+        "locked_configuration_sha256": { "$ref": "#/$defs/sha256" },
+        "ordinary_parser_concurrency": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 16
+        },
+        "maximum_open_attempts": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 64
+        },
+        "maximum_input_bytes": { "$ref": "#/$defs/positive_int64" },
+        "maximum_source_bytes": { "$ref": "#/$defs/positive_int64" },
+        "maximum_working_set_bytes": { "$ref": "#/$defs/positive_int64" },
+        "minimum_available_memory_bytes": { "$ref": "#/$defs/nonnegative_int64" },
+        "maximum_candidate_database_bytes": { "$ref": "#/$defs/positive_int64" },
+        "minimum_launch_disk_bytes": { "$ref": "#/$defs/nonnegative_int64" },
+        "minimum_runtime_disk_bytes": { "$ref": "#/$defs/nonnegative_int64" },
+        "maximum_worker_cpu_millicores": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 64000
+        },
+        "cpu_sample_window_milliseconds": {
+          "type": "integer",
+          "minimum": 1000,
+          "maximum": 300000
+        },
+        "full_build_target_milliseconds": {
+          "type": "integer",
+          "minimum": 100,
+          "maximum": 1800000
+        },
+        "maximum_elapsed_milliseconds": {
+          "type": "integer",
+          "minimum": 100,
+          "maximum": 1800000
+        },
+        "ordinary_yaml_file_timeout_milliseconds": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1800000
+        },
+        "cancellation_grace_milliseconds": {
+          "type": "integer",
+          "minimum": 100,
+          "maximum": 60000
+        }
+      }
+    },
+    "resources": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "observed_available_memory_bytes",
+        "observed_available_disk_bytes"
+      ],
+      "properties": {
+        "observed_available_memory_bytes": { "$ref": "#/$defs/nonnegative_int64" },
+        "observed_available_disk_bytes": { "$ref": "#/$defs/nonnegative_int64" }
+      }
+    },
+    "safety": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "source_access",
+        "protected_inputs_unchanged",
+        "rollback_contract_verified",
+        "active_state_preserved_on_failure",
+        "active_generation_state",
+        "query_freshness",
+        "query_can_trigger_build",
+        "query_waits_for_build",
+        "editor_state",
+        "service_state",
+        "active_worker_count",
+        "active_parser_count",
+        "owned_source_handle_count",
+        "owned_staging_entry_count"
+      ],
+      "properties": {
+        "source_access": { "const": "read_only" },
+        "protected_inputs_unchanged": { "type": "boolean" },
+        "rollback_contract_verified": { "type": "boolean" },
+        "active_state_preserved_on_failure": { "type": "boolean" },
+        "active_generation_state": { "enum": ["missing", "valid_complete"] },
+        "query_freshness": { "enum": ["unavailable", "fresh"] },
+        "query_can_trigger_build": { "const": false },
+        "query_waits_for_build": { "const": false },
+        "editor_state": { "const": "ready_idle" },
+        "service_state": { "enum": ["stopped", "idle"] },
+        "active_worker_count": { "$ref": "#/$defs/nonnegative_int64" },
+        "active_parser_count": { "$ref": "#/$defs/nonnegative_int64" },
+        "owned_source_handle_count": { "$ref": "#/$defs/nonnegative_int64" },
+        "owned_staging_entry_count": { "$ref": "#/$defs/nonnegative_int64" }
+      }
+    },
+    "authorization": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "status",
+        "stage",
+        "authorization_id",
+        "authorized_utc",
+        "expires_utc",
+        "single_run",
+        "large_source_read_authorized",
+        "full_build_authorized"
+      ],
+      "properties": {
+        "status": { "enum": ["pending", "approved", "revoked", "expired"] },
+        "stage": { "const": "stage_4_canary" },
+        "authorization_id": { "$ref": "#/$defs/optional_uuid_v4" },
+        "authorized_utc": { "$ref": "#/$defs/optional_utc_seconds" },
+        "expires_utc": { "$ref": "#/$defs/optional_utc_seconds" },
+        "single_run": { "const": true },
+        "large_source_read_authorized": { "type": "boolean" },
+        "full_build_authorized": { "type": "boolean" }
+      }
+    }
+  }
+}
