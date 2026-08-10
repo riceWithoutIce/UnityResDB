@@ -722,7 +722,7 @@ internal static class ProductionManifestScanner
                 "A .meta file exceeds the bounded scanner input limit.");
         }
 
-        byte[] bytes;
+        StableReader.MetaParseResult parsed;
         using (var stream = new FileStream(
             path,
             FileMode.Open,
@@ -731,13 +731,12 @@ internal static class ProductionManifestScanner
             64 * 1024,
             FileOptions.SequentialScan))
         {
-            bytes = new byte[checked((int)before.Length)];
-            stream.ReadExactly(bytes);
-            if (stream.ReadByte() != -1)
+            parsed = new StableReader.MetaYamlAdapter().Parse(stream);
+            if (stream.Position != before.Length)
             {
                 throw new ProjectServiceContractException(
                     "meta_changed_during_scan",
-                    "A .meta file changed while the Manifest was being observed.");
+                    "A .meta file was not completely consumed during Manifest observation.");
             }
         }
 
@@ -748,7 +747,6 @@ internal static class ProductionManifestScanner
                 "A .meta file changed while the Manifest was being observed.");
         }
 
-        var parsed = new StableReader.MetaYamlAdapter().Parse(bytes);
         return parsed.Success && parsed.Identity != null
             ? parsed.Identity
             : throw new ProjectServiceContractException(

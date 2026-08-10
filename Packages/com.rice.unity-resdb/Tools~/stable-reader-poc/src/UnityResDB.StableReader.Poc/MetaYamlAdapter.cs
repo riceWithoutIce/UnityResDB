@@ -67,40 +67,7 @@ internal sealed class MetaYamlAdapter
         {
             RejectNonUtf8Bom(content.Span);
             using var stream = new MemoryStream(content.ToArray(), writable: false);
-            using var reader = new StreamReader(
-                stream,
-                StrictUtf8,
-                detectEncodingFromByteOrderMarks: true,
-                bufferSize: StableFileReader.BufferSize,
-                leaveOpen: false);
-            var cursor = new EventCursor(new Parser(reader));
-            cursor.MoveRequired();
-            cursor.Require<StreamStart>("meta_stream_start");
-            cursor.MoveRequired();
-            cursor.Require<DocumentStart>("meta_document_start");
-            cursor.MoveRequired();
-
-            var builder = new MetaBuilder();
-            ParseRootMapping(cursor, builder);
-            cursor.Require<DocumentEnd>("meta_document_end");
-            cursor.MoveRequired();
-            cursor.Require<StreamEnd>("meta_stream_end");
-            if (cursor.Move())
-            {
-                throw new MetaParserException(
-                    "multiple_meta_documents",
-                    "A Unity .meta file must contain exactly one YAML document.");
-            }
-
-            if (builder.Guid == null)
-            {
-                throw new MetaParserException(
-                    "missing_meta_guid",
-                    "The root guid field is required.");
-            }
-
-            return MetaParseResult.Passed(
-                new MetaIdentity(builder.Guid, builder.ExternalObjects.ToArray()));
+            return ParseStream(stream);
         }
         catch (MetaParserException exception)
         {
@@ -114,6 +81,73 @@ internal sealed class MetaYamlAdapter
         {
             return MetaParseResult.Failed("yaml_syntax_error", exception);
         }
+    }
+
+    public MetaParseResult Parse(Stream content)
+    {
+        ArgumentNullException.ThrowIfNull(content);
+        try
+        {
+            if (!content.CanRead || !content.CanSeek)
+            {
+                throw new MetaParserException(
+                    "meta_stream_not_seekable",
+                    "Streaming .meta parsing requires a readable, seekable stream.");
+            }
+
+            RejectNonUtf8Bom(content);
+            return ParseStream(content);
+        }
+        catch (MetaParserException exception)
+        {
+            return MetaParseResult.Failed(exception.Code, exception);
+        }
+        catch (DecoderFallbackException exception)
+        {
+            return MetaParseResult.Failed("invalid_utf8", exception);
+        }
+        catch (YamlException exception)
+        {
+            return MetaParseResult.Failed("yaml_syntax_error", exception);
+        }
+    }
+
+    private static MetaParseResult ParseStream(Stream content)
+    {
+        using var reader = new StreamReader(
+            content,
+            StrictUtf8,
+            detectEncodingFromByteOrderMarks: true,
+            bufferSize: StableFileReader.BufferSize,
+            leaveOpen: true);
+        var cursor = new EventCursor(new Parser(reader));
+        cursor.MoveRequired();
+        cursor.Require<StreamStart>("meta_stream_start");
+        cursor.MoveRequired();
+        cursor.Require<DocumentStart>("meta_document_start");
+        cursor.MoveRequired();
+
+        var builder = new MetaBuilder();
+        ParseRootMapping(cursor, builder);
+        cursor.Require<DocumentEnd>("meta_document_end");
+        cursor.MoveRequired();
+        cursor.Require<StreamEnd>("meta_stream_end");
+        if (cursor.Move())
+        {
+            throw new MetaParserException(
+                "multiple_meta_documents",
+                "A Unity .meta file must contain exactly one YAML document.");
+        }
+
+        if (builder.Guid == null)
+        {
+            throw new MetaParserException(
+                "missing_meta_guid",
+                "The root guid field is required.");
+        }
+
+        return MetaParseResult.Passed(
+            new MetaIdentity(builder.Guid, builder.ExternalObjects.ToArray()));
     }
 
     private static void ParseRootMapping(EventCursor cursor, MetaBuilder builder)
@@ -466,6 +500,15 @@ internal sealed class MetaYamlAdapter
                 "invalid_utf8",
                 ".meta files must use strict UTF-8; UTF-16 and UTF-32 BOMs are rejected.");
         }
+    }
+
+    private static void RejectNonUtf8Bom(Stream content)
+    {
+        var start = content.Position;
+        Span<byte> prefix = stackalloc byte[4];
+        var length = content.Read(prefix);
+        content.Position = start;
+        RejectNonUtf8Bom(prefix[..length]);
     }
 
     private static string Bounded(string value)
