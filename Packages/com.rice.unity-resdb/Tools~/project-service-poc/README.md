@@ -31,9 +31,11 @@ a Parser, and it never emits paths, hashes, or dataset identity on the console.
 
 The non-source-reading `representative-compose-entry` command verifies one
 locked dataset, reads the project-local production configuration and parallel
-settings, and joins them with a strict reviewed composition request. It derives
-the sanitized Provider/routing/lane projection, canonical locks, exact resource
-arithmetic, and freshness expiry, then atomically publishes a new `entry.json`.
+settings plus the immutable production Worker limits, and joins them with a
+strict reviewed composition request. It derives the sanitized
+Provider/routing/lane projection, locked-versus-observed profile hashes, exact
+resource arithmetic, and freshness expiry, then atomically publishes a new
+`entry.json`.
 It does not inspect `Assets` or `Packages`, infer database size or safety,
 create authorization, change a Worker limit, run preflight, or start Stage 4.
 

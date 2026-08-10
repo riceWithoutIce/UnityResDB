@@ -601,11 +601,12 @@ routing、profile、资源余量或授权，也不启动 Unity/Service/Worker/Pa
 8 个纯生成、项目本地 fixture 已覆盖确定性、聚合、missing/orphan、源不可变与句柄释放、identity drift、
 取消清理、containment/nonreplacement 和 reparse 拒绝。独立的
 `resdb-representative-project-entry-composition-request/v1` 现已把同一 capture 下的锁定 dataset、显式审核
-输入和生产 Project Control/parallel settings 只读 observation 合成为 `entry.json`：composer 只推导
-Provider/routing/lane projection、canonical dataset/profile lock、精确资源需求/非负余量和 freshness expiry；
-不读取 project source，不猜 database estimate、safety、authorization 或 execution limits，不 clamp 33-lane
-estimate，也不覆盖既有 entry。现有 4 GiB Worker input limit 等阻断会原样进入 entry 并由 preflight 返回
-稳定 reason，而不是被 composer 自动抬高。
+输入、生产 Project Control/parallel settings 和不可变的 `ProductionIndexJob` Worker limits 只读 observation
+合成为 `entry.json`：composer 只推导 Provider/routing/lane projection、canonical dataset/profile lock、精确
+资源需求/非负余量和 freshness expiry；不读取 project source，不猜 database estimate、safety、authorization
+或 execution limits，不 clamp 33-lane estimate，也不覆盖既有 entry。request 中完整的 reviewed locked profile
+必须先通过自身 canonical hash；entry 数值来自实际生产 limits 和 settings。现有 4 GiB Worker input limit 等
+阻断会原样进入 entry 并由 preflight 返回稳定 reason，而不是被 composer 自动抬高或写成已激活 profile。
 
 5 个 composition fixture 已覆盖 100k-resource 投影、源文件独占时零 source access、实际 4-lane 与保留的
 33-lane 估算、settings/profile drift、input/resource pressure、严格 request/JSONL、manifest lock、canonical

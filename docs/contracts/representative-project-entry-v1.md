@@ -334,8 +334,9 @@ result replacement, stable decisions, and CLI exit codes.
 The focused entry closure passes 11/11 fixtures. Dataset preparation passes 8/8
 fixtures, and entry composition passes 5/5 fixtures including strict request
 and dataset rejection, production-settings drift retention, exact 4- and
-33-lane projections, input/resource pressure, source non-access, atomic
-nonreplacement, and CLI dispatch. The complete Project Service suite passes
+33-lane projections, locked-versus-observed production Worker limits,
+input/resource pressure, source non-access, atomic nonreplacement, and CLI
+dispatch. The complete Project Service suite passes
 102/102, and the production-embedding Sidecar suite passes 44/44 offline with
 zero compiler warnings or errors. The preflight CLI distribution path also
 produced a bounded blocked report with the expected exit code for intentionally
