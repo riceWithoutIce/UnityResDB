@@ -99,6 +99,8 @@ internal static class ContractTestSuite
         var representativeComposition =
             RepresentativeProjectEntryCompositionContractTests.Run(paths);
         var productionProfiles = ProductionExecutionProfileContractTests.Run(paths);
+        var productionProfileActivation =
+            ProductionExecutionProfileActivationContractTests.Run(paths);
         var results = lifecycleResults
             .Concat(watcher.Fixtures)
             .Concat(manifest.Fixtures)
@@ -110,6 +112,7 @@ internal static class ContractTestSuite
             .Concat(representativeDataset)
             .Concat(representativeComposition)
             .Concat(productionProfiles)
+            .Concat(productionProfileActivation)
             .ToArray();
         suiteStopwatch.Stop();
         var process = Process.GetCurrentProcess();
@@ -123,7 +126,8 @@ internal static class ContractTestSuite
             "project-service-control-adapter-v1+" +
             "project-query-manager-v1+project-service-host-v1+" +
             "representative-project-entry-v1+representative-dataset-manifest-v1+" +
-            "representative-project-entry-composition-v1+production-execution-profile-v1",
+            "representative-project-entry-composition-v1+production-execution-profile-v1+" +
+            "production-execution-profile-activation-command-v1",
             DateTimeOffset.UtcNow,
             results,
             context.Lifecycle ?? new LifecycleObservation(0, 0, 0, 0, false),

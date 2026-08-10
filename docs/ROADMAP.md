@@ -635,3 +635,13 @@ package registry 现已加入默认不激活的 `development_validation/v1`：�
 完整 Project Service 生成合同通过 114/114，发布编译为 0 warning/0 error；测试中的 Composer 与 external
 Worker 均未读取代表性大型来源、未启动 Unity 或 AssetDatabase。真实工程 profile 激活和完整构建仍需独立入口、
 通知与授权。
+
+正式 profile 激活现已接入独立的一深 Project Service request/claim/ack channel，不扩展既有三个普通命令槽。
+request 固定 expected active ID/version/hash/epoch、目标 ID/version/hash 与完整项目/config/package identity；
+Service 按 Editor observation、cancel、run control、profile activation、index admission 的顺序处理，并复用既有
+idle、双 Worker lock、空 staging 与原子 active binding gate。stale CAS 与 running Worker 均写明确 rejected ack
+且保留旧 profile；同目标返回 unchanged 且不改文件或 epoch；active binding 已发布但 ack 未写的恢复只接受精确
+`expected epoch + 1`，不得产生第二次激活。畸形、foreign、未知或 hash 不匹配的 request 在原槽保持未 claim，
+由 bounded status fail closed。Unity Window 后续只能生成该 request，不能直接写 `active.json`；CLI 与 MCP 仍无
+激活权限。新增 7 个生成 fixture 后完整 Project Service 合同通过 121/121，编译为 0 warning/0 error；未启动
+Unity、AssetDatabase、真实 Worker 构建或代表性来源读取。

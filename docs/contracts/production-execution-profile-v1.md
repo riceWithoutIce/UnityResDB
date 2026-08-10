@@ -205,8 +205,10 @@ input, candidate database, build target, and hard elapsed time only. It does not
 raise the single-source limit, Working Set, Parser concurrency, open-attempt,
 queue, batch, CPU, disk, heartbeat, cancellation, or artificial-delay bounds.
 It is intended only to close and measure the complete development route. It is
-not selected automatically, and this contract does not itself provide a CLI,
-Unity Window, Service command, or MCP activation surface.
+not selected automatically. The separate
+[Production Execution Profile Activation Command v1 contract](production-execution-profile-activation-command-v1.md)
+defines the only current Project Service activation channel. A Unity Window
+producer, CLI producer, and MCP producer are not included.
 
 ## 9. Non-goals
 

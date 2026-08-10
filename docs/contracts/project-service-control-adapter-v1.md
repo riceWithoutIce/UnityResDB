@@ -27,7 +27,7 @@ requests, claims, acknowledgements, status, a service, or an Index Worker.
 
 ## Project-local files
 
-All adapter files remain below:
+The baseline control files remain below:
 
 ```text
 Library/ResDB/control/external-v1/
@@ -57,6 +57,11 @@ creation.
 
 No operation modifies `Assets`, resource `.meta` files, `Packages`,
 `ProjectSettings`, `.git`, `.svn`, hooks, or user-level Codex configuration.
+
+The three command slots above remain frozen. Production execution-profile
+selection uses a separate fixed request/claim/ack channel defined by the
+[Production Execution Profile Activation Command v1 contract](production-execution-profile-activation-command-v1.md);
+it does not add a command meaning to these slots.
 
 ## Editor session
 

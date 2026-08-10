@@ -440,9 +440,11 @@ internal sealed class ProductionExecutionProfileStore
     public ProductionExecutionProfileActivationResult Activate(
         ProjectServiceSnapshot serviceSnapshot,
         string profileId,
-        int profileVersion)
+        int profileVersion,
+        ProductionExecutionProfileSnapshot? expectedActive = null)
     {
         ArgumentNullException.ThrowIfNull(serviceSnapshot);
+        expectedActive?.Validate();
         var target = registry.Resolve(profileId, profileVersion);
         if (serviceSnapshot.Phase != ServicePhase.Idle || serviceSnapshot.ActiveWorkers != 0)
         {
@@ -466,6 +468,13 @@ internal sealed class ProductionExecutionProfileStore
             }
 
             var current = ObserveActive();
+            if (expectedActive != null && current != expectedActive)
+            {
+                throw new ProjectServiceContractException(
+                    "production_profile_activation_state_changed",
+                    "The active production profile changed before publication.");
+            }
+
             var targetHash = target.ComputeConfigurationSha256();
             if (current.ProfileId == target.ProfileId &&
                 current.ProfileVersion == target.ProfileVersion &&

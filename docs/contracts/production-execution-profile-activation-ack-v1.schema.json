@@ -1,0 +1,127 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.example.invalid/unity-resdb/production-execution-profile-activation-ack-v1.schema.json",
+  "title": "UnityResDB Production Execution Profile Activation Acknowledgement v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "active",
+    "command_id",
+    "completed_utc",
+    "config_hash",
+    "disposition",
+    "error_code",
+    "error_message",
+    "instance_id",
+    "package_version",
+    "project_id",
+    "target"
+  ],
+  "properties": {
+    "schema": {
+      "const": "resdb-production-execution-profile-activation-ack-v1"
+    },
+    "active": { "$ref": "#/$defs/profile_identity" },
+    "command_id": { "$ref": "#/$defs/uuid_v4" },
+    "completed_utc": { "$ref": "#/$defs/utc_second" },
+    "config_hash": { "$ref": "#/$defs/sha256" },
+    "disposition": {
+      "enum": ["activated", "unchanged", "rejected"]
+    },
+    "error_code": {
+      "type": "string",
+      "maxLength": 128
+    },
+    "error_message": {
+      "type": "string",
+      "maxLength": 4096
+    },
+    "instance_id": { "$ref": "#/$defs/sha256" },
+    "package_version": { "const": "0.3.0-preview.1" },
+    "project_id": { "$ref": "#/$defs/uuid_v4" },
+    "target": { "$ref": "#/$defs/profile_target" }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": { "disposition": { "const": "rejected" } },
+        "required": ["disposition"]
+      },
+      "then": {
+        "properties": {
+          "error_code": { "minLength": 1 },
+          "error_message": { "minLength": 1 }
+        }
+      },
+      "else": {
+        "properties": {
+          "error_code": { "const": "" },
+          "error_message": { "const": "" }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "uuid_v4": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+    },
+    "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "utc_second": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
+    },
+    "profile_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "^[a-z0-9](?:[a-z0-9_-]{0,62}[a-z0-9])?$"
+    },
+    "profile_target": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "profile_id",
+        "profile_version",
+        "configuration_sha256"
+      ],
+      "properties": {
+        "profile_id": { "$ref": "#/$defs/profile_id" },
+        "profile_version": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000000
+        },
+        "configuration_sha256": { "$ref": "#/$defs/sha256" }
+      }
+    },
+    "profile_identity": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "profile_id",
+        "profile_version",
+        "configuration_sha256",
+        "activation_epoch"
+      ],
+      "properties": {
+        "profile_id": { "$ref": "#/$defs/profile_id" },
+        "profile_version": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000000
+        },
+        "configuration_sha256": { "$ref": "#/$defs/sha256" },
+        "activation_epoch": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      }
+    }
+  }
+}

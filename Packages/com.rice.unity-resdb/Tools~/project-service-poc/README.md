@@ -46,8 +46,12 @@ The package-owned execution-profile registry retains the unchanged
 elapsed time to 2 hours; the 4 GiB single-source and 2 GiB Working Set limits
 remain unchanged. A missing active binding always selects the bootstrap tuple
 at epoch zero. Registration does not activate the development tuple, and this
-slice exposes no CLI, Unity Window, Service-command, or MCP activation surface.
-See [Production Execution Profile v1](../../../../docs/contracts/production-execution-profile-v1.md).
+slice now exposes one project-bound Project Service request/claim/ack channel
+with active-tuple compare-and-swap, atomic profile-store reuse, terminal
+rejection, and binding-before-ack crash recovery. It does not yet expose a CLI,
+Unity Window producer, or MCP activation surface. See
+[Production Execution Profile v1](../../../../docs/contracts/production-execution-profile-v1.md)
+and [Production Execution Profile Activation Command v1](../../../../docs/contracts/production-execution-profile-activation-command-v1.md).
 
 The non-content-reading `representative-preflight` command consumes one already
 prepared, sanitized evidence JSON, validates the locked external-Worker entry

@@ -17,6 +17,8 @@ internal sealed class ExternalControlStore
 
     public ExternalControlPaths Paths { get; }
 
+    public ProjectServicePaths ProjectPaths => projectPaths;
+
     public ExternalProjectConfiguration ReadConfiguration()
     {
         return ExternalControlProtocol.ReadCanonical<ExternalProjectConfiguration>(
@@ -298,6 +300,7 @@ internal sealed class ExternalProjectServiceAdapter
     private readonly ExternalControlStore store;
     private readonly ExternalProjectConfiguration configuration;
     private readonly ProjectServiceCoordinator coordinator;
+    private readonly ProductionExecutionProfileActivationProcessor profileActivationProcessor;
     private readonly IExternalControlClock clock;
     private readonly IExternalEditorProcessProbe editorProcessProbe;
     private readonly Stopwatch elapsed = Stopwatch.StartNew();
@@ -338,6 +341,11 @@ internal sealed class ExternalProjectServiceAdapter
             hasCompleteActiveIndex: activeGeneration != null);
         this.clock = clock ?? new SystemExternalControlClock();
         this.editorProcessProbe = editorProcessProbe ?? new SystemExternalEditorProcessProbe();
+        profileActivationProcessor = new ProductionExecutionProfileActivationProcessor(
+            new ProductionExecutionProfileActivationChannel(store),
+            new ProductionExecutionProfileStore(store.ProjectPaths),
+            configuration,
+            this.clock);
     }
 
     public ExternalProjectConfiguration Configuration => configuration;
@@ -350,6 +358,7 @@ internal sealed class ExternalProjectServiceAdapter
             ObserveEditorSession();
             ProcessCancel();
             ProcessRunControl();
+            ProcessProfileActivation();
             ProcessIndex();
             PublishStatus(forceFailed: false);
             return true;
@@ -650,6 +659,23 @@ internal sealed class ExternalProjectServiceAdapter
             clock.UtcNow,
             "index_not_admitted",
             "The current Project Service state cannot admit this index command.");
+    }
+
+    private void ProcessProfileActivation()
+    {
+        if (!profileActivationProcessor.HasPendingRequest())
+        {
+            return;
+        }
+
+        var snapshot = coordinator.Snapshot();
+        if (snapshot.Phase == ServicePhase.Stopped && !editorClosing)
+        {
+            coordinator.TryStart(ServiceStartOrigin.UnityWindow);
+            snapshot = coordinator.Snapshot();
+        }
+
+        _ = profileActivationProcessor.Process(snapshot);
     }
 
     private void PublishStatus(bool forceFailed)
