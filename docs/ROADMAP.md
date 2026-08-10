@@ -580,3 +580,11 @@ SQLite integrity、终态 ownership 与进程退出后的及时删除均通过�
 下一主线继续仓库 fixture 与代表性工程的覆盖、资源、自动维护和恢复验收。任何代表性大型来源读取
 仍需提前通知并单独授权，且功能通过、性能通过和已接受的覆盖边界必须分别记录；合成或仓库 fixture
 结果不能替代该阶段结论。
+
+代表性工程完整构建前的 Stage 4A 入口现冻结为
+`resdb-representative-project-entry/v1`。它只消费预先锁定的脱敏 JSON，绑定产品/runtime/settings
+identity、数据集聚合锁、`target_range_bytes` 驱动的自动 lane 预估、不可配置的 32-lane capacity、
+执行 profile、memory/disk/deadline headroom、rollback/freshness 与单次授权。4 lane 仍只是当前比较
+基线，不是固定 worker/Parser 数；任何 capacity、资源、identity、freshness 或授权失败均返回明确的
+fail-closed reason，不 clamp、改 target 或 fallback。该合同本身不扫描工程、不读取大型来源、不启动
+Unity/Worker 或完整构建；离线 harness 与合同测试是后续独立实现切片。

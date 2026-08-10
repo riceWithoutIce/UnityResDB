@@ -32,6 +32,8 @@ These contracts freeze protocol and query behavior before later storage and MCP 
 - [Project Query Manager v1 contract](project-query-manager-v1.md)
 - [Production Project Runtime v1 contract](production-project-runtime-v1.md)
 - [Unity Query Test Client v1 contract](unity-query-test-client-v1.md)
+- [Representative Project Entry v1 contract](representative-project-entry-v1.md)
+- [Representative Project Entry v1 JSON Schema](representative-project-entry-v1.schema.json)
 
 The 2026-07-25 decision replaces the AssetDatabase producer as the primary v1
 fact source. Earlier producer and Phase 5 documents remain historical evidence;
@@ -69,5 +71,6 @@ controls.
 ## Phase 5 large-project acceptance
 
 - [Large-project build and query concurrency contract](large-project-build-and-query-concurrency-contract.md)
+- [External Source Worker representative-project entry contract](representative-project-entry-v1.md)
 
 Machine-checkable protocol schemas and examples are stored beside these documents.
