@@ -64,16 +64,19 @@ namespace RiceWithoutIce.UnityResDB.Editor.Tests
         }
 
         [Test]
-        public void ServiceStartRequiresPendingIndexOrCompleteGeneration()
+        public void ServiceStartRequiresPendingWorkOrCompleteGeneration()
         {
             Assert.That(
-                UnityResDBProjectRuntime.ShouldStartService(false, false),
+                UnityResDBProjectRuntime.ShouldStartService(false, false, false),
                 Is.False);
             Assert.That(
-                UnityResDBProjectRuntime.ShouldStartService(true, false),
+                UnityResDBProjectRuntime.ShouldStartService(true, false, false),
                 Is.True);
             Assert.That(
-                UnityResDBProjectRuntime.ShouldStartService(false, true),
+                UnityResDBProjectRuntime.ShouldStartService(false, true, false),
+                Is.True);
+            Assert.That(
+                UnityResDBProjectRuntime.ShouldStartService(false, false, true),
                 Is.True);
         }
 

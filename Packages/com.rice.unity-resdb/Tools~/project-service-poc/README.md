@@ -48,8 +48,13 @@ remain unchanged. A missing active binding always selects the bootstrap tuple
 at epoch zero. Registration does not activate the development tuple, and this
 slice now exposes one project-bound Project Service request/claim/ack channel
 with active-tuple compare-and-swap, atomic profile-store reuse, terminal
-rejection, and binding-before-ack crash recovery. It does not yet expose a CLI,
-Unity Window producer, or MCP activation surface. See
+rejection, and binding-before-ack crash recovery. Project Control exposes the
+sole producer as a default-collapsed advanced selection with capacity
+confirmation and a create-new request write; it observes but never mutates the
+Service-owned active binding. A valid request or claim can start the Editor
+Supervisor before first-full completion, while invalid or foreign activation
+state fails closed before launch. CLI and MCP still expose no activation
+surface. See
 [Production Execution Profile v1](../../../../docs/contracts/production-execution-profile-v1.md)
 and [Production Execution Profile Activation Command v1](../../../../docs/contracts/production-execution-profile-activation-command-v1.md).
 
@@ -61,10 +66,12 @@ project resources, read a Scene, start Unity, launch a Worker, or grant canary
 authority. The target range drives automatic lane estimates; four lanes are a
 comparison baseline while 32 remains the non-configurable engine limit.
 
-The contract requires visible Unity Window authority for project initialization
-and the first full index. Editor-open automatic start is allowed only after a
-complete active index exists. MCP observations cannot start the service, submit
-index work, wait for a worker, or create a lease.
+The contract requires visible Unity Window authority for project initialization,
+the first full index, and production profile selection. Editor-open automatic
+start is allowed only after a complete active index exists; an explicit valid
+index or profile-activation request is a separate bounded launch reason. MCP
+observations cannot start the service, submit index work, select a profile, wait
+for a worker, or create a lease.
 
 One checkout owns one exclusive service lease. Its persisted owner descriptor
 binds project and instance identity to PID, process start time, a launch ID, and

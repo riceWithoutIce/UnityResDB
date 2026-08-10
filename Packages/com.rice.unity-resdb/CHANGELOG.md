@@ -26,6 +26,10 @@
 - Keep concrete cold/warm runs and representative-project evidence in generated
   or external acceptance records rather than Package source.
 - Remove consumer-derived limits profiles from the generic Package boundary.
+- Add package-registered production build-profile selection to Project Control
+  with canonical compare-and-swap requests, capacity confirmation, bounded
+  request/claim admission, read-only acknowledgement state, and fail-closed
+  Supervisor startup before the first complete index.
 
 ## [0.2.0] - 2026-07-23
 

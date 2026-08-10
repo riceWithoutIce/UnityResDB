@@ -631,7 +631,7 @@ package registry 现已加入默认不激活的 `development_validation/v1`：�
 逐项相同。缺失 active binding 时仍严格选择 `acceptance_pending/v1` epoch 0。生成 Composer fixture 与
 生产 external Worker fixture 均通过 activation kernel 观察并固定同一个 development tuple；注册本身不
 激活 profile。Representative Entry 与 composition request 的时间协议上限已同步到 2 小时，避免 Worker
-接受而 evidence 拒绝同一 tuple；当前仍未提供 Unity Window、CLI、Service command 或 MCP 的实际激活入口。
+接受而 evidence 拒绝同一 tuple；该 registry 切片本身不提供实际激活入口。
 完整 Project Service 生成合同通过 114/114，发布编译为 0 warning/0 error；测试中的 Composer 与 external
 Worker 均未读取代表性大型来源、未启动 Unity 或 AssetDatabase。真实工程 profile 激活和完整构建仍需独立入口、
 通知与授权。
@@ -645,3 +645,14 @@ idle、双 Worker lock、空 staging 与原子 active binding gate。stale CAS �
 由 bounded status fail closed。Unity Window 后续只能生成该 request，不能直接写 `active.json`；CLI 与 MCP 仍无
 激活权限。新增 7 个生成 fixture 后完整 Project Service 合同通过 121/121，编译为 0 warning/0 error；未启动
 Unity、AssetDatabase、真实 Worker 构建或代表性来源读取。
+
+Project Control 的 production producer 现已接入同一 channel：Setup 默认只显示 active tuple/epoch、queued 或
+applying target 与最新 ack，固定 registry 选择和容量明细收在默认折叠的 Advanced；变更前显示当前与目标容量
+确认。configuration、service status、control slot 或 profile 状态错误、running/draining、request/claim 已占用
+或目标未变化时禁止提交。一次确认只 create-new 写 request，Window 不写 `active.json`。Supervisor 在首次完整
+generation 前可由合法且项目绑定的 activation request 或 claim 启动；畸形、noncanonical、unknown、hash
+mismatch 或 foreign 状态在启动前 fail closed，ack 本身不是启动原因。CLI 与 MCP 仍不获得激活权限。
+
+该 producer slice 已通过 Unity 2022.3 实际 Bee/Roslyn 编译、0 error/warning Console 检查、39/39 个不读取资源的
+EditMode 控制面回归和 121/121 个完整生成 Project Service 合同；Project Control 可从正式菜单打开。验收未发出
+索引命令、未打开 Scene、未运行真实 Worker 构建，也未读取代表性来源。

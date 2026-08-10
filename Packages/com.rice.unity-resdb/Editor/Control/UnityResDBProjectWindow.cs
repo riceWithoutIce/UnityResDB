@@ -21,6 +21,7 @@ namespace RiceWithoutIce.UnityResDB.Editor
 
         private UnityResDBExternalControlStore controlStore;
         private UnityResDBParallelSettingsStore parallelSettingsStore;
+        private UnityResDBProductionExecutionProfileStore executionProfileStore;
         private UnityResDBCodexMcpRegistrationStore mcpStore;
         private UnityResDBExternalProjectConfiguration configuration;
         private UnityResDBParallelSettingsSnapshot parallelSettingsActive;
@@ -32,6 +33,10 @@ namespace RiceWithoutIce.UnityResDB.Editor
         private UnityResDBExternalCommand indexRequest;
         private UnityResDBExternalCommand runControlRequest;
         private UnityResDBExternalCommand cancelRequest;
+        private UnityResDBProductionExecutionProfileIdentity activeExecutionProfile;
+        private UnityResDBProductionExecutionProfileActivationRequest executionProfileRequest;
+        private UnityResDBProductionExecutionProfileActivationRequest executionProfileClaim;
+        private UnityResDBProductionExecutionProfileActivationAck executionProfileAck;
         private string configurationError;
         private string statusError;
         private string requestError;
@@ -40,10 +45,13 @@ namespace RiceWithoutIce.UnityResDB.Editor
         private string parallelSettingsProjectId;
         private string parallelSettingsRepairProjectId;
         private string parallelSettingsError;
+        private string executionProfileError;
         private string actionMessage;
         private bool actionFailed;
         private bool parallelSettingsAdvancedExpanded;
         private bool parallelSettingsDraftDirty;
+        private bool executionProfileAdvancedExpanded;
+        private int selectedExecutionProfileIndex = -1;
         private UnityResDBExternalQueryOperation queryOperation;
         private string queryMembers = string.Empty;
         private int queryTotalResultLimit = 50;
@@ -72,6 +80,7 @@ namespace RiceWithoutIce.UnityResDB.Editor
             var projectRoot = Path.GetFullPath(Path.Combine(Application.dataPath, ".."));
             controlStore = new UnityResDBExternalControlStore(projectRoot);
             parallelSettingsStore = new UnityResDBParallelSettingsStore(projectRoot);
+            executionProfileStore = new UnityResDBProductionExecutionProfileStore(projectRoot);
             mcpStore = new UnityResDBCodexMcpRegistrationStore(projectRoot);
             RefreshState();
         }
@@ -206,6 +215,9 @@ namespace RiceWithoutIce.UnityResDB.Editor
 
             EditorGUILayout.Space(14f);
             DrawParallelSettings();
+
+            EditorGUILayout.Space(14f);
+            DrawExecutionProfile();
         }
 
         private void DrawParallelSettings()
@@ -338,6 +350,213 @@ namespace RiceWithoutIce.UnityResDB.Editor
                     }
                 }
             }
+        }
+
+        private void DrawExecutionProfile()
+        {
+            DrawSectionTitle("Build Profile");
+            if (activeExecutionProfile == null)
+            {
+                EditorGUILayout.HelpBox(
+                    executionProfileError ?? "Build profile is unavailable.",
+                    MessageType.Error);
+                return;
+            }
+
+            var activeDescriptor = UnityResDBProductionExecutionProfileRegistry.Resolve(
+                activeExecutionProfile);
+            DrawValue("Current", FormatExecutionProfile(activeDescriptor));
+            DrawValue(
+                "Activation epoch",
+                activeExecutionProfile.ActivationEpoch.ToString(
+                    CultureInfo.InvariantCulture));
+            if (executionProfileRequest != null)
+            {
+                DrawValue(
+                    "Queued",
+                    FormatExecutionProfile(
+                        UnityResDBProductionExecutionProfileRegistry.Resolve(
+                            executionProfileRequest.Target)));
+            }
+
+            if (executionProfileClaim != null)
+            {
+                DrawValue(
+                    "Applying",
+                    FormatExecutionProfile(
+                        UnityResDBProductionExecutionProfileRegistry.Resolve(
+                            executionProfileClaim.Target)));
+            }
+
+            if (executionProfileAck != null)
+            {
+                DrawValue("Last result", FormatActivationDisposition(
+                    executionProfileAck.Disposition));
+                DrawValue("Completed", executionProfileAck.CompletedUtc);
+                if (string.Equals(
+                        executionProfileAck.Disposition,
+                        "rejected",
+                        StringComparison.Ordinal))
+                {
+                    EditorGUILayout.HelpBox(
+                        executionProfileAck.ErrorMessage,
+                        MessageType.Warning);
+                }
+            }
+
+            if (!string.IsNullOrEmpty(executionProfileError))
+            {
+                EditorGUILayout.HelpBox(executionProfileError, MessageType.Error);
+            }
+
+            executionProfileAdvancedExpanded = EditorGUILayout.Foldout(
+                executionProfileAdvancedExpanded,
+                "Advanced",
+                true);
+            if (!executionProfileAdvancedExpanded)
+            {
+                return;
+            }
+
+            var profiles = UnityResDBProductionExecutionProfileRegistry.Profiles;
+            selectedExecutionProfileIndex = Math.Max(
+                0,
+                Math.Min(selectedExecutionProfileIndex, profiles.Count - 1));
+            selectedExecutionProfileIndex = EditorGUILayout.Popup(
+                "Requested profile",
+                selectedExecutionProfileIndex,
+                GetExecutionProfileDisplayNames());
+            var selected = profiles[selectedExecutionProfileIndex];
+            DrawExecutionProfileLimits(selected);
+
+            var configured = configuration != null &&
+                string.IsNullOrEmpty(configurationError);
+            var busy = serviceStatus != null &&
+                (string.Equals(serviceStatus.ServiceState, "running", StringComparison.Ordinal) ||
+                 string.Equals(serviceStatus.ServiceState, "draining", StringComparison.Ordinal));
+            var pending = executionProfileRequest != null || executionProfileClaim != null;
+            var changed = !selected.Target.Matches(activeExecutionProfile);
+            using (new EditorGUI.DisabledScope(
+                !configured ||
+                !string.IsNullOrEmpty(executionProfileError) ||
+                !string.IsNullOrEmpty(statusError) ||
+                !string.IsNullOrEmpty(requestError) ||
+                pending ||
+                busy ||
+                !changed))
+            {
+                if (GUILayout.Button("Request Profile Change", GUILayout.Height(28f)) &&
+                    ConfirmExecutionProfileChange(activeDescriptor, selected))
+                {
+                    EnqueueExecutionProfileActivation(selected);
+                }
+            }
+        }
+
+        private static string FormatExecutionProfile(
+            UnityResDBProductionExecutionProfileDescriptor profile)
+        {
+            if (profile == null)
+            {
+                throw new ArgumentNullException(nameof(profile));
+            }
+
+            return profile.DisplayName + " (" + profile.Target.ProfileId + "/v" +
+                profile.Target.ProfileVersion.ToString(CultureInfo.InvariantCulture) + ")";
+        }
+
+        private static string FormatActivationDisposition(string disposition)
+        {
+            switch (disposition)
+            {
+                case "activated": return "Activated";
+                case "unchanged": return "Unchanged";
+                case "rejected": return "Rejected";
+                default: throw new ArgumentOutOfRangeException(nameof(disposition));
+            }
+        }
+
+        private static string[] GetExecutionProfileDisplayNames()
+        {
+            var profiles = UnityResDBProductionExecutionProfileRegistry.Profiles;
+            var result = new string[profiles.Count];
+            for (var index = 0; index < profiles.Count; index++)
+            {
+                result[index] = FormatExecutionProfile(profiles[index]);
+            }
+
+            return result;
+        }
+
+        private static void DrawExecutionProfileLimits(
+            UnityResDBProductionExecutionProfileDescriptor profile)
+        {
+            DrawValue("Maximum input", FormatExecutionProfileBytes(profile.MaximumInputBytes));
+            DrawValue("Maximum source file", FormatExecutionProfileBytes(profile.MaximumSourceBytes));
+            DrawValue("Working Set", FormatExecutionProfileBytes(profile.MaximumWorkingSetBytes));
+            DrawValue(
+                "Candidate database",
+                FormatExecutionProfileBytes(profile.MaximumCandidateDatabaseBytes));
+            DrawValue("Full-build target", FormatMilliseconds(profile.FullBuildTargetMilliseconds));
+            DrawValue("Hard elapsed limit", FormatMilliseconds(profile.MaximumElapsedMilliseconds));
+        }
+
+        private static bool ConfirmExecutionProfileChange(
+            UnityResDBProductionExecutionProfileDescriptor current,
+            UnityResDBProductionExecutionProfileDescriptor target)
+        {
+            return EditorUtility.DisplayDialog(
+                "Change Build Profile",
+                "Current" + System.Environment.NewLine +
+                FormatExecutionProfileConfirmation(current) +
+                System.Environment.NewLine + System.Environment.NewLine +
+                "Requested" + System.Environment.NewLine +
+                FormatExecutionProfileConfirmation(target),
+                "Request Change",
+                "Cancel");
+        }
+
+        private void EnqueueExecutionProfileActivation(
+            UnityResDBProductionExecutionProfileDescriptor target)
+        {
+            RunAction(() =>
+            {
+                controlStore.EnqueueProductionExecutionProfileActivation(
+                    target.Target,
+                    Application.unityVersion,
+                    DateTime.UtcNow);
+                actionMessage = "Build profile change to " +
+                    FormatExecutionProfile(target) + " queued.";
+            });
+        }
+
+        private static string FormatExecutionProfileConfirmation(
+            UnityResDBProductionExecutionProfileDescriptor profile)
+        {
+            return FormatExecutionProfile(profile) + System.Environment.NewLine +
+                "Maximum input: " + FormatExecutionProfileBytes(profile.MaximumInputBytes) +
+                System.Environment.NewLine +
+                "Maximum source file: " + FormatExecutionProfileBytes(profile.MaximumSourceBytes) +
+                System.Environment.NewLine +
+                "Working Set: " + FormatExecutionProfileBytes(profile.MaximumWorkingSetBytes) +
+                System.Environment.NewLine +
+                "Candidate database: " +
+                FormatExecutionProfileBytes(profile.MaximumCandidateDatabaseBytes) +
+                System.Environment.NewLine +
+                "Full-build target: " + FormatMilliseconds(profile.FullBuildTargetMilliseconds) +
+                System.Environment.NewLine +
+                "Hard elapsed limit: " + FormatMilliseconds(profile.MaximumElapsedMilliseconds);
+        }
+
+        private static string FormatExecutionProfileBytes(long value)
+        {
+            const long bytesPerGiB = 1024L * 1024L * 1024L;
+            if (value % bytesPerGiB == 0)
+            {
+                return (value / bytesPerGiB).ToString(CultureInfo.InvariantCulture) + " GiB";
+            }
+
+            return value.ToString("N0", CultureInfo.InvariantCulture) + " bytes";
         }
 
         private void DrawIndex()
@@ -856,6 +1075,103 @@ namespace RiceWithoutIce.UnityResDB.Editor
             }
         }
 
+        private void RefreshExecutionProfile()
+        {
+            activeExecutionProfile = null;
+            executionProfileRequest = null;
+            executionProfileClaim = null;
+            executionProfileAck = null;
+            executionProfileError = null;
+            if (executionProfileStore == null)
+            {
+                executionProfileError = "Build profile store is unavailable.";
+                return;
+            }
+
+            try
+            {
+                activeExecutionProfile = executionProfileStore.ObserveActive();
+                if (selectedExecutionProfileIndex < 0)
+                {
+                    var profiles = UnityResDBProductionExecutionProfileRegistry.Profiles;
+                    selectedExecutionProfileIndex = 0;
+                    for (var index = 0; index < profiles.Count; index++)
+                    {
+                        if (profiles[index].Target.Matches(activeExecutionProfile))
+                        {
+                            selectedExecutionProfileIndex = index;
+                            break;
+                        }
+                    }
+                }
+
+                if (configuration == null)
+                {
+                    return;
+                }
+
+                if (controlStore.TryReadProfileActivationRequest(
+                        out var request,
+                        out var requestProfileError))
+                {
+                    if (request.Matches(configuration))
+                    {
+                        executionProfileRequest = request;
+                    }
+                    else
+                    {
+                        requestProfileError =
+                            "Queued build profile change does not match the active project configuration.";
+                    }
+                }
+
+                if (controlStore.TryReadProfileActivationClaim(
+                        out var claim,
+                        out var claimProfileError))
+                {
+                    if (claim.Matches(configuration))
+                    {
+                        executionProfileClaim = claim;
+                    }
+                    else
+                    {
+                        claimProfileError =
+                            "Applying build profile change does not match the active project configuration.";
+                    }
+                }
+
+                if (controlStore.TryReadProfileActivationAck(
+                        out var ack,
+                        out var ackProfileError))
+                {
+                    if (ack.Matches(configuration))
+                    {
+                        executionProfileAck = ack;
+                    }
+                    else
+                    {
+                        ackProfileError =
+                            "Build profile acknowledgement does not match the active project configuration.";
+                    }
+                }
+
+                executionProfileError = JoinErrors(
+                    requestProfileError,
+                    claimProfileError,
+                    ackProfileError);
+            }
+            catch (Exception exception) when (IsExecutionProfileFailure(exception))
+            {
+                activeExecutionProfile = null;
+                executionProfileRequest = null;
+                executionProfileClaim = null;
+                executionProfileAck = null;
+                executionProfileError =
+                    "Build profile state could not be loaded." + System.Environment.NewLine +
+                    exception.Message;
+            }
+        }
+
         private void UpdateParallelSettingsDraftState()
         {
             if (parallelSettingsDraft == null)
@@ -1009,6 +1325,16 @@ namespace RiceWithoutIce.UnityResDB.Editor
                 exception is OverflowException;
         }
 
+        private static bool IsExecutionProfileFailure(Exception exception)
+        {
+            return exception is IOException ||
+                exception is UnauthorizedAccessException ||
+                exception is InvalidDataException ||
+                exception is ArgumentException ||
+                exception is System.Text.DecoderFallbackException ||
+                exception is OverflowException;
+        }
+
         private void RefreshState()
         {
             if (controlStore == null)
@@ -1047,6 +1373,7 @@ namespace RiceWithoutIce.UnityResDB.Editor
             }
 
             RefreshParallelSettings();
+            RefreshExecutionProfile();
 
             if (configuration == null)
             {

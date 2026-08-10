@@ -109,9 +109,14 @@ namespace RiceWithoutIce.UnityResDB.Editor
                 "external Project Service owner");
         }
 
-        public static bool ShouldStartService(bool hasPendingIndexRequest, bool hasActiveGeneration)
+        public static bool ShouldStartService(
+            bool hasPendingIndexRequest,
+            bool hasPendingProfileActivation,
+            bool hasActiveGeneration)
         {
-            return hasPendingIndexRequest || hasActiveGeneration;
+            return hasPendingIndexRequest ||
+                hasPendingProfileActivation ||
+                hasActiveGeneration;
         }
 
         private static UnityResDBProjectRuntime Resolve(

@@ -16,9 +16,9 @@ active binding directly.
 
 Only the owning Project Service validates, claims, applies, and acknowledges an
 activation request. MCP, status polling, Editor open, automatic maintenance,
-package import, and a read-only query cannot create or apply one. This slice
-implements the Project Service channel; it does not yet implement its Unity
-Window producer, a CLI producer, or an MCP producer.
+package import, and a read-only query cannot create or apply one. The Project
+Control Window implements the sole producer. CLI, HTTP, arbitrary project code,
+and MCP do not expose activation producers.
 
 An activation command changes only generated execution-profile selection. It
 does not authorize a source read, start an Index Worker, start a full build, or
@@ -74,6 +74,20 @@ target
 whole-configuration hash, Package version, UUID-v4 command ID, and whole-second
 UTC time bind the request to one initialized checkout.
 
+The Setup tab presents the active profile, activation epoch, queued or applying
+target, and latest acknowledgement without expanding advanced controls. The
+default-collapsed `Advanced` section contains a package-registry popup and the
+selected profile's input, source, Working Set, candidate-database, target-time,
+and hard-elapsed limits. It does not expose raw Worker or Parser counts.
+
+Request submission is disabled when configuration, service status, another
+control slot, or profile state is invalid, the Service is `running` or
+`draining`, a request or claim already exists, or the selected tuple already
+matches the active tuple. Before a different tuple is submitted, the Window
+displays the current and requested capacity summaries for explicit confirmation.
+One confirmed action performs only the create-new request write; it does not wait
+for application or mutate `active.json`.
+
 `expected_active` contains:
 
 ```text
@@ -117,6 +131,13 @@ move only to `idle`; activation itself never starts a Worker. The existing
 profile store then requires `idle`, zero active Workers, exclusive launch and
 Worker locks, and empty owned Worker staging while it publishes a changed
 binding.
+
+The Editor Supervisor treats a valid project-bound activation request or claim
+as an explicit reason to launch the project-local Service even before the first
+complete active generation exists. It validates both fixed files before launch.
+A malformed, noncanonical, unknown, hash-mismatched, or foreign request or claim
+fails closed in the Editor and does not launch a Service. An acknowledgement by
+itself is not a launch reason.
 
 If the service is `running` or `draining`, the valid request is claimed and
 receives a terminal `rejected` ack with
@@ -204,6 +225,15 @@ claim, and does not publish a misleading ack.
 - restart after binding publication completes the ack without producing epoch
   two;
 - invalid target identity or hash stays unchanged in the request slot;
+- the Window request is byte-compatible with the Service schema and binds the
+  exact observed active identity plus current project configuration;
+- missing active state selects bootstrap epoch zero without creating a
+  directory, and enqueue never writes the active binding;
+- request and claim slots prevent a later Window action from overwriting work;
+- activated, unchanged, and rejected acknowledgements remain bounded read-only
+  Window state;
+- a valid activation request or claim satisfies the Supervisor start predicate,
+  while invalid activation state fails closed before launch;
 - request, claim, ack, active binding, and status writes remain project-local;
   and
 - the complete generated Project Service suite runs without Unity,
@@ -211,7 +241,6 @@ claim, and does not publish a misleading ack.
 
 ## 8. Out of scope
 
-- Unity Window profile-picker and request-writing implementation;
 - CLI, MCP, HTTP, or arbitrary project-authored activation producers;
 - editing package registry tuples or raw Worker limits;
 - representative-project authorization, source scanning, or full builds;

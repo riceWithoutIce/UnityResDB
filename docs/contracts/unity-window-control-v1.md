@@ -1,16 +1,19 @@
 # Unity Window Control v1 Contract
 
-Status: accepted Integration C-1 control-plane baseline on 2026-07-27.
+Status: accepted Integration C-1 control-plane baseline on 2026-07-27; amended
+with production execution-profile selection on 2026-08-10.
 
 This contract introduces the visible Unity Window authority required by the
 Project Service lifecycle without activating the old AssetDatabase producer or
-starting the new Project Service. It defines only project initialization,
-bounded command admission, and read-only status presentation.
+directly starting a process from the Window. It defines project initialization,
+bounded command admission, generated large-file settings, production profile
+selection, and read-only status presentation.
 
 ## Visible authority
 
 `Tools/Unity ResDB/Project Control` is the only package surface that may create
-the v1 external project configuration or submit manual index-control commands.
+the v1 external project configuration, submit manual index-control commands, or
+request a registered production execution-profile change.
 Installation, package import, Domain Reload, Editor open, MCP connection, and
 status polling do not initialize a project or submit an index request.
 
@@ -57,9 +60,44 @@ time, project ID, instance ID, configuration hash, Package version, and
 request. Repeated clicks therefore retain at most three files, independent of
 asset, event, resource, or click count.
 
-Only the future project-local Project Service may claim and acknowledge these
-files. MCP remains read-only and cannot create them. This slice intentionally
-does not consume requests, start a service, or start an Index Worker.
+Only the project-local Project Service may claim and acknowledge these files.
+MCP remains read-only and cannot create them. The Window does not consume a
+request or start an Index Worker.
+
+## Production execution profile
+
+The Setup tab's `Build Profile` section observes the package-registered active
+tuple from:
+
+```text
+Library/ResDB/service/external-v1/execution-profile/active.json
+```
+
+When the file is missing, the read-only view uses the registered bootstrap tuple
+at epoch zero and creates no directory. Unknown, hash-mismatched, malformed, or
+noncanonical active state fails closed and is never repaired by the Window.
+
+The default view shows the active profile and epoch, queued or applying target,
+and latest terminal acknowledgement. A default-collapsed `Advanced` section
+contains the fixed package-registry popup and the selected capacity summary.
+Request submission is disabled for invalid configuration, service-status,
+control-slot, or profile state, `running` or `draining` service state, an
+occupied request or claim slot, or a selection equal to the active tuple. A
+changed selection requires an explicit current-versus-target capacity
+confirmation.
+
+One confirmed action creates at most one canonical file:
+
+```text
+Library/ResDB/control/external-v1/requests/
+  execution-profile-activation.request.json
+```
+
+The request binds the complete observed active identity, exact registered
+target, current project/configuration identity, Package version, UUID-v4 command
+ID, whole-second UTC time, and `authority=unity_window`. Existing request or
+claim state cannot be overwritten. The Window never writes, deletes, replaces,
+or repairs `active.json`; activation and acknowledgement remain Service-owned.
 
 ## Status boundary
 
@@ -77,9 +115,11 @@ allow atomic replacement sharing, reject noncanonical or mismatched state, and
 never create directories or repair data.
 
 The Window refreshes this small control state no more than twice per second. It
-does not enumerate source roots or wait for service progress. Automatic service
-start remains ineligible until a matching status reports one complete active
-generation.
+does not enumerate source roots or wait for service progress. Background
+Editor-open start remains ineligible until one complete active generation
+exists. A valid explicit index request or production-profile activation request
+or claim may independently start the Supervisor; damaged or foreign control
+state cannot.
 
 ## Legacy separation
 
@@ -98,6 +138,13 @@ hooks, or user-level Codex configuration.
 - cancellation remains independently deliverable;
 - repeated command attempts retain at most three request files;
 - commands bind the exact active configuration and visible Window authority;
+- missing profile state returns bootstrap epoch zero without mutation;
+- profile requests use the Service's canonical field order and bind the exact
+  active identity, registered target, and project configuration;
+- request/claim occupancy, busy lifecycle, invalid state, and unchanged target
+  disable or reject profile submission without overwriting control state;
+- the Window never writes the Service-owned active profile binding;
+- valid profile request/claim state satisfies the bounded Supervisor start gate;
 - status reads are bounded, read-only, canonical, and project-bound; and
 - all generated files remain under the selected project's `Library/ResDB`.
 

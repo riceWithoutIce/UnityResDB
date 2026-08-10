@@ -28,6 +28,11 @@ namespace RiceWithoutIce.UnityResDB.Editor
             return result;
         }
 
+        public static object OrderedObject(params KeyValuePair<string, object>[] members)
+        {
+            return new OrderedObjectValue(members);
+        }
+
         public static KeyValuePair<string, object> Member(string name, object value)
         {
             return new KeyValuePair<string, object>(name, value);
@@ -242,10 +247,14 @@ namespace RiceWithoutIce.UnityResDB.Editor
                 return;
             }
 
+            if (value is OrderedObjectValue orderedObject)
+            {
+                WriteObject(builder, orderedObject.Members);
+                return;
+            }
+
             if (value is IDictionary<string, object> objectValue)
             {
-                builder.Append('{');
-                var first = true;
                 var normalizedMembers = new List<KeyValuePair<string, object>>(objectValue.Count);
                 var normalizedNames = new HashSet<string>(StringComparer.Ordinal);
                 foreach (var member in objectValue)
@@ -261,22 +270,11 @@ namespace RiceWithoutIce.UnityResDB.Editor
                     normalizedMembers.Add(new KeyValuePair<string, object>(normalizedName, member.Value));
                 }
 
-                foreach (var member in normalizedMembers.OrderBy(
+                WriteObject(
+                    builder,
+                    normalizedMembers.OrderBy(
                     pair => pair.Key,
-                    StringComparer.Ordinal))
-                {
-                    if (!first)
-                    {
-                        builder.Append(',');
-                    }
-
-                    WriteString(builder, member.Key);
-                    builder.Append(':');
-                    WriteValue(builder, member.Value);
-                    first = false;
-                }
-
-                builder.Append('}');
+                    StringComparer.Ordinal));
                 return;
             }
 
@@ -298,6 +296,28 @@ namespace RiceWithoutIce.UnityResDB.Editor
             }
 
             throw new InvalidDataException("Unsupported JSON value type: " + value.GetType().FullName);
+        }
+
+        private static void WriteObject(
+            StringBuilder builder,
+            IEnumerable<KeyValuePair<string, object>> members)
+        {
+            builder.Append('{');
+            var first = true;
+            foreach (var member in members)
+            {
+                if (!first)
+                {
+                    builder.Append(',');
+                }
+
+                WriteString(builder, member.Key);
+                builder.Append(':');
+                WriteValue(builder, member.Value);
+                first = false;
+            }
+
+            builder.Append('}');
         }
 
         private static void WriteString(StringBuilder builder, string value)
@@ -359,6 +379,42 @@ namespace RiceWithoutIce.UnityResDB.Editor
             }
 
             builder.Append('"');
+        }
+
+        private sealed class OrderedObjectValue
+        {
+            public OrderedObjectValue(IEnumerable<KeyValuePair<string, object>> members)
+            {
+                if (members == null)
+                {
+                    throw new ArgumentNullException(nameof(members));
+                }
+
+                var normalizedMembers = new List<KeyValuePair<string, object>>();
+                var normalizedNames = new HashSet<string>(StringComparer.Ordinal);
+                foreach (var member in members)
+                {
+                    if (member.Key == null)
+                    {
+                        throw new InvalidDataException("JSON member name cannot be null.");
+                    }
+
+                    var normalizedName = member.Key.Normalize(NormalizationForm.FormC);
+                    if (!normalizedNames.Add(normalizedName))
+                    {
+                        throw new InvalidDataException(
+                            "Duplicate ordered JSON member after NFC normalization: " +
+                            normalizedName);
+                    }
+
+                    normalizedMembers.Add(
+                        new KeyValuePair<string, object>(normalizedName, member.Value));
+                }
+
+                Members = normalizedMembers.AsReadOnly();
+            }
+
+            public IReadOnlyList<KeyValuePair<string, object>> Members { get; }
         }
 
         private sealed class Parser

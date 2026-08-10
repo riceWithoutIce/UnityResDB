@@ -30,6 +30,14 @@ namespace RiceWithoutIce.UnityResDB.Editor
                 ResDbRoot,
                 Path.Combine(ControlRoot, "requests"),
                 "external request root");
+            ClaimsRoot = UnityResDBAtomicFile.RequireUnder(
+                ResDbRoot,
+                Path.Combine(ControlRoot, "claims"),
+                "external claim root");
+            AcksRoot = UnityResDBAtomicFile.RequireUnder(
+                ResDbRoot,
+                Path.Combine(ControlRoot, "acks"),
+                "external acknowledgement root");
             StatusRoot = UnityResDBAtomicFile.RequireUnder(
                 ResDbRoot,
                 Path.Combine(ControlRoot, "status"),
@@ -50,6 +58,24 @@ namespace RiceWithoutIce.UnityResDB.Editor
                 ResDbRoot,
                 Path.Combine(RequestsRoot, "cancel.request.json"),
                 "external cancel request");
+            ProfileActivationRequestPath = UnityResDBAtomicFile.RequireUnder(
+                ResDbRoot,
+                Path.Combine(
+                    RequestsRoot,
+                    "execution-profile-activation.request.json"),
+                "production profile activation request");
+            ProfileActivationClaimPath = UnityResDBAtomicFile.RequireUnder(
+                ResDbRoot,
+                Path.Combine(
+                    ClaimsRoot,
+                    "execution-profile-activation.claim.json"),
+                "production profile activation claim");
+            ProfileActivationAckPath = UnityResDBAtomicFile.RequireUnder(
+                ResDbRoot,
+                Path.Combine(
+                    AcksRoot,
+                    "execution-profile-activation.ack.json"),
+                "production profile activation acknowledgement");
             ServiceStatusPath = UnityResDBAtomicFile.RequireUnder(
                 ResDbRoot,
                 Path.Combine(StatusRoot, "project-service.json"),
@@ -64,11 +90,16 @@ namespace RiceWithoutIce.UnityResDB.Editor
         public string ResDbRoot { get; }
         public string ControlRoot { get; }
         public string RequestsRoot { get; }
+        public string ClaimsRoot { get; }
+        public string AcksRoot { get; }
         public string StatusRoot { get; }
         public string ConfigurationPath { get; }
         public string IndexRequestPath { get; }
         public string RunControlRequestPath { get; }
         public string CancelRequestPath { get; }
+        public string ProfileActivationRequestPath { get; }
+        public string ProfileActivationClaimPath { get; }
+        public string ProfileActivationAckPath { get; }
         public string ServiceStatusPath { get; }
         public string EditorSessionPath { get; }
 
@@ -201,6 +232,73 @@ namespace RiceWithoutIce.UnityResDB.Editor
             }
         }
 
+        public UnityResDBProductionExecutionProfileActivationRequest
+            EnqueueProductionExecutionProfileActivation(
+                UnityResDBProductionExecutionProfileTarget target,
+                string unityVersion,
+                DateTime createdUtc)
+        {
+            UnityResDBProtocol.RequireVersion(unityVersion, nameof(unityVersion));
+            UnityResDBProductionExecutionProfileRegistry.Resolve(target);
+            var configuration = ReadConfigurationOrThrow();
+            RequireCurrentProject(configuration, unityVersion);
+            if (TryReadProfileActivationRequest(out var pending, out var requestError))
+            {
+                throw new InvalidOperationException(
+                    "A profile change to " + pending.Target.ProfileId +
+                    " is already queued.");
+            }
+
+            if (!string.IsNullOrEmpty(requestError))
+            {
+                throw new InvalidDataException(requestError);
+            }
+
+            if (TryReadProfileActivationClaim(out var claim, out var claimError))
+            {
+                throw new InvalidOperationException(
+                    "A profile change to " + claim.Target.ProfileId +
+                    " is already being applied.");
+            }
+
+            if (!string.IsNullOrEmpty(claimError))
+            {
+                throw new InvalidDataException(claimError);
+            }
+
+            var expectedActive = new UnityResDBProductionExecutionProfileStore(
+                paths.ProjectRoot,
+                paths.ResDbRoot).ObserveActive();
+            var request = new UnityResDBProductionExecutionProfileActivationRequest(
+                Guid.NewGuid().ToString("D"),
+                UnityResDBProtocol.FormatCreatedUtc(createdUtc),
+                expectedActive,
+                target,
+                configuration.ProjectId,
+                configuration.InstanceId,
+                configuration.ConfigurationHash,
+                configuration.PackageVersion,
+                UnityResDBExternalControlProtocol.CommandAuthority);
+            paths.RequireSafe(
+                paths.ProfileActivationRequestPath,
+                "production profile activation request");
+            try
+            {
+                UnityResDBAtomicFile.WriteNew(
+                    paths.ResDbRoot,
+                    paths.ProfileActivationRequestPath,
+                    request.ToCanonicalBytes());
+                return request;
+            }
+            catch (IOException) when (File.Exists(
+                UnityResDBAtomicFile.GetFileSystemPath(
+                    paths.ProfileActivationRequestPath)))
+            {
+                throw new InvalidOperationException(
+                    "The profile activation request slot was filled concurrently.");
+            }
+        }
+
         public bool TryReadCommand(
             UnityResDBExternalCommandSlot slot,
             out UnityResDBExternalCommand command,
@@ -211,6 +309,42 @@ namespace RiceWithoutIce.UnityResDB.Editor
                 "external " + slot + " request",
                 UnityResDBExternalCommand.ParseCanonical,
                 out command,
+                out error);
+        }
+
+        public bool TryReadProfileActivationRequest(
+            out UnityResDBProductionExecutionProfileActivationRequest request,
+            out string error)
+        {
+            return TryRead(
+                paths.ProfileActivationRequestPath,
+                "production profile activation request",
+                UnityResDBProductionExecutionProfileActivationRequest.ParseCanonical,
+                out request,
+                out error);
+        }
+
+        public bool TryReadProfileActivationClaim(
+            out UnityResDBProductionExecutionProfileActivationRequest claim,
+            out string error)
+        {
+            return TryRead(
+                paths.ProfileActivationClaimPath,
+                "production profile activation claim",
+                UnityResDBProductionExecutionProfileActivationRequest.ParseCanonical,
+                out claim,
+                out error);
+        }
+
+        public bool TryReadProfileActivationAck(
+            out UnityResDBProductionExecutionProfileActivationAck ack,
+            out string error)
+        {
+            return TryRead(
+                paths.ProfileActivationAckPath,
+                "production profile activation acknowledgement",
+                UnityResDBProductionExecutionProfileActivationAck.ParseCanonical,
+                out ack,
                 out error);
         }
 

@@ -81,11 +81,41 @@ namespace RiceWithoutIce.UnityResDB.Editor
                 return;
             }
 
+            var hasPendingProfileRequest = ControlStore.TryReadProfileActivationRequest(
+                out var pendingProfileRequest,
+                out var pendingProfileRequestError);
+            if (!string.IsNullOrEmpty(pendingProfileRequestError) ||
+                (hasPendingProfileRequest && !pendingProfileRequest.Matches(configuration)))
+            {
+                SetState(
+                    "Build profile request invalid",
+                    pendingProfileRequestError ??
+                    "Build profile request does not match the active project configuration.");
+                return;
+            }
+
+            var hasPendingProfileClaim = ControlStore.TryReadProfileActivationClaim(
+                out var pendingProfileClaim,
+                out var pendingProfileClaimError);
+            if (!string.IsNullOrEmpty(pendingProfileClaimError) ||
+                (hasPendingProfileClaim && !pendingProfileClaim.Matches(configuration)))
+            {
+                SetState(
+                    "Build profile claim invalid",
+                    pendingProfileClaimError ??
+                    "Build profile claim does not match the active project configuration.");
+                return;
+            }
+
+            var hasPendingProfileActivation =
+                hasPendingProfileRequest || hasPendingProfileClaim;
+
             var hasActiveGeneration = File.Exists(
                 UnityResDBAtomicFile.GetFileSystemPath(
                     UnityResDBProjectRuntime.GetActiveGenerationPath(ProjectRoot)));
             if (!UnityResDBProjectRuntime.ShouldStartService(
                     hasPendingIndex,
+                    hasPendingProfileActivation,
                     hasActiveGeneration))
             {
                 SetState("Waiting for first full index", null);
