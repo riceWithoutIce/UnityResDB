@@ -70,6 +70,7 @@ internal static class IndexWorkerContractTests
             ("timed_out_scene_commits_zero_facts", TimedOutSceneCommitsZeroFactsAsync),
             ("non_scene_file_timeout_preserves_active", NonSceneFileTimeoutPreservesActiveAsync),
             ("non_timeout_scene_failure_preserves_active", NonTimeoutSceneFailurePreservesActiveAsync),
+            ("invalid_utf8_yaml_remains_fail_closed", InvalidUtf8YamlPreservesActiveAsync),
             ("meta_provider_failure_preserves_active", MetaProviderFailurePreservesActiveAsync),
             ("manifest_receipt_mismatch_fails_closed", ManifestReceiptMismatchAsync),
             ("source_binding_escape_fails_closed", SourceBindingEscapeAsync),
@@ -1244,6 +1245,44 @@ internal static class IndexWorkerContractTests
         context.WorkerProcesses++;
     }
 
+    private static async Task InvalidUtf8YamlPreservesActiveAsync(
+        IndexWorkerContractContext context)
+    {
+        const string logicalPath = "Assets/Invalid/invalid-utf8.asset";
+        var active = context.Active ?? throw new InvalidOperationException(
+            "Invalid UTF-8 fixture requires an active generation.");
+        var prefix = Encoding.UTF8.GetBytes(
+            "%YAML 1.1\n--- !u!114 &1\nMonoBehaviour:\n  m_Name: ");
+        var content = new byte[prefix.Length + 2];
+        prefix.CopyTo(content, 0);
+        content[^2] = 0xff;
+        content[^1] = (byte)'\n';
+        context.AddStandaloneAsset(
+            logicalPath,
+            "a3500000000000000000000000000003",
+            "yaml_candidate",
+            content);
+        var manifest = context.PublishManifest(
+            "manifest-invalid-utf8",
+            new[] { logicalPath });
+        var request = context.CreateRequest(
+            "worker-invalid-utf8",
+            manifest,
+            context.DefaultLimits());
+        var result = await context.Launcher.ExecuteAsync(request).ConfigureAwait(false);
+        var after = context.CreatePublisher().ReadActive() ?? throw new InvalidOperationException(
+            "Invalid UTF-8 failure removed the active generation.");
+        Require(
+            !result.Published &&
+            result.State == IndexWorkerTerminalState.Failed &&
+            result.FailureCode == "unity_yaml_invalid_utf8" &&
+            result.ActiveGenerationBefore == active.Generation &&
+            result.ActiveGenerationAfter == active.Generation &&
+            after.Generation == active.Generation,
+            "Invalid UTF-8 YAML did not fail closed and preserve the active generation.");
+        context.WorkerProcesses++;
+    }
+
     private static async Task V4ExternalWorkerPublicationAsync(
         IndexWorkerContractContext context)
     {
@@ -1975,6 +2014,15 @@ internal static class IndexWorkerContractTests
                 resourceClass,
                 Encoding.UTF8.GetBytes(content),
                 externalTarget: null);
+        }
+
+        public void AddStandaloneAsset(
+            string logicalPath,
+            string guid,
+            string resourceClass,
+            byte[] content)
+        {
+            AddAsset(logicalPath, guid, resourceClass, content, externalTarget: null);
         }
 
         public V4GeneratedFixture AddGeneratedV4PublicationScene(

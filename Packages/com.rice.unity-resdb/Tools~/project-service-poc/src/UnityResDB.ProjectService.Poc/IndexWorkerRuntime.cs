@@ -620,9 +620,24 @@ internal static class IndexWorkerProcess
                 outcome.Message ?? outcome.LastFailureCode ?? outcome.Outcome);
         }
 
+        if (IsStablePolicyResourceClass(record.ResourceClass) && !string.Equals(
+            outcome.Node.ResourceClass,
+            record.ResourceClass,
+            StringComparison.Ordinal))
+        {
+            throw new IndexWorkerContractException(
+                "manifest_resource_class_drift",
+                "Stable source evidence did not match the Manifest resource class.");
+        }
+
         ValidateFingerprint(physicalPath, record.SourceFingerprint!, "source");
         ValidateFingerprint(physicalPath + ".meta", record.MetaFingerprint!, "meta");
         return outcome;
+    }
+
+    private static bool IsStablePolicyResourceClass(string resourceClass)
+    {
+        return resourceClass is "yaml_candidate" or "opaque" or "code_target";
     }
 
     private static Aggregator.AssetIdentityInput CreateIdentity(

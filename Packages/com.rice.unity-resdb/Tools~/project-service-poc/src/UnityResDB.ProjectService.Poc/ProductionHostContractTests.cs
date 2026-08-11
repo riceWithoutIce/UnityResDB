@@ -116,6 +116,9 @@ internal static class ProductionHostContractTests
             Require(records.Single(value => value.LogicalPath == "Assets/Config.asmdef")
                     .ResourceClass == "opaque",
                 "An unknown text extension crossed the reviewed Unity YAML allowlist.");
+            Require(records.Single(value => value.LogicalPath == "Assets/Binary.asset") is
+                { State: ManifestRecordState.Indexed, ResourceClass: "opaque" },
+                "A binary native asset crossed the Unity YAML Provider boundary.");
             Require(records.Single(value =>
                         value.LogicalPath == "Assets/Golden/Targets/GoldenBehaviour.cs")
                     .ResourceClass == "code_target",
@@ -321,6 +324,10 @@ internal static class ProductionHostContractTests
                 "Assets/Config.asmdef",
                 "abababababababababababababababab",
                 Encoding.UTF8.GetBytes("{\"name\":\"Fixture\"}\n"));
+            WriteAsset(
+                "Assets/Binary.asset",
+                "acacacacacacacacacacacacacacacac",
+                new byte[8 * 1024]);
             var invalid = Path.Combine(projectRoot, "Assets", "Broken.asset");
             File.WriteAllText(invalid, "broken-meta-fixture\n", new UTF8Encoding(false));
             File.WriteAllText(

@@ -60,6 +60,8 @@ internal sealed record StableReadResult(
     IReadOnlyList<ReadPassRecord> Passes,
     int QuietWaitMilliseconds)
 {
+    public byte[] Prefix { get; init; } = Array.Empty<byte>();
+
     public string IdentityReason { get; init; } = "unknown";
 
     public long BytesRead => Passes.Sum(value => value.BytesRead);
@@ -174,7 +176,8 @@ internal sealed record StableReadRequest(
     bool ForceWeakIdentity,
     int QuietWindowMilliseconds,
     int MaximumCapturedBytes,
-    IReadProgressProbe? Probe);
+    IReadProgressProbe? Probe,
+    int MaximumPrefixBytes = 0);
 
 internal sealed class StableReaderException : Exception
 {

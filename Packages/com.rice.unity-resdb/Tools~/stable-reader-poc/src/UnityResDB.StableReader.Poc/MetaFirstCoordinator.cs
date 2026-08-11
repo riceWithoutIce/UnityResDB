@@ -4,6 +4,8 @@ namespace Rice.UnityResDB.StableReader;
 
 internal static class StableResourceClassPolicy
 {
+    public const int BinaryEvidencePrefixBytes = StableFileReader.MaximumPrefixCaptureBytes;
+
     private static readonly HashSet<string> StructuredExtensions = new(
         new[] { ".prefab", ".unity", ".mat", ".asset", ".anim", ".controller" },
         StringComparer.OrdinalIgnoreCase);
@@ -18,6 +20,30 @@ internal static class StableResourceClassPolicy
         }
 
         return StructuredExtensions.Contains(extension) ? "yaml_candidate" : "opaque";
+    }
+
+    public static string Classify(string path, ReadOnlySpan<byte> prefix)
+    {
+        if (prefix.Length > BinaryEvidencePrefixBytes)
+        {
+            throw new ArgumentOutOfRangeException(nameof(prefix));
+        }
+
+        var extensionClass = Classify(path);
+        if (!string.Equals(extensionClass, "yaml_candidate", StringComparison.Ordinal))
+        {
+            return extensionClass;
+        }
+
+        foreach (var value in prefix)
+        {
+            if ((value < 0x20 && value is not (0x09 or 0x0a or 0x0d)) || value == 0x7f)
+            {
+                return "opaque";
+            }
+        }
+
+        return extensionClass;
     }
 }
 
@@ -193,7 +219,8 @@ internal sealed class MetaFirstCoordinator
                     ForceWeakIdentity: scenario.ForceWeakIdentity,
                     QuietWindowMilliseconds: quietWindow,
                     MaximumCapturedBytes: 0,
-                    Probe: scenario.SourceProbeFactory?.Invoke(attempt)),
+                    Probe: scenario.SourceProbeFactory?.Invoke(attempt),
+                    MaximumPrefixBytes: StableResourceClassPolicy.BinaryEvidencePrefixBytes),
                 cancellationToken).ConfigureAwait(false);
             telemetry.AddRead("source", attempt, sourceRead, isMeta: false, isSource: true);
             if (!sourceRead.Success || sourceRead.Seal == null)
@@ -276,7 +303,7 @@ internal sealed class MetaFirstCoordinator
                 value.FirstName,
                 value.SourceLine,
                 value.SourceColumn)).ToArray();
-            var resourceClass = ClassifyResource(scenario.SourcePath);
+            var resourceClass = ClassifyResource(scenario.SourcePath, sourceRead.Prefix);
             var coverage = resourceClass switch
             {
                 "opaque" => "meta_only",
@@ -500,9 +527,9 @@ internal sealed class MetaFirstCoordinator
             telemetry.Snapshot());
     }
 
-    private static string ClassifyResource(string path)
+    private static string ClassifyResource(string path, ReadOnlySpan<byte> prefix)
     {
-        return StableResourceClassPolicy.Classify(path);
+        return StableResourceClassPolicy.Classify(path, prefix);
     }
 
     private sealed record PairValidationOutcome(bool Success, string Outcome, string? Message)

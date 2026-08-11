@@ -645,13 +645,14 @@ internal static class ProductionManifestScanner
                 var metaPath = path + ".meta";
                 if (!File.Exists(metaPath))
                 {
+                    var source = ObserveSource(path, cancellationToken);
                     yield return new ManifestRecord(
                         logicalPath,
                         root.Scope.LogicalRoot,
                         Guid: null,
-                        StableReader.StableResourceClassPolicy.Classify(path),
+                        source.ResourceClass,
                         ManifestRecordState.MissingMeta,
-                        Fingerprint(path),
+                        source.Fingerprint,
                         MetaFingerprint: null);
                     continue;
                 }
@@ -664,25 +665,27 @@ internal static class ProductionManifestScanner
                         throw MetaFailure(metaIdentity);
                     }
 
+                    var source = ObserveSource(path, cancellationToken);
                     yield return new ManifestRecord(
                         logicalPath,
                         root.Scope.LogicalRoot,
                         Guid: null,
-                        StableReader.StableResourceClassPolicy.Classify(path),
+                        source.ResourceClass,
                         ManifestRecordState.InvalidMeta,
-                        Fingerprint(path),
+                        source.Fingerprint,
                         Fingerprint(metaPath),
                         FailureCode: metaIdentity.FailureCode);
                     continue;
                 }
 
+                var indexedSource = ObserveSource(path, cancellationToken);
                 yield return new ManifestRecord(
                     logicalPath,
                     root.Scope.LogicalRoot,
                     metaIdentity.Identity!.Guid,
-                    StableReader.StableResourceClassPolicy.Classify(path),
+                    indexedSource.ResourceClass,
                     ManifestRecordState.Indexed,
-                    Fingerprint(path),
+                    indexedSource.Fingerprint,
                     Fingerprint(metaPath));
             }
         }
@@ -747,6 +750,63 @@ internal static class ProductionManifestScanner
         var relative = Path.GetRelativePath(root.Binding.PhysicalRoot, physicalPath)
             .Replace('\\', '/');
         return LogicalPath.NormalizeRelative(root.Scope.LogicalRoot + "/" + relative);
+    }
+
+    private static SourceScanObservation ObserveSource(
+        string path,
+        CancellationToken cancellationToken)
+    {
+        var before = Fingerprint(path);
+        var extensionClass = StableReader.StableResourceClassPolicy.Classify(path);
+        if (!string.Equals(extensionClass, "yaml_candidate", StringComparison.Ordinal))
+        {
+            return new SourceScanObservation(before, extensionClass);
+        }
+
+        var prefixLength = checked((int)Math.Min(
+            before.Length,
+            StableReader.StableResourceClassPolicy.BinaryEvidencePrefixBytes));
+        var prefix = prefixLength == 0 ? Array.Empty<byte>() : new byte[prefixLength];
+        using (var stream = new FileStream(
+            path,
+            FileMode.Open,
+            FileAccess.Read,
+            FileShare.ReadWrite | FileShare.Delete,
+            StableReader.StableResourceClassPolicy.BinaryEvidencePrefixBytes,
+            FileOptions.SequentialScan))
+        {
+            var captured = 0;
+            while (captured < prefix.Length)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var count = stream.Read(prefix, captured, prefix.Length - captured);
+                if (count == 0)
+                {
+                    break;
+                }
+
+                captured += count;
+            }
+
+            if (captured != prefix.Length)
+            {
+                throw new ProjectServiceContractException(
+                    "source_changed_during_scan",
+                    "A source file changed during bounded classification evidence capture.");
+            }
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+        if (before != Fingerprint(path))
+        {
+            throw new ProjectServiceContractException(
+                "source_changed_during_scan",
+                "A source file changed while bounded classification evidence was captured.");
+        }
+
+        return new SourceScanObservation(
+            before,
+            StableReader.StableResourceClassPolicy.Classify(path, prefix));
     }
 
     private static MetaScanResult ReadMeta(string path)
@@ -828,6 +888,10 @@ internal static class ProductionManifestScanner
         public static MetaScanResult Failed(string code, string message) =>
             new(Identity: null, FailureCode: code, FailureMessage: message);
     }
+
+    private sealed record SourceScanObservation(
+        ManifestFileFingerprint Fingerprint,
+        string ResourceClass);
 }
 
 internal sealed class ProductionExcludeMatcher

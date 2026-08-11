@@ -102,7 +102,10 @@ internal static class RepresentativeDatasetManifestContractTests
     private static void AggregateAndStatesAreExact(TestContext context)
     {
         var project = context.CreateProject("aggregate");
-        var scene = project.WritePair("map.unity", new byte[10], GuidText(10));
+        var scene = project.WritePair(
+            "map.unity",
+            Encoding.UTF8.GetBytes("%YAML 1.1\n"),
+            GuidText(10));
         var code = project.WritePair("logic.cs", new byte[4], GuidText(11));
         var opaque = project.WritePair("blob.bin", new byte[6], GuidText(12));
         project.WriteMissing("missing.prefab", new byte[7]);

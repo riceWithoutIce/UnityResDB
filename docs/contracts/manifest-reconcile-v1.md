@@ -50,6 +50,15 @@ stable file-identity token. They are change-selection evidence, not a substitute
 for the stable reader or Provider. Binary payloads are not repeatedly content
 hashed merely to emulate importer behavior.
 
+For an extension registered as a Unity YAML candidate, Manifest observation may
+capture at most a 4 KiB read-only prefix between matching source fingerprints.
+YAML-forbidden control-byte evidence can only narrow `yaml_candidate` to
+`opaque`; it cannot expand the extension registry. A changed source during this
+probe fails observation. The Worker derives the class again from a prefix
+captured during its complete stable hash read, and a Manifest/Worker class
+disagreement fails before identity or Provider publication. Invalid UTF-8 or
+YAML without positive binary evidence remains a Provider failure.
+
 One immutable candidate directory contains:
 
 ```text
@@ -162,6 +171,8 @@ does not mutate SQLite.
 - exact-path overlay preserving all unrelated records;
 - streamed directory deletion plus `missing_meta`, `orphan_meta`, and
   `invalid_meta` states;
+- registered-extension binary narrowing, unknown-extension non-promotion,
+  unchanged source evidence, and Manifest/Worker class agreement;
 - ordinary move, case-only move, path exchange, diagnostic-plus-move, and GUID
   replacement remaining distinct;
 - package replacement and removal-from-scope markers;

@@ -128,7 +128,9 @@ Stable Reader
 
 ### 4.2 Unity YAML Provider
 
-- Only extensions in the versioned Unity YAML registry enter this Provider.
+- Only extensions in the versioned Unity YAML registry are eligible to enter
+  this Provider. A registry match is candidate capability, not proof that one
+  source file is text YAML.
 - The mandatory initial set includes `.prefab`, `.unity`, `.mat`, `.asset`,
   `.anim`, and `.controller`. ScriptableObject data normally enters through
   `.asset`.
@@ -142,10 +144,20 @@ Stable Reader
   one failed attempt cannot enable it.
 - Additional Unity native YAML extensions require reviewed fixtures and an
   explicit registry entry. Content sniffing does not silently widen coverage.
+- Before Provider admission, a read-only probe may inspect at most the first
+  4 KiB of a registry candidate. A YAML-forbidden control byte narrows that
+  candidate to `opaque`; the probe cannot promote an unregistered extension or
+  produce source facts. Manifest observation binds the probe with fingerprints,
+  and the Worker repeats the same decision from the prefix captured during its
+  complete stable hash read.
+- Without positive bounded binary evidence, strict UTF-8 decoding and YAML
+  parsing remain authoritative. Encoding and syntax failures still fail closed;
+  they are not reclassified as opaque after a Provider attempt.
 - `.cs` and `.shader` source contents do not enter this Provider. Their
   accepted `.meta` identities remain searchable incoming-reference targets.
 - Binary resources remain opaque nodes. Only accepted `.meta` semantics can
-  produce their outgoing facts.
+  produce their outgoing facts. Classification probing never modifies the
+  original source and retains no source stream after the observation completes.
 
 ### 4.3 Object-reference recognition
 

@@ -8,6 +8,7 @@ namespace Rice.UnityResDB.StableReader;
 internal sealed class StableFileReader
 {
     internal const int BufferSize = 64 * 1024;
+    internal const int MaximumPrefixCaptureBytes = 4 * 1024;
 
     public async Task<StableReadResult> ReadAsync(
         string path,
@@ -16,6 +17,12 @@ internal sealed class StableFileReader
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
         if (request.MaximumCapturedBytes < 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(request));
+        }
+
+        if (request.MaximumPrefixBytes < 0 ||
+            request.MaximumPrefixBytes > MaximumPrefixCaptureBytes)
         {
             throw new ArgumentOutOfRangeException(nameof(request));
         }
@@ -33,6 +40,7 @@ internal sealed class StableFileReader
                 1,
                 request.CaptureContent,
                 request.MaximumCapturedBytes,
+                request.MaximumPrefixBytes,
                 request.Probe,
                 cancellationToken).ConfigureAwait(false);
             if (!pass.Success || pass.Record.HandleAfter == null || pass.Sha256 == null)
@@ -50,7 +58,8 @@ internal sealed class StableFileReader
                 new[] { pass.Record },
                 0)
             {
-                IdentityReason = "windows_file_id_info_basic_standard"
+                IdentityReason = "windows_file_id_info_basic_standard",
+                Prefix = pass.Prefix ?? Array.Empty<byte>()
             };
         }
         catch (WeakIdentityUnavailableException exception)
@@ -92,6 +101,7 @@ internal sealed class StableFileReader
                     2,
                     captureContent: false,
                     maximumCapturedBytes: 0,
+                    maximumPrefixBytes: 0,
                     probe: null,
                     cancellationToken).ConfigureAwait(false);
                 var matches = pass.Success &&
@@ -148,6 +158,7 @@ internal sealed class StableFileReader
                 3,
                 captureContent: false,
                 maximumCapturedBytes: 0,
+                maximumPrefixBytes: 0,
                 probe: null,
                 cancellationToken).ConfigureAwait(false);
             if (!pass.Success)
@@ -208,6 +219,7 @@ internal sealed class StableFileReader
                 1,
                 captureContent: false,
                 maximumCapturedBytes: 0,
+                maximumPrefixBytes: 0,
                 request.Probe,
                 cancellationToken).ConfigureAwait(false);
             passes.Add(first.Record);
@@ -227,6 +239,7 @@ internal sealed class StableFileReader
                 2,
                 request.CaptureContent,
                 request.MaximumCapturedBytes,
+                request.MaximumPrefixBytes,
                 request.Probe,
                 cancellationToken).ConfigureAwait(false);
             passes.Add(second.Record);
@@ -260,7 +273,10 @@ internal sealed class StableFileReader
                     second.Record.BytesRead),
                 second.Content,
                 passes,
-                checked((int)Math.Min(int.MaxValue, quietWait.ElapsedMilliseconds)));
+                checked((int)Math.Min(int.MaxValue, quietWait.ElapsedMilliseconds)))
+            {
+                Prefix = second.Prefix ?? Array.Empty<byte>()
+            };
         }
         catch (OperationCanceledException exception)
         {
@@ -294,6 +310,7 @@ internal sealed class StableFileReader
         int pass,
         bool captureContent,
         int maximumCapturedBytes,
+        int maximumPrefixBytes,
         IReadProgressProbe? probe,
         CancellationToken cancellationToken)
     {
@@ -321,6 +338,7 @@ internal sealed class StableFileReader
             pass,
             captureContent,
             maximumCapturedBytes,
+            maximumPrefixBytes,
             probe,
             cancellationToken).ConfigureAwait(false);
         var handleAfter = TryCaptureHandle(stream.SafeFileHandle);
@@ -366,6 +384,7 @@ internal sealed class StableFileReader
             streamResult.BytesRead,
             streamResult.Sha256!,
             streamResult.Content,
+            streamResult.Prefix,
             handleBefore,
             handleAfter,
             pathBefore,
@@ -379,6 +398,7 @@ internal sealed class StableFileReader
         int pass,
         bool captureContent,
         int maximumCapturedBytes,
+        int maximumPrefixBytes,
         IReadProgressProbe? probe,
         CancellationToken cancellationToken)
     {
@@ -390,6 +410,7 @@ internal sealed class StableFileReader
             pass,
             captureContent,
             maximumCapturedBytes,
+            maximumPrefixBytes,
             probe,
             cancellationToken).ConfigureAwait(false);
         var pathAfter = TryCaptureWeakPath(path);
@@ -446,6 +467,7 @@ internal sealed class StableFileReader
             streamResult.BytesRead,
             streamResult.Sha256!,
             streamResult.Content,
+            streamResult.Prefix,
             null,
             null,
             pathBefore,
@@ -460,12 +482,18 @@ internal sealed class StableFileReader
         int pass,
         bool captureContent,
         int maximumCapturedBytes,
+        int maximumPrefixBytes,
         IReadProgressProbe? probe,
         CancellationToken cancellationToken)
     {
         var buffer = ArrayPool<byte>.Shared.Rent(BufferSize);
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         using var content = captureContent ? new MemoryStream() : null;
+        var prefixCapacity = checked((int)Math.Min(
+            maximumPrefixBytes,
+            Math.Max(0L, stream.Length)));
+        var prefix = prefixCapacity == 0 ? Array.Empty<byte>() : new byte[prefixCapacity];
+        var prefixBytes = 0;
         var bytesRead = 0L;
         var reads = 0;
         var peakWorkingSet = SampleWorkingSet();
@@ -485,6 +513,13 @@ internal sealed class StableFileReader
 
                 hash.AppendData(buffer, 0, count);
                 bytesRead = checked(bytesRead + count);
+                if (prefixBytes < prefix.Length)
+                {
+                    var prefixCount = Math.Min(count, prefix.Length - prefixBytes);
+                    Buffer.BlockCopy(buffer, 0, prefix, prefixBytes, prefixCount);
+                    prefixBytes += prefixCount;
+                }
+
                 if (content != null)
                 {
                     if (bytesRead > maximumCapturedBytes)
@@ -522,6 +557,7 @@ internal sealed class StableFileReader
                 bytesRead,
                 Convert.ToHexString(hash.GetHashAndReset()).ToLowerInvariant(),
                 content?.ToArray(),
+                prefix,
                 ToMicroseconds(stopwatch.ElapsedTicks),
                 peakWorkingSet);
         }
@@ -689,6 +725,7 @@ internal sealed class StableFileReader
         string? Message,
         string? Sha256,
         byte[]? Content,
+        byte[]? Prefix,
         ReadPassRecord Record)
     {
         public static PassExecution Passed(
@@ -696,6 +733,7 @@ internal sealed class StableFileReader
             long bytesRead,
             string sha256,
             byte[]? content,
+            byte[]? prefix,
             FileSignature? handleBefore,
             FileSignature? handleAfter,
             FileSignature? pathBefore,
@@ -709,6 +747,7 @@ internal sealed class StableFileReader
                 null,
                 sha256,
                 content,
+                prefix,
                 new ReadPassRecord(
                     pass,
                     "success",
@@ -741,6 +780,7 @@ internal sealed class StableFileReader
                 message,
                 sha256,
                 null,
+                null,
                 new ReadPassRecord(
                     pass,
                     outcome,
@@ -762,6 +802,7 @@ internal sealed class StableFileReader
         long BytesRead,
         string? Sha256,
         byte[]? Content,
+        byte[]? Prefix,
         long ElapsedMicroseconds,
         long PeakWorkingSetBytes)
     {
@@ -769,6 +810,7 @@ internal sealed class StableFileReader
             long bytesRead,
             string sha256,
             byte[]? content,
+            byte[]? prefix,
             long elapsedMicroseconds,
             long peakWorkingSetBytes)
         {
@@ -779,6 +821,7 @@ internal sealed class StableFileReader
                 bytesRead,
                 sha256,
                 content,
+                prefix,
                 elapsedMicroseconds,
                 peakWorkingSetBytes);
         }
@@ -795,6 +838,7 @@ internal sealed class StableFileReader
                 outcome,
                 message,
                 bytesRead,
+                null,
                 null,
                 null,
                 elapsedMicroseconds,

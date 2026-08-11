@@ -63,6 +63,7 @@ internal sealed class FixtureCorpus
         var results = new List<FixtureResult>
         {
             await RunStablePrefabAsync().ConfigureAwait(false),
+            await RunBinaryNativeAssetAsync().ConfigureAwait(false),
             await RunPluginImporterEmptyKeyAsync().ConfigureAwait(false),
             await RunPluginImporterRepeatedOpaqueKeyAsync().ConfigureAwait(false),
             await RunOpaqueExternalObjectAsync().ConfigureAwait(false),
@@ -202,6 +203,61 @@ internal sealed class FixtureCorpus
             Require(outcome.Node?.SourceSha256 == HashFile(source), "Published source hash is not current.", differences);
             Require(outcome.Telemetry.SourceReadCalls == 1, "Prefab source was not read exactly once.", differences);
             Require(outcome.Telemetry.IdentityModes.Contains("strong"), "Strong identity was not exercised.", differences);
+            return Assertion("success", differences, new[] { outcome });
+        });
+    }
+
+    private Task<FixtureResult> RunBinaryNativeAssetAsync()
+    {
+        return MeasureAsync("binary_registered_extension_is_opaque", "success", async () =>
+        {
+            const string guid = "12121212121212121212121212121212";
+            var root = CreateFixtureRoot("binary-native-asset");
+            var source = Path.Combine(root, "native.asset");
+            WriteBinary(source, 8 * 1024, 0x00);
+            WriteMeta(source, BasicMeta(guid));
+            AddPairToManifest(
+                source,
+                "opaque",
+                "Registered extension with bounded binary evidence");
+            var sourceHashBefore = HashFile(source);
+            var sourceWriteTimeBefore = File.GetLastWriteTimeUtc(source);
+
+            var outcome = await coordinator.ProcessAsync(
+                new AssetReadScenario("binary_registered_extension_is_opaque", source),
+                CancellationToken.None).ConfigureAwait(false);
+            var reopenedExclusive = false;
+            try
+            {
+                using var reopened = new FileStream(
+                    source,
+                    FileMode.Open,
+                    FileAccess.Read,
+                    FileShare.None);
+                reopenedExclusive = true;
+            }
+            catch (IOException)
+            {
+            }
+
+            var differences = new List<string>();
+            Require(outcome.Success, "Binary native asset did not retain identity.", differences);
+            Require(outcome.Node?.Guid == guid, "Binary native asset GUID was not retained.", differences);
+            Require(outcome.Node?.ResourceClass == "opaque",
+                "Binary native asset crossed the YAML Provider boundary.", differences);
+            Require(outcome.Node?.OutgoingCoverage == "meta_only",
+                "Binary native asset did not retain meta-only coverage.", differences);
+            Require(outcome.Node?.SourceSha256 == sourceHashBefore &&
+                HashFile(source) == sourceHashBefore &&
+                File.GetLastWriteTimeUtc(source) == sourceWriteTimeBefore,
+                "Binary evidence capture modified the source file.", differences);
+            Require(reopenedExclusive,
+                "Binary evidence capture retained an open source stream.", differences);
+            Require(
+                StableResourceClassPolicy.Classify("invalid.asset", new byte[] { 0xff }) ==
+                    "yaml_candidate",
+                "Invalid UTF-8 without binary control evidence bypassed the YAML Provider.",
+                differences);
             return Assertion("success", differences, new[] { outcome });
         });
     }
