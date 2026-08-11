@@ -705,9 +705,32 @@ internal static class IndexWorkerContractTests
             await Task.WhenAll(readers).ConfigureAwait(false);
         }
 
+        Task blockedReplacement;
+        using (var observer = new FileStream(
+            statusPath,
+            FileMode.Open,
+            FileAccess.Read,
+            FileShare.ReadWrite))
+        {
+            using var started = new ManualResetEventSlim();
+            blockedReplacement = Task.Run(() =>
+            {
+                started.Set();
+                IndexWorkerProtocol.WriteStatus(
+                    context.Paths,
+                    statusPath,
+                    status with { HeartbeatSequence = 130 });
+            });
+            Require(
+                started.Wait(TimeSpan.FromSeconds(5)),
+                "The incompatible status observer fixture did not start its replacement attempt.");
+            await Task.Delay(TimeSpan.FromMilliseconds(50)).ConfigureAwait(false);
+        }
+        await blockedReplacement.ConfigureAwait(false);
+
         var final = IndexWorkerProtocol.ReadStatus(context.Paths, statusPath);
         Require(
-            final.HeartbeatSequence == 129 &&
+            final.HeartbeatSequence == 130 &&
             Volatile.Read(ref successfulReads) > 0,
             "Status observation blocked atomic heartbeat replacement or lost the terminal value.");
     }

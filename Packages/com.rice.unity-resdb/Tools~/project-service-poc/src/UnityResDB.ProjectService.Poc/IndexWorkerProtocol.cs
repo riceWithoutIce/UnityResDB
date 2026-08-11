@@ -626,6 +626,10 @@ internal sealed class IndexWorkerPaths
 internal static partial class IndexWorkerProtocol
 {
     private const int MaximumControlBytes = 1024 * 1024;
+    private const int MaximumAtomicReplaceAttempts = 41;
+    private const int AtomicReplaceRetryDelayMilliseconds = 5;
+    private const int WindowsSharingViolation = 32;
+    private const int WindowsLockViolation = 33;
 
     private static readonly JsonSerializerOptions StrictJson = CreateJsonOptions();
 
@@ -848,7 +852,7 @@ internal static partial class IndexWorkerProtocol
                         "Index Worker immutable control file already exists.");
                 }
 
-                File.Replace(tempPath, fullPath, null);
+                ReplaceWithSharingRetry(tempPath, fullPath);
             }
             else
             {
@@ -862,6 +866,30 @@ internal static partial class IndexWorkerProtocol
                 File.Delete(tempPath);
             }
         }
+    }
+
+    private static void ReplaceWithSharingRetry(string sourcePath, string destinationPath)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                File.Replace(sourcePath, destinationPath, null);
+                return;
+            }
+            catch (IOException exception) when (
+                attempt < MaximumAtomicReplaceAttempts &&
+                IsWindowsSharingOrLockViolation(exception))
+            {
+                Thread.Sleep(AtomicReplaceRetryDelayMilliseconds);
+            }
+        }
+    }
+
+    private static bool IsWindowsSharingOrLockViolation(IOException exception)
+    {
+        var nativeError = exception.HResult & 0xFFFF;
+        return nativeError is WindowsSharingViolation or WindowsLockViolation;
     }
 
     private static byte[] SerializeCanonical<T>(T value)

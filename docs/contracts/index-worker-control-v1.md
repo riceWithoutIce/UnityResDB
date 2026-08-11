@@ -77,6 +77,13 @@ Status records the job and launch identity, PID, process start time, monotonic
 heartbeat sequence, UTC heartbeat time, phase, processed/total records, and
 cancellation observation. PID alone is not an owner identity.
 
+Library readers open the status document with delete sharing so observation does
+not block atomic replacement. A temporary external reader that omits delete
+sharing may still overlap one replacement on Windows: only native sharing and
+lock violations are retried, at 5 ms intervals for at most 200 ms. Other I/O
+failures and contention beyond that fixed budget fail closed; the prior
+canonical status remains intact and the uncommitted temporary file is removed.
+
 The historical Worker terminal result is:
 
 ```text
@@ -211,6 +218,8 @@ the complete identity/catalog terminal or create one Worker per changed file.
   SQLite staging, and immutable publication integration;
 - one Worker, bounded Parser concurrency, bounded queue, one Aggregator reader,
   and one SQLite writer connection;
+- concurrent status observers plus one temporary non-delete-sharing observer
+  preserving atomic heartbeat replacement within the fixed retry budget;
 - replacement publication while an already-open old SQLite reader remains
   pinned and queryable;
 - concurrent launch rejection without creating a second child;
