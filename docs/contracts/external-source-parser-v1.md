@@ -120,6 +120,11 @@ Stable Reader
 - Accepted references emit `meta_external_object` facts.
 - Other importer-specific fields, including `defaultReferences`, remain
   excluded until a separate versioned semantic contract accepts them.
+- Duplicate keys remain invalid in root and reviewed semantic mappings.
+  Importer-specific mappings that are outside the semantic allowlist are
+  structurally skipped and may contain repeated scalar keys emitted by older
+  Unity serializer versions. Skipping them does not create facts or relax
+  anchor, alias, merge-key, or complex-key rejection.
 
 ### 4.2 Unity YAML Provider
 
@@ -480,7 +485,7 @@ The corpus covers:
 - null, built-in, missing, excluded, invalid, and local-only reference states;
 - GUID-like text inside strings, comments, block Scalars, and unrelated
   mappings; and
-- malformed encoding, truncation, indentation, quoting, duplicate keys,
+- malformed encoding, truncation, indentation, quoting, semantic duplicate keys,
   forbidden anchors/aliases/merge keys, depth, size, and count limits.
 
 ### 10.3 Real read-only samples

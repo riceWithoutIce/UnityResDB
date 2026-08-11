@@ -53,7 +53,7 @@ Synthetic fixtures cover:
 - same-handle streaming SHA-256 with a fixed buffer;
 - complete-hash pair revalidation and weak-identity fallback;
 - meta-first root GUID and importer-level `externalObjects` parsing;
-- missing or invalid meta, strict UTF-8, duplicate keys, anchors, aliases,
+- missing or invalid meta, strict UTF-8, semantic duplicate keys, anchors, aliases,
   merge keys, and complex keys;
 - same-length write, replace, move, delete, pair change, weak-pass drift, and
   cancellation; and

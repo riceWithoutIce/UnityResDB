@@ -64,6 +64,7 @@ internal sealed class FixtureCorpus
         {
             await RunStablePrefabAsync().ConfigureAwait(false),
             await RunPluginImporterEmptyKeyAsync().ConfigureAwait(false),
+            await RunPluginImporterRepeatedOpaqueKeyAsync().ConfigureAwait(false),
             await RunOpaqueExternalObjectAsync().ConfigureAwait(false),
             await RunCodeTargetsAsync().ConfigureAwait(false),
             await RunMissingMetaAsync().ConfigureAwait(false),
@@ -123,6 +124,55 @@ internal sealed class FixtureCorpus
             var differences = new List<string>();
             Require(outcome.Success, "PluginImporter empty key was rejected.", differences);
             Require(outcome.Node?.Guid == guid, "PluginImporter GUID was not retained.", differences);
+            Require(outcome.Node?.ExternalObjectEdges.Count == 0,
+                "Skipped PluginImporter platform data created an external edge.",
+                differences);
+            return Assertion("success", differences, new[] { outcome });
+        });
+    }
+
+    private Task<FixtureResult> RunPluginImporterRepeatedOpaqueKeyAsync()
+    {
+        return MeasureAsync("plugin_importer_repeated_opaque_key", "success", async () =>
+        {
+            const string guid = "20202020202020202020202020202020";
+            var root = CreateFixtureRoot("plugin-importer-repeated-opaque-key");
+            var source = Path.Combine(root, "extension.bin");
+            WriteBinary(source, 4 * 1024, 0x29);
+            WriteMeta(source, $$"""
+                fileFormatVersion: 2
+                guid: {{guid}}
+                PluginImporter:
+                  externalObjects: {}
+                  platformData:
+                    data:
+                      first:
+                        Any:
+                      second:
+                        enabled: 0
+                        settings: {}
+                    data:
+                      first:
+                        Editor: Editor
+                      second:
+                        enabled: 1
+                        settings: {}
+                """);
+            AddPairToManifest(
+                source,
+                "opaque",
+                "PluginImporter platform map with repeated opaque container keys");
+
+            var outcome = await coordinator.ProcessAsync(
+                new AssetReadScenario("plugin_importer_repeated_opaque_key", source),
+                CancellationToken.None).ConfigureAwait(false);
+            var differences = new List<string>();
+            Require(outcome.Success,
+                "Repeated keys in skipped PluginImporter data were rejected.",
+                differences);
+            Require(outcome.Node?.Guid == guid,
+                "PluginImporter GUID was not retained.",
+                differences);
             Require(outcome.Node?.ExternalObjectEdges.Count == 0,
                 "Skipped PluginImporter platform data created an external edge.",
                 differences);

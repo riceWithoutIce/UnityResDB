@@ -537,7 +537,6 @@ internal sealed class MetaYamlAdapter
         var start = cursor.Require<MappingStart>("mapping_expected");
         ValidateNode(start);
         cursor.MoveRequired();
-        var keys = new HashSet<string>(StringComparer.Ordinal);
         while (cursor.Current is not MappingEnd)
         {
             if (cursor.Current is AnchorAlias)
@@ -561,13 +560,6 @@ internal sealed class MetaYamlAdapter
                 throw new MetaParserException(
                     "merge_key_not_supported",
                     "YAML merge keys are not supported in .meta files.");
-            }
-
-            if (!keys.Add(key))
-            {
-                throw new MetaParserException(
-                    "duplicate_key",
-                    $"Duplicate .meta mapping key: {Bounded(key)}");
             }
 
             cursor.MoveRequired();
