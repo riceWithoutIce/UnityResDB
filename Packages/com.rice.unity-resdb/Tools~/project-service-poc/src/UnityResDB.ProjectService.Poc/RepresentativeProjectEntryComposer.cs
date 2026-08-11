@@ -703,6 +703,7 @@ internal static class RepresentativeProjectEntryComposer
             manifest.Aggregate.RecordCount < 0 || manifest.Aggregate.ResourceCount < 0 ||
             manifest.Aggregate.MissingMetaCount < 0 ||
             manifest.Aggregate.OrphanMetaCount < 0 ||
+            manifest.Aggregate.InvalidMetaCount < 0 ||
             manifest.Aggregate.SourceBytes < 0 || manifest.Aggregate.MetaBytes < 0 ||
             manifest.Aggregate.LargestSourceBytes < 0 ||
             manifest.Telemetry.SourceContentBytesRead < 0 ||
@@ -743,7 +744,7 @@ internal static class RepresentativeProjectEntryComposer
                 StringComparison.Ordinal) ||
             manifest.Aggregate.RecordCount != checked(
                 manifest.Aggregate.ResourceCount + manifest.Aggregate.MissingMetaCount +
-                manifest.Aggregate.OrphanMetaCount) ||
+                manifest.Aggregate.OrphanMetaCount + manifest.Aggregate.InvalidMetaCount) ||
             manifest.Aggregate.ProviderBuckets.Count is < 1 or > 256)
         {
             throw DatasetInvalid("The dataset scope or aggregate lock is invalid.");
@@ -981,6 +982,7 @@ internal static class RepresentativeProjectEntryComposer
         private long resourceCount;
         private long missingMetaCount;
         private long orphanMetaCount;
+        private long invalidMetaCount;
         private long sourceBytes;
         private long metaBytes;
         private long largestSourceBytes;
@@ -1021,6 +1023,9 @@ internal static class RepresentativeProjectEntryComposer
                 case ManifestRecordState.OrphanMeta:
                     orphanMetaCount = checked(orphanMetaCount + 1);
                     break;
+                case ManifestRecordState.InvalidMeta:
+                    invalidMetaCount = checked(invalidMetaCount + 1);
+                    break;
                 default:
                     throw DatasetInvalid("Dataset record state is unsupported.");
             }
@@ -1036,6 +1041,7 @@ internal static class RepresentativeProjectEntryComposer
                 resourceCount != aggregate.ResourceCount ||
                 missingMetaCount != aggregate.MissingMetaCount ||
                 orphanMetaCount != aggregate.OrphanMetaCount ||
+                invalidMetaCount != aggregate.InvalidMetaCount ||
                 sourceBytes != aggregate.SourceBytes || metaBytes != aggregate.MetaBytes ||
                 largestSourceBytes != aggregate.LargestSourceBytes)
             {
@@ -1182,14 +1188,21 @@ internal static class RepresentativeProjectEntryComposer
             switch (record.State)
             {
                 case ManifestRecordState.Indexed when
-                    IsLowerHex(record.Guid, 32) && record.Source != null && record.Meta != null:
+                    IsLowerHex(record.Guid, 32) && record.Source != null && record.Meta != null &&
+                    record.FailureCode == null:
                     break;
                 case ManifestRecordState.MissingMeta when
-                    record.Guid == null && record.Source != null && record.Meta == null:
+                    record.Guid == null && record.Source != null && record.Meta == null &&
+                    record.FailureCode == null:
                     break;
                 case ManifestRecordState.OrphanMeta when
                     record.Source == null && record.Meta != null &&
-                    (record.Guid == null || IsLowerHex(record.Guid, 32)):
+                    (record.Guid == null || IsLowerHex(record.Guid, 32)) &&
+                    record.FailureCode == null:
+                    break;
+                case ManifestRecordState.InvalidMeta when
+                    record.Guid == null && record.Meta != null &&
+                    IsSymbol(record.FailureCode):
                     break;
                 default:
                     throw DatasetInvalid("A dataset record state or content lock is invalid.");

@@ -34,7 +34,10 @@ Each resource has one path-sorted logical record containing:
 An indexed record requires source, `.meta`, and GUID evidence. `missing_meta`
 contains source-only evidence and no GUID. `orphan_meta` contains meta-only
 evidence and may retain its parsed GUID for diagnostics, but it is not an active
-GUID identity. Folder and folder-meta records are not accepted as resources.
+GUID identity. `invalid_meta` contains the available source/meta fingerprints,
+no GUID, and one stable parse failure code. It is a listed diagnostic record,
+not an indexed resource. Folder and folder-meta records are not accepted as
+resources.
 
 Fingerprints contain bounded length, last-write time, and an optional bounded
 stable file-identity token. They are change-selection evidence, not a substitute
@@ -121,6 +124,8 @@ Diffing is identity-first where path and identity signals interact:
 - missing source plus missing `.meta` is `removed`;
 - an indexed record becoming source-only is `missing_meta`;
 - an indexed record becoming meta-only is `orphan_meta`;
+- an indexed record whose `.meta` becomes structurally invalid is
+  `invalid_meta` with no retained active identity;
 - a diagnostic at the old path may coexist with the same GUID moving to a new
   complete pair; and
 - an identity excluded by the new accepted roots is `removed_from_scope`.
@@ -149,7 +154,8 @@ does not mutate SQLite.
 - targeted, subtree, package replacement, full, offline, scope, and pressure
   selection;
 - exact-path overlay preserving all unrelated records;
-- streamed directory deletion plus `missing_meta` and `orphan_meta` states;
+- streamed directory deletion plus `missing_meta`, `orphan_meta`, and
+  `invalid_meta` states;
 - ordinary move, case-only move, path exchange, diagnostic-plus-move, and GUID
   replacement remaining distinct;
 - package replacement and removal-from-scope markers;

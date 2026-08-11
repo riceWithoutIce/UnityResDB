@@ -236,18 +236,23 @@ internal static class ManifestReconcileContractTests
                 Indexed("Assets/Deleted/A.prefab", "delete-a", revision: 1),
                 Indexed("Assets/Deleted/B.mat", "delete-b", revision: 1),
                 Indexed("Assets/LoseMeta.prefab", "lose-meta", revision: 1),
-                Indexed("Assets/LoseSource.mat", "lose-source", revision: 1)
+                Indexed("Assets/LoseSource.mat", "lose-source", revision: 1),
+                Indexed("Assets/Invalid.asset", "invalid", revision: 1)
             },
             options);
         var plan = ManifestReconcilePlanner.Create(
             scope,
             scope,
             Intent(
-                TargetedBatch("Assets/LoseMeta.prefab", "Assets/LoseSource.mat"),
+                TargetedBatch(
+                    "Assets/LoseMeta.prefab",
+                    "Assets/LoseSource.mat",
+                    "Assets/Invalid.asset"),
                 subtreeHints: new[] { "Assets/Deleted" }),
             maximumSelectors: 8);
         var missingMeta = MissingMeta("Assets/LoseMeta.prefab", revision: 2);
         var orphanMeta = OrphanMeta("Assets/LoseSource.mat", "lose-source", revision: 2);
+        var invalidMeta = InvalidMeta("Assets/Invalid.asset", revision: 2);
         var result = ManifestReconciler.Execute(
             context.Paths,
             baseline,
@@ -256,20 +261,22 @@ internal static class ManifestReconcileContractTests
             ManifestObservationSet.Complete(
                 plan,
                 scope,
-                new[] { missingMeta, orphanMeta }),
+                new[] { missingMeta, orphanMeta, invalidMeta }),
             Path.Combine(caseRoot, "reconcile"),
             options);
         var records = ReconcileManifestStore.ReadRecords(result.Candidate, options).ToArray();
         Require(
-            records.Length == 3 &&
+            records.Length == 4 &&
             records.Contains(keep) &&
             records.Contains(missingMeta) &&
-            records.Contains(orphanMeta),
+            records.Contains(orphanMeta) &&
+            records.Contains(invalidMeta),
             "Subtree deletion did not preserve only final pair states.");
         Require(
             result.Changes.Removed == 2 &&
             result.Changes.MissingMeta == 1 &&
-            result.Changes.OrphanMeta == 1,
+            result.Changes.OrphanMeta == 1 &&
+            result.Changes.InvalidMeta == 1,
             "Subtree deletion or pair diagnostics emitted the wrong operations.");
         context.SubtreeDeletionStreamed = true;
     }
@@ -769,6 +776,19 @@ internal static class ManifestReconcileContractTests
             ManifestRecordState.OrphanMeta,
             null,
             Fingerprint(40 + revision, revision, "meta"));
+    }
+
+    private static ManifestRecord InvalidMeta(string path, int revision)
+    {
+        return new ManifestRecord(
+            path,
+            "Assets",
+            null,
+            "yaml_candidate",
+            ManifestRecordState.InvalidMeta,
+            Fingerprint(100 + revision, revision, "source"),
+            Fingerprint(40 + revision, revision, "meta"),
+            FailureCode: "yaml_syntax_error");
     }
 
     private static ManifestFileFingerprint Fingerprint(

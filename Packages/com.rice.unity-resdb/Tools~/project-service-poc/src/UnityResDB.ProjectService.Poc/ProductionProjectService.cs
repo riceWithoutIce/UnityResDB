@@ -590,7 +590,8 @@ internal static class ProductionManifestScanner
     public static IEnumerable<ManifestRecord> Enumerate(
         IReadOnlyList<ProductionSourceRoot> roots,
         ProductionExcludeMatcher excludes,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool continueOnInvalidMeta = false)
     {
         foreach (var root in roots)
         {
@@ -606,11 +607,30 @@ internal static class ProductionManifestScanner
                         continue;
                     }
 
-                    var identity = ReadMeta(path);
+                    var meta = ReadMeta(path);
+                    if (!meta.Success)
+                    {
+                        if (!continueOnInvalidMeta)
+                        {
+                            throw MetaFailure(meta);
+                        }
+
+                        yield return new ManifestRecord(
+                            logicalPath[..^5],
+                            root.Scope.LogicalRoot,
+                            Guid: null,
+                            StableReader.StableResourceClassPolicy.Classify(sourcePath),
+                            ManifestRecordState.InvalidMeta,
+                            SourceFingerprint: null,
+                            MetaFingerprint: Fingerprint(path),
+                            FailureCode: meta.FailureCode);
+                        continue;
+                    }
+
                     yield return new ManifestRecord(
                         logicalPath[..^5],
                         root.Scope.LogicalRoot,
-                        identity.Guid,
+                        meta.Identity!.Guid,
                         StableReader.StableResourceClassPolicy.Classify(sourcePath),
                         ManifestRecordState.OrphanMeta,
                         SourceFingerprint: null,
@@ -633,10 +653,29 @@ internal static class ProductionManifestScanner
                 }
 
                 var metaIdentity = ReadMeta(metaPath);
+                if (!metaIdentity.Success)
+                {
+                    if (!continueOnInvalidMeta)
+                    {
+                        throw MetaFailure(metaIdentity);
+                    }
+
+                    yield return new ManifestRecord(
+                        logicalPath,
+                        root.Scope.LogicalRoot,
+                        Guid: null,
+                        StableReader.StableResourceClassPolicy.Classify(path),
+                        ManifestRecordState.InvalidMeta,
+                        Fingerprint(path),
+                        Fingerprint(metaPath),
+                        FailureCode: metaIdentity.FailureCode);
+                    continue;
+                }
+
                 yield return new ManifestRecord(
                     logicalPath,
                     root.Scope.LogicalRoot,
-                    metaIdentity.Guid,
+                    metaIdentity.Identity!.Guid,
                     StableReader.StableResourceClassPolicy.Classify(path),
                     ManifestRecordState.Indexed,
                     Fingerprint(path),
@@ -706,12 +745,12 @@ internal static class ProductionManifestScanner
         return LogicalPath.NormalizeRelative(root.Scope.LogicalRoot + "/" + relative);
     }
 
-    private static StableReader.MetaIdentity ReadMeta(string path)
+    private static MetaScanResult ReadMeta(string path)
     {
         var before = Fingerprint(path);
         if (before.Length > ProductionIndexJob.MaximumMetaBytesForScanner)
         {
-            throw new ProjectServiceContractException(
+            return MetaScanResult.Failed(
                 "meta_input_too_large",
                 "A .meta file exceeds the bounded scanner input limit.");
         }
@@ -742,10 +781,17 @@ internal static class ProductionManifestScanner
         }
 
         return parsed.Success && parsed.Identity != null
-            ? parsed.Identity
-            : throw new ProjectServiceContractException(
+            ? MetaScanResult.Passed(parsed.Identity)
+            : MetaScanResult.Failed(
                 parsed.Outcome,
                 parsed.Message ?? "A .meta file failed structured parsing.");
+    }
+
+    private static ProjectServiceContractException MetaFailure(MetaScanResult result)
+    {
+        return new ProjectServiceContractException(
+            result.FailureCode ?? "invalid_meta",
+            result.FailureMessage ?? "A .meta file failed structured parsing.");
     }
 
     private static ManifestFileFingerprint Fingerprint(string path)
@@ -763,6 +809,20 @@ internal static class ProductionManifestScanner
             info.Length,
             info.LastWriteTimeUtc.Ticks,
             StableFileIdentity: null);
+    }
+
+    private sealed record MetaScanResult(
+        StableReader.MetaIdentity? Identity,
+        string? FailureCode,
+        string? FailureMessage)
+    {
+        public bool Success => Identity != null;
+
+        public static MetaScanResult Passed(StableReader.MetaIdentity identity) =>
+            new(identity, FailureCode: null, FailureMessage: null);
+
+        public static MetaScanResult Failed(string code, string message) =>
+            new(Identity: null, FailureCode: code, FailureMessage: message);
     }
 }
 

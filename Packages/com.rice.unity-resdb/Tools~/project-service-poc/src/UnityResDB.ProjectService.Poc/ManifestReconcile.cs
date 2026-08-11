@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace Rice.UnityResDB.ProjectService;
 
@@ -16,7 +17,8 @@ internal enum ManifestRecordState
 {
     Indexed,
     MissingMeta,
-    OrphanMeta
+    OrphanMeta,
+    InvalidMeta
 }
 
 internal sealed record ManifestFileFingerprint(
@@ -40,7 +42,9 @@ internal sealed record ManifestRecord(
     string ResourceClass,
     ManifestRecordState State,
     ManifestFileFingerprint? SourceFingerprint,
-    ManifestFileFingerprint? MetaFingerprint);
+    ManifestFileFingerprint? MetaFingerprint,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    string? FailureCode = null);
 
 internal sealed record ManifestIdentityRecord(string Guid, string LogicalPath);
 
@@ -182,14 +186,16 @@ internal static class ManifestInvariant
         {
             case ManifestRecordState.Indexed:
                 RequireLowerHex(record.Guid, 32, "manifest_guid_invalid");
-                Require(record.SourceFingerprint != null && record.MetaFingerprint != null,
+                Require(record.SourceFingerprint != null && record.MetaFingerprint != null &&
+                    record.FailureCode == null,
                     "manifest_indexed_pair_incomplete",
-                    "Indexed records require separate source and meta fingerprints.");
+                    "Indexed records require source/meta fingerprints and no failure code.");
                 break;
             case ManifestRecordState.MissingMeta:
                 Require(record.Guid == null &&
                     record.SourceFingerprint != null &&
-                    record.MetaFingerprint == null,
+                    record.MetaFingerprint == null &&
+                    record.FailureCode == null,
                     "manifest_missing_meta_shape_invalid",
                     "missing_meta requires source-only evidence and no GUID.");
                 break;
@@ -199,9 +205,16 @@ internal static class ManifestInvariant
                     RequireLowerHex(record.Guid, 32, "manifest_guid_invalid");
                 }
 
-                Require(record.SourceFingerprint == null && record.MetaFingerprint != null,
+                Require(record.SourceFingerprint == null && record.MetaFingerprint != null &&
+                    record.FailureCode == null,
                     "manifest_orphan_meta_shape_invalid",
                     "orphan_meta requires meta-only evidence.");
+                break;
+            case ManifestRecordState.InvalidMeta:
+                Require(record.Guid == null && record.MetaFingerprint != null &&
+                    IsSymbol(record.FailureCode),
+                    "manifest_invalid_meta_shape_invalid",
+                    "invalid_meta requires a meta fingerprint, no GUID, and a failure code.");
                 break;
             default:
                 throw new ArgumentOutOfRangeException(nameof(record.State));
@@ -310,6 +323,15 @@ internal static class ManifestInvariant
     {
         return !string.IsNullOrWhiteSpace(value) &&
             value.Length <= 32 &&
+            value.All(character =>
+                character is >= 'a' and <= 'z' or >= '0' and <= '9' or '_');
+    }
+
+    private static bool IsSymbol(string? value)
+    {
+        return !string.IsNullOrWhiteSpace(value) &&
+            value.Length <= 128 &&
+            value[0] is >= 'a' and <= 'z' &&
             value.All(character =>
                 character is >= 'a' and <= 'z' or >= '0' and <= '9' or '_');
     }
@@ -879,6 +901,7 @@ internal enum ManifestChangeKind
     GuidReplaced,
     MissingMeta,
     OrphanMeta,
+    InvalidMeta,
     RemovedFromScope,
     PackageReplaced,
     ScopeChanged
@@ -900,6 +923,7 @@ internal sealed record ManifestChangeCounts(
     long GuidReplaced,
     long MissingMeta,
     long OrphanMeta,
+    long InvalidMeta,
     long RemovedFromScope,
     long PackageReplaced,
     long ScopeChanged);
@@ -1667,16 +1691,27 @@ internal static class ManifestReconciler
         ManifestRecord current,
         ManifestRecord? previous)
     {
+        var (kind, detail) = current.State switch
+        {
+            ManifestRecordState.MissingMeta => (
+                ManifestChangeKind.MissingMeta,
+                "source_exists_without_meta"),
+            ManifestRecordState.OrphanMeta => (
+                ManifestChangeKind.OrphanMeta,
+                "meta_exists_without_source"),
+            ManifestRecordState.InvalidMeta => (
+                ManifestChangeKind.InvalidMeta,
+                current.FailureCode),
+            _ => throw new ProjectServiceContractException(
+                "manifest_diagnostic_state_invalid",
+                "A diagnostic Manifest record has an unsupported state.")
+        };
         return new ManifestChange(
-            current.State == ManifestRecordState.MissingMeta
-                ? ManifestChangeKind.MissingMeta
-                : ManifestChangeKind.OrphanMeta,
+            kind,
             current.LogicalPath,
             previous,
             current,
-            current.State == ManifestRecordState.MissingMeta
-                ? "source_exists_without_meta"
-                : "meta_exists_without_source");
+            detail);
     }
 
     private static void ValidateIdentityDelta(IdentityDeltaCandidate candidate)
@@ -1737,6 +1772,7 @@ internal static class ManifestReconciler
             counts[(int)ManifestChangeKind.GuidReplaced],
             counts[(int)ManifestChangeKind.MissingMeta],
             counts[(int)ManifestChangeKind.OrphanMeta],
+            counts[(int)ManifestChangeKind.InvalidMeta],
             counts[(int)ManifestChangeKind.RemovedFromScope],
             counts[(int)ManifestChangeKind.PackageReplaced],
             counts[(int)ManifestChangeKind.ScopeChanged]);

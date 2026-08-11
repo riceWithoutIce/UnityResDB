@@ -119,11 +119,14 @@ Before projection, the composer verifies:
 - the expected manifest SHA-256 and strict manifest shape;
 - the exact JSONL filename, byte count, and SHA-256;
 - canonical logical-path order and uniqueness;
-- every record state and content-lock shape; and
+- every record state, failure-code, and content-lock shape; and
 - record-state, Provider bucket, byte-total, and largest-source agreement with
   the manifest.
 
-Only `indexed` records contribute to the generated entry dataset. A record is
+Only `indexed` records contribute to the generated entry dataset. `invalid_meta`
+records remain visible in the private dataset manifest and are verified against
+its aggregate, but they do not acquire a guessed GUID or become Worker inputs.
+A record is
 Provider-capable only when its captured production classification and the
 current document-range capability registry both identify an enabled candidate.
 The initial candidate remains an indexed Scene. Prefab is reserved-disabled;

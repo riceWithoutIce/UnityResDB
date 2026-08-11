@@ -150,6 +150,7 @@
         "resource_count": { "$ref": "#/$defs/nonnegative_int64" },
         "missing_meta_count": { "$ref": "#/$defs/nonnegative_int64" },
         "orphan_meta_count": { "$ref": "#/$defs/nonnegative_int64" },
+        "invalid_meta_count": { "$ref": "#/$defs/nonnegative_int64" },
         "source_bytes": { "$ref": "#/$defs/nonnegative_int64" },
         "meta_bytes": { "$ref": "#/$defs/nonnegative_int64" },
         "largest_source_bytes": { "$ref": "#/$defs/nonnegative_int64" },
@@ -210,7 +211,9 @@
           "pattern": "^(?:Assets|Packages/[^/]+)/.+$"
         },
         "scope_root": { "$ref": "#/$defs/logical_root" },
-        "state": { "enum": ["indexed", "missing_meta", "orphan_meta"] },
+        "state": {
+          "enum": ["indexed", "missing_meta", "orphan_meta", "invalid_meta"]
+        },
         "provider_kind": { "$ref": "#/$defs/symbol" },
         "resource_class": { "$ref": "#/$defs/symbol" },
         "guid": {
@@ -218,7 +221,13 @@
           "pattern": "^[0-9a-f]{32}$"
         },
         "source": { "$ref": "#/$defs/content_lock" },
-        "meta": { "$ref": "#/$defs/content_lock" }
+        "meta": { "$ref": "#/$defs/content_lock" },
+        "failure_code": {
+          "type": ["string", "null"],
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-z][a-z0-9_]*$"
+        }
       },
       "allOf": [
         {
@@ -227,7 +236,8 @@
             "properties": {
               "guid": { "type": "string", "pattern": "^[0-9a-f]{32}$" },
               "source": { "type": "object" },
-              "meta": { "type": "object" }
+              "meta": { "type": "object" },
+              "failure_code": { "type": "null" }
             }
           }
         },
@@ -237,7 +247,8 @@
             "properties": {
               "guid": { "type": "null" },
               "source": { "type": "object" },
-              "meta": { "type": "null" }
+              "meta": { "type": "null" },
+              "failure_code": { "type": "null" }
             }
           }
         },
@@ -246,7 +257,19 @@
           "then": {
             "properties": {
               "source": { "type": "null" },
-              "meta": { "type": "object" }
+              "meta": { "type": "object" },
+              "failure_code": { "type": "null" }
+            }
+          }
+        },
+        {
+          "if": { "properties": { "state": { "const": "invalid_meta" } } },
+          "then": {
+            "required": ["failure_code"],
+            "properties": {
+              "guid": { "type": "null" },
+              "meta": { "type": "object" },
+              "failure_code": { "$ref": "#/$defs/symbol" }
             }
           }
         }

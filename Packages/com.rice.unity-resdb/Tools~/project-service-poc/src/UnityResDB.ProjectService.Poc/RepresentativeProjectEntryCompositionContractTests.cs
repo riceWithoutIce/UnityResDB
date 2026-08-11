@@ -867,7 +867,8 @@ internal static class RepresentativeProjectEntryCompositionContractTests
                     sourceBytes,
                     metaBytes,
                     largestSourceBytes,
-                    providerBuckets),
+                    providerBuckets,
+                    InvalidMetaCount: 0),
                 new RepresentativeDatasetTelemetry(
                     SourceContentBytesRead: sourceBytes,
                     MetaContentBytesRead: metaBytes,
@@ -927,7 +928,8 @@ internal static class RepresentativeProjectEntryCompositionContractTests
                 resourceClass,
                 identity.ToString("x32", CultureInfo.InvariantCulture),
                 new RepresentativeDatasetContentLock(sourceBytes, new string('a', 64)),
-                new RepresentativeDatasetContentLock(Bytes: 1, new string('b', 64)));
+                new RepresentativeDatasetContentLock(Bytes: 1, new string('b', 64)),
+                FailureCode: null);
         }
 
         private static string LowerHex(ReadOnlySpan<byte> value) =>

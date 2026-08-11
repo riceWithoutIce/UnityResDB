@@ -149,7 +149,9 @@ Repeat `--root` and `--exclude` as needed. Roots must be non-overlapping and the
 final `dataset` directory must not exist. Exit `0` means exactly `manifest.json`
 and `records-by-path.jsonl` were atomically published; exit `1` means no
 trustworthy final capture was published. Detailed records and all descriptor
-identities remain private local evidence.
+identities remain private local evidence. Deterministic `.meta` content errors
+are retained as `invalid_meta` rows with stable failure codes and do not stop
+the capture; structural, stability, safety, and cancellation failures still do.
 
 Compose an entry only after the independent observations in the strict request
 have been reviewed. The dataset, request, and new entry must share one direct

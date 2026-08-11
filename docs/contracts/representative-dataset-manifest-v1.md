@@ -54,7 +54,9 @@ exclude rules used by the external Worker route.
 The preparer never discovers another checkout, broadens a root, removes an
 exclude, or substitutes a missing Package. Directory `.meta` files are not
 resource records. Every other source or orphan `.meta` within scope is retained
-in the private inventory.
+in the private inventory. Deterministic `.meta` content failures are retained
+as `invalid_meta`; they do not stop enumeration. Reparse points, I/O failures,
+source drift, cancellation, and containment failures still fail the capture.
 
 `scope_sha256` locks a compact UTF-8 JSON projection containing the sorted
 logical roots, sorted excludes, production resource-class policy identity, and
@@ -71,9 +73,11 @@ States remain distinct:
 - `indexed`: source and `.meta` both exist; GUID and both content locks are
   required;
 - `missing_meta`: only the source exists; the source content lock is required;
-  and
 - `orphan_meta`: only the `.meta` exists; its content lock is required and a
-  parsed GUID is retained when present.
+  parsed GUID is retained when present; and
+- `invalid_meta`: `.meta` exists but structured parsing failed; available
+  source/meta content locks, a null GUID, and a stable failure code are
+  required.
 
 Each content lock contains exact byte length and lowercase SHA-256. Indexed
 records use the production `resource_class` and the Provider bucket mapping
@@ -81,8 +85,14 @@ records use the production `resource_class` and the Provider bucket mapping
 
 Only `indexed` records contribute to the Stage 4 dataset resource count,
 source/meta byte totals, largest-source value, and Provider buckets.
-`missing_meta` and `orphan_meta` remain visible in descriptor counts and the
-private JSONL but do not masquerade as Worker inputs.
+`missing_meta`, `orphan_meta`, and `invalid_meta` remain visible in descriptor
+counts and the private JSONL but do not masquerade as Worker inputs. A capture
+with `invalid_meta_count > 0` is a stable dataset with explicitly incomplete
+indexable coverage; it is not evidence that every scoped resource is valid.
+For compatibility with previously captured v1 datasets, readers treat an
+absent `invalid_meta_count` as zero and an absent failure code as null. New
+writers emit a nonzero count, and every `invalid_meta` record must emit its
+code.
 
 ## 4. Stable streaming capture
 
@@ -116,7 +126,7 @@ opened through Unity APIs. Preparation does not parse Scene or Prefab YAML.
 - the scope lock and policy identities;
 - JSONL byte length and SHA-256;
 - equal pre/post inventory SHA-256 values;
-- record-state counts;
+- record-state counts, including `invalid_meta_count`;
 - indexed source/meta totals and largest source;
 - sorted Provider/resource-class buckets; and
 - bounded capture telemetry.
@@ -162,12 +172,13 @@ representative-prepare-manifest
   [--exclude <production exclude expression> ...]
 ```
 
-Exit `0` means the final two-file capture was atomically published. Exit `1`
-means no trustworthy final capture was published. The command never starts the
-canary.
+Exit `0` means the final two-file capture was atomically published, including
+any deterministic per-file `invalid_meta` records. Exit `1` means a structural,
+stability, safety, or cancellation failure prevented a trustworthy final
+capture. The command never starts the canary.
 
 Contract tests must cover deterministic records, aggregate arithmetic,
-missing/orphan states, source immutability, strong-identity drift, cancellation
-cleanup, output containment/nonreplacement, and reparse rejection. Tests use
-only generated project-local fixtures; they do not read a representative
-project.
+missing/orphan/invalid states, invalid-meta continuation and listing, source
+immutability, strong-identity drift, cancellation cleanup, output
+containment/nonreplacement, and reparse rejection. Tests use only generated
+project-local fixtures; they do not read a representative project.

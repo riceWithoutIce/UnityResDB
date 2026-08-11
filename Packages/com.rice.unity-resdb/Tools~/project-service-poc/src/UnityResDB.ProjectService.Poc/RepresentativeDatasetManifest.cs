@@ -6,6 +6,7 @@ using System.Runtime.ExceptionServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using StableReader = Rice.UnityResDB.StableReader;
 
 namespace Rice.UnityResDB.ProjectService;
@@ -113,7 +114,9 @@ internal sealed record RepresentativeDatasetAggregate(
     long SourceBytes,
     long MetaBytes,
     long LargestSourceBytes,
-    IReadOnlyList<RepresentativeDatasetProviderBucket> ProviderBuckets);
+    IReadOnlyList<RepresentativeDatasetProviderBucket> ProviderBuckets,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    long InvalidMetaCount = 0);
 
 internal sealed record RepresentativeDatasetTelemetry(
     long SourceContentBytesRead,
@@ -135,7 +138,9 @@ internal sealed record RepresentativeDatasetRecord(
     string ResourceClass,
     string? Guid,
     RepresentativeDatasetContentLock? Source,
-    RepresentativeDatasetContentLock? Meta);
+    RepresentativeDatasetContentLock? Meta,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    string? FailureCode = null);
 
 internal sealed record RepresentativeDatasetPrepareResult(
     RepresentativeDatasetManifest Manifest,
@@ -237,7 +242,11 @@ internal sealed class RepresentativeDatasetPreparer
             var preMetaBytes = 0L;
             BoundedExternalJsonlSorter.Sort(
                 ObserveInventory(
-                    ProductionManifestScanner.Enumerate(roots, matcher, cancellationToken),
+                    ProductionManifestScanner.Enumerate(
+                        roots,
+                        matcher,
+                        cancellationToken,
+                        continueOnInvalidMeta: true),
                     value => preMetaBytes = checked(
                         preMetaBytes + (value.MetaFingerprint?.Length ?? 0))),
                 preInventoryPath,
@@ -281,7 +290,11 @@ internal sealed class RepresentativeDatasetPreparer
             var postMetaBytes = 0L;
             BoundedExternalJsonlSorter.Sort(
                 ObserveInventory(
-                    ProductionManifestScanner.Enumerate(roots, matcher, cancellationToken),
+                    ProductionManifestScanner.Enumerate(
+                        roots,
+                        matcher,
+                        cancellationToken,
+                        continueOnInvalidMeta: true),
                     value => postMetaBytes = checked(
                         postMetaBytes + (value.MetaFingerprint?.Length ?? 0))),
                 postInventoryPath,
@@ -386,7 +399,7 @@ internal sealed class RepresentativeDatasetPreparer
                 cancellationToken).ConfigureAwait(false);
         }
 
-        if (record.State == ManifestRecordState.Indexed)
+        if (record.SourceFingerprint != null && record.MetaFingerprint != null)
         {
             var validation = await stableReader.ValidateSealAsync(
                 meta ?? throw new InvalidOperationException("Indexed meta seal is missing."),
@@ -411,7 +424,8 @@ internal sealed class RepresentativeDatasetPreparer
                 record.ResourceClass,
                 record.Guid,
                 ToContentLock(source),
-                ToContentLock(meta)),
+                ToContentLock(meta),
+                record.FailureCode),
             new RepresentativeDatasetIdentityJournalRecord(
                 record.LogicalPath,
                 record.ScopeRoot,
@@ -832,7 +846,7 @@ internal sealed class RepresentativeDatasetPreparer
             manifest.Integrity.PreInventorySha256 != manifest.Integrity.PostInventorySha256 ||
             aggregate.RecordCount != checked(
                 aggregate.ResourceCount + aggregate.MissingMetaCount +
-                aggregate.OrphanMetaCount))
+                aggregate.OrphanMetaCount + aggregate.InvalidMetaCount))
         {
             throw new ProjectServiceContractException(
                 "representative_dataset_manifest_invalid",
@@ -915,6 +929,7 @@ internal sealed class RepresentativeDatasetPreparer
         private long resourceCount;
         private long missingMetaCount;
         private long orphanMetaCount;
+        private long invalidMetaCount;
         private long sourceBytes;
         private long metaBytes;
         private long largestSourceBytes;
@@ -948,6 +963,9 @@ internal sealed class RepresentativeDatasetPreparer
                 case ManifestRecordState.OrphanMeta:
                     orphanMetaCount = checked(orphanMetaCount + 1);
                     break;
+                case ManifestRecordState.InvalidMeta:
+                    invalidMetaCount = checked(invalidMetaCount + 1);
+                    break;
                 default:
                     throw new ArgumentOutOfRangeException(nameof(record));
             }
@@ -968,7 +986,8 @@ internal sealed class RepresentativeDatasetPreparer
                 sourceBytes,
                 metaBytes,
                 largestSourceBytes,
-                values);
+                values,
+                invalidMetaCount);
         }
 
         private sealed record BucketKey(string ProviderKind, string ResourceClass);

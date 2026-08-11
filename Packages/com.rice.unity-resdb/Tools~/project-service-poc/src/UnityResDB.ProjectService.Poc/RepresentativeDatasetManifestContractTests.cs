@@ -20,6 +20,7 @@ internal static class RepresentativeDatasetManifestContractTests
     {
         ("representative_dataset_records_are_deterministic", RecordsAreDeterministic),
         ("representative_dataset_aggregate_and_states_are_exact", AggregateAndStatesAreExact),
+        ("representative_dataset_invalid_meta_is_listed_and_continues", InvalidMetaIsListedAndContinues),
         ("representative_dataset_scope_and_excludes_are_production_aligned", ScopeAndExcludesAreProductionAligned),
         ("representative_dataset_sources_are_immutable_and_released", SourcesAreImmutableAndReleased),
         ("representative_dataset_rejects_same_length_identity_drift", RejectSameLengthIdentityDrift),
@@ -178,6 +179,43 @@ internal static class RepresentativeDatasetManifestContractTests
         var records = ReadRecords(output);
         Require(records.Count == 1 && records[0].LogicalPath == "Assets/First/keep.asset",
             "Representative capture did not apply the production exclude matcher.");
+    }
+
+    private static void InvalidMetaIsListedAndContinues(TestContext context)
+    {
+        var project = context.CreateProject("invalid-meta-continuation");
+        project.WriteInvalidPair(
+            "broken.asset",
+            new byte[5],
+            "fileFormatVersion: 2\nguid: \"unterminated\n");
+        project.WritePair("valid.asset", new byte[7], GuidText(14));
+
+        var output = project.Output("capture");
+        var result = context.Prepare(project, output);
+        Require(result.Manifest.Aggregate.RecordCount == 2 &&
+            result.Manifest.Aggregate.ResourceCount == 1 &&
+            result.Manifest.Aggregate.InvalidMetaCount == 1,
+            "Invalid meta did not remain an explicit non-resource record.");
+
+        var records = ReadRecords(output).ToDictionary(
+            value => value.LogicalPath,
+            StringComparer.Ordinal);
+        var invalid = records["Assets/broken.asset"];
+        Require(invalid.State == ManifestRecordState.InvalidMeta &&
+            invalid.Guid == null && invalid.Source != null && invalid.Meta != null &&
+            invalid.FailureCode == "yaml_syntax_error",
+            "Invalid meta did not retain its locks and stable failure code.");
+        Require(records["Assets/valid.asset"].State == ManifestRecordState.Indexed,
+            "A later valid resource was not captured after invalid meta.");
+
+        var strictFailure = RequireThrows<ProjectServiceContractException>(() =>
+            ProductionManifestScanner.Enumerate(
+                    ProductionSourceRootResolver.Resolve(project.Root, new[] { "Assets" }),
+                    new ProductionExcludeMatcher(Array.Empty<string>()),
+                    CancellationToken.None)
+                .ToArray());
+        Require(strictFailure.Code == "yaml_syntax_error",
+            "The production scanner default no longer fails closed on invalid meta.");
     }
 
     private static void SourcesAreImmutableAndReleased(TestContext context)
@@ -453,6 +491,14 @@ internal static class RepresentativeDatasetManifestContractTests
             var source = WriteMissing(relative, content);
             var meta = source + ".meta";
             File.WriteAllText(meta, MetaText(guid), new UTF8Encoding(false));
+            return new SourcePair(source, meta);
+        }
+
+        public SourcePair WriteInvalidPair(string relative, byte[] content, string metaText)
+        {
+            var source = WriteMissing(relative, content);
+            var meta = source + ".meta";
+            File.WriteAllText(meta, metaText, new UTF8Encoding(false));
             return new SourcePair(source, meta);
         }
 
