@@ -204,6 +204,186 @@ internal sealed class IndexWorkerLauncher
     }
 }
 
+internal sealed record IndexWorkerRuntimeMetricsSnapshot(
+    long ProcessedRecordCount,
+    long IdentityCount,
+    long ProviderAttemptCount,
+    int MaximumParserConcurrency,
+    long StableReaderSourceReadBytes,
+    long StableReaderSourceReadMicroseconds,
+    long StableReaderMetaReadBytes,
+    long StableReaderMetaReadMicroseconds,
+    long OrdinaryProviderSourceReadBytes,
+    long OrdinaryProviderSourceReadMicroseconds,
+    Aggregator.AggregatorRuntimeMetrics Aggregator)
+{
+    public IndexWorkerPerformanceMetrics ToPerformance(
+        IndexWorkerHeartbeatMetrics heartbeat)
+    {
+        return new IndexWorkerPerformanceMetrics(
+            StableReaderSourceReadBytes,
+            StableReaderSourceReadMicroseconds,
+            StableReaderMetaReadBytes,
+            StableReaderMetaReadMicroseconds,
+            OrdinaryProviderSourceReadBytes,
+            OrdinaryProviderSourceReadMicroseconds,
+            Aggregator.WriterOperationCount,
+            Aggregator.WriterOperationMicroseconds,
+            Aggregator.TransactionCount,
+            Aggregator.CommitCount,
+            heartbeat.UpdateCount,
+            heartbeat.DurableWriteCount,
+            heartbeat.DurableWriteMicroseconds);
+    }
+}
+
+internal sealed class IndexWorkerRuntimeMetrics
+{
+    private long processedRecordCount;
+    private long identityCount;
+    private long providerAttemptCount;
+    private int activeParserCount;
+    private int maximumParserConcurrency;
+    private long stableReaderSourceReadBytes;
+    private long stableReaderSourceReadMicroseconds;
+    private long stableReaderMetaReadBytes;
+    private long stableReaderMetaReadMicroseconds;
+    private long ordinaryProviderSourceReadBytes;
+    private long ordinaryProviderSourceReadMicroseconds;
+    private Aggregator.SingleWriterFactAggregator? aggregator;
+
+    public long IdentityCount => Interlocked.Read(ref identityCount);
+
+    public void AttachAggregator(Aggregator.SingleWriterFactAggregator value)
+    {
+        ArgumentNullException.ThrowIfNull(value);
+        if (Interlocked.CompareExchange(ref aggregator, value, null) != null)
+        {
+            throw new InvalidOperationException("Index Worker metrics already have an Aggregator.");
+        }
+    }
+
+    public void ParserStarted()
+    {
+        var concurrent = Interlocked.Increment(ref activeParserCount);
+        UpdateMaximum(ref maximumParserConcurrency, concurrent);
+    }
+
+    public void ParserStopped()
+    {
+        Interlocked.Decrement(ref activeParserCount);
+    }
+
+    public long RecordProcessed()
+    {
+        return Interlocked.Increment(ref processedRecordCount);
+    }
+
+    public void RecordIdentity()
+    {
+        Interlocked.Increment(ref identityCount);
+    }
+
+    public void RecordProviderAttempt()
+    {
+        Interlocked.Increment(ref providerAttemptCount);
+    }
+
+    public void RecordStableReader(StableReader.ReadTelemetrySnapshot telemetry)
+    {
+        ArgumentNullException.ThrowIfNull(telemetry);
+        long sourceBytes = 0;
+        long sourceMicroseconds = 0;
+        long metaBytes = 0;
+        long metaMicroseconds = 0;
+        foreach (var pass in telemetry.Passes)
+        {
+            if (pass.Stage == "source" ||
+                pass.Stage.StartsWith("pair_source", StringComparison.Ordinal))
+            {
+                sourceBytes = checked(sourceBytes + pass.BytesRead);
+                sourceMicroseconds = checked(sourceMicroseconds + pass.ReadHashMicroseconds);
+            }
+            else if (pass.Stage == "meta" ||
+                pass.Stage.StartsWith("pair_meta", StringComparison.Ordinal))
+            {
+                metaBytes = checked(metaBytes + pass.BytesRead);
+                metaMicroseconds = checked(metaMicroseconds + pass.ReadHashMicroseconds);
+            }
+        }
+
+        Interlocked.Add(ref stableReaderSourceReadBytes, sourceBytes);
+        Interlocked.Add(ref stableReaderSourceReadMicroseconds, sourceMicroseconds);
+        Interlocked.Add(ref stableReaderMetaReadBytes, metaBytes);
+        Interlocked.Add(ref stableReaderMetaReadMicroseconds, metaMicroseconds);
+    }
+
+    public void RecordStableReaderMeta(StableReader.StableReadResult result)
+    {
+        ArgumentNullException.ThrowIfNull(result);
+        long bytes = 0;
+        long microseconds = 0;
+        foreach (var pass in result.Passes)
+        {
+            bytes = checked(bytes + pass.BytesRead);
+            microseconds = checked(microseconds + pass.ElapsedMicroseconds);
+        }
+
+        Interlocked.Add(ref stableReaderMetaReadBytes, bytes);
+        Interlocked.Add(ref stableReaderMetaReadMicroseconds, microseconds);
+    }
+
+    public void RecordOrdinaryProviderSourceRead(long bytes, long microseconds)
+    {
+        if (bytes < 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(bytes));
+        }
+
+        if (microseconds < 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(microseconds));
+        }
+
+        Interlocked.Add(ref ordinaryProviderSourceReadBytes, bytes);
+        Interlocked.Add(ref ordinaryProviderSourceReadMicroseconds, microseconds);
+    }
+
+    public IndexWorkerRuntimeMetricsSnapshot Capture()
+    {
+        var attached = Volatile.Read(ref aggregator);
+        var aggregatorMetrics = attached?.CaptureMetrics() ?? new Aggregator.AggregatorRuntimeMetrics(
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+        return new IndexWorkerRuntimeMetricsSnapshot(
+            Interlocked.Read(ref processedRecordCount),
+            Interlocked.Read(ref identityCount),
+            Interlocked.Read(ref providerAttemptCount),
+            Volatile.Read(ref maximumParserConcurrency),
+            Interlocked.Read(ref stableReaderSourceReadBytes),
+            Interlocked.Read(ref stableReaderSourceReadMicroseconds),
+            Interlocked.Read(ref stableReaderMetaReadBytes),
+            Interlocked.Read(ref stableReaderMetaReadMicroseconds),
+            Interlocked.Read(ref ordinaryProviderSourceReadBytes),
+            Interlocked.Read(ref ordinaryProviderSourceReadMicroseconds),
+            aggregatorMetrics);
+    }
+
+    private static void UpdateMaximum(ref int location, int value)
+    {
+        var current = Volatile.Read(ref location);
+        while (value > current)
+        {
+            var observed = Interlocked.CompareExchange(ref location, value, current);
+            if (observed == current)
+            {
+                return;
+            }
+
+            current = observed;
+        }
+    }
+}
+
 internal static class IndexWorkerProcess
 {
     private const string StagingMarkerName = ".resdb-index-worker-staging-v1";
@@ -268,6 +448,7 @@ internal static class IndexWorkerProcess
             request.JobId,
             request.ManifestReceipt.RecordCount,
             request.Limits.HeartbeatIntervalMilliseconds);
+        var metrics = new IndexWorkerRuntimeMetrics();
         using var cancellation = new CancellationTokenSource();
         using var v4SessionGate = new SemaphoreSlim(1, 1);
         var v4Executor = new IndexWorkerDocumentRangeV4Executor(v4SessionGate);
@@ -296,6 +477,7 @@ internal static class IndexWorkerProcess
                 v4Executor,
                 v4Receipts,
                 v4EngineBinaryHash,
+                metrics,
                 recoveredStagingCount,
                 guard.CancellationToken).ConfigureAwait(false);
         }
@@ -310,6 +492,7 @@ internal static class IndexWorkerProcess
                     guardFailure.Message,
                     guard,
                     heartbeat,
+                    metrics,
                     v4Receipts.Snapshot(),
                     recoveredStagingCount,
                     activeAtStart,
@@ -324,6 +507,7 @@ internal static class IndexWorkerProcess
                     exception.Message,
                     guard,
                     heartbeat,
+                    metrics,
                     v4Receipts.Snapshot(),
                     recoveredStagingCount,
                     activeAtStart,
@@ -339,6 +523,7 @@ internal static class IndexWorkerProcess
                 exception.Message,
                 guard,
                 heartbeat,
+                metrics,
                 v4Receipts.Snapshot(),
                 recoveredStagingCount,
                 activeAtStart,
@@ -353,6 +538,7 @@ internal static class IndexWorkerProcess
                 exception.ToString().ReplaceLineEndings(" "),
                 guard,
                 heartbeat,
+                metrics,
                 v4Receipts.Snapshot(),
                 recoveredStagingCount,
                 activeAtStart,
@@ -376,7 +562,17 @@ internal static class IndexWorkerProcess
                 : "failed",
             result.ProcessedRecordCount,
             result.State == IndexWorkerTerminalState.Cancelled);
-        result = result with { HeartbeatSequence = heartbeat.Sequence };
+        var heartbeatMetrics = heartbeat.CaptureMetrics();
+        result = result with
+        {
+            HeartbeatSequence = heartbeatMetrics.Sequence,
+            Performance = result.Performance with
+            {
+                HeartbeatUpdateCount = heartbeatMetrics.UpdateCount,
+                HeartbeatDurableWriteCount = heartbeatMetrics.DurableWriteCount,
+                HeartbeatDurableWriteMicroseconds = heartbeatMetrics.DurableWriteMicroseconds
+            }
+        };
         IndexWorkerProtocol.WriteResult(projectPaths, paths.ResultPath, result);
         if (Directory.Exists(paths.JobStagingRoot))
         {
@@ -395,6 +591,7 @@ internal static class IndexWorkerProcess
         IndexWorkerDocumentRangeV4Executor v4Executor,
         IndexWorkerV4ReceiptStore v4Receipts,
         string v4EngineBinaryHash,
+        IndexWorkerRuntimeMetrics metrics,
         int recoveredStagingCount,
         CancellationToken cancellationToken)
     {
@@ -424,11 +621,6 @@ internal static class IndexWorkerProcess
             new Aggregator.TargetCatalogBatchLimits(
                 request.Limits.MaximumTargetCatalogEntriesPerBatch,
                 request.Limits.MaximumTargetCatalogBytesPerBatch));
-        long processedRecords = 0;
-        long identityCount = 0;
-        long providerAttemptCount = 0;
-        var activeParsers = 0;
-        var maximumParserConcurrency = 0;
         var stableFileReader = new StableReader.StableFileReader();
         var stableCoordinator = new StableReader.MetaFirstCoordinator(
             stableFileReader,
@@ -443,6 +635,7 @@ internal static class IndexWorkerProcess
             limits,
             baseline))
         {
+            metrics.AttachAggregator(aggregator);
             try
             {
                 await Parallel.ForEachAsync(
@@ -464,8 +657,7 @@ internal static class IndexWorkerProcess
 
                         if (record.State == ManifestRecordState.Indexed)
                         {
-                            var concurrent = Interlocked.Increment(ref activeParsers);
-                            UpdateMaximum(ref maximumParserConcurrency, concurrent);
+                            metrics.ParserStarted();
                             try
                             {
                                 var resolved = resolver.Resolve(record);
@@ -476,15 +668,17 @@ internal static class IndexWorkerProcess
                                     stableCoordinator,
                                     record,
                                     resolved.SourcePath,
+                                    metrics,
                                     token).ConfigureAwait(false);
                                 var identity = CreateIdentity(record, outcome.Node!);
                                 await aggregator.PublishAsync(
                                     new Aggregator.AssetIdentityAccepted(identity),
                                     token).ConfigureAwait(false);
-                                Interlocked.Increment(ref identityCount);
+                                metrics.RecordIdentity();
 
                                 if (outcome.Node!.ExternalObjectEdges.Count != 0)
                                 {
+                                    metrics.RecordProviderAttempt();
                                     await PublishMetaFactsAsync(
                                         aggregator,
                                         limits.FactBatchLimits,
@@ -492,11 +686,11 @@ internal static class IndexWorkerProcess
                                         record,
                                         outcome.Node.ExternalObjectEdges,
                                         token).ConfigureAwait(false);
-                                    Interlocked.Increment(ref providerAttemptCount);
                                 }
 
                                 if (identity.NodeKind == Aggregator.AssetNodeKind.Structured)
                                 {
+                                    metrics.RecordProviderAttempt();
                                     await PublishUnityYamlFactsAsync(
                                         aggregator,
                                         limits.FactBatchLimits,
@@ -514,17 +708,17 @@ internal static class IndexWorkerProcess
                                         v4Executor,
                                         v4Receipts,
                                         v4EngineBinaryHash,
+                                        metrics,
                                         token).ConfigureAwait(false);
-                                    Interlocked.Increment(ref providerAttemptCount);
                                 }
                             }
                             finally
                             {
-                                Interlocked.Decrement(ref activeParsers);
+                                metrics.ParserStopped();
                             }
                         }
 
-                        var processed = Interlocked.Increment(ref processedRecords);
+                        var processed = metrics.RecordProcessed();
                         heartbeat.Update(
                             "building_candidate",
                             processed,
@@ -533,7 +727,7 @@ internal static class IndexWorkerProcess
                     }).ConfigureAwait(false);
                 await aggregator.PublishAsync(
                     new Aggregator.CandidateCatalogCompleted(
-                        identityCount,
+                        metrics.IdentityCount,
                         TargetCatalogBatchCount: 0,
                         TargetCatalogEntryCount: 0,
                         SerializedTargetCatalogBytes: 0),
@@ -549,7 +743,7 @@ internal static class IndexWorkerProcess
 
         heartbeat.Update(
             "validating_candidate",
-            processedRecords,
+            metrics.Capture().ProcessedRecordCount,
             cancellationToken.IsCancellationRequested);
         guard.Checkpoint("candidate_validated");
         ValidateCandidateDegradationPolicy(candidate.Database, request);
@@ -563,7 +757,7 @@ internal static class IndexWorkerProcess
 
         heartbeat.Update(
             "publishing",
-            processedRecords,
+            metrics.Capture().ProcessedRecordCount,
             cancellationToken.IsCancellationRequested);
         guard.Checkpoint("before_publication");
         var published = publisher.Publish(
@@ -571,6 +765,8 @@ internal static class IndexWorkerProcess
             request.Generation,
             cancellationToken);
         guard.ObserveAfterCommit();
+        var snapshot = metrics.Capture();
+        var heartbeatMetrics = heartbeat.CaptureMetrics();
         return new IndexWorkerResult(
             IndexWorkerResult.ExpectedSchema,
             request.JobId,
@@ -584,26 +780,28 @@ internal static class IndexWorkerProcess
             published.Generation,
             manifest.Descriptor.RecordCount,
             manifest.Descriptor.IndexedRecordCount,
-            processedRecords,
-            identityCount,
-            providerAttemptCount,
-            candidate.Metrics.FactCount,
-            maximumParserConcurrency,
-            candidate.Metrics.WriterLoopCount,
-            candidate.Metrics.WriterConnectionCount,
-            candidate.Metrics.QueueHighWater,
-            candidate.Metrics.BackpressureWaitCount,
-            heartbeat.Sequence,
+            snapshot.ProcessedRecordCount,
+            snapshot.IdentityCount,
+            snapshot.ProviderAttemptCount,
+            snapshot.Aggregator.FactCount,
+            snapshot.MaximumParserConcurrency,
+            snapshot.Aggregator.WriterLoopCount,
+            snapshot.Aggregator.WriterConnectionCount,
+            snapshot.Aggregator.QueueHighWater,
+            snapshot.Aggregator.BackpressureWaitCount,
+            heartbeatMetrics.Sequence,
             recoveredStagingCount,
             guard.ElapsedMilliseconds,
             guard.PeakWorkingSetBytes,
-            v4Receipts.Snapshot());
+            v4Receipts.Snapshot(),
+            snapshot.ToPerformance(heartbeatMetrics));
     }
 
     private static async Task<StableReader.AssetReadOutcome> ReadStablePairAsync(
         StableReader.MetaFirstCoordinator coordinator,
         ManifestRecord record,
         string physicalPath,
+        IndexWorkerRuntimeMetrics metrics,
         CancellationToken cancellationToken)
     {
         ValidateFingerprint(physicalPath, record.SourceFingerprint!, "source");
@@ -611,6 +809,7 @@ internal static class IndexWorkerProcess
         var outcome = await coordinator.ProcessAsync(
             new StableReader.AssetReadScenario(record.LogicalPath, physicalPath),
             cancellationToken).ConfigureAwait(false);
+        metrics.RecordStableReader(outcome.Telemetry);
         if (!outcome.Success || outcome.Node == null ||
             outcome.SourceSeal == null || outcome.MetaSeal == null ||
             !string.Equals(outcome.Node.Guid, record.Guid, StringComparison.Ordinal))
@@ -764,6 +963,7 @@ internal static class IndexWorkerProcess
         IndexWorkerDocumentRangeV4Executor v4Executor,
         IndexWorkerV4ReceiptStore v4Receipts,
         string v4EngineBinaryHash,
+        IndexWorkerRuntimeMetrics metrics,
         CancellationToken cancellationToken)
     {
         var v4Route = await v4Executor.ExecuteAsync(
@@ -866,6 +1066,7 @@ internal static class IndexWorkerProcess
             FileOptions.SequentialScan);
         RejectNonUtf8Bom(stream);
         using var hashingStream = new HashingReadStream(stream);
+        using var readMeasurement = new OrdinaryProviderReadMeasurement(hashingStream, metrics);
         hashingProgress = hashingStream;
         using var reader = new StreamReader(
             hashingStream,
@@ -949,6 +1150,7 @@ internal static class IndexWorkerProcess
                     MaximumCapturedBytes: 0,
                     Probe: null),
                 fileToken).ConfigureAwait(false);
+            metrics.RecordStableReaderMeta(metaRead);
             fileToken.ThrowIfCancellationRequested();
             ValidateFingerprint(physicalPath, record.SourceFingerprint!, "source");
             ValidateFingerprint(physicalPath + ".meta", record.MetaFingerprint!, "meta");
@@ -1291,6 +1493,7 @@ internal static class IndexWorkerProcess
     {
         private readonly Stream inner;
         private readonly IncrementalHash hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        private long readStopwatchTicks;
         private bool completed;
 
         public HashingReadStream(Stream inner)
@@ -1299,6 +1502,9 @@ internal static class IndexWorkerProcess
         }
 
         public long BytesRead { get; private set; }
+
+        public long ReadMicroseconds => checked(
+            readStopwatchTicks * 1_000_000L / Stopwatch.Frequency);
 
         public override bool CanRead => inner.CanRead;
 
@@ -1327,14 +1533,36 @@ internal static class IndexWorkerProcess
 
         public override int Read(byte[] buffer, int offset, int count)
         {
-            var read = inner.Read(buffer, offset, count);
+            var started = Stopwatch.GetTimestamp();
+            int read;
+            try
+            {
+                read = inner.Read(buffer, offset, count);
+            }
+            finally
+            {
+                readStopwatchTicks = checked(
+                    readStopwatchTicks + Stopwatch.GetTimestamp() - started);
+            }
+
             Append(buffer.AsSpan(offset, read));
             return read;
         }
 
         public override int Read(Span<byte> buffer)
         {
-            var read = inner.Read(buffer);
+            var started = Stopwatch.GetTimestamp();
+            int read;
+            try
+            {
+                read = inner.Read(buffer);
+            }
+            finally
+            {
+                readStopwatchTicks = checked(
+                    readStopwatchTicks + Stopwatch.GetTimestamp() - started);
+            }
+
             Append(buffer[..read]);
             return read;
         }
@@ -1343,7 +1571,18 @@ internal static class IndexWorkerProcess
             Memory<byte> buffer,
             CancellationToken cancellationToken = default)
         {
-            var read = await inner.ReadAsync(buffer, cancellationToken).ConfigureAwait(false);
+            var started = Stopwatch.GetTimestamp();
+            int read;
+            try
+            {
+                read = await inner.ReadAsync(buffer, cancellationToken).ConfigureAwait(false);
+            }
+            finally
+            {
+                readStopwatchTicks = checked(
+                    readStopwatchTicks + Stopwatch.GetTimestamp() - started);
+            }
+
             Append(buffer.Span[..read]);
             return read;
         }
@@ -1390,6 +1629,34 @@ internal static class IndexWorkerProcess
                 hash.AppendData(bytes);
                 BytesRead = checked(BytesRead + bytes.Length);
             }
+        }
+    }
+
+    private sealed class OrdinaryProviderReadMeasurement : IDisposable
+    {
+        private readonly HashingReadStream stream;
+        private readonly IndexWorkerRuntimeMetrics metrics;
+        private bool disposed;
+
+        public OrdinaryProviderReadMeasurement(
+            HashingReadStream stream,
+            IndexWorkerRuntimeMetrics metrics)
+        {
+            this.stream = stream;
+            this.metrics = metrics;
+        }
+
+        public void Dispose()
+        {
+            if (disposed)
+            {
+                return;
+            }
+
+            disposed = true;
+            metrics.RecordOrdinaryProviderSourceRead(
+                stream.BytesRead,
+                stream.ReadMicroseconds);
         }
     }
 
@@ -1634,7 +1901,8 @@ internal static class IndexWorkerProcess
             RecoveredStagingCount: 0,
             ElapsedMilliseconds: 0,
             PeakWorkingSetBytes: 0,
-            v4Summary);
+            v4Summary,
+            IndexWorkerPerformanceMetrics.Empty());
         IndexWorkerProtocol.WriteResult(projectPaths, paths.ResultPath, result);
     }
 
@@ -1645,11 +1913,14 @@ internal static class IndexWorkerProcess
         string message,
         IndexWorkerResourceGuard guard,
         IndexWorkerHeartbeat heartbeat,
+        IndexWorkerRuntimeMetrics metrics,
         IndexWorkerV4AttemptSummary v4Summary,
         int recoveredStagingCount,
         string? activeGenerationBefore,
         string? activeGenerationAfter)
     {
+        var snapshot = metrics.Capture();
+        var heartbeatMetrics = heartbeat.CaptureMetrics();
         return new IndexWorkerResult(
             IndexWorkerResult.ExpectedSchema,
             request.JobId,
@@ -1663,20 +1934,21 @@ internal static class IndexWorkerProcess
             activeGenerationAfter,
             request.ManifestReceipt.RecordCount,
             request.ManifestReceipt.IndexedRecordCount,
-            heartbeat.ProcessedRecords,
-            IdentityCount: 0,
-            ProviderAttemptCount: 0,
-            FactCount: 0,
-            MaximumParserConcurrency: 0,
-            AggregatorWriterLoopCount: 0,
-            AggregatorWriterConnectionCount: 0,
-            AggregatorQueueHighWater: 0,
-            AggregatorBackpressureWaitCount: 0,
-            heartbeat.Sequence,
+            snapshot.ProcessedRecordCount,
+            snapshot.IdentityCount,
+            snapshot.ProviderAttemptCount,
+            snapshot.Aggregator.FactCount,
+            snapshot.MaximumParserConcurrency,
+            snapshot.Aggregator.WriterLoopCount,
+            snapshot.Aggregator.WriterConnectionCount,
+            snapshot.Aggregator.QueueHighWater,
+            snapshot.Aggregator.BackpressureWaitCount,
+            heartbeatMetrics.Sequence,
             recoveredStagingCount,
             guard.ElapsedMilliseconds,
             guard.PeakWorkingSetBytes,
-            v4Summary);
+            v4Summary,
+            snapshot.ToPerformance(heartbeatMetrics));
     }
 
     private static string? TryReadActiveGeneration(
@@ -1692,21 +1964,6 @@ internal static class IndexWorkerProcess
         catch (Exception exception) when (exception is IOException or InvalidDataException)
         {
             return null;
-        }
-    }
-
-    private static void UpdateMaximum(ref int location, int value)
-    {
-        var current = Volatile.Read(ref location);
-        while (value > current)
-        {
-            var observed = Interlocked.CompareExchange(ref location, value, current);
-            if (observed == current)
-            {
-                return;
-            }
-
-            current = observed;
         }
     }
 
@@ -2349,6 +2606,13 @@ internal sealed class IndexWorkerResourceGuard : IDisposable
     }
 }
 
+internal sealed record IndexWorkerHeartbeatMetrics(
+    long Sequence,
+    long ProcessedRecords,
+    long UpdateCount,
+    long DurableWriteCount,
+    long DurableWriteMicroseconds);
+
 internal sealed class IndexWorkerHeartbeat : IDisposable
 {
     private readonly object sync = new();
@@ -2364,6 +2628,9 @@ internal sealed class IndexWorkerHeartbeat : IDisposable
     private string phase = "starting";
     private long sequence;
     private long processedRecords;
+    private long updateCount;
+    private long durableWriteCount;
+    private long durableWriteStopwatchTicks;
     private bool cancellationRequested;
     private bool disposed;
 
@@ -2404,11 +2671,25 @@ internal sealed class IndexWorkerHeartbeat : IDisposable
         }
     }
 
+    public IndexWorkerHeartbeatMetrics CaptureMetrics()
+    {
+        lock (sync)
+        {
+            return new IndexWorkerHeartbeatMetrics(
+                sequence,
+                processedRecords,
+                updateCount,
+                durableWriteCount,
+                ToMicroseconds(durableWriteStopwatchTicks));
+        }
+    }
+
     public void Update(string nextPhase, long processed, bool cancelled)
     {
         lock (sync)
         {
             ObjectDisposedException.ThrowIf(disposed, this);
+            updateCount = checked(updateCount + 1);
             phase = nextPhase;
             processedRecords = Math.Max(processedRecords, processed);
             cancellationRequested |= cancelled;
@@ -2462,6 +2743,7 @@ internal sealed class IndexWorkerHeartbeat : IDisposable
     private void WriteLocked()
     {
         sequence++;
+        var started = Stopwatch.GetTimestamp();
         IndexWorkerProtocol.WriteStatus(
             projectPaths,
             statusPath,
@@ -2477,5 +2759,13 @@ internal sealed class IndexWorkerHeartbeat : IDisposable
                 processedRecords,
                 totalRecords,
                 cancellationRequested));
+        durableWriteStopwatchTicks = checked(
+            durableWriteStopwatchTicks + Stopwatch.GetTimestamp() - started);
+        durableWriteCount = checked(durableWriteCount + 1);
+    }
+
+    private static long ToMicroseconds(long stopwatchTicks)
+    {
+        return checked(stopwatchTicks * 1_000_000L / Stopwatch.Frequency);
     }
 }

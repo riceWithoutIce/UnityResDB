@@ -96,7 +96,7 @@ Only admitted sources write detailed
 settings identities, admission, planning, execution, Aggregator terminal, and
 failure state. Ordinary decisions do not create per-file receipt files.
 
-`resdb-index-worker-result-v2` carries one fixed-shape
+`resdb-index-worker-result-v3` retains the v2 routing fields and carries one fixed-shape
 `resdb-index-worker-v4-attempt-summary-v1`. It contains pinned settings
 identity, aggregate route/terminal counts, bounded reason counts, and
 order-independent decision/receipt-set digests. A published result requires a
@@ -141,7 +141,7 @@ Parser lanes. One admitted v4 attempt reduced both ranges into one
 `unity_yaml_v1` Aggregator attempt and atomically published one immutable
 `valid_complete` generation.
 
-The full contract suite passes 78/78. The result-v2 summary, bounded detailed
+The full contract suite passes 78/78. The result-v3 summary, bounded detailed
 receipt, source/meta identities, zero-fallback terminal, balanced ownership,
 SQLite `integrity_check`, and zero provisional Facts were all verified. The
 generated source/meta pair was deletable immediately after Worker exit and left

@@ -17,6 +17,21 @@ internal sealed record AggregatorResourceMeasurement(
     int Gen1Collections,
     int Gen2Collections);
 
+internal sealed record AggregatorRuntimeMetrics(
+    long PublishedMessageCount,
+    long ProcessedMessageCount,
+    long IdentityCount,
+    long StartedAttemptCount,
+    long FactCount,
+    int WriterLoopCount,
+    int WriterConnectionCount,
+    int QueueHighWater,
+    long BackpressureWaitCount,
+    long WriterOperationCount,
+    long WriterOperationMicroseconds,
+    long TransactionCount,
+    long CommitCount);
+
 internal sealed record AggregatorRunMetrics(
     int ChannelCapacity,
     int QueueHighWater,
@@ -40,6 +55,10 @@ internal sealed record AggregatorRunMetrics(
     int WriterConnectionCount,
     int BaselineReaderConnectionCount,
     int MaximumConcurrentWriterOperations,
+    long WriterOperationCount,
+    long WriterOperationMicroseconds,
+    long TransactionCount,
+    long CommitCount,
     AggregatorResourceMeasurement Resources);
 
 internal sealed record AggregatorRunResult(
@@ -75,6 +94,8 @@ internal sealed class SingleWriterFactAggregator : IAsyncDisposable
     private int candidateCatalogCompletionCount;
     private int activeWriterOperations;
     private int maximumConcurrentWriterOperations;
+    private long writerOperationCount;
+    private long writerOperationStopwatchTicks;
     private bool completionRequested;
     private bool candidateCatalogCompleted;
     private bool disposed;
@@ -92,6 +113,24 @@ internal sealed class SingleWriterFactAggregator : IAsyncDisposable
     }
 
     internal long CurrentBackpressureWaitCount => queue.BackpressureWaitCount;
+
+    internal AggregatorRuntimeMetrics CaptureMetrics()
+    {
+        return new AggregatorRuntimeMetrics(
+            Interlocked.Read(ref publishedMessageCount),
+            Interlocked.Read(ref processedMessageCount),
+            Interlocked.Read(ref identityCount),
+            Interlocked.Read(ref startedAttemptCount),
+            Interlocked.Read(ref factCount),
+            WriterLoopCount: 1,
+            WriterConnectionCount: 1,
+            queue.HighWater,
+            queue.BackpressureWaitCount,
+            Interlocked.Read(ref writerOperationCount),
+            ToMicroseconds(Interlocked.Read(ref writerOperationStopwatchTicks)),
+            database.TransactionCount,
+            database.CommitCount);
+    }
 
     public async ValueTask PublishAsync(
         AggregatorMessage message,
@@ -159,7 +198,7 @@ internal sealed class SingleWriterFactAggregator : IAsyncDisposable
                 }
 
                 ProcessMessage(message);
-                processedMessageCount++;
+                Interlocked.Increment(ref processedMessageCount);
             }
 
             if (attempts.Count != 0)
@@ -177,6 +216,7 @@ internal sealed class SingleWriterFactAggregator : IAsyncDisposable
             }
 
             var snapshot = InWriterOperation(database.ValidateAndSnapshot);
+            var runtimeMetrics = CaptureMetrics();
             stopwatch.Stop();
             var resources = MeasureResources();
             return new AggregatorRunResult(
@@ -186,25 +226,29 @@ internal sealed class SingleWriterFactAggregator : IAsyncDisposable
                     limits.ChannelCapacity,
                     queue.HighWater,
                     queue.BackpressureWaitCount,
-                    publishedMessageCount,
-                    processedMessageCount,
-                    identityCount,
+                    runtimeMetrics.PublishedMessageCount,
+                    runtimeMetrics.ProcessedMessageCount,
+                    runtimeMetrics.IdentityCount,
                     targetCatalogBatchCount,
                     targetCatalogEntryCount,
                     serializedTargetCatalogBytes,
                     candidateCatalogCompletionCount,
-                    startedAttemptCount,
+                    runtimeMetrics.StartedAttemptCount,
                     completedAttemptCount,
                     failedAttemptCount,
                     cancelledAttemptCount,
                     factBatchCount,
-                    factCount,
+                    runtimeMetrics.FactCount,
                     serializedFactBytes,
                     maximumOpenAttempts,
-                    WriterLoopCount: 1,
-                    WriterConnectionCount: 1,
+                    runtimeMetrics.WriterLoopCount,
+                    runtimeMetrics.WriterConnectionCount,
                     database.BaselineReaderConnectionCount,
                     maximumConcurrentWriterOperations,
+                    runtimeMetrics.WriterOperationCount,
+                    runtimeMetrics.WriterOperationMicroseconds,
+                    runtimeMetrics.TransactionCount,
+                    runtimeMetrics.CommitCount,
                     resources));
         }
         catch (Exception exception)
@@ -224,7 +268,7 @@ internal sealed class SingleWriterFactAggregator : IAsyncDisposable
                     accepted.Identity ?? throw new AggregatorContractException(
                         "missing_identity",
                         "AssetIdentityAccepted requires an identity.")));
-                identityCount++;
+                Interlocked.Increment(ref identityCount);
                 return;
             case TargetCatalogBatchAccepted catalog:
                 AcceptTargetCatalogBatch(catalog);
@@ -331,7 +375,7 @@ internal sealed class SingleWriterFactAggregator : IAsyncDisposable
 
         InWriterOperation(() => database.StartAttempt(message));
         attempts.Add(message.AttemptId, new AttemptState(message));
-        startedAttemptCount++;
+        Interlocked.Increment(ref startedAttemptCount);
         maximumOpenAttempts = Math.Max(maximumOpenAttempts, attempts.Count);
     }
 
@@ -373,7 +417,7 @@ internal sealed class SingleWriterFactAggregator : IAsyncDisposable
         attempt.SerializedFactBytes = checked(
             attempt.SerializedFactBytes + batch.SerializedByteCount);
         factBatchCount++;
-        factCount = checked(factCount + batch.Facts.Count);
+        Interlocked.Add(ref factCount, batch.Facts.Count);
         serializedFactBytes = checked(serializedFactBytes + batch.SerializedByteCount);
     }
 
@@ -461,6 +505,8 @@ internal sealed class SingleWriterFactAggregator : IAsyncDisposable
 
     private TResult InWriterOperation<TResult>(Func<TResult> action)
     {
+        var started = Stopwatch.GetTimestamp();
+        Interlocked.Increment(ref writerOperationCount);
         activeWriterOperations++;
         maximumConcurrentWriterOperations = Math.Max(
             maximumConcurrentWriterOperations,
@@ -472,6 +518,9 @@ internal sealed class SingleWriterFactAggregator : IAsyncDisposable
         finally
         {
             activeWriterOperations--;
+            Interlocked.Add(
+                ref writerOperationStopwatchTicks,
+                Stopwatch.GetTimestamp() - started);
         }
     }
 

@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Microsoft.Data.Sqlite;
 using Aggregator = Rice.UnityResDB.FactAggregator;
 using YamlProvider = Rice.UnityResDB.UnityYamlProvider;
@@ -55,11 +56,13 @@ internal static class IndexWorkerContractTests
             ("v4_planning_failure_records_fail_closed_receipt", V4PlanningFailureAsync),
             ("v4_session_failure_rolls_back_without_fallback", V4SessionFailureAsync),
             ("v4_summary_is_bounded_and_order_independent", V4SummaryBoundedAsync),
+            ("result_v3_version_boundary_is_strict", ResultV3VersionBoundaryIsStrictAsync),
             ("status_observers_allow_atomic_heartbeat_replace", StatusObserversAllowReplaceAsync),
             ("worker_manifest_reader_provider_aggregator_publication", FirstPublicationAsync),
             ("execution_profile_snapshot_rejects_hash_drift", ExecutionProfileHashDriftAsync),
             ("replacement_keeps_old_reader_pinned", ReplacementKeepsOldReaderPinnedAsync),
             ("one_worker_launch_gate_and_cancellation", OneWorkerLaunchGateAndCancellationAsync),
+            ("failed_result_preserves_partial_metrics", FailedResultPreservesPartialMetricsAsync),
             ("hard_pressure_rolls_back_and_preserves_active", HardPressurePreservesActiveAsync),
             ("single_source_pressure_preserves_active", SingleSourcePressurePreservesActiveAsync),
             ("candidate_database_pressure_preserves_active", CandidateDatabasePressurePreservesActiveAsync),
@@ -735,6 +738,66 @@ internal static class IndexWorkerContractTests
             "Status observation blocked atomic heartbeat replacement or lost the terminal value.");
     }
 
+    private static Task ResultV3VersionBoundaryIsStrictAsync(
+        IndexWorkerContractContext context)
+    {
+        var paths = new IndexWorkerPaths(context.Paths, "result-codec");
+        var result = ProductionIndexJob.Failed(
+            "synthetic_failure",
+            "Synthetic terminal result for codec validation.",
+            cancelled: false) with
+        {
+            JobId = "result-codec",
+            Performance = IndexWorkerPerformanceMetrics.Empty() with
+            {
+                StableReaderSourceReadBytes = 17,
+                AggregatorWriterOperationCount = 3,
+                AggregatorTransactionCount = 2,
+                AggregatorCommitCount = 2,
+                HeartbeatUpdateCount = 1,
+                HeartbeatDurableWriteCount = 2
+            }
+        };
+        IndexWorkerProtocol.WriteResult(context.Paths, paths.ResultPath, result);
+        var decoded = IndexWorkerProtocol.ReadResult(context.Paths, paths.ResultPath);
+        Require(
+            decoded.Schema == IndexWorkerResult.ExpectedSchema &&
+            decoded.FailureCode == result.FailureCode &&
+            decoded.ProcessedRecordCount == result.ProcessedRecordCount &&
+            decoded.Performance == result.Performance,
+            "Result-v3 codec changed an existing field or lost required performance metrics.");
+
+        var legacy = JsonNode.Parse(File.ReadAllText(paths.ResultPath, Encoding.UTF8))?.AsObject()
+            ?? throw new InvalidOperationException("Result-v3 codec fixture was not a JSON object.");
+        legacy["schema"] = IndexWorkerResult.PreviousSchema;
+        legacy.Remove("performance");
+        var legacyPath = new IndexWorkerPaths(context.Paths, "result-v2-legacy").ResultPath;
+        File.WriteAllText(
+            legacyPath,
+            legacy.ToJsonString() + "\n",
+            new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true));
+        var legacyFailure = RequireThrows<ProjectServiceContractException>(
+            () => IndexWorkerProtocol.ReadResult(context.Paths, legacyPath));
+        Require(
+            legacyFailure.Code == "index_worker_control_noncanonical",
+            "A historical result-v2 payload was silently reinterpreted as result-v3.");
+
+        var unknown = JsonNode.Parse(File.ReadAllText(paths.ResultPath, Encoding.UTF8))?.AsObject()
+            ?? throw new InvalidOperationException("Result-v3 unknown-member fixture was invalid.");
+        unknown["unexpected_metric"] = 1;
+        var unknownPath = new IndexWorkerPaths(context.Paths, "result-v3-unknown").ResultPath;
+        File.WriteAllText(
+            unknownPath,
+            unknown.ToJsonString() + "\n",
+            new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true));
+        var unknownFailure = RequireThrows<ProjectServiceContractException>(
+            () => IndexWorkerProtocol.ReadResult(context.Paths, unknownPath));
+        Require(
+            unknownFailure.Code == "index_worker_control_json_invalid",
+            "Result-v3 accepted an unknown member.");
+        return Task.CompletedTask;
+    }
+
     private static async Task FirstPublicationAsync(IndexWorkerContractContext context)
     {
         context.InitializeCorpus();
@@ -757,7 +820,17 @@ internal static class IndexWorkerContractTests
             result.AggregatorWriterLoopCount == 1 &&
             result.AggregatorWriterConnectionCount == 1 &&
             result.AggregatorQueueHighWater <= 2 &&
-            result.HeartbeatSequence >= 4,
+            result.HeartbeatSequence >= 4 &&
+            result.Performance.StableReaderSourceReadBytes > 0 &&
+            result.Performance.StableReaderMetaReadBytes > 0 &&
+            result.Performance.OrdinaryProviderSourceReadBytes > 0 &&
+            result.Performance.AggregatorWriterOperationCount > 0 &&
+            result.Performance.AggregatorWriterOperationMicroseconds >= 0 &&
+            result.Performance.AggregatorTransactionCount > 0 &&
+            result.Performance.AggregatorCommitCount ==
+                result.Performance.AggregatorTransactionCount &&
+            result.Performance.HeartbeatUpdateCount > 0 &&
+            result.Performance.HeartbeatDurableWriteCount == result.HeartbeatSequence,
             "First external Worker publication did not preserve the bounded pipeline contract.");
         var publisher = context.CreatePublisher();
         var active = publisher.ReadActive() ?? throw new InvalidOperationException(
@@ -823,6 +896,11 @@ internal static class IndexWorkerContractTests
             new IndexWorkerPaths(context.Paths, slowRequest.JobId).StatusPath,
             "building_candidate",
             TimeSpan.FromSeconds(10)).ConfigureAwait(false);
+        await WaitForProcessedRecordsAsync(
+            context.Paths,
+            new IndexWorkerPaths(context.Paths, slowRequest.JobId).StatusPath,
+            minimumProcessedRecords: 1,
+            TimeSpan.FromSeconds(10)).ConfigureAwait(false);
         var secondRequest = context.CreateRequest(
             "worker-overlap",
             context.Manifest!,
@@ -841,6 +919,18 @@ internal static class IndexWorkerContractTests
             cancelled.FailureCode == "cancelled" &&
             cancelled.ActiveGenerationBefore == active.Generation &&
             cancelled.ActiveGenerationAfter == active.Generation &&
+            cancelled.ProcessedRecordCount > 0 &&
+            cancelled.ProcessedRecordCount < cancelled.ManifestRecordCount &&
+            cancelled.IdentityCount >= cancelled.ProcessedRecordCount &&
+            cancelled.MaximumParserConcurrency > 0 &&
+            cancelled.AggregatorWriterLoopCount == 1 &&
+            cancelled.AggregatorWriterConnectionCount == 1 &&
+            cancelled.AggregatorQueueHighWater > 0 &&
+            cancelled.Performance.StableReaderSourceReadBytes > 0 &&
+            cancelled.Performance.StableReaderMetaReadBytes > 0 &&
+            cancelled.Performance.AggregatorWriterOperationCount >= cancelled.IdentityCount &&
+            cancelled.Performance.HeartbeatUpdateCount > 0 &&
+            cancelled.Performance.HeartbeatDurableWriteCount == cancelled.HeartbeatSequence &&
             after.Generation == active.Generation,
             "Cancellation exposed a candidate or changed the active generation.");
         context.CancellationPreserved = true;
@@ -1268,6 +1358,56 @@ internal static class IndexWorkerContractTests
         context.WorkerProcesses++;
     }
 
+    private static async Task FailedResultPreservesPartialMetricsAsync(
+        IndexWorkerContractContext context)
+    {
+        var active = context.Active ?? throw new InvalidOperationException(
+            "Partial failure fixture requires an active generation.");
+        var valid = YamlProvider.GoldenCorpusDefinitions.Fixtures.First(value =>
+            value.ExpectedTerminal == YamlProvider.GoldenTerminalOutcome.Completed &&
+            value.ExpectedFacts.Count != 0);
+        const string invalidPath = "Assets/Metrics/zz-invalid.prefab";
+        context.AddStandaloneAsset(
+            invalidPath,
+            "a2000000000000000000000000000001",
+            "yaml_candidate",
+            new byte[] { 0x2d, 0x2d, 0x2d, 0x20, 0xc3, 0x28, 0x0a });
+        var manifest = context.PublishManifest(
+            "manifest-partial-metrics-failure",
+            new[] { valid.SourcePath, invalidPath });
+        var request = context.CreateRequest(
+            "worker-partial-metrics-failure",
+            manifest,
+            context.DefaultLimits() with { ParserConcurrency = 1 });
+        var result = await context.Launcher.ExecuteAsync(request).ConfigureAwait(false);
+        var after = context.CreatePublisher().ReadActive() ?? throw new InvalidOperationException(
+            "Partial failure removed the active generation.");
+        Require(
+            result.State == IndexWorkerTerminalState.Failed && !result.Published &&
+            result.FailureCode == "unity_yaml_invalid_utf8" &&
+            result.ProcessedRecordCount == 1 && result.IdentityCount == 2 &&
+            result.ProviderAttemptCount == 2 &&
+            result.FactCount >= valid.ExpectedFacts.Count &&
+            result.MaximumParserConcurrency == 1 &&
+            result.AggregatorWriterLoopCount == 1 &&
+            result.AggregatorWriterConnectionCount == 1 &&
+            result.AggregatorQueueHighWater > 0 &&
+            result.Performance.StableReaderSourceReadBytes > 0 &&
+            result.Performance.StableReaderMetaReadBytes > 0 &&
+            result.Performance.OrdinaryProviderSourceReadBytes > 0 &&
+            result.Performance.AggregatorWriterOperationCount >= result.IdentityCount &&
+            result.Performance.AggregatorTransactionCount > 0 &&
+            result.Performance.AggregatorCommitCount ==
+                result.Performance.AggregatorTransactionCount &&
+            result.Performance.HeartbeatUpdateCount > 0 &&
+            result.Performance.HeartbeatDurableWriteCount == result.HeartbeatSequence &&
+            result.ActiveGenerationBefore == active.Generation &&
+            result.ActiveGenerationAfter == active.Generation &&
+            after.Generation == active.Generation,
+            "Failed result replaced observed partial metrics or changed the active generation.");
+        context.WorkerProcesses++;
+    }
+
     private static async Task InvalidUtf8YamlPreservesActiveAsync(
         IndexWorkerContractContext context)
     {
@@ -1366,7 +1506,7 @@ internal static class IndexWorkerContractTests
                     IndexWorkerV4RoutingCodes.ParallelCompleted,
                     Count: 1) &&
                 receiptFiles.Length == 1,
-                "The external v4 Worker did not publish one complete result-v2 generation.");
+                "The external v4 Worker did not publish one complete result-v3 generation.");
 
             var receiptInfo = new FileInfo(receiptFiles[0]);
             using var receiptDocument = JsonDocument.Parse(
@@ -1839,6 +1979,37 @@ internal static class IndexWorkerContractTests
         }
 
         throw new TimeoutException("Index Worker did not reach phase: " + phase);
+    }
+
+    private static async Task WaitForProcessedRecordsAsync(
+        ProjectServicePaths paths,
+        string statusPath,
+        long minimumProcessedRecords,
+        TimeSpan timeout)
+    {
+        var stopwatch = Stopwatch.StartNew();
+        while (stopwatch.Elapsed < timeout)
+        {
+            try
+            {
+                if (File.Exists(statusPath) &&
+                    IndexWorkerProtocol.ReadStatus(paths, statusPath).ProcessedRecords >=
+                        minimumProcessedRecords)
+                {
+                    return;
+                }
+            }
+            catch (ProjectServiceContractException)
+            {
+            }
+            catch (IOException)
+            {
+            }
+
+            await Task.Delay(25).ConfigureAwait(false);
+        }
+
+        throw new TimeoutException("Index Worker did not publish partial record progress.");
     }
 
     private static async Task<TException> RequireThrowsAsync<TException>(Func<Task> action)

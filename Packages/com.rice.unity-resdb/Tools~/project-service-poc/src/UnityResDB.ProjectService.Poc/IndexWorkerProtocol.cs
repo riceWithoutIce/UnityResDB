@@ -460,6 +460,43 @@ internal sealed record IndexWorkerStatus(
     public const string ExpectedSchema = "resdb-index-worker-status-v1";
 }
 
+internal sealed record IndexWorkerPerformanceMetrics(
+    long StableReaderSourceReadBytes,
+    long StableReaderSourceReadMicroseconds,
+    long StableReaderMetaReadBytes,
+    long StableReaderMetaReadMicroseconds,
+    long OrdinaryProviderSourceReadBytes,
+    long OrdinaryProviderSourceReadMicroseconds,
+    long AggregatorWriterOperationCount,
+    long AggregatorWriterOperationMicroseconds,
+    long AggregatorTransactionCount,
+    long AggregatorCommitCount,
+    long HeartbeatUpdateCount,
+    long HeartbeatDurableWriteCount,
+    long HeartbeatDurableWriteMicroseconds)
+{
+    public static IndexWorkerPerformanceMetrics Empty()
+    {
+        return new IndexWorkerPerformanceMetrics(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    }
+
+    public void Validate()
+    {
+        if (StableReaderSourceReadBytes < 0 || StableReaderSourceReadMicroseconds < 0 ||
+            StableReaderMetaReadBytes < 0 || StableReaderMetaReadMicroseconds < 0 ||
+            OrdinaryProviderSourceReadBytes < 0 || OrdinaryProviderSourceReadMicroseconds < 0 ||
+            AggregatorWriterOperationCount < 0 || AggregatorWriterOperationMicroseconds < 0 ||
+            AggregatorTransactionCount < 0 || AggregatorCommitCount < 0 ||
+            AggregatorCommitCount > AggregatorTransactionCount || HeartbeatUpdateCount < 0 ||
+            HeartbeatDurableWriteCount < 0 || HeartbeatDurableWriteMicroseconds < 0)
+        {
+            throw new ProjectServiceContractException(
+                "index_worker_performance_invalid",
+                "Index Worker performance observations must be monotonic non-negative totals.");
+        }
+    }
+}
+
 internal sealed record IndexWorkerResult(
     string Schema,
     string JobId,
@@ -486,9 +523,11 @@ internal sealed record IndexWorkerResult(
     int RecoveredStagingCount,
     long ElapsedMilliseconds,
     long PeakWorkingSetBytes,
-    IndexWorkerV4AttemptSummary DocumentRangeV4)
+    IndexWorkerV4AttemptSummary DocumentRangeV4,
+    IndexWorkerPerformanceMetrics Performance)
 {
-    public const string ExpectedSchema = "resdb-index-worker-result-v2";
+    public const string ExpectedSchema = "resdb-index-worker-result-v3";
+    public const string PreviousSchema = "resdb-index-worker-result-v2";
 
     public void Validate()
     {
@@ -504,7 +543,7 @@ internal sealed record IndexWorkerResult(
             AggregatorWriterConnectionCount < 0 || AggregatorQueueHighWater < 0 ||
             AggregatorBackpressureWaitCount < 0 || HeartbeatSequence < 0 ||
             RecoveredStagingCount < 0 || ElapsedMilliseconds < 0 ||
-            PeakWorkingSetBytes < 0 || DocumentRangeV4 == null)
+            PeakWorkingSetBytes < 0 || DocumentRangeV4 == null || Performance == null)
         {
             throw new ProjectServiceContractException(
                 "index_worker_result_invalid",
@@ -523,6 +562,7 @@ internal sealed record IndexWorkerResult(
         }
 
         DocumentRangeV4.Validate();
+        Performance.Validate();
         if (Published && !DocumentRangeV4.Complete)
         {
             throw new ProjectServiceContractException(

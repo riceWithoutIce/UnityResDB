@@ -151,6 +151,7 @@ internal static class ContractTestSuite
             ("provider_to_published_generation", ProviderToPublishedGenerationAsync),
             ("immutable_generation_publication", ImmutableGenerationPublicationAsync),
             ("bounded_channel_applies_backpressure", BoundedChannelAppliesBackpressureAsync),
+            ("running_metrics_snapshot_is_monotonic", RunningMetricsSnapshotIsMonotonicAsync),
             ("open_attempt_limit_fails_closed", OpenAttemptLimitFailsClosedAsync),
             ("malformed_lifecycle_fails_closed", MalformedLifecycleFailsClosedAsync),
             ("sqlite_schema_and_integrity", SqliteSchemaAndIntegrityAsync)
@@ -1338,6 +1339,77 @@ internal static class ContractTestSuite
             result.Metrics.ProcessedMessageCount == identityCount + 1 &&
             result.Metrics.IdentityCount == identityCount,
             "Backpressure lost messages.");
+    }
+
+    private static async Task RunningMetricsSnapshotIsMonotonicAsync(
+        ContractTestContext context)
+    {
+        var identity = CreateIdentity(340, "Assets/Running-Metrics.asset");
+        var fact = CreateFact(identity, GuidFor(341), 12, "Root.reference");
+        var batch = FactBatchInput.Create(0, new[] { fact });
+        await using var aggregator = new SingleWriterFactAggregator(
+            context.CreateDatabasePath("running-metrics"),
+            DefaultLimits(channelCapacity: 2, delayMilliseconds: 1));
+        var snapshots = new List<AggregatorRuntimeMetrics> { aggregator.CaptureMetrics() };
+
+        var messages = new AggregatorMessage[]
+        {
+            new AssetIdentityAccepted(identity),
+            Started("running-metrics", identity),
+            new FactBatchProduced("running-metrics", identity.SourcePath, batch),
+            Completed("running-metrics", identity.SourcePath, batch)
+        };
+        for (var index = 0; index < messages.Length; index++)
+        {
+            await aggregator.PublishAsync(messages[index]).ConfigureAwait(false);
+            var expected = index + 1;
+            await WaitForAsync(
+                () => aggregator.CaptureMetrics().ProcessedMessageCount >= expected,
+                TimeSpan.FromSeconds(5),
+                "Aggregator running metrics did not observe a processed message.")
+                .ConfigureAwait(false);
+            snapshots.Add(aggregator.CaptureMetrics());
+        }
+
+        await aggregator.PublishAsync(new CandidateCatalogCompleted(
+            IdentityCount: 1,
+            TargetCatalogBatchCount: 0,
+            TargetCatalogEntryCount: 0,
+            SerializedTargetCatalogBytes: 0)).ConfigureAwait(false);
+        var result = await aggregator.CompleteAsync().ConfigureAwait(false);
+        snapshots.Add(aggregator.CaptureMetrics());
+
+        for (var index = 1; index < snapshots.Count; index++)
+        {
+            var before = snapshots[index - 1];
+            var after = snapshots[index];
+            Require(
+                after.PublishedMessageCount >= before.PublishedMessageCount &&
+                after.ProcessedMessageCount >= before.ProcessedMessageCount &&
+                after.IdentityCount >= before.IdentityCount &&
+                after.StartedAttemptCount >= before.StartedAttemptCount &&
+                after.FactCount >= before.FactCount &&
+                after.QueueHighWater >= before.QueueHighWater &&
+                after.BackpressureWaitCount >= before.BackpressureWaitCount &&
+                after.WriterOperationCount >= before.WriterOperationCount &&
+                after.WriterOperationMicroseconds >= before.WriterOperationMicroseconds &&
+                after.TransactionCount >= before.TransactionCount &&
+                after.CommitCount >= before.CommitCount,
+                "Aggregator running metrics regressed between snapshots.");
+        }
+
+        var terminal = snapshots[^1];
+        Require(
+            terminal.IdentityCount == 1 && terminal.StartedAttemptCount == 1 &&
+            terminal.FactCount == 1 && terminal.WriterLoopCount == 1 &&
+            terminal.WriterConnectionCount == 1 && terminal.WriterOperationCount >= 5 &&
+            terminal.TransactionCount >= 3 &&
+            terminal.CommitCount == terminal.TransactionCount &&
+            result.Metrics.WriterOperationCount == terminal.WriterOperationCount &&
+            result.Metrics.WriterOperationMicroseconds == terminal.WriterOperationMicroseconds &&
+            result.Metrics.TransactionCount == terminal.TransactionCount &&
+            result.Metrics.CommitCount == terminal.CommitCount,
+            "Aggregator terminal metrics diverged from the last running snapshot.");
     }
 
     private static async Task OpenAttemptLimitFailsClosedAsync(

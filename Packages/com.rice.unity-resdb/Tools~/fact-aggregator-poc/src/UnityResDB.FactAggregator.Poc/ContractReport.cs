@@ -98,8 +98,8 @@ internal static class ContractReportWriter
             "One run owns one bounded channel, one Aggregator reader, and one SQLite writer connection. A replacement run may additionally own one generation-scoped read-only baseline connection.");
         builder.AppendLine();
         builder.AppendLine(
-            "| Scenario | Capacity/high-water | Backpressure waits | Published/processed | Catalog terminals | Max open attempts | Writer loops/connections/baseline readers/max concurrent ops |");
-        builder.AppendLine("| --- | --- | ---: | --- | ---: | ---: | --- |");
+            "| Scenario | Capacity/high-water | Backpressure waits | Published/processed | Catalog terminals | Max open attempts | Writer loops/connections/baseline readers/max concurrent ops | Writer operations/us | Transactions/commits |");
+        builder.AppendLine("| --- | --- | ---: | --- | ---: | ---: | --- | ---: | --- |");
         foreach (var run in report.Suite.Runs)
         {
             var metrics = run.Metrics;
@@ -111,7 +111,9 @@ internal static class ContractReportWriter
                 $"{metrics.MaximumOpenAttempts} | " +
                 $"{metrics.WriterLoopCount}/{metrics.WriterConnectionCount}/" +
                 $"{metrics.BaselineReaderConnectionCount}/" +
-                $"{metrics.MaximumConcurrentWriterOperations} |");
+                $"{metrics.MaximumConcurrentWriterOperations} | " +
+                $"{metrics.WriterOperationCount}/{metrics.WriterOperationMicroseconds} | " +
+                $"{metrics.TransactionCount}/{metrics.CommitCount} |");
         }
 
         builder.AppendLine();

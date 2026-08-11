@@ -565,7 +565,7 @@ limits 快照，以及 settings hash/epoch 与独立的 effective-profile hash�
 单 session gate、integrity/reduction、单次原子 Provider attempt
 与有界收据现已接入 Worker：`off`、`manual_only`、阈值以下和 Provider capability 未授权均保留普通
 路线且不启动 v4 Parser；一旦准入，planning、执行、取消、cleanup、receipt 或 Aggregator 失败均以
-零 v4 Facts 终止 Worker，不允许退回普通 Parser。`resdb-index-worker-result-v2` 只携带固定形状的
+零 v4 Facts 终止 Worker，不允许退回普通 Parser。`resdb-index-worker-result-v3` 保留固定形状的
 settings identity、路由/终态计数、有限 reason counts 和顺序无关摘要；只有成功准入的来源写独立
 详细收据，单份硬上限为 256 KiB。新增生成合同与既有回归在接入端到端发布用例后通过 78/78，
 未读取代表性大型来源，也未启动 Unity。
@@ -575,7 +575,7 @@ v4 执行自己的 planning、Parser、integrity 与 reduction 读取；详细�
 记录前者。因此独立 v4 measurement 不能直接视为完整 Worker 耗时。完整 external Worker 到
 immutable generation publication 已通过有界 256 MiB 生成输入接通：两个完整 YAML documents 精确
 规划为 2 range/worker/Parser，2 个 Parser 并发完成后汇总为单次 `unity_yaml_v1` Provider attempt，
-发布一个 `valid_complete` generation。result-v2、详细收据、零 fallback、source/meta identity、
+发布一个 `valid_complete` generation。result-v3、详细收据、零 fallback、source/meta identity、
 SQLite integrity、终态 ownership 与进程退出后的及时删除均通过，生成大型来源残留为零。
 
 下一主线继续仓库 fixture 与代表性工程的覆盖、资源、自动维护和恢复验收。任何代表性大型来源读取

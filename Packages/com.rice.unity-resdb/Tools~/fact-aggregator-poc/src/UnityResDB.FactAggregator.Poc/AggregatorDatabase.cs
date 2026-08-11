@@ -269,6 +269,8 @@ internal sealed class AggregatorDatabase : IDisposable
     private readonly string databasePath;
     private readonly SqliteConnection connection;
     private SqliteConnection? baselineConnection;
+    private long transactionCount;
+    private long commitCount;
     private bool baselineAttached;
     private bool validated;
     private bool disposed;
@@ -343,6 +345,10 @@ internal sealed class AggregatorDatabase : IDisposable
 
     public int BaselineReaderConnectionCount => baselineConnection == null ? 0 : 1;
 
+    public long TransactionCount => Interlocked.Read(ref transactionCount);
+
+    public long CommitCount => Interlocked.Read(ref commitCount);
+
     public void AcceptIdentity(AssetIdentityInput identity)
     {
         EnsureWritable();
@@ -378,7 +384,7 @@ internal sealed class AggregatorDatabase : IDisposable
     {
         EnsureWritable();
         ArgumentNullException.ThrowIfNull(batch);
-        using var transaction = connection.BeginTransaction();
+        using var transaction = BeginWriterTransaction();
         foreach (var entry in batch.Entries)
         {
             using var command = connection.CreateCommand();
@@ -392,7 +398,7 @@ internal sealed class AggregatorDatabase : IDisposable
             ExecuteConstrained(command, "insert target catalog entry");
         }
 
-        transaction.Commit();
+        CommitWriterTransaction(transaction);
     }
 
     private void AttachBaseline(BaselineGenerationInput baseline)
@@ -456,7 +462,7 @@ internal sealed class AggregatorDatabase : IDisposable
                   CHECK ((fact_meta_sha256 IS NULL) = (fact_source_sha256 IS NULL))
                 ) STRICT, WITHOUT ROWID;
                 """);
-            using (var transaction = connection.BeginTransaction())
+            using (var transaction = BeginWriterTransaction())
             using (var select = readerConnection.CreateCommand())
             using (var insert = connection.CreateCommand())
             {
@@ -482,7 +488,7 @@ internal sealed class AggregatorDatabase : IDisposable
                     RequireOne(insert.ExecuteNonQuery(), "stream baseline identity");
                 }
 
-                transaction.Commit();
+                CommitWriterTransaction(transaction);
             }
 
             using var update = connection.CreateCommand();
@@ -546,7 +552,7 @@ internal sealed class AggregatorDatabase : IDisposable
         FactBatchProduced message)
     {
         EnsureWritable();
-        using var transaction = connection.BeginTransaction();
+        using var transaction = BeginWriterTransaction();
         for (var ordinal = 0; ordinal < message.Batch.Facts.Count; ordinal++)
         {
             InsertProvisional(
@@ -571,7 +577,7 @@ internal sealed class AggregatorDatabase : IDisposable
         update.Parameters.AddWithValue("$bytes", message.Batch.SerializedByteCount);
         update.Parameters.AddWithValue("$attempt", message.AttemptId);
         RequireOne(update.ExecuteNonQuery(), "account provisional FactBatch");
-        transaction.Commit();
+        CommitWriterTransaction(transaction);
     }
 
     public void CompleteAttempt(
@@ -579,7 +585,7 @@ internal sealed class AggregatorDatabase : IDisposable
         ProviderFileCompleted message)
     {
         EnsureWritable();
-        using var transaction = connection.BeginTransaction();
+        using var transaction = BeginWriterTransaction();
         RequireAttemptCounts(
             transaction,
             message.AttemptId,
@@ -645,7 +651,7 @@ internal sealed class AggregatorDatabase : IDisposable
             "candidate",
             promoteCurrentHashes: true,
             failureCode: null);
-        transaction.Commit();
+        CommitWriterTransaction(transaction);
     }
 
     public void FailAttempt(
@@ -653,7 +659,7 @@ internal sealed class AggregatorDatabase : IDisposable
         ProviderFileFailed message)
     {
         EnsureWritable();
-        using var transaction = connection.BeginTransaction();
+        using var transaction = BeginWriterTransaction();
         RequireAttemptCounts(
             transaction,
             message.AttemptId,
@@ -679,7 +685,7 @@ internal sealed class AggregatorDatabase : IDisposable
             restoredLastKnownGood ? "stale" : "candidate",
             promoteCurrentHashes: false,
             message.FailureCode);
-        transaction.Commit();
+        CommitWriterTransaction(transaction);
     }
 
     public StagingDatabaseSnapshot ValidateAndSnapshot()
@@ -783,7 +789,7 @@ internal sealed class AggregatorDatabase : IDisposable
                 "A target GUID cannot be both an accepted asset and an excluded or unavailable target.");
         }
 
-        using var transaction = connection.BeginTransaction();
+        using var transaction = BeginWriterTransaction();
         using (var command = connection.CreateCommand())
         {
             command.Transaction = transaction;
@@ -823,7 +829,7 @@ internal sealed class AggregatorDatabase : IDisposable
             }
         }
 
-        transaction.Commit();
+        CommitWriterTransaction(transaction);
     }
 
     public void Dispose()
@@ -836,6 +842,19 @@ internal sealed class AggregatorDatabase : IDisposable
         disposed = true;
         baselineConnection?.Dispose();
         connection.Dispose();
+    }
+
+    private SqliteTransaction BeginWriterTransaction()
+    {
+        var transaction = connection.BeginTransaction();
+        Interlocked.Increment(ref transactionCount);
+        return transaction;
+    }
+
+    private void CommitWriterTransaction(SqliteTransaction transaction)
+    {
+        transaction.Commit();
+        Interlocked.Increment(ref commitCount);
     }
 
     private void CloseBaselineReader()

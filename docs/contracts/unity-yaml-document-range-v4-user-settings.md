@@ -168,7 +168,7 @@ The engine does not reduce final range count to four, clamp it to 32, enlarge
 fallback to make an override succeed.
 
 The connected Worker records every structured Unity YAML routing decision in a
-fixed-shape result-v2 summary. Ordinary decisions do not create per-file
+fixed-shape result-v3 summary. Ordinary decisions do not create per-file
 receipt files. Once a source is admitted, success requires complete
 integrity/reduction followed by exactly one atomic Provider attempt; any
 planning, execution, cancellation, cleanup, receipt, or Aggregator failure

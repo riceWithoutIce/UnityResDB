@@ -90,7 +90,7 @@ The historical Worker terminal result is:
 resdb-index-worker-result-v1
 ```
 
-The request-v2 Worker writes its successor:
+The request-v2 Worker wrote its successor:
 
 ```text
 resdb-index-worker-result-v2
@@ -104,6 +104,50 @@ order-independent decision and detailed-receipt set digests. Ordinary routes
 do not add per-file payloads to the result. Every admitted source has one
 separate detailed receipt capped at 256 KiB, and a published result requires
 the summary to be complete.
+
+The current Worker writes:
+
+```text
+resdb-index-worker-result-v3
+```
+
+The v3 result retains every v2 field with its existing meaning and adds one
+required, fixed-shape `performance` object. Its cumulative counters are numeric
+observations only and contain no logical path, physical path, source content,
+GUID, hash, or other consumer data:
+
+| JSON member | Unit and boundary |
+| --- | --- |
+| `stable_reader_source_read_bytes` | Bytes read by Stable Reader source full-content and pair-revalidation passes |
+| `stable_reader_source_read_microseconds` | Microseconds spent in those source read/hash passes |
+| `stable_reader_meta_read_bytes` | Bytes read by Stable Reader meta full-content, pair-revalidation, and ordinary-Provider final-validation passes |
+| `stable_reader_meta_read_microseconds` | Microseconds spent in those meta read/hash passes |
+| `ordinary_provider_source_read_bytes` | Bytes read through the ordinary Unity YAML Provider source stream; document-range reads are excluded |
+| `ordinary_provider_source_read_microseconds` | Microseconds spent in underlying reads of that ordinary source stream; Parser work is excluded |
+| `aggregator_writer_operation_count` | Calls serialized through the Aggregator writer-operation boundary |
+| `aggregator_writer_operation_microseconds` | Microseconds spent inside those serialized writer operations |
+| `aggregator_transaction_count` | Explicit SQLite writer transactions successfully opened; autocommit statements are excluded |
+| `aggregator_commit_count` | Those explicit writer transactions successfully committed |
+| `heartbeat_update_count` | Calls to the heartbeat `Update` API |
+| `heartbeat_durable_write_count` | Successfully published durable heartbeat snapshots |
+| `heartbeat_durable_write_microseconds` | Microseconds spent publishing those successful durable snapshots |
+
+All counters are non-negative cumulative totals. A failed or cancelled Worker
+captures them only after scheduled Parser work has stopped and the Aggregator
+has drained every accepted message. The existing processed, identity, Provider
+attempt, Fact, Parser concurrency, writer ownership, queue high-water, and
+backpressure fields therefore retain observed partial progress instead of using
+zero as an unknown-value sentinel. Result-v2 is not silently decoded as v3;
+missing required v3 observations, unknown members, and alternate schemas fail
+closed.
+
+The retained terminal counters keep their pipeline-boundary meanings:
+`processed_record_count` counts complete Manifest-record callbacks;
+`identity_count` counts identities accepted into the Aggregator input;
+`provider_attempt_count` counts Provider routes entered by the Worker, including
+routes that later fail or are cancelled; and `fact_count` counts Facts processed
+from accepted FactBatch messages, including provisional Facts later rolled back.
+These observations do not imply candidate publication or committed graph Facts.
 
 The result distinguishes `published`, `failed`, and `cancelled`, binds the
 requested generation, records active generation before/after publication, and
@@ -225,6 +269,8 @@ the complete identity/catalog terminal or create one Worker per changed file.
 - concurrent launch rejection without creating a second child;
 - cooperative cancellation preserving the previous active generation;
 - hard input pressure preserving the previous active generation;
+- published, failed, and cancelled terminals preserving monotonic partial
+  Worker/Aggregator observations and required performance units;
 - receipt mismatch and source-root escape failing before publication;
 - `off`, `manual_only`, below-threshold, and unsupported-capability decisions
   retaining the ordinary route without v4 Parser start;
@@ -245,7 +291,7 @@ The generated external-Worker publication closure passes 78/78 with a bounded
 256 MiB source split into exactly two complete-document ranges. Two independent
 workers and Parser lanes completed concurrently, deterministic reduction emitted
 one atomic Provider attempt, and one immutable `valid_complete` generation was
-published. Result-v2, the detailed receipt, SQLite integrity, source/meta
+published. Result-v3, the detailed receipt, SQLite integrity, source/meta
 preservation, zero fallback, balanced terminal ownership, and immediate source
 release were all verified; no generated large-source residue remained.
 
