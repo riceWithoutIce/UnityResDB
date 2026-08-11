@@ -39,6 +39,12 @@ no GUID, and one stable parse failure code. It is a listed diagnostic record,
 not an indexed resource. Folder and folder-meta records are not accepted as
 resources.
 
+Production full and incremental Manifest observation continues past
+deterministic `.meta` content failures by emitting `invalid_meta`. Structural,
+stability, confinement, and cancellation failures remain fail-closed. The
+scanner's default strict API remains available to callers that require an
+immediate content-error failure.
+
 Fingerprints contain bounded length, last-write time, and an optional bounded
 stable file-identity token. They are change-selection evidence, not a substitute
 for the stable reader or Provider. Binary payloads are not repeatedly content

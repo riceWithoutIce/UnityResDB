@@ -375,7 +375,11 @@ internal static class ProductionIndexJob
             paths,
             manifestRoot,
             scope,
-            ProductionManifestScanner.Enumerate(roots, matcher, cancellationToken),
+            ProductionManifestScanner.Enumerate(
+                roots,
+                matcher,
+                cancellationToken,
+                continueOnInvalidMeta: true),
             ManifestOptions);
         var receipt = new IndexWorkerManifestReceipt(
             IndexWorkerManifestReceipt.ExpectedSchema,

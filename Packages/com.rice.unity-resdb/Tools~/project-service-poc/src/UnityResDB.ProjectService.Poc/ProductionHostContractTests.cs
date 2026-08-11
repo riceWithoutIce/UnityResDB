@@ -108,7 +108,8 @@ internal static class ProductionHostContractTests
             var records = ProductionManifestScanner.Enumerate(
                     roots,
                     new ProductionExcludeMatcher(configuration.Excludes),
-                    CancellationToken.None)
+                    CancellationToken.None,
+                    continueOnInvalidMeta: true)
                 .ToArray();
             Require(records.All(value => !value.LogicalPath.Contains("/AIWork/", StringComparison.Ordinal)),
                 "The production scanner retained an excluded AIWork resource.");
@@ -119,6 +120,14 @@ internal static class ProductionHostContractTests
                         value.LogicalPath == "Assets/Golden/Targets/GoldenBehaviour.cs")
                     .ResourceClass == "code_target",
                 "A MonoScript did not remain an identity-only target.");
+            var invalidMeta = records.Single(value =>
+                value.LogicalPath == "Assets/Broken.asset");
+            Require(invalidMeta.State == ManifestRecordState.InvalidMeta &&
+                invalidMeta.Guid == null &&
+                invalidMeta.SourceFingerprint != null &&
+                invalidMeta.MetaFingerprint != null &&
+                invalidMeta.FailureCode == "yaml_syntax_error",
+                "The production scan did not retain deterministic invalid-meta evidence.");
 
             var activated = ActivateDevelopmentExecutionProfile();
 
@@ -312,6 +321,12 @@ internal static class ProductionHostContractTests
                 "Assets/Config.asmdef",
                 "abababababababababababababababab",
                 Encoding.UTF8.GetBytes("{\"name\":\"Fixture\"}\n"));
+            var invalid = Path.Combine(projectRoot, "Assets", "Broken.asset");
+            File.WriteAllText(invalid, "broken-meta-fixture\n", new UTF8Encoding(false));
+            File.WriteAllText(
+                invalid + ".meta",
+                "fileFormatVersion: 2\nguid: \"unterminated\n",
+                new UTF8Encoding(false));
             var ignored = Path.Combine(projectRoot, "Assets", "AIWork", "Ignored.prefab");
             Directory.CreateDirectory(Path.GetDirectoryName(ignored)!);
             File.WriteAllText(ignored, "%YAML 1.1\n--- !u!1 &1\nGameObject:\n  m_Name: Ignored\n");
