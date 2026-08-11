@@ -58,6 +58,7 @@ internal static class IndexWorkerContractTests
             ("v4_summary_is_bounded_and_order_independent", V4SummaryBoundedAsync),
             ("result_v3_version_boundary_is_strict", ResultV3VersionBoundaryIsStrictAsync),
             ("status_observers_allow_atomic_heartbeat_replace", StatusObserversAllowReplaceAsync),
+            ("heartbeat_coalesces_durable_publication", HeartbeatCoalescesDurablePublicationAsync),
             ("worker_manifest_reader_provider_aggregator_publication", FirstPublicationAsync),
             ("execution_profile_snapshot_rejects_hash_drift", ExecutionProfileHashDriftAsync),
             ("replacement_keeps_old_reader_pinned", ReplacementKeepsOldReaderPinnedAsync),
@@ -738,6 +739,112 @@ internal static class IndexWorkerContractTests
             "Status observation blocked atomic heartbeat replacement or lost the terminal value.");
     }
 
+    private static Task HeartbeatCoalescesDurablePublicationAsync(
+        IndexWorkerContractContext context)
+    {
+        var timerFactory = new ManualIndexWorkerHeartbeatTimerFactory();
+        var published = new List<IndexWorkerStatus>();
+        var timestamp = DateTimeOffset.Parse("2026-08-11T00:00:00Z");
+        using var phasePublicationEntered = new ManualResetEventSlim();
+        using var releasePhasePublication = new ManualResetEventSlim();
+        var heartbeat = new IndexWorkerHeartbeat(
+            context.Paths,
+            new IndexWorkerPaths(context.Paths, "heartbeat-coalescing").StatusPath,
+            "heartbeat-coalescing",
+            totalRecords: 64,
+            intervalMilliseconds: 50,
+            durablePublisher: status =>
+            {
+                if (status.Phase == "building_candidate" && !status.CancellationRequested)
+                {
+                    phasePublicationEntered.Set();
+                    if (!releasePhasePublication.Wait(TimeSpan.FromSeconds(5)))
+                    {
+                        throw new TimeoutException(
+                            "The controlled phase publication was not released.");
+                    }
+                }
+
+                published.Add(status);
+            },
+            timerFactory: timerFactory,
+            utcNow: () =>
+            {
+                timestamp = timestamp.AddSeconds(1);
+                return timestamp;
+            });
+        try
+        {
+            for (var processed = 1; processed <= 32; processed++)
+            {
+                heartbeat.Update("starting", processed, cancelled: false);
+            }
+
+            heartbeat.Update("starting", 8, cancelled: false);
+            var beforeTick = heartbeat.CaptureMetrics();
+            Require(
+                published.Count == 1 &&
+                beforeTick.Sequence == 1 &&
+                beforeTick.DurableWriteCount == 1 &&
+                beforeTick.UpdateCount == 33 &&
+                beforeTick.ProcessedRecords == 32,
+                "Same-phase progress updates performed durable heartbeat writes.");
+
+            timerFactory.Pulse();
+            var phasePublication = Task.Run(() =>
+                heartbeat.Update("building_candidate", 33, cancelled: false));
+            try
+            {
+                Require(
+                    phasePublicationEntered.Wait(TimeSpan.FromSeconds(5)),
+                    "The controlled phase publication did not start.");
+                timerFactory.Pulse();
+                Require(
+                    published.Count == 2,
+                    "A periodic tick queued a duplicate write behind a phase publication.");
+            }
+            finally
+            {
+                releasePhasePublication.Set();
+            }
+
+            phasePublication.GetAwaiter().GetResult();
+            heartbeat.Update("building_candidate", 40, cancelled: false);
+            heartbeat.MarkCancellationRequested();
+            heartbeat.MarkCancellationRequested();
+            heartbeat.Update("cancelled", 39, cancelled: true);
+
+            var terminal = heartbeat.CaptureMetrics();
+            Require(
+                published.Count == 5 &&
+                terminal.Sequence == 5 &&
+                terminal.DurableWriteCount == 5 &&
+                terminal.UpdateCount == 36 &&
+                terminal.ProcessedRecords == 40,
+                "Periodic, phase, cancellation, or terminal publication was lost or duplicated.");
+            Require(
+                published.Select(value => value.HeartbeatSequence)
+                    .SequenceEqual(Enumerable.Range(1, 5).Select(value => (long)value)) &&
+                published.Select(value => value.ProcessedRecords)
+                    .SequenceEqual(new long[] { 0, 32, 33, 40, 40 }) &&
+                published[0].Phase == "starting" &&
+                published[1].Phase == "starting" &&
+                published[2].Phase == "building_candidate" &&
+                published[3].CancellationRequested &&
+                published[4].Phase == "cancelled" &&
+                published[4].CancellationRequested,
+                "Durable heartbeat snapshots were not strictly monotonic state publications.");
+        }
+        finally
+        {
+            heartbeat.Dispose();
+        }
+
+        timerFactory.Pulse();
+        Require(published.Count == 5, "A disposed heartbeat published another snapshot.");
+        return Task.CompletedTask;
+    }
+
     private static Task ResultV3VersionBoundaryIsStrictAsync(
         IndexWorkerContractContext context)
     {
@@ -748,6 +855,7 @@ internal static class IndexWorkerContractTests
             cancelled: false) with
         {
             JobId = "result-codec",
+            HeartbeatSequence = 2,
             Performance = IndexWorkerPerformanceMetrics.Empty() with
             {
                 StableReaderSourceReadBytes = 17,
@@ -766,6 +874,12 @@ internal static class IndexWorkerContractTests
             decoded.ProcessedRecordCount == result.ProcessedRecordCount &&
             decoded.Performance == result.Performance,
             "Result-v3 codec changed an existing field or lost required performance metrics.");
+
+        var heartbeatMismatch = RequireThrows<ProjectServiceContractException>(
+            () => (result with { HeartbeatSequence = 1 }).Validate());
+        Require(
+            heartbeatMismatch.Code == "index_worker_result_invalid",
+            "Result-v3 accepted a heartbeat sequence that was not a durable publication count.");
 
         var legacy = JsonNode.Parse(File.ReadAllText(paths.ResultPath, Encoding.UTF8))?.AsObject()
             ?? throw new InvalidOperationException("Result-v3 codec fixture was not a JSON object.");
@@ -1896,6 +2010,40 @@ internal static class IndexWorkerContractTests
 
         public long ObserveAvailableStorageBytes(string generatedStorageRoot) =>
             1024L * 1024 * 1024;
+    }
+
+    private sealed class ManualIndexWorkerHeartbeatTimerFactory :
+        IIndexWorkerHeartbeatTimerFactory,
+        IDisposable
+    {
+        private Action? tick;
+        private bool disposed;
+
+        public IDisposable CreatePeriodicTimer(Action callback, int intervalMilliseconds)
+        {
+            ArgumentNullException.ThrowIfNull(callback);
+            if (tick != null || intervalMilliseconds <= 0)
+            {
+                throw new InvalidOperationException("The manual heartbeat timer is invalid.");
+            }
+
+            tick = callback;
+            return this;
+        }
+
+        public void Pulse()
+        {
+            if (!disposed)
+            {
+                (tick ?? throw new InvalidOperationException(
+                    "The manual heartbeat timer has not started."))();
+            }
+        }
+
+        public void Dispose()
+        {
+            disposed = true;
+        }
     }
 
     private static async Task<ContractFixtureResult> RunOneAsync(

@@ -563,6 +563,13 @@ internal sealed record IndexWorkerResult(
 
         DocumentRangeV4.Validate();
         Performance.Validate();
+        if (HeartbeatSequence != Performance.HeartbeatDurableWriteCount)
+        {
+            throw new ProjectServiceContractException(
+                "index_worker_result_invalid",
+                "The heartbeat sequence must equal the durable heartbeat publication count.");
+        }
+
         if (Published && !DocumentRangeV4.Complete)
         {
             throw new ProjectServiceContractException(

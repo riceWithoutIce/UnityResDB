@@ -77,6 +77,21 @@ Status records the job and launch identity, PID, process start time, monotonic
 heartbeat sequence, UTC heartbeat time, phase, processed/total records, and
 cancellation observation. PID alone is not an owner identity.
 
+`Update` first merges phase, cancellation, and monotonic processed-record state
+into one lock-protected in-memory snapshot. Same-phase record completion does
+not perform durable I/O. The fixed heartbeat interval publishes the latest
+snapshot, while startup, a phase change, the first cancellation observation,
+and every terminal phase publish immediately. Timer, phase, cancellation, and
+disposal paths share one serialized publication boundary.
+
+`heartbeat_sequence` numbers successfully published durable snapshots, starts
+at one, and increases by exactly one per publication. It is not an in-memory
+update counter. In result v3 it therefore equals
+`performance.heartbeat_durable_write_count`; `processed_records` never
+decreases across published snapshots. Each publication retains the existing
+temporary-file write, `Flush(true)`, atomic replacement, and bounded Windows
+sharing/lock-violation retry behavior.
+
 Library readers open the status document with delete sharing so observation does
 not block atomic replacement. A temporary external reader that omits delete
 sharing may still overlap one replacement on Windows: only native sharing and
@@ -128,7 +143,7 @@ GUID, hash, or other consumer data:
 | `aggregator_writer_operation_microseconds` | Microseconds spent inside those serialized writer operations |
 | `aggregator_transaction_count` | Explicit SQLite writer transactions successfully opened; autocommit statements are excluded |
 | `aggregator_commit_count` | Those explicit writer transactions successfully committed |
-| `heartbeat_update_count` | Calls to the heartbeat `Update` API |
+| `heartbeat_update_count` | Calls that merge state through the heartbeat `Update` API; not a durable-write count |
 | `heartbeat_durable_write_count` | Successfully published durable heartbeat snapshots |
 | `heartbeat_durable_write_microseconds` | Microseconds spent publishing those successful durable snapshots |
 

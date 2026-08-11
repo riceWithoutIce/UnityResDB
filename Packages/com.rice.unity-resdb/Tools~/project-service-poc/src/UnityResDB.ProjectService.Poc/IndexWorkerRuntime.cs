@@ -2613,23 +2613,46 @@ internal sealed record IndexWorkerHeartbeatMetrics(
     long DurableWriteCount,
     long DurableWriteMicroseconds);
 
+internal interface IIndexWorkerHeartbeatTimerFactory
+{
+    IDisposable CreatePeriodicTimer(Action tick, int intervalMilliseconds);
+}
+
+internal sealed class SystemIndexWorkerHeartbeatTimerFactory : IIndexWorkerHeartbeatTimerFactory
+{
+    public static SystemIndexWorkerHeartbeatTimerFactory Instance { get; } = new();
+
+    private SystemIndexWorkerHeartbeatTimerFactory()
+    {
+    }
+
+    public IDisposable CreatePeriodicTimer(Action tick, int intervalMilliseconds)
+    {
+        ArgumentNullException.ThrowIfNull(tick);
+        return new Timer(
+            static state => ((Action)state!).Invoke(),
+            tick,
+            intervalMilliseconds,
+            intervalMilliseconds);
+    }
+}
+
 internal sealed class IndexWorkerHeartbeat : IDisposable
 {
     private readonly object sync = new();
-    private readonly ProjectServicePaths projectPaths;
-    private readonly string statusPath;
     private readonly string jobId;
     private readonly string launchId = Guid.NewGuid().ToString("D");
     private readonly int processId = Environment.ProcessId;
     private readonly long processStartUtcTicks = Process.GetCurrentProcess()
         .StartTime.ToUniversalTime().Ticks;
     private readonly long totalRecords;
-    private readonly Timer timer;
+    private readonly Action<IndexWorkerStatus> durablePublisher;
+    private readonly Func<DateTimeOffset> utcNow;
+    private readonly IDisposable timer;
     private string phase = "starting";
     private long sequence;
     private long processedRecords;
     private long updateCount;
-    private long durableWriteCount;
     private long durableWriteStopwatchTicks;
     private bool cancellationRequested;
     private bool disposed;
@@ -2639,14 +2662,19 @@ internal sealed class IndexWorkerHeartbeat : IDisposable
         string statusPath,
         string jobId,
         long totalRecords,
-        int intervalMilliseconds)
+        int intervalMilliseconds,
+        Action<IndexWorkerStatus>? durablePublisher = null,
+        IIndexWorkerHeartbeatTimerFactory? timerFactory = null,
+        Func<DateTimeOffset>? utcNow = null)
     {
-        this.projectPaths = projectPaths;
-        this.statusPath = statusPath;
         this.jobId = jobId;
         this.totalRecords = totalRecords;
-        WriteLocked();
-        timer = new Timer(_ => Tick(), null, intervalMilliseconds, intervalMilliseconds);
+        this.durablePublisher = durablePublisher ?? (status =>
+            IndexWorkerProtocol.WriteStatus(projectPaths, statusPath, status));
+        this.utcNow = utcNow ?? (() => DateTimeOffset.UtcNow);
+        PublishLocked();
+        timer = (timerFactory ?? SystemIndexWorkerHeartbeatTimerFactory.Instance)
+            .CreatePeriodicTimer(Tick, intervalMilliseconds);
     }
 
     public long Sequence
@@ -2679,7 +2707,7 @@ internal sealed class IndexWorkerHeartbeat : IDisposable
                 sequence,
                 processedRecords,
                 updateCount,
-                durableWriteCount,
+                sequence,
                 ToMicroseconds(durableWriteStopwatchTicks));
         }
     }
@@ -2690,10 +2718,15 @@ internal sealed class IndexWorkerHeartbeat : IDisposable
         {
             ObjectDisposedException.ThrowIf(disposed, this);
             updateCount = checked(updateCount + 1);
+            var publishImmediately = !string.Equals(phase, nextPhase, StringComparison.Ordinal) ||
+                (!cancellationRequested && cancelled);
             phase = nextPhase;
             processedRecords = Math.Max(processedRecords, processed);
             cancellationRequested |= cancelled;
-            WriteLocked();
+            if (publishImmediately)
+            {
+                PublishLocked();
+            }
         }
     }
 
@@ -2702,8 +2735,13 @@ internal sealed class IndexWorkerHeartbeat : IDisposable
         lock (sync)
         {
             ObjectDisposedException.ThrowIf(disposed, this);
+            if (cancellationRequested)
+            {
+                return;
+            }
+
             cancellationRequested = true;
-            WriteLocked();
+            PublishLocked();
         }
     }
 
@@ -2723,7 +2761,12 @@ internal sealed class IndexWorkerHeartbeat : IDisposable
 
     private void Tick()
     {
-        lock (sync)
+        if (!Monitor.TryEnter(sync))
+        {
+            return;
+        }
+
+        try
         {
             if (disposed)
             {
@@ -2732,21 +2775,23 @@ internal sealed class IndexWorkerHeartbeat : IDisposable
 
             try
             {
-                WriteLocked();
+                PublishLocked();
             }
             catch (IOException)
             {
             }
         }
+        finally
+        {
+            Monitor.Exit(sync);
+        }
     }
 
-    private void WriteLocked()
+    private void PublishLocked()
     {
-        sequence++;
+        var nextSequence = checked(sequence + 1);
         var started = Stopwatch.GetTimestamp();
-        IndexWorkerProtocol.WriteStatus(
-            projectPaths,
-            statusPath,
+        durablePublisher(
             new IndexWorkerStatus(
                 IndexWorkerStatus.ExpectedSchema,
                 jobId,
@@ -2754,14 +2799,14 @@ internal sealed class IndexWorkerHeartbeat : IDisposable
                 processId,
                 processStartUtcTicks,
                 phase,
-                sequence,
-                DateTimeOffset.UtcNow,
+                nextSequence,
+                utcNow(),
                 processedRecords,
                 totalRecords,
                 cancellationRequested));
+        sequence = nextSequence;
         durableWriteStopwatchTicks = checked(
             durableWriteStopwatchTicks + Stopwatch.GetTimestamp() - started);
-        durableWriteCount = checked(durableWriteCount + 1);
     }
 
     private static long ToMicroseconds(long stopwatchTicks)
