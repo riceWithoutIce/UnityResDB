@@ -742,7 +742,12 @@ internal sealed class AggregatorDatabase : IDisposable
             RequireOne(ExecuteAutocommit(command), "validate staging metadata");
         }
 
-        ExecuteNonQuery("PRAGMA optimize;");
+        using (var command = connection.CreateCommand())
+        {
+            command.CommandText = "PRAGMA optimize;";
+            ExecuteAutocommit(command);
+        }
+
         validated = true;
         CloseBaselineReader();
         connection.Close();

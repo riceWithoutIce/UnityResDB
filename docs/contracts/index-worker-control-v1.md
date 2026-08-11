@@ -144,8 +144,8 @@ GUID, hash, or other consumer data:
 | `ordinary_provider_bridge_publication_microseconds` | Microseconds spent synchronously converting Provider messages and publishing them through the Aggregator bridge, including bounded-queue waits |
 | `aggregator_writer_operation_count` | Calls serialized through the Aggregator writer-operation boundary |
 | `aggregator_writer_operation_microseconds` | Microseconds spent inside those serialized writer operations |
-| `aggregator_transaction_count` | Top-level SQLite writer transactions begun during the Aggregator runtime epoch, including explicit transactions and individual autocommit mutations |
-| `aggregator_commit_count` | Those runtime writer transactions that successfully committed; a failed or rolled-back transaction increases only the transaction count |
+| `aggregator_transaction_count` | Top-level SQLite writer transaction boundaries attempted during the Aggregator runtime epoch, including explicit transactions and individual autocommit commands |
+| `aggregator_commit_count` | Those runtime writer boundaries whose explicit transaction committed or whose autocommit command successfully completed; a failed or rolled-back boundary increases only the transaction count |
 | `heartbeat_update_count` | Calls that merge state through the heartbeat `Update` API; not a durable-write count |
 | `heartbeat_durable_write_count` | Successfully published durable heartbeat snapshots |
 | `heartbeat_durable_write_microseconds` | Microseconds spent publishing those successful durable snapshots |
@@ -162,15 +162,14 @@ terminal results.
 
 The Aggregator transaction metric epoch begins only after database schema,
 staging metadata, connection PRAGMAs, and optional baseline attachment are
-complete. Those constructor operations and the final `PRAGMA optimize`
-maintenance command are excluded. Within the epoch, every candidate-table
-writer mutation has one top-level boundary: a successfully opened explicit
-transaction or an attempted autocommit statement increases transaction count,
+complete. Those constructor operations are excluded. Within the epoch, every
+top-level writer boundary is observable: a successfully opened explicit
+transaction or an attempted autocommit command increases transaction count,
 and only a successful commit or successfully completed autocommit increases
 commit count. Identity acceptance, attempt start, FactBatch, attempt terminal,
-target resolution, candidate-state finalization, and validated-state
-publication are consequently observable at their actual persistence
-granularity.
+target resolution, candidate-state finalization, validated-state publication,
+and the final `PRAGMA optimize` maintenance command are consequently observable
+at their actual persistence granularity.
 
 All counters are non-negative cumulative totals. A failed or cancelled Worker
 captures them only after scheduled Parser work has stopped and the Aggregator

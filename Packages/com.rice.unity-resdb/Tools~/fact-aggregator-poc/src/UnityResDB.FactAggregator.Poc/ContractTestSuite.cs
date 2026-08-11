@@ -1381,10 +1381,10 @@ internal static class ContractTestSuite
 
         Require(
             snapshots.Select(value => value.TransactionCount)
-                .SequenceEqual(new long[] { 0, 1, 2, 3, 4, 7 }) &&
+                .SequenceEqual(new long[] { 0, 1, 2, 3, 4, 8 }) &&
             snapshots.Select(value => value.CommitCount)
-                .SequenceEqual(new long[] { 0, 1, 2, 3, 4, 7 }),
-            "Identity, attempt-start, FactBatch, terminal, and finalization boundaries were not all counted.");
+                .SequenceEqual(new long[] { 0, 1, 2, 3, 4, 8 }),
+            "Identity, attempt-start, FactBatch, terminal, finalization, and optimize boundaries were not all counted.");
 
         for (var index = 1; index < snapshots.Count; index++)
         {
@@ -1410,7 +1410,7 @@ internal static class ContractTestSuite
             terminal.IdentityCount == 1 && terminal.StartedAttemptCount == 1 &&
             terminal.FactCount == 1 && terminal.WriterLoopCount == 1 &&
             terminal.WriterConnectionCount == 1 && terminal.WriterOperationCount >= 5 &&
-            terminal.TransactionCount == 7 &&
+            terminal.TransactionCount == 8 &&
             terminal.CommitCount == terminal.TransactionCount &&
             result.Metrics.WriterOperationCount == terminal.WriterOperationCount &&
             result.Metrics.WriterOperationMicroseconds == terminal.WriterOperationMicroseconds &&
