@@ -1379,6 +1379,13 @@ internal static class ContractTestSuite
         var result = await aggregator.CompleteAsync().ConfigureAwait(false);
         snapshots.Add(aggregator.CaptureMetrics());
 
+        Require(
+            snapshots.Select(value => value.TransactionCount)
+                .SequenceEqual(new long[] { 0, 1, 2, 3, 4, 7 }) &&
+            snapshots.Select(value => value.CommitCount)
+                .SequenceEqual(new long[] { 0, 1, 2, 3, 4, 7 }),
+            "Identity, attempt-start, FactBatch, terminal, and finalization boundaries were not all counted.");
+
         for (var index = 1; index < snapshots.Count; index++)
         {
             var before = snapshots[index - 1];
@@ -1403,13 +1410,29 @@ internal static class ContractTestSuite
             terminal.IdentityCount == 1 && terminal.StartedAttemptCount == 1 &&
             terminal.FactCount == 1 && terminal.WriterLoopCount == 1 &&
             terminal.WriterConnectionCount == 1 && terminal.WriterOperationCount >= 5 &&
-            terminal.TransactionCount >= 3 &&
+            terminal.TransactionCount == 7 &&
             terminal.CommitCount == terminal.TransactionCount &&
             result.Metrics.WriterOperationCount == terminal.WriterOperationCount &&
             result.Metrics.WriterOperationMicroseconds == terminal.WriterOperationMicroseconds &&
             result.Metrics.TransactionCount == terminal.TransactionCount &&
             result.Metrics.CommitCount == terminal.CommitCount,
             "Aggregator terminal metrics diverged from the last running snapshot.");
+
+        using var failedDatabase = new AggregatorDatabase(
+            context.CreateDatabasePath("running-metrics-autocommit-failure"));
+        Require(
+            failedDatabase.TransactionCount == 0 && failedDatabase.CommitCount == 0,
+            "Aggregator initialization leaked into runtime transaction metrics.");
+        failedDatabase.AcceptIdentity(identity);
+        Require(
+            failedDatabase.TransactionCount == 1 && failedDatabase.CommitCount == 1,
+            "Successful identity autocommit did not publish one transaction and commit.");
+        var failure = RequireThrows<AggregatorContractException>(
+            () => failedDatabase.AcceptIdentity(identity));
+        Require(
+            failure.Code == "sqlite_constraint_failure" &&
+            failedDatabase.TransactionCount == 2 && failedDatabase.CommitCount == 1,
+            "Failed autocommit did not retain its transaction boundary or falsely reported a commit.");
     }
 
     private static async Task OpenAttemptLimitFailsClosedAsync(

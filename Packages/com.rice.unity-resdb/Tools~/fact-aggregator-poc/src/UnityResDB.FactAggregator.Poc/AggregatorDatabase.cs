@@ -339,6 +339,9 @@ internal sealed class AggregatorDatabase : IDisposable
                 throw;
             }
         }
+
+        Interlocked.Exchange(ref transactionCount, 0);
+        Interlocked.Exchange(ref commitCount, 0);
     }
 
     public string DatabasePath => databasePath;
@@ -377,7 +380,7 @@ internal sealed class AggregatorDatabase : IDisposable
         command.Parameters.AddWithValue(
             "$completeness",
             identityFactsComplete ? "complete" : "pending");
-        ExecuteConstrained(command, "insert asset identity");
+        ExecuteAutocommitConstrained(command, "insert asset identity");
     }
 
     public void AcceptTargetCatalogBatch(TargetCatalogBatchInput batch)
@@ -544,7 +547,7 @@ internal sealed class AggregatorDatabase : IDisposable
         command.Parameters.AddWithValue("$registry", message.RegistryVersion);
         command.Parameters.AddWithValue("$guid", message.SourceGuid);
         command.Parameters.AddWithValue("$path", message.SourcePath);
-        ExecuteConstrained(command, "start file attempt");
+        ExecuteAutocommitConstrained(command, "start file attempt");
     }
 
     public void WriteBatch(
@@ -736,7 +739,7 @@ internal sealed class AggregatorDatabase : IDisposable
                 UPDATE staging_metadata SET state = 'validated'
                 WHERE singleton = 1 AND state = 'building';
                 """;
-            RequireOne(command.ExecuteNonQuery(), "validate staging metadata");
+            RequireOne(ExecuteAutocommit(command), "validate staging metadata");
         }
 
         ExecuteNonQuery("PRAGMA optimize;");
@@ -776,7 +779,7 @@ internal sealed class AggregatorDatabase : IDisposable
                     removed_baseline_asset_count = 0
                 WHERE singleton = 1 AND state = 'building';
                 """;
-        RequireOne(command.ExecuteNonQuery(), "finalize candidate state");
+        RequireOne(ExecuteAutocommit(command), "finalize candidate state");
     }
 
     private void ResolveTargetStates()
@@ -855,6 +858,14 @@ internal sealed class AggregatorDatabase : IDisposable
     {
         transaction.Commit();
         Interlocked.Increment(ref commitCount);
+    }
+
+    private int ExecuteAutocommit(SqliteCommand command)
+    {
+        Interlocked.Increment(ref transactionCount);
+        var affected = command.ExecuteNonQuery();
+        Interlocked.Increment(ref commitCount);
+        return affected;
     }
 
     private void CloseBaselineReader()
@@ -1705,6 +1716,21 @@ internal sealed class AggregatorDatabase : IDisposable
         try
         {
             RequireOne(command.ExecuteNonQuery(), operation);
+        }
+        catch (SqliteException exception) when (exception.SqliteErrorCode == 19)
+        {
+            throw new AggregatorContractException(
+                "sqlite_constraint_failure",
+                $"{operation} violated a staging uniqueness or integrity constraint: " +
+                exception.Message);
+        }
+    }
+
+    private void ExecuteAutocommitConstrained(SqliteCommand command, string operation)
+    {
+        try
+        {
+            RequireOne(ExecuteAutocommit(command), operation);
         }
         catch (SqliteException exception) when (exception.SqliteErrorCode == 19)
         {

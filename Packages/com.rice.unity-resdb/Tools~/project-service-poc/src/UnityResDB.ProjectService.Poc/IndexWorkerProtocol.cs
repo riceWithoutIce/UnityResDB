@@ -467,6 +467,9 @@ internal sealed record IndexWorkerPerformanceMetrics(
     long StableReaderMetaReadMicroseconds,
     long OrdinaryProviderSourceReadBytes,
     long OrdinaryProviderSourceReadMicroseconds,
+    long OrdinaryProviderAttemptCount,
+    long OrdinaryProviderExecutionMicroseconds,
+    long OrdinaryProviderBridgePublicationMicroseconds,
     long AggregatorWriterOperationCount,
     long AggregatorWriterOperationMicroseconds,
     long AggregatorTransactionCount,
@@ -477,7 +480,23 @@ internal sealed record IndexWorkerPerformanceMetrics(
 {
     public static IndexWorkerPerformanceMetrics Empty()
     {
-        return new IndexWorkerPerformanceMetrics(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+        return new IndexWorkerPerformanceMetrics(
+            StableReaderSourceReadBytes: 0,
+            StableReaderSourceReadMicroseconds: 0,
+            StableReaderMetaReadBytes: 0,
+            StableReaderMetaReadMicroseconds: 0,
+            OrdinaryProviderSourceReadBytes: 0,
+            OrdinaryProviderSourceReadMicroseconds: 0,
+            OrdinaryProviderAttemptCount: 0,
+            OrdinaryProviderExecutionMicroseconds: 0,
+            OrdinaryProviderBridgePublicationMicroseconds: 0,
+            AggregatorWriterOperationCount: 0,
+            AggregatorWriterOperationMicroseconds: 0,
+            AggregatorTransactionCount: 0,
+            AggregatorCommitCount: 0,
+            HeartbeatUpdateCount: 0,
+            HeartbeatDurableWriteCount: 0,
+            HeartbeatDurableWriteMicroseconds: 0);
     }
 
     public void Validate()
@@ -485,6 +504,17 @@ internal sealed record IndexWorkerPerformanceMetrics(
         if (StableReaderSourceReadBytes < 0 || StableReaderSourceReadMicroseconds < 0 ||
             StableReaderMetaReadBytes < 0 || StableReaderMetaReadMicroseconds < 0 ||
             OrdinaryProviderSourceReadBytes < 0 || OrdinaryProviderSourceReadMicroseconds < 0 ||
+            OrdinaryProviderAttemptCount < 0 || OrdinaryProviderExecutionMicroseconds < 0 ||
+            OrdinaryProviderBridgePublicationMicroseconds < 0 ||
+            OrdinaryProviderBridgePublicationMicroseconds > OrdinaryProviderExecutionMicroseconds ||
+            OrdinaryProviderSourceReadMicroseconds >
+                OrdinaryProviderExecutionMicroseconds -
+                OrdinaryProviderBridgePublicationMicroseconds ||
+            (OrdinaryProviderAttemptCount == 0 &&
+                (OrdinaryProviderSourceReadBytes != 0 ||
+                 OrdinaryProviderSourceReadMicroseconds != 0 ||
+                 OrdinaryProviderExecutionMicroseconds != 0 ||
+                 OrdinaryProviderBridgePublicationMicroseconds != 0)) ||
             AggregatorWriterOperationCount < 0 || AggregatorWriterOperationMicroseconds < 0 ||
             AggregatorTransactionCount < 0 || AggregatorCommitCount < 0 ||
             AggregatorCommitCount > AggregatorTransactionCount || HeartbeatUpdateCount < 0 ||
@@ -563,6 +593,13 @@ internal sealed record IndexWorkerResult(
 
         DocumentRangeV4.Validate();
         Performance.Validate();
+        if (Performance.OrdinaryProviderAttemptCount > ProviderAttemptCount)
+        {
+            throw new ProjectServiceContractException(
+                "index_worker_result_invalid",
+                "Ordinary Provider attempts cannot exceed all observed Provider attempts.");
+        }
+
         if (HeartbeatSequence != Performance.HeartbeatDurableWriteCount)
         {
             throw new ProjectServiceContractException(

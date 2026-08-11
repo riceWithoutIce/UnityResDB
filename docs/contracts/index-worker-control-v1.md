@@ -139,13 +139,38 @@ GUID, hash, or other consumer data:
 | `stable_reader_meta_read_microseconds` | Microseconds spent in those meta read/hash passes |
 | `ordinary_provider_source_read_bytes` | Bytes read through the ordinary Unity YAML Provider source stream; document-range reads are excluded |
 | `ordinary_provider_source_read_microseconds` | Microseconds spent in underlying reads of that ordinary source stream; Parser work is excluded |
+| `ordinary_provider_attempt_count` | Ordinary Unity YAML Provider attempts entered after document-range routing declines admission; in-flight attempts that later fail or are cancelled are included |
+| `ordinary_provider_execution_microseconds` | Microseconds from entry into the ordinary route through source open, Provider `Execute`, terminal source/meta validation, terminal publication, and resource disposal |
+| `ordinary_provider_bridge_publication_microseconds` | Microseconds spent synchronously converting Provider messages and publishing them through the Aggregator bridge, including bounded-queue waits |
 | `aggregator_writer_operation_count` | Calls serialized through the Aggregator writer-operation boundary |
 | `aggregator_writer_operation_microseconds` | Microseconds spent inside those serialized writer operations |
-| `aggregator_transaction_count` | Explicit SQLite writer transactions successfully opened; autocommit statements are excluded |
-| `aggregator_commit_count` | Those explicit writer transactions successfully committed |
+| `aggregator_transaction_count` | Top-level SQLite writer transactions begun during the Aggregator runtime epoch, including explicit transactions and individual autocommit mutations |
+| `aggregator_commit_count` | Those runtime writer transactions that successfully committed; a failed or rolled-back transaction increases only the transaction count |
 | `heartbeat_update_count` | Calls that merge state through the heartbeat `Update` API; not a durable-write count |
 | `heartbeat_durable_write_count` | Successfully published durable heartbeat snapshots |
 | `heartbeat_durable_write_microseconds` | Microseconds spent publishing those successful durable snapshots |
+
+The ordinary Provider execution total includes source reads and synchronous
+bridge publication. Therefore
+`ordinary_provider_execution_microseconds - ordinary_provider_source_read_microseconds - ordinary_provider_bridge_publication_microseconds`
+is the bounded estimate for Parser/structure processing plus terminal
+validation and other ordinary-route work. The contract does not name that
+remainder pure Parser time. Document-range v4 execution and publication are
+excluded from all three ordinary Provider observations. Attempt, execution,
+source-read, and bridge totals retain partial work in failed and cancelled
+terminal results.
+
+The Aggregator transaction metric epoch begins only after database schema,
+staging metadata, connection PRAGMAs, and optional baseline attachment are
+complete. Those constructor operations and the final `PRAGMA optimize`
+maintenance command are excluded. Within the epoch, every candidate-table
+writer mutation has one top-level boundary: a successfully opened explicit
+transaction or an attempted autocommit statement increases transaction count,
+and only a successful commit or successfully completed autocommit increases
+commit count. Identity acceptance, attempt start, FactBatch, attempt terminal,
+target resolution, candidate-state finalization, and validated-state
+publication are consequently observable at their actual persistence
+granularity.
 
 All counters are non-negative cumulative totals. A failed or cancelled Worker
 captures them only after scheduled Parser work has stopped and the Aggregator

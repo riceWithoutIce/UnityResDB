@@ -712,6 +712,16 @@ internal static class ContractReportWriter
             $"{report.IndexWorker.RecoveredStagingCount} | " +
             $"{ToMiB(report.IndexWorker.PeakWorkingSetBytes):F3} |");
         builder.AppendLine();
+        builder.AppendLine("| SQLite transactions / commits | Ordinary Provider attempts | Provider execution / source read / bridge publication us |");
+        builder.AppendLine("| --- | ---: | --- |");
+        builder.AppendLine(
+            $"| {report.IndexWorker.AggregatorTransactionCount}/" +
+            $"{report.IndexWorker.AggregatorCommitCount} | " +
+            $"{report.IndexWorker.OrdinaryProviderAttemptCount} | " +
+            $"{report.IndexWorker.OrdinaryProviderExecutionMicroseconds}/" +
+            $"{report.IndexWorker.OrdinaryProviderSourceReadMicroseconds}/" +
+            $"{report.IndexWorker.OrdinaryProviderBridgePublicationMicroseconds} |");
+        builder.AppendLine();
         builder.AppendLine("| Old reader pinned | Pressure rollback | Cancellation rollback | Receipt mismatch rollback | Source escape rejected |");
         builder.AppendLine("| --- | --- | --- | --- | --- |");
         builder.AppendLine(

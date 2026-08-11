@@ -215,6 +215,9 @@ internal sealed record IndexWorkerRuntimeMetricsSnapshot(
     long StableReaderMetaReadMicroseconds,
     long OrdinaryProviderSourceReadBytes,
     long OrdinaryProviderSourceReadMicroseconds,
+    long OrdinaryProviderAttemptCount,
+    long OrdinaryProviderExecutionMicroseconds,
+    long OrdinaryProviderBridgePublicationMicroseconds,
     Aggregator.AggregatorRuntimeMetrics Aggregator)
 {
     public IndexWorkerPerformanceMetrics ToPerformance(
@@ -227,6 +230,9 @@ internal sealed record IndexWorkerRuntimeMetricsSnapshot(
             StableReaderMetaReadMicroseconds,
             OrdinaryProviderSourceReadBytes,
             OrdinaryProviderSourceReadMicroseconds,
+            OrdinaryProviderAttemptCount,
+            OrdinaryProviderExecutionMicroseconds,
+            OrdinaryProviderBridgePublicationMicroseconds,
             Aggregator.WriterOperationCount,
             Aggregator.WriterOperationMicroseconds,
             Aggregator.TransactionCount,
@@ -250,6 +256,9 @@ internal sealed class IndexWorkerRuntimeMetrics
     private long stableReaderMetaReadMicroseconds;
     private long ordinaryProviderSourceReadBytes;
     private long ordinaryProviderSourceReadMicroseconds;
+    private long ordinaryProviderAttemptCount;
+    private long ordinaryProviderExecutionMicroseconds;
+    private long ordinaryProviderBridgePublicationMicroseconds;
     private Aggregator.SingleWriterFactAggregator? aggregator;
 
     public long IdentityCount => Interlocked.Read(ref identityCount);
@@ -349,6 +358,31 @@ internal sealed class IndexWorkerRuntimeMetrics
         Interlocked.Add(ref ordinaryProviderSourceReadMicroseconds, microseconds);
     }
 
+    public void RecordOrdinaryProviderAttemptStarted()
+    {
+        Interlocked.Increment(ref ordinaryProviderAttemptCount);
+    }
+
+    public void RecordOrdinaryProviderExecution(long microseconds)
+    {
+        if (microseconds < 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(microseconds));
+        }
+
+        Interlocked.Add(ref ordinaryProviderExecutionMicroseconds, microseconds);
+    }
+
+    public void RecordOrdinaryProviderBridgePublication(long microseconds)
+    {
+        if (microseconds < 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(microseconds));
+        }
+
+        Interlocked.Add(ref ordinaryProviderBridgePublicationMicroseconds, microseconds);
+    }
+
     public IndexWorkerRuntimeMetricsSnapshot Capture()
     {
         var attached = Volatile.Read(ref aggregator);
@@ -365,6 +399,9 @@ internal sealed class IndexWorkerRuntimeMetrics
             Interlocked.Read(ref stableReaderMetaReadMicroseconds),
             Interlocked.Read(ref ordinaryProviderSourceReadBytes),
             Interlocked.Read(ref ordinaryProviderSourceReadMicroseconds),
+            Interlocked.Read(ref ordinaryProviderAttemptCount),
+            Interlocked.Read(ref ordinaryProviderExecutionMicroseconds),
+            Interlocked.Read(ref ordinaryProviderBridgePublicationMicroseconds),
             aggregatorMetrics);
     }
 
@@ -998,6 +1035,7 @@ internal static class IndexWorkerProcess
             return;
         }
 
+        using var attemptMeasurement = new OrdinaryProviderAttemptMeasurement(metrics);
         using var fileCancellation = CancellationTokenSource.CreateLinkedTokenSource(
             cancellationToken);
         if (request.Limits.YamlFileTimeoutMilliseconds != 0)
@@ -1017,6 +1055,13 @@ internal static class IndexWorkerProcess
             aggregatorLimits,
             cancellationToken);
         YamlProvider.FileCompleted? deferredCompletion = null;
+        void PublishBridge(
+            YamlProvider.ProviderFileMessage message,
+            Aggregator.ProviderAttemptEvidence? evidence = null)
+        {
+            attemptMeasurement.MeasureBridgePublication(() => bridge.Accept(message, evidence));
+        }
+
         Aggregator.ProviderAttemptEvidence Evidence()
         {
             return new Aggregator.ProviderAttemptEvidence(
@@ -1049,11 +1094,11 @@ internal static class IndexWorkerProcess
                         FailureMessage = "Unity YAML file exceeded its configured parsing deadline."
                     }
                     : failed;
-                bridge.Accept(translated, Evidence());
+                PublishBridge(translated, Evidence());
                 return;
             }
 
-            bridge.Accept(message);
+            PublishBridge(message);
         }
 
         var attemptId = request.JobId + "-yaml-" + record.Guid;
@@ -1097,7 +1142,7 @@ internal static class IndexWorkerProcess
         {
             if (!bridge.IsTerminal)
             {
-                bridge.Accept(new YamlProvider.FileFailed(
+                PublishBridge(new YamlProvider.FileFailed(
                     attemptId,
                     record.LogicalPath,
                     "invalid_utf8",
@@ -1191,11 +1236,11 @@ internal static class IndexWorkerProcess
 
         if (stabilityFailureCode == null)
         {
-            bridge.Accept(completion, Evidence());
+            PublishBridge(completion, Evidence());
             return;
         }
 
-        bridge.Accept(new YamlProvider.FileFailed(
+        PublishBridge(new YamlProvider.FileFailed(
             completion.AttemptId,
             completion.SourcePath,
             stabilityFailureCode,
@@ -1657,6 +1702,51 @@ internal static class IndexWorkerProcess
             metrics.RecordOrdinaryProviderSourceRead(
                 stream.BytesRead,
                 stream.ReadMicroseconds);
+        }
+    }
+
+    private sealed class OrdinaryProviderAttemptMeasurement : IDisposable
+    {
+        private readonly IndexWorkerRuntimeMetrics metrics;
+        private readonly long started = Stopwatch.GetTimestamp();
+        private bool disposed;
+
+        public OrdinaryProviderAttemptMeasurement(IndexWorkerRuntimeMetrics metrics)
+        {
+            this.metrics = metrics ?? throw new ArgumentNullException(nameof(metrics));
+            metrics.RecordOrdinaryProviderAttemptStarted();
+        }
+
+        public void MeasureBridgePublication(Action publication)
+        {
+            ArgumentNullException.ThrowIfNull(publication);
+            var publicationStarted = Stopwatch.GetTimestamp();
+            try
+            {
+                publication();
+            }
+            finally
+            {
+                metrics.RecordOrdinaryProviderBridgePublication(
+                    ElapsedMicroseconds(Stopwatch.GetTimestamp() - publicationStarted));
+            }
+        }
+
+        public void Dispose()
+        {
+            if (disposed)
+            {
+                return;
+            }
+
+            disposed = true;
+            metrics.RecordOrdinaryProviderExecution(
+                ElapsedMicroseconds(Stopwatch.GetTimestamp() - started));
+        }
+
+        private static long ElapsedMicroseconds(long stopwatchTicks)
+        {
+            return checked(stopwatchTicks * 1_000_000L / Stopwatch.Frequency);
         }
     }
 

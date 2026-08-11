@@ -17,6 +17,12 @@ internal sealed record IndexWorkerIntegrationObservation(
     int AggregatorWriterConnectionCount,
     int AggregatorQueueHighWater,
     long AggregatorBackpressureWaitCount,
+    long AggregatorTransactionCount,
+    long AggregatorCommitCount,
+    long OrdinaryProviderAttemptCount,
+    long OrdinaryProviderExecutionMicroseconds,
+    long OrdinaryProviderSourceReadMicroseconds,
+    long OrdinaryProviderBridgePublicationMicroseconds,
     long ManifestRecordCount,
     long IdentityCount,
     long FactCount,
@@ -56,6 +62,7 @@ internal static class IndexWorkerContractTests
             ("v4_planning_failure_records_fail_closed_receipt", V4PlanningFailureAsync),
             ("v4_session_failure_rolls_back_without_fallback", V4SessionFailureAsync),
             ("v4_summary_is_bounded_and_order_independent", V4SummaryBoundedAsync),
+            ("runtime_performance_metrics_are_monotonic", RuntimePerformanceMetricsAreMonotonicAsync),
             ("result_v3_version_boundary_is_strict", ResultV3VersionBoundaryIsStrictAsync),
             ("status_observers_allow_atomic_heartbeat_replace", StatusObserversAllowReplaceAsync),
             ("heartbeat_coalesces_durable_publication", HeartbeatCoalescesDurablePublicationAsync),
@@ -90,7 +97,7 @@ internal static class IndexWorkerContractTests
         return new IndexWorkerContractExecution(
             results,
             context.Observation ?? new IndexWorkerIntegrationObservation(
-                0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
                 false, false, false, false, false, 0));
     }
 
@@ -845,6 +852,54 @@ internal static class IndexWorkerContractTests
         return Task.CompletedTask;
     }
 
+    private static Task RuntimePerformanceMetricsAreMonotonicAsync(
+        IndexWorkerContractContext context)
+    {
+        _ = context;
+        var metrics = new IndexWorkerRuntimeMetrics();
+        var snapshots = new List<IndexWorkerRuntimeMetricsSnapshot> { metrics.Capture() };
+
+        metrics.RecordOrdinaryProviderAttemptStarted();
+        snapshots.Add(metrics.Capture());
+        metrics.RecordOrdinaryProviderSourceRead(bytes: 11, microseconds: 3);
+        metrics.RecordOrdinaryProviderBridgePublication(microseconds: 2);
+        metrics.RecordOrdinaryProviderExecution(microseconds: 9);
+        snapshots.Add(metrics.Capture());
+        metrics.RecordOrdinaryProviderAttemptStarted();
+        metrics.RecordOrdinaryProviderSourceRead(bytes: 13, microseconds: 4);
+        metrics.RecordOrdinaryProviderBridgePublication(microseconds: 3);
+        metrics.RecordOrdinaryProviderExecution(microseconds: 12);
+        snapshots.Add(metrics.Capture());
+
+        for (var index = 1; index < snapshots.Count; index++)
+        {
+            var before = snapshots[index - 1];
+            var after = snapshots[index];
+            Require(
+                after.OrdinaryProviderAttemptCount >= before.OrdinaryProviderAttemptCount &&
+                after.OrdinaryProviderSourceReadBytes >= before.OrdinaryProviderSourceReadBytes &&
+                after.OrdinaryProviderSourceReadMicroseconds >=
+                    before.OrdinaryProviderSourceReadMicroseconds &&
+                after.OrdinaryProviderExecutionMicroseconds >=
+                    before.OrdinaryProviderExecutionMicroseconds &&
+                after.OrdinaryProviderBridgePublicationMicroseconds >=
+                    before.OrdinaryProviderBridgePublicationMicroseconds,
+                "Ordinary Provider running performance observations regressed.");
+        }
+
+        var completed = snapshots[^1];
+        var performance = completed.ToPerformance(new IndexWorkerHeartbeatMetrics(0, 0, 0, 0, 0));
+        performance.Validate();
+        Require(
+            performance.OrdinaryProviderAttemptCount == 2 &&
+            performance.OrdinaryProviderSourceReadBytes == 24 &&
+            performance.OrdinaryProviderSourceReadMicroseconds == 7 &&
+            performance.OrdinaryProviderExecutionMicroseconds == 21 &&
+            performance.OrdinaryProviderBridgePublicationMicroseconds == 5,
+            "Ordinary Provider performance totals did not preserve deterministic partial attempts.");
+        return Task.CompletedTask;
+    }
+
     private static Task ResultV3VersionBoundaryIsStrictAsync(
         IndexWorkerContractContext context)
     {
@@ -855,10 +910,16 @@ internal static class IndexWorkerContractTests
             cancelled: false) with
         {
             JobId = "result-codec",
+            ProviderAttemptCount = 1,
             HeartbeatSequence = 2,
             Performance = IndexWorkerPerformanceMetrics.Empty() with
             {
                 StableReaderSourceReadBytes = 17,
+                OrdinaryProviderSourceReadBytes = 5,
+                OrdinaryProviderSourceReadMicroseconds = 2,
+                OrdinaryProviderAttemptCount = 1,
+                OrdinaryProviderExecutionMicroseconds = 11,
+                OrdinaryProviderBridgePublicationMicroseconds = 3,
                 AggregatorWriterOperationCount = 3,
                 AggregatorTransactionCount = 2,
                 AggregatorCommitCount = 2,
@@ -895,6 +956,41 @@ internal static class IndexWorkerContractTests
         Require(
             legacyFailure.Code == "index_worker_control_noncanonical",
             "A historical result-v2 payload was silently reinterpreted as result-v3.");
+
+        var missingMetric = JsonNode.Parse(File.ReadAllText(paths.ResultPath, Encoding.UTF8))?.AsObject()
+            ?? throw new InvalidOperationException("Result-v3 missing-metric fixture was invalid.");
+        missingMetric["performance"]!.AsObject()
+            .Remove("ordinary_provider_execution_microseconds");
+        var missingMetricPath = new IndexWorkerPaths(
+            context.Paths,
+            "result-v3-missing-metric").ResultPath;
+        File.WriteAllText(
+            missingMetricPath,
+            missingMetric.ToJsonString() + "\n",
+            new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true));
+        var missingMetricFailure = RequireThrows<ProjectServiceContractException>(
+            () => IndexWorkerProtocol.ReadResult(context.Paths, missingMetricPath));
+        Require(
+            missingMetricFailure.Code == "index_worker_control_noncanonical",
+            "Result-v3 accepted a missing required ordinary Provider metric.");
+
+        var overlapFailure = RequireThrows<ProjectServiceContractException>(() =>
+            (result with
+            {
+                Performance = result.Performance with
+                {
+                    OrdinaryProviderExecutionMicroseconds = 4
+                }
+            }).Validate());
+        Require(
+            overlapFailure.Code == "index_worker_performance_invalid",
+            "Result-v3 accepted source-read plus bridge time above Provider execution time.");
+
+        var attemptBoundaryFailure = RequireThrows<ProjectServiceContractException>(() =>
+            (result with { ProviderAttemptCount = 0 }).Validate());
+        Require(
+            attemptBoundaryFailure.Code == "index_worker_result_invalid",
+            "Result-v3 accepted more ordinary attempts than all Provider attempts.");
 
         var unknown = JsonNode.Parse(File.ReadAllText(paths.ResultPath, Encoding.UTF8))?.AsObject()
             ?? throw new InvalidOperationException("Result-v3 unknown-member fixture was invalid.");
@@ -938,6 +1034,11 @@ internal static class IndexWorkerContractTests
             result.Performance.StableReaderSourceReadBytes > 0 &&
             result.Performance.StableReaderMetaReadBytes > 0 &&
             result.Performance.OrdinaryProviderSourceReadBytes > 0 &&
+            result.Performance.OrdinaryProviderAttemptCount > 0 &&
+            result.Performance.OrdinaryProviderAttemptCount <= result.ProviderAttemptCount &&
+            result.Performance.OrdinaryProviderExecutionMicroseconds >=
+                result.Performance.OrdinaryProviderSourceReadMicroseconds +
+                result.Performance.OrdinaryProviderBridgePublicationMicroseconds &&
             result.Performance.AggregatorWriterOperationCount > 0 &&
             result.Performance.AggregatorWriterOperationMicroseconds >= 0 &&
             result.Performance.AggregatorTransactionCount > 0 &&
@@ -1042,6 +1143,11 @@ internal static class IndexWorkerContractTests
             cancelled.AggregatorQueueHighWater > 0 &&
             cancelled.Performance.StableReaderSourceReadBytes > 0 &&
             cancelled.Performance.StableReaderMetaReadBytes > 0 &&
+            cancelled.Performance.OrdinaryProviderAttemptCount > 0 &&
+            cancelled.Performance.OrdinaryProviderAttemptCount <= cancelled.ProviderAttemptCount &&
+            cancelled.Performance.OrdinaryProviderExecutionMicroseconds >=
+                cancelled.Performance.OrdinaryProviderSourceReadMicroseconds +
+                cancelled.Performance.OrdinaryProviderBridgePublicationMicroseconds &&
             cancelled.Performance.AggregatorWriterOperationCount >= cancelled.IdentityCount &&
             cancelled.Performance.HeartbeatUpdateCount > 0 &&
             cancelled.Performance.HeartbeatDurableWriteCount == cancelled.HeartbeatSequence &&
@@ -1272,7 +1378,12 @@ internal static class IndexWorkerContractTests
             attempt.ElapsedMilliseconds > 0 &&
             attempt.SourceBytesRead == 0 &&
             attempt.DiagnosticCount == 0 &&
-            attempt.CommittedFactCount == 0,
+            attempt.CommittedFactCount == 0 &&
+            result.Performance.OrdinaryProviderAttemptCount == 1 &&
+            result.Performance.OrdinaryProviderExecutionMicroseconds > 0 &&
+            result.Performance.OrdinaryProviderExecutionMicroseconds >=
+                result.Performance.OrdinaryProviderSourceReadMicroseconds +
+                result.Performance.OrdinaryProviderBridgePublicationMicroseconds,
             "Scene file timeout did not publish only the allowlisted degraded evidence.");
         context.SceneTimeoutActive = active;
         context.Active = active;
@@ -1509,6 +1620,11 @@ internal static class IndexWorkerContractTests
             result.Performance.StableReaderSourceReadBytes > 0 &&
             result.Performance.StableReaderMetaReadBytes > 0 &&
             result.Performance.OrdinaryProviderSourceReadBytes > 0 &&
+            result.Performance.OrdinaryProviderAttemptCount == result.ProviderAttemptCount &&
+            result.Performance.OrdinaryProviderExecutionMicroseconds > 0 &&
+            result.Performance.OrdinaryProviderExecutionMicroseconds >=
+                result.Performance.OrdinaryProviderSourceReadMicroseconds +
+                result.Performance.OrdinaryProviderBridgePublicationMicroseconds &&
             result.Performance.AggregatorWriterOperationCount >= result.IdentityCount &&
             result.Performance.AggregatorTransactionCount > 0 &&
             result.Performance.AggregatorCommitCount ==
@@ -1733,6 +1849,15 @@ internal static class IndexWorkerContractTests
         context.Active = context.CreatePublisher().ReadActive();
         context.RecoveryResult = result;
         context.WorkerProcesses++;
+        var observedPerformance = new[]
+            {
+                context.FirstResult,
+                context.ReplacementResult,
+                context.RecoveryResult
+            }
+            .Where(value => value != null)
+            .Select(value => value!.Performance)
+            .ToArray();
         context.Observation = new IndexWorkerIntegrationObservation(
             context.WorkerProcesses,
             context.MaximumConcurrentWorkers,
@@ -1752,6 +1877,12 @@ internal static class IndexWorkerContractTests
                 (context.FirstResult?.AggregatorBackpressureWaitCount ?? 0) +
                 (context.ReplacementResult?.AggregatorBackpressureWaitCount ?? 0) +
                 result.AggregatorBackpressureWaitCount),
+            observedPerformance.Sum(value => value.AggregatorTransactionCount),
+            observedPerformance.Sum(value => value.AggregatorCommitCount),
+            observedPerformance.Sum(value => value.OrdinaryProviderAttemptCount),
+            observedPerformance.Sum(value => value.OrdinaryProviderExecutionMicroseconds),
+            observedPerformance.Sum(value => value.OrdinaryProviderSourceReadMicroseconds),
+            observedPerformance.Sum(value => value.OrdinaryProviderBridgePublicationMicroseconds),
             result.ManifestRecordCount,
             result.IdentityCount,
             result.FactCount,
