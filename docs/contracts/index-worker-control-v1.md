@@ -142,10 +142,10 @@ GUID, hash, or other consumer data:
 | `ordinary_provider_attempt_count` | Ordinary Unity YAML Provider attempts entered after document-range routing declines admission; in-flight attempts that later fail or are cancelled are included |
 | `ordinary_provider_execution_microseconds` | Microseconds from entry into the ordinary route through source open, Provider `Execute`, terminal source/meta validation, terminal publication, and resource disposal |
 | `ordinary_provider_bridge_publication_microseconds` | Microseconds spent synchronously converting Provider messages and publishing them through the Aggregator bridge, including bounded-queue waits |
-| `aggregator_writer_operation_count` | Calls serialized through the Aggregator writer-operation boundary |
-| `aggregator_writer_operation_microseconds` | Microseconds spent inside those serialized writer operations |
-| `aggregator_transaction_count` | Top-level SQLite writer transaction boundaries attempted during the Aggregator runtime epoch, including explicit transactions and individual autocommit commands |
-| `aggregator_commit_count` | Those runtime writer boundaries whose explicit transaction committed or whose autocommit command successfully completed; a failed or rolled-back boundary increases only the transaction count |
+| `aggregator_writer_operation_count` | Logical SQLite writer operations that returned successfully; a later failure that rolls back their containing transaction does not erase observed work |
+| `aggregator_writer_operation_microseconds` | Microseconds spent in logical writer operations plus their enclosing transaction begin, commit, or rollback boundaries |
+| `aggregator_transaction_count` | Top-level physical SQLite writer transaction boundaries attempted during the Aggregator runtime epoch, including bounded queue-drain batches, finalization transactions, and individual finalization autocommit commands |
+| `aggregator_commit_count` | Those physical runtime writer boundaries that committed or whose autocommit command successfully completed; a failed or rolled-back boundary increases only the transaction count |
 | `heartbeat_update_count` | Calls that merge state through the heartbeat `Update` API; not a durable-write count |
 | `heartbeat_durable_write_count` | Successfully published durable heartbeat snapshots |
 | `heartbeat_durable_write_microseconds` | Microseconds spent publishing those successful durable snapshots |
@@ -166,17 +166,46 @@ complete. Those constructor operations are excluded. Within the epoch, every
 top-level writer boundary is observable: a successfully opened explicit
 transaction or an attempted autocommit command increases transaction count,
 and only a successful commit or successfully completed autocommit increases
-commit count. Identity acceptance, attempt start, FactBatch, attempt terminal,
-target resolution, candidate-state finalization, validated-state publication,
-and the final `PRAGMA optimize` maintenance command are consequently observable
-at their actual persistence granularity.
+commit count.
+
+The single Aggregator reader waits for one message, then drains only the
+currently available contiguous messages in original order. It never waits for
+another producer to fill a batch. The production policy admits at most 32
+logical SQLite writer operations and at most 4 MiB of declared serialized
+FactBatch/target-catalog work per transaction; an independent 64-message hard
+ceiling also bounds messages that do not write SQLite. Internal test policies
+may lower either working bound but cannot exceed the hard 64-message/operation
+and 4 MiB ceilings. A message outside the remaining budget is retained as the
+first message of the next transaction.
+
+Identity acceptance, attempt start, FactBatch, and attempt terminal mutations
+therefore share physical transactions when they are already queued and within
+both budgets. Each FactBatch and terminal mutation retains its internal atomic
+sequence inside the enclosing transaction. Target resolution, candidate-state
+finalization, validated-state publication, and the final `PRAGMA optimize`
+maintenance command remain separately observable finalization boundaries.
+Cancellation is checked before each queued message and immediately before
+commit. Any exception or cancellation rolls back the current transaction;
+bounded batches prevent an unbounded cancellation gap, and no candidate is
+published before validation completes.
+
+Normal input completion drains and commits every already accepted bounded batch
+before candidate finalization begins. Dispose closes input and waits for that
+same single writer; it does not create another drain or connection. When the
+Worker cancellation token is set, the active batch rolls back and remaining
+queued publishers are released by channel completion. Failure, cancellation,
+or disposal before successful validation leaves only an unpublishable staging
+candidate, so the previous active generation remains selected.
 
 All counters are non-negative cumulative totals. A failed or cancelled Worker
 captures them only after scheduled Parser work has stopped and the Aggregator
-has drained every accepted message. The existing processed, identity, Provider
-attempt, Fact, Parser concurrency, writer ownership, queue high-water, and
-backpressure fields therefore retain observed partial progress instead of using
-zero as an unknown-value sentinel. Result-v2 is not silently decoded as v3;
+writer has committed or rolled back its current bounded batch and released its
+queue. Cancellation may leave accepted messages unprocessed, so published and
+processed message totals expose that partial boundary rather than being forced
+equal. The existing processed, identity, Provider attempt, Fact, Parser
+concurrency, writer ownership, queue high-water, and backpressure fields retain
+observed partial progress instead of using zero as an unknown-value sentinel.
+Result-v2 is not silently decoded as v3;
 missing required v3 observations, unknown members, and alternate schemas fail
 closed.
 
@@ -301,6 +330,15 @@ the complete identity/catalog terminal or create one Worker per changed file.
   SQLite staging, and immutable publication integration;
 - one Worker, bounded Parser concurrency, bounded queue, one Aggregator reader,
   and one SQLite writer connection;
+- currently available logical writer operations coalescing into fewer physical
+  SQLite transactions while operation-count, serialized-work, and absolute
+  message ceilings each force deterministic batch boundaries;
+- queue-empty batches committing immediately without waiting for another
+  producer, and different physical transaction boundaries preserving identical
+  attempt, evidence, edge, and logical-digest content;
+- an exception or cancellation inside one transaction rolling back that whole
+  batch, releasing the writer transaction and connection, retaining monotonic
+  partial metrics, and preserving the previous active generation;
 - concurrent status observers plus one temporary non-delete-sharing observer
   preserving atomic heartbeat replacement within the fixed retry budget;
 - replacement publication while an already-open old SQLite reader remains

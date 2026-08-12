@@ -416,6 +416,44 @@ internal sealed record AggregatorLimits(
 
         FactBatchLimits.Validate();
         TargetCatalogBatchLimits.Validate();
+        if (FactBatchLimits.MaximumSerializedBytes >
+                AggregatorTransactionBatchPolicy.HardMaximumWorkBytes ||
+            TargetCatalogBatchLimits.MaximumSerializedBytes >
+                AggregatorTransactionBatchPolicy.HardMaximumWorkBytes)
+        {
+            throw new AggregatorContractException(
+                "invalid_aggregator_limits",
+                "One serialized message cannot exceed the hard transaction work bound.");
+        }
+
+        return this;
+    }
+}
+
+internal sealed record AggregatorTransactionBatchPolicy(
+    int MaximumOperationCount,
+    long MaximumWorkBytes)
+{
+    public const int HardMaximumOperationCount = 64;
+    public const long HardMaximumWorkBytes = 4L * 1024 * 1024;
+
+    public static AggregatorTransactionBatchPolicy Default { get; } = new(
+        MaximumOperationCount: 32,
+        MaximumWorkBytes: HardMaximumWorkBytes);
+
+    public AggregatorTransactionBatchPolicy Validate(AggregatorLimits limits)
+    {
+        ArgumentNullException.ThrowIfNull(limits);
+        if (MaximumOperationCount is < 1 or > HardMaximumOperationCount ||
+            MaximumWorkBytes < 1 || MaximumWorkBytes > HardMaximumWorkBytes ||
+            MaximumWorkBytes < limits.FactBatchLimits.MaximumSerializedBytes ||
+            MaximumWorkBytes < limits.TargetCatalogBatchLimits.MaximumSerializedBytes)
+        {
+            throw new AggregatorContractException(
+                "invalid_transaction_batch_policy",
+                "Aggregator transaction batch bounds must contain one legal message and remain within hard limits.");
+        }
+
         return this;
     }
 }

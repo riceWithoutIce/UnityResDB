@@ -670,7 +670,8 @@ internal static class IndexWorkerProcess
         await using (var aggregator = new Aggregator.SingleWriterFactAggregator(
             paths.CandidateDatabasePath,
             limits,
-            baseline))
+            baseline,
+            cancellationToken))
         {
             metrics.AttachAggregator(aggregator);
             try

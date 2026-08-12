@@ -5,6 +5,18 @@ slices of Project #19. It accepts bounded normalized FactBatch
 messages through one bounded in-process channel and writes them through one
 Aggregator reader and one SQLite staging connection.
 
+After the reader obtains one message, it groups only the currently available
+contiguous messages into one SQLite transaction. The production policy is
+bounded to 32 logical writer operations and 4 MiB of declared serialized
+FactBatch/target-catalog work, with a separate 64-message hard ceiling. The
+reader never waits for another producer to fill a transaction. It preserves
+message order and checks cancellation before every message and before commit;
+an exception or cancellation rolls back the whole current transaction.
+Normal completion drains accepted batches before finalization. Dispose closes
+input and waits for the same writer, while external cancellation rolls back the
+active batch and releases queued publishers; no unvalidated staging database is
+eligible for immutable publication.
+
 The final integration slice references the reviewed Project #18 Unity YAML
 Provider directly. One attempt-scoped bridge validates Provider batch bytes,
 maps only unresolved normalized Facts, recomputes Aggregator schema bytes, and
@@ -68,14 +80,23 @@ pinned old readers, four injected crash windows, tampered-generation rejection,
 generation-ID collision rejection, real Provider lifecycle bridging, Golden
 reverse-query reconstruction, schema/coverage full-rebuild gates,
 candidate-catalog terminals,
-bounded-channel backpressure, open-attempt limits, malformed lifecycle
-fail-closed behavior, and SQLite schema/integrity. Reports
+bounded-channel backpressure, bounded transaction operation/byte limits,
+empty-queue immediate commit, transaction failure/cancellation rollback,
+open-attempt limits, malformed lifecycle fail-closed behavior, and SQLite
+schema/integrity. Reports
 include queue, FactBatch, SQLite disk, wall/CPU, managed allocation, GC, Working
 Set, Private Bytes, and classified anomaly metrics. The logical SHA-256 covers
 ordered relational content; it is not a claim that SQLite page layout is
 byte-for-byte identical across files. SQLite temporary B-trees use a run-local
 disk temp directory, the connection page cache is capped at 8 MiB, and mmap is
 disabled for this bounded-memory POC.
+
+Writer-operation metrics count logical SQLite operations that returned
+successfully, even when a later message rolls back their enclosing batch.
+Transaction and commit metrics count physical SQLite boundaries; rollback or a
+failed commit increases transactions without increasing commits. Writer elapsed
+time includes transaction begin, commit, and rollback work as well as the
+logical mutations.
 
 Provider facts carry `unresolved` target state. Bounded catalog batches add only
 excluded and package-unavailable GUID evidence; accepted asset identities and

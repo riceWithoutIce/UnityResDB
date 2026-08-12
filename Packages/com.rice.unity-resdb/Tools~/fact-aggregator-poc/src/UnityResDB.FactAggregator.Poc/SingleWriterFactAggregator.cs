@@ -71,6 +71,11 @@ internal sealed class SingleWriterFactAggregator : IAsyncDisposable
     private readonly AggregatorLimits limits;
     private readonly BoundedAggregatorQueue queue;
     private readonly AggregatorDatabase database;
+    private readonly CancellationToken cancellationToken;
+    private readonly AggregatorTransactionBatchPolicy transactionBatchPolicy;
+    private readonly Task writerStartGate;
+    private readonly Action<int>? batchMessageProcessed;
+    private readonly Action<int>? transactionBatchCommitted;
     private readonly Dictionary<string, AttemptState> attempts = new(StringComparer.Ordinal);
     private readonly Process process = Process.GetCurrentProcess();
     private readonly ResourceSnapshot resourceBefore;
@@ -103,9 +108,20 @@ internal sealed class SingleWriterFactAggregator : IAsyncDisposable
     public SingleWriterFactAggregator(
         string databasePath,
         AggregatorLimits limits,
-        BaselineGenerationInput? baseline = null)
+        BaselineGenerationInput? baseline = null,
+        CancellationToken cancellationToken = default,
+        AggregatorTransactionBatchPolicy? transactionBatchPolicy = null,
+        Task? writerStartGate = null,
+        Action<int>? batchMessageProcessed = null,
+        Action<int>? transactionBatchCommitted = null)
     {
         this.limits = (limits ?? throw new ArgumentNullException(nameof(limits))).Validate();
+        this.cancellationToken = cancellationToken;
+        this.transactionBatchPolicy = (transactionBatchPolicy ??
+            AggregatorTransactionBatchPolicy.Default).Validate(this.limits);
+        this.writerStartGate = writerStartGate ?? Task.CompletedTask;
+        this.batchMessageProcessed = batchMessageProcessed;
+        this.transactionBatchCommitted = transactionBatchCommitted;
         resourceBefore = ResourceSnapshot.Capture(process);
         queue = new BoundedAggregatorQueue(this.limits.ChannelCapacity);
         database = new AggregatorDatabase(databasePath, baseline);
@@ -181,26 +197,115 @@ internal sealed class SingleWriterFactAggregator : IAsyncDisposable
         {
         }
 
-        database.Dispose();
-        process.Dispose();
+        try
+        {
+            database.Dispose();
+        }
+        finally
+        {
+            process.Dispose();
+        }
     }
 
     private async Task<AggregatorRunResult> RunWorkerAsync()
     {
         try
         {
-            while (await queue.ReadAsync().ConfigureAwait(false) is { } message)
+            await writerStartGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+            AggregatorMessage? pendingMessage = null;
+            while (true)
             {
-                if (limits.ArtificialMessageDelayMilliseconds != 0)
+                var message = pendingMessage;
+                pendingMessage = null;
+                if (message == null)
                 {
-                    await Task.Delay(limits.ArtificialMessageDelayMilliseconds)
-                        .ConfigureAwait(false);
+                    message = await queue.ReadAsync(cancellationToken).ConfigureAwait(false);
+                    if (message == null)
+                    {
+                        break;
+                    }
                 }
 
-                ProcessMessage(message);
-                Interlocked.Increment(ref processedMessageCount);
+                var batch = new List<AggregatorMessage>(
+                    transactionBatchPolicy.MaximumOperationCount);
+                var operationCount = TransactionOperationCount(message);
+                var workBytes = TransactionWorkBytes(message);
+                RequireWithinTransactionWorkLimit(workBytes);
+                batch.Add(message);
+
+                while (batch.Count < AggregatorTransactionBatchPolicy.HardMaximumOperationCount &&
+                       operationCount < transactionBatchPolicy.MaximumOperationCount &&
+                       queue.TryRead(out var available))
+                {
+                    var availableOperations = TransactionOperationCount(available);
+                    var availableWorkBytes = TransactionWorkBytes(available);
+                    RequireWithinTransactionWorkLimit(availableWorkBytes);
+                    if (checked(operationCount + availableOperations) >
+                            transactionBatchPolicy.MaximumOperationCount ||
+                        checked(workBytes + availableWorkBytes) >
+                            transactionBatchPolicy.MaximumWorkBytes)
+                    {
+                        pendingMessage = available;
+                        break;
+                    }
+
+                    batch.Add(available);
+                    operationCount += availableOperations;
+                    workBytes += availableWorkBytes;
+                }
+
+                if (limits.ArtificialMessageDelayMilliseconds != 0)
+                {
+                    foreach (var _ in batch)
+                    {
+                        await Task.Delay(
+                                limits.ArtificialMessageDelayMilliseconds,
+                                cancellationToken)
+                            .ConfigureAwait(false);
+                    }
+                }
+
+                AggregatorDatabase.WriterBatch? transaction = null;
+                try
+                {
+                    if (operationCount != 0)
+                    {
+                        transaction = TimedWriterBoundary(database.BeginWriterBatch);
+                    }
+
+                    for (var index = 0; index < batch.Count; index++)
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        ProcessMessage(batch[index]);
+                        Interlocked.Increment(ref processedMessageCount);
+                        batchMessageProcessed?.Invoke(index + 1);
+                    }
+
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (transaction != null)
+                    {
+                        TimedWriterBoundary(transaction.Commit);
+                        transaction = null;
+                        transactionBatchCommitted?.Invoke(batch.Count);
+                    }
+                }
+                catch
+                {
+                    if (transaction != null)
+                    {
+                        TimedWriterBoundary(transaction.Dispose);
+                        transaction = null;
+                    }
+
+                    throw;
+                }
+                finally
+                {
+                    transaction?.Dispose();
+                }
             }
 
+            cancellationToken.ThrowIfCancellationRequested();
             if (attempts.Count != 0)
             {
                 throw new AggregatorContractException(
@@ -506,18 +611,74 @@ internal sealed class SingleWriterFactAggregator : IAsyncDisposable
     private TResult InWriterOperation<TResult>(Func<TResult> action)
     {
         var started = Stopwatch.GetTimestamp();
-        Interlocked.Increment(ref writerOperationCount);
         activeWriterOperations++;
         maximumConcurrentWriterOperations = Math.Max(
             maximumConcurrentWriterOperations,
             activeWriterOperations);
         try
         {
-            return action();
+            var result = action();
+            Interlocked.Increment(ref writerOperationCount);
+            return result;
         }
         finally
         {
             activeWriterOperations--;
+            Interlocked.Add(
+                ref writerOperationStopwatchTicks,
+                Stopwatch.GetTimestamp() - started);
+        }
+    }
+
+    private void RequireWithinTransactionWorkLimit(long workBytes)
+    {
+        if (workBytes < 0 || workBytes > transactionBatchPolicy.MaximumWorkBytes)
+        {
+            throw new AggregatorContractException(
+                "transaction_batch_work_limit",
+                "One Aggregator message has invalid or excessive declared transaction work.");
+        }
+    }
+
+    private static int TransactionOperationCount(AggregatorMessage message)
+    {
+        return message is CandidateCatalogCompleted ? 0 : 1;
+    }
+
+    private static long TransactionWorkBytes(AggregatorMessage message)
+    {
+        return message switch
+        {
+            TargetCatalogBatchAccepted catalog => catalog.Batch?.SerializedByteCount ?? 0,
+            FactBatchProduced batch => batch.Batch?.SerializedByteCount ?? 0,
+            _ => 0
+        };
+    }
+
+    private void TimedWriterBoundary(Action action)
+    {
+        var started = Stopwatch.GetTimestamp();
+        try
+        {
+            action();
+        }
+        finally
+        {
+            Interlocked.Add(
+                ref writerOperationStopwatchTicks,
+                Stopwatch.GetTimestamp() - started);
+        }
+    }
+
+    private TResult TimedWriterBoundary<TResult>(Func<TResult> action)
+    {
+        var started = Stopwatch.GetTimestamp();
+        try
+        {
+            return action();
+        }
+        finally
+        {
             Interlocked.Add(
                 ref writerOperationStopwatchTicks,
                 Stopwatch.GetTimestamp() - started);
@@ -646,9 +807,10 @@ internal sealed class BoundedAggregatorQueue
         }
     }
 
-    public async ValueTask<AggregatorMessage?> ReadAsync()
+    public async ValueTask<AggregatorMessage?> ReadAsync(
+        CancellationToken cancellationToken = default)
     {
-        while (await channel.Reader.WaitToReadAsync().ConfigureAwait(false))
+        while (await channel.Reader.WaitToReadAsync(cancellationToken).ConfigureAwait(false))
         {
             lock (sync)
             {
@@ -661,6 +823,20 @@ internal sealed class BoundedAggregatorQueue
         }
 
         return null;
+    }
+
+    public bool TryRead(out AggregatorMessage message)
+    {
+        lock (sync)
+        {
+            if (!channel.Reader.TryRead(out message!))
+            {
+                return false;
+            }
+
+            occupancy--;
+            return true;
+        }
     }
 
     public void Complete(Exception? exception = null)

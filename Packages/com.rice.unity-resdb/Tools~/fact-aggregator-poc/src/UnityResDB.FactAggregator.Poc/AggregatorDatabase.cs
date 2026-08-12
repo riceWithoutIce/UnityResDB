@@ -269,6 +269,7 @@ internal sealed class AggregatorDatabase : IDisposable
     private readonly string databasePath;
     private readonly SqliteConnection connection;
     private SqliteConnection? baselineConnection;
+    private SqliteTransaction? ambientWriterTransaction;
     private long transactionCount;
     private long commitCount;
     private bool baselineAttached;
@@ -352,6 +353,19 @@ internal sealed class AggregatorDatabase : IDisposable
 
     public long CommitCount => Interlocked.Read(ref commitCount);
 
+    public WriterBatch BeginWriterBatch()
+    {
+        EnsureWritable();
+        if (ambientWriterTransaction != null)
+        {
+            throw new InvalidOperationException("An Aggregator writer batch is already active.");
+        }
+
+        var transaction = BeginWriterTransaction();
+        ambientWriterTransaction = transaction;
+        return new WriterBatch(this, transaction);
+    }
+
     public void AcceptIdentity(AssetIdentityInput identity)
     {
         EnsureWritable();
@@ -380,14 +394,15 @@ internal sealed class AggregatorDatabase : IDisposable
         command.Parameters.AddWithValue(
             "$completeness",
             identityFactsComplete ? "complete" : "pending");
-        ExecuteAutocommitConstrained(command, "insert asset identity");
+        ExecuteConstrainedInCurrentBoundary(command, "insert asset identity");
     }
 
     public void AcceptTargetCatalogBatch(TargetCatalogBatchInput batch)
     {
         EnsureWritable();
         ArgumentNullException.ThrowIfNull(batch);
-        using var transaction = BeginWriterTransaction();
+        using var scope = BeginOperationTransaction();
+        var transaction = scope.Transaction;
         foreach (var entry in batch.Entries)
         {
             using var command = connection.CreateCommand();
@@ -401,7 +416,7 @@ internal sealed class AggregatorDatabase : IDisposable
             ExecuteConstrained(command, "insert target catalog entry");
         }
 
-        CommitWriterTransaction(transaction);
+        scope.Commit();
     }
 
     private void AttachBaseline(BaselineGenerationInput baseline)
@@ -547,7 +562,7 @@ internal sealed class AggregatorDatabase : IDisposable
         command.Parameters.AddWithValue("$registry", message.RegistryVersion);
         command.Parameters.AddWithValue("$guid", message.SourceGuid);
         command.Parameters.AddWithValue("$path", message.SourcePath);
-        ExecuteAutocommitConstrained(command, "start file attempt");
+        ExecuteConstrainedInCurrentBoundary(command, "start file attempt");
     }
 
     public void WriteBatch(
@@ -555,7 +570,8 @@ internal sealed class AggregatorDatabase : IDisposable
         FactBatchProduced message)
     {
         EnsureWritable();
-        using var transaction = BeginWriterTransaction();
+        using var scope = BeginOperationTransaction();
+        var transaction = scope.Transaction;
         for (var ordinal = 0; ordinal < message.Batch.Facts.Count; ordinal++)
         {
             InsertProvisional(
@@ -580,7 +596,7 @@ internal sealed class AggregatorDatabase : IDisposable
         update.Parameters.AddWithValue("$bytes", message.Batch.SerializedByteCount);
         update.Parameters.AddWithValue("$attempt", message.AttemptId);
         RequireOne(update.ExecuteNonQuery(), "account provisional FactBatch");
-        CommitWriterTransaction(transaction);
+        scope.Commit();
     }
 
     public void CompleteAttempt(
@@ -588,7 +604,8 @@ internal sealed class AggregatorDatabase : IDisposable
         ProviderFileCompleted message)
     {
         EnsureWritable();
-        using var transaction = BeginWriterTransaction();
+        using var scope = BeginOperationTransaction();
+        var transaction = scope.Transaction;
         RequireAttemptCounts(
             transaction,
             message.AttemptId,
@@ -654,7 +671,7 @@ internal sealed class AggregatorDatabase : IDisposable
             "candidate",
             promoteCurrentHashes: true,
             failureCode: null);
-        CommitWriterTransaction(transaction);
+        scope.Commit();
     }
 
     public void FailAttempt(
@@ -662,7 +679,8 @@ internal sealed class AggregatorDatabase : IDisposable
         ProviderFileFailed message)
     {
         EnsureWritable();
-        using var transaction = BeginWriterTransaction();
+        using var scope = BeginOperationTransaction();
+        var transaction = scope.Transaction;
         RequireAttemptCounts(
             transaction,
             message.AttemptId,
@@ -688,7 +706,7 @@ internal sealed class AggregatorDatabase : IDisposable
             restoredLastKnownGood ? "stale" : "candidate",
             promoteCurrentHashes: false,
             message.FailureCode);
-        CommitWriterTransaction(transaction);
+        scope.Commit();
     }
 
     public StagingDatabaseSnapshot ValidateAndSnapshot()
@@ -848,8 +866,32 @@ internal sealed class AggregatorDatabase : IDisposable
         }
 
         disposed = true;
-        baselineConnection?.Dispose();
-        connection.Dispose();
+        try
+        {
+            ambientWriterTransaction?.Dispose();
+        }
+        finally
+        {
+            ambientWriterTransaction = null;
+            try
+            {
+                baselineConnection?.Dispose();
+            }
+            finally
+            {
+                connection.Dispose();
+            }
+        }
+    }
+
+    private OperationTransactionScope BeginOperationTransaction()
+    {
+        return ambientWriterTransaction == null
+            ? new OperationTransactionScope(this, BeginWriterTransaction(), ownsTransaction: true)
+            : new OperationTransactionScope(
+                this,
+                ambientWriterTransaction,
+                ownsTransaction: false);
     }
 
     private SqliteTransaction BeginWriterTransaction()
@@ -865,12 +907,140 @@ internal sealed class AggregatorDatabase : IDisposable
         Interlocked.Increment(ref commitCount);
     }
 
+    private void CommitWriterBatch(SqliteTransaction transaction)
+    {
+        if (!ReferenceEquals(ambientWriterTransaction, transaction))
+        {
+            throw new InvalidOperationException("Aggregator writer batch identity changed.");
+        }
+
+        CommitWriterTransaction(transaction);
+        ambientWriterTransaction = null;
+    }
+
+    private void RollbackWriterBatch(SqliteTransaction transaction)
+    {
+        if (!ReferenceEquals(ambientWriterTransaction, transaction))
+        {
+            return;
+        }
+
+        try
+        {
+            transaction.Rollback();
+        }
+        finally
+        {
+            ambientWriterTransaction = null;
+        }
+    }
+
     private int ExecuteAutocommit(SqliteCommand command)
     {
         Interlocked.Increment(ref transactionCount);
         var affected = command.ExecuteNonQuery();
         Interlocked.Increment(ref commitCount);
         return affected;
+    }
+
+    private void ExecuteConstrainedInCurrentBoundary(
+        SqliteCommand command,
+        string operation)
+    {
+        if (ambientWriterTransaction == null)
+        {
+            ExecuteAutocommitConstrained(command, operation);
+            return;
+        }
+
+        command.Transaction = ambientWriterTransaction;
+        ExecuteConstrained(command, operation);
+    }
+
+    internal sealed class WriterBatch : IDisposable
+    {
+        private AggregatorDatabase? owner;
+        private SqliteTransaction? transaction;
+
+        internal WriterBatch(AggregatorDatabase owner, SqliteTransaction transaction)
+        {
+            this.owner = owner;
+            this.transaction = transaction;
+        }
+
+        public void Commit()
+        {
+            var currentOwner = owner ?? throw new ObjectDisposedException(nameof(WriterBatch));
+            var currentTransaction = transaction ??
+                throw new ObjectDisposedException(nameof(WriterBatch));
+            currentOwner.CommitWriterBatch(currentTransaction);
+            transaction = null;
+            owner = null;
+            currentTransaction.Dispose();
+        }
+
+        public void Dispose()
+        {
+            if (owner == null || transaction == null)
+            {
+                return;
+            }
+
+            var currentOwner = owner;
+            var currentTransaction = transaction;
+            owner = null;
+            transaction = null;
+            try
+            {
+                currentOwner.RollbackWriterBatch(currentTransaction);
+            }
+            finally
+            {
+                currentTransaction.Dispose();
+            }
+        }
+    }
+
+    private sealed class OperationTransactionScope : IDisposable
+    {
+        private readonly AggregatorDatabase owner;
+        private readonly bool ownsTransaction;
+        private bool committed;
+
+        public OperationTransactionScope(
+            AggregatorDatabase owner,
+            SqliteTransaction transaction,
+            bool ownsTransaction)
+        {
+            this.owner = owner;
+            Transaction = transaction;
+            this.ownsTransaction = ownsTransaction;
+        }
+
+        public SqliteTransaction Transaction { get; }
+
+        public void Commit()
+        {
+            if (committed)
+            {
+                throw new InvalidOperationException("Writer operation transaction was already committed.");
+            }
+
+            if (ownsTransaction)
+            {
+                owner.CommitWriterTransaction(Transaction);
+            }
+
+            committed = true;
+        }
+
+        public void Dispose()
+        {
+            if (ownsTransaction)
+            {
+                Transaction.Dispose();
+            }
+        }
     }
 
     private void CloseBaselineReader()

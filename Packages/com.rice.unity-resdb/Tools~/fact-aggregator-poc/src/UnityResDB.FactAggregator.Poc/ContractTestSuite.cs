@@ -145,6 +145,7 @@ internal static class ContractTestSuite
             ("asset_edge_deduplication", AssetEdgeDeduplicationAsync),
             ("failure_and_cancellation_rollback", FailureAndCancellationRollbackAsync),
             ("interleaved_attempts_use_one_writer", InterleavedAttemptsUseOneWriterAsync),
+            ("bounded_transaction_batching", BoundedTransactionBatchingAsync),
             ("batch_boundaries_do_not_change_digest", BatchBoundariesDoNotChangeDigestAsync),
             ("target_state_resolves_after_complete_catalog", TargetStateResolvesAfterCompleteCatalogAsync),
             ("last_known_good_and_identity_lifecycle", LastKnownGoodAndIdentityLifecycleAsync),
@@ -1341,6 +1342,230 @@ internal static class ContractTestSuite
             "Backpressure lost messages.");
     }
 
+    private static async Task BoundedTransactionBatchingAsync(
+        ContractTestContext context)
+    {
+        var identities = Enumerable.Range(0, 12)
+            .Select(index => CreateIdentity(
+                400 + index,
+                $"Assets/Transaction-{index.ToString(CultureInfo.InvariantCulture)}.asset",
+                AssetNodeKind.Opaque,
+                OutgoingCoverageKind.Opaque))
+            .ToArray();
+        var identityMessages = identities
+            .Select(value => (AggregatorMessage)new AssetIdentityAccepted(value))
+            .Append(new CandidateCatalogCompleted(
+                identities.Length,
+                TargetCatalogBatchCount: 0,
+                TargetCatalogEntryCount: 0,
+                SerializedTargetCatalogBytes: 0))
+            .ToArray();
+        var unbatched = await ExecuteQueuedSuccessfulAsync(
+            context,
+            "transaction-unbatched",
+            DefaultLimits(channelCapacity: 16),
+            identityMessages,
+            new AggregatorTransactionBatchPolicy(
+                MaximumOperationCount: 1,
+                AggregatorTransactionBatchPolicy.HardMaximumWorkBytes))
+            .ConfigureAwait(false);
+        var bounded = await ExecuteQueuedSuccessfulAsync(
+            context,
+            "transaction-operation-bound",
+            DefaultLimits(channelCapacity: 16),
+            identityMessages,
+            new AggregatorTransactionBatchPolicy(
+                MaximumOperationCount: 4,
+                AggregatorTransactionBatchPolicy.HardMaximumWorkBytes))
+            .ConfigureAwait(false);
+        Require(
+            unbatched.Metrics.WriterOperationCount == bounded.Metrics.WriterOperationCount &&
+            unbatched.Metrics.WriterOperationCount == identities.Length + 1 &&
+            unbatched.Metrics.TransactionCount == 16 &&
+            bounded.Metrics.TransactionCount == 7 &&
+            bounded.Metrics.CommitCount == bounded.Metrics.TransactionCount &&
+            bounded.Metrics.TransactionCount < bounded.Metrics.WriterOperationCount,
+            "Bounded operation batches did not reduce physical SQLite transactions without hiding logical operations.");
+        RequireEquivalentLogicalContent(
+            unbatched.Database,
+            bounded.Database,
+            "Operation-bounded transactions changed logical staging content.");
+
+        var structured = CreateIdentity(430, "Assets/Transaction-Bytes.asset");
+        var firstBatch = FactBatchInput.Create(
+            0,
+            new[] { CreateFact(structured, GuidFor(431), 10, "Root.first") });
+        var secondBatch = FactBatchInput.Create(
+            1,
+            new[] { CreateFact(structured, GuidFor(432), 11, "Root.second") });
+        var maximumBatchBytes = Math.Max(
+            firstBatch.SerializedByteCount,
+            secondBatch.SerializedByteCount);
+        var byteLimits = new AggregatorLimits(
+            ChannelCapacity: 8,
+            MaximumOpenAttempts: 2,
+            new FactBatchLimits(1, maximumBatchBytes),
+            new TargetCatalogBatchLimits(1, 2));
+        var byteMessages = new AggregatorMessage[]
+        {
+            new AssetIdentityAccepted(structured),
+            Started("transaction-bytes", structured),
+            new FactBatchProduced("transaction-bytes", structured.SourcePath, firstBatch),
+            new FactBatchProduced("transaction-bytes", structured.SourcePath, secondBatch),
+            Completed("transaction-bytes", structured.SourcePath, firstBatch, secondBatch),
+            new CandidateCatalogCompleted(1, 0, 0, 0)
+        };
+        var byteUnbounded = await ExecuteQueuedSuccessfulAsync(
+            context,
+            "transaction-byte-unbounded",
+            byteLimits,
+            byteMessages,
+            new AggregatorTransactionBatchPolicy(
+                MaximumOperationCount: 16,
+                AggregatorTransactionBatchPolicy.HardMaximumWorkBytes))
+            .ConfigureAwait(false);
+        var byteBounded = await ExecuteQueuedSuccessfulAsync(
+            context,
+            "transaction-byte-bound",
+            byteLimits,
+            byteMessages,
+            new AggregatorTransactionBatchPolicy(
+                MaximumOperationCount: 16,
+                MaximumWorkBytes: maximumBatchBytes))
+            .ConfigureAwait(false);
+        Require(
+            byteUnbounded.Metrics.TransactionCount == 5 &&
+            byteBounded.Metrics.TransactionCount == 6 &&
+            byteBounded.Metrics.CommitCount == byteBounded.Metrics.TransactionCount &&
+            byteUnbounded.Metrics.WriterOperationCount ==
+                byteBounded.Metrics.WriterOperationCount,
+            "Serialized work bytes did not force the deterministic transaction boundary.");
+        RequireEquivalentLogicalContent(
+            byteUnbounded.Database,
+            byteBounded.Database,
+            "Byte-bounded transactions changed attempt, evidence, edge, or digest semantics.");
+
+        var firstCommit = new TaskCompletionSource<int>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        var emptyQueuePath = context.CreateDatabasePath("transaction-empty-queue");
+        AggregatorRunResult emptyQueueResult;
+        await using (var aggregator = new SingleWriterFactAggregator(
+            emptyQueuePath,
+            DefaultLimits(channelCapacity: 2),
+            transactionBatchCommitted: messageCount =>
+                firstCommit.TrySetResult(messageCount)))
+        {
+            await aggregator.PublishAsync(new AssetIdentityAccepted(identities[0]))
+                .ConfigureAwait(false);
+            var firstCommittedMessageCount = await firstCommit.Task
+                .WaitAsync(TimeSpan.FromSeconds(5))
+                .ConfigureAwait(false);
+            Require(firstCommittedMessageCount == 1,
+                "The writer waited for another message after its queue became empty.");
+            await aggregator.PublishAsync(new AssetIdentityAccepted(identities[1]))
+                .ConfigureAwait(false);
+            await aggregator.PublishAsync(new CandidateCatalogCompleted(2, 0, 0, 0))
+                .ConfigureAwait(false);
+            emptyQueueResult = await aggregator.CompleteAsync().ConfigureAwait(false);
+        }
+
+        context.Record("transaction-empty-queue", emptyQueueResult);
+        Require(
+            emptyQueueResult.Database.AssetCount == 2 &&
+            emptyQueueResult.Metrics.TransactionCount == 6 &&
+            emptyQueueResult.Metrics.CommitCount == 6,
+            "An empty queue delayed or lost an already available transaction batch.");
+
+        const string oldGeneration = "71717171-7171-4717-8717-717171717171";
+        var publisher = new ImmutableGenerationPublisher(
+            context.RunRoot,
+            context.CreatePublicationRoot("transaction-rollback"));
+        var oldPublished = publisher.Publish(bounded, oldGeneration);
+        var oldPointerSha256 = HashFile(oldPublished.ActivePointerPath);
+        using var oldReader = OpenReadOnlySqlite(oldPublished.DatabasePath);
+
+        var duplicate = CreateIdentity(
+            450,
+            "Assets/Transaction-Duplicate.asset",
+            AssetNodeKind.Opaque,
+            OutgoingCoverageKind.Opaque);
+        var failurePath = context.CreateDatabasePath("transaction-batch-failure");
+        var failureGate = new TaskCompletionSource(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        var failedAggregator = new SingleWriterFactAggregator(
+            failurePath,
+            DefaultLimits(channelCapacity: 4),
+            transactionBatchPolicy: new AggregatorTransactionBatchPolicy(
+                MaximumOperationCount: 4,
+                AggregatorTransactionBatchPolicy.HardMaximumWorkBytes),
+            writerStartGate: failureGate.Task);
+        var failureBefore = failedAggregator.CaptureMetrics();
+        await failedAggregator.PublishAsync(new AssetIdentityAccepted(duplicate))
+            .ConfigureAwait(false);
+        await failedAggregator.PublishAsync(new AssetIdentityAccepted(duplicate))
+            .ConfigureAwait(false);
+        var failedCompletion = failedAggregator.CompleteAsync();
+        failureGate.SetResult();
+        var failure = await RequireThrowsAsync<AggregatorContractException>(
+            async () => await failedCompletion.ConfigureAwait(false)).ConfigureAwait(false);
+        var failureAfter = failedAggregator.CaptureMetrics();
+        await failedAggregator.DisposeAsync().ConfigureAwait(false);
+        Require(
+            failure.Code == "sqlite_constraint_failure" &&
+            failureAfter.TransactionCount == 1 && failureAfter.CommitCount == 0 &&
+            failureAfter.WriterOperationCount == 1 && failureAfter.IdentityCount == 1,
+            "A failed transaction batch committed rows or hid successfully executed logical work.");
+        RequireMetricsMonotonic(failureBefore, failureAfter, "failed transaction batch");
+        RequireRolledBackAndReleased(failurePath);
+
+        var cancellationPath = context.CreateDatabasePath("transaction-batch-cancelled");
+        var cancellationGate = new TaskCompletionSource(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        using var cancellation = new CancellationTokenSource();
+        var cancelledAggregator = new SingleWriterFactAggregator(
+            cancellationPath,
+            DefaultLimits(channelCapacity: 4),
+            cancellationToken: cancellation.Token,
+            transactionBatchPolicy: new AggregatorTransactionBatchPolicy(
+                MaximumOperationCount: 4,
+                AggregatorTransactionBatchPolicy.HardMaximumWorkBytes),
+            writerStartGate: cancellationGate.Task,
+            batchMessageProcessed: index =>
+            {
+                if (index == 1)
+                {
+                    cancellation.Cancel();
+                }
+            });
+        var cancellationBefore = cancelledAggregator.CaptureMetrics();
+        await cancelledAggregator.PublishAsync(new AssetIdentityAccepted(identities[2]))
+            .ConfigureAwait(false);
+        await cancelledAggregator.PublishAsync(new AssetIdentityAccepted(identities[3]))
+            .ConfigureAwait(false);
+        var cancelledCompletion = cancelledAggregator.CompleteAsync();
+        cancellationGate.SetResult();
+        await RequireThrowsAsync<OperationCanceledException>(
+            async () => await cancelledCompletion.ConfigureAwait(false)).ConfigureAwait(false);
+        var cancellationAfter = cancelledAggregator.CaptureMetrics();
+        await cancelledAggregator.DisposeAsync().ConfigureAwait(false);
+        Require(
+            cancellationAfter.TransactionCount == 1 &&
+            cancellationAfter.CommitCount == 0 &&
+            cancellationAfter.WriterOperationCount == 1 &&
+            cancellationAfter.IdentityCount == 1,
+            "Cancellation committed or concealed the in-flight transaction batch.");
+        RequireMetricsMonotonic(
+            cancellationBefore,
+            cancellationAfter,
+            "cancelled transaction batch");
+        RequireRolledBackAndReleased(cancellationPath);
+        Require(
+            publisher.ReadActive()?.Generation == oldGeneration &&
+            HashFile(oldPublished.ActivePointerPath) == oldPointerSha256 &&
+            ScalarLong(oldReader, "SELECT count(*) FROM assets;") == identities.Length,
+            "Batch failure or cancellation changed the old active generation or reader.");
+    }
+
     private static async Task RunningMetricsSnapshotIsMonotonicAsync(
         ContractTestContext context)
     {
@@ -1378,13 +1603,6 @@ internal static class ContractTestSuite
             SerializedTargetCatalogBytes: 0)).ConfigureAwait(false);
         var result = await aggregator.CompleteAsync().ConfigureAwait(false);
         snapshots.Add(aggregator.CaptureMetrics());
-
-        Require(
-            snapshots.Select(value => value.TransactionCount)
-                .SequenceEqual(new long[] { 0, 1, 2, 3, 4, 8 }) &&
-            snapshots.Select(value => value.CommitCount)
-                .SequenceEqual(new long[] { 0, 1, 2, 3, 4, 8 }),
-            "Identity, attempt-start, FactBatch, terminal, finalization, and optimize boundaries were not all counted.");
 
         for (var index = 1; index < snapshots.Count; index++)
         {
@@ -1708,6 +1926,91 @@ internal static class ContractTestSuite
         Require(result.Database.ProvisionalFactCount == 0,
             "Successful run retained provisional facts.");
         return result;
+    }
+
+    private static async Task<AggregatorRunResult> ExecuteQueuedSuccessfulAsync(
+        ContractTestContext context,
+        string scenario,
+        AggregatorLimits limits,
+        IReadOnlyList<AggregatorMessage> messages,
+        AggregatorTransactionBatchPolicy transactionBatchPolicy)
+    {
+        var databasePath = context.CreateDatabasePath(scenario);
+        var startGate = new TaskCompletionSource(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        AggregatorRunResult result;
+        await using (var aggregator = new SingleWriterFactAggregator(
+            databasePath,
+            limits,
+            transactionBatchPolicy: transactionBatchPolicy,
+            writerStartGate: startGate.Task))
+        {
+            foreach (var message in messages)
+            {
+                await aggregator.PublishAsync(message).ConfigureAwait(false);
+            }
+
+            var completion = aggregator.CompleteAsync();
+            startGate.SetResult();
+            result = await completion.ConfigureAwait(false);
+        }
+
+        context.Record(scenario, result);
+        return result;
+    }
+
+    private static void RequireEquivalentLogicalContent(
+        StagingDatabaseSnapshot first,
+        StagingDatabaseSnapshot second,
+        string message)
+    {
+        Require(
+            first.CandidateStatus == second.CandidateStatus &&
+            first.LogicalContentSha256 == second.LogicalContentSha256 &&
+            first.Assets.SequenceEqual(second.Assets) &&
+            first.Attempts.SequenceEqual(second.Attempts) &&
+            first.Evidence.SequenceEqual(second.Evidence) &&
+            first.Edges.SequenceEqual(second.Edges),
+            message);
+    }
+
+    private static void RequireMetricsMonotonic(
+        AggregatorRuntimeMetrics before,
+        AggregatorRuntimeMetrics after,
+        string scenario)
+    {
+        Require(
+            after.PublishedMessageCount >= before.PublishedMessageCount &&
+            after.ProcessedMessageCount >= before.ProcessedMessageCount &&
+            after.IdentityCount >= before.IdentityCount &&
+            after.StartedAttemptCount >= before.StartedAttemptCount &&
+            after.FactCount >= before.FactCount &&
+            after.QueueHighWater >= before.QueueHighWater &&
+            after.BackpressureWaitCount >= before.BackpressureWaitCount &&
+            after.WriterOperationCount >= before.WriterOperationCount &&
+            after.WriterOperationMicroseconds >= before.WriterOperationMicroseconds &&
+            after.TransactionCount >= before.TransactionCount &&
+            after.CommitCount >= before.CommitCount &&
+            after.CommitCount <= after.TransactionCount,
+            scenario + " metrics were not monotonic and self-consistent.");
+    }
+
+    private static void RequireRolledBackAndReleased(string databasePath)
+    {
+        using (var connection = OpenReadOnlySqlite(databasePath))
+        {
+            Require(ScalarLong(connection, "SELECT count(*) FROM assets;") == 0,
+                "Rolled-back transaction batch left durable asset rows.");
+        }
+
+        Require(
+            !File.Exists(databasePath + "-wal") && !File.Exists(databasePath + "-journal"),
+            "Rolled-back transaction batch left a SQLite sidecar.");
+        using var exclusive = new FileStream(
+            databasePath,
+            FileMode.Open,
+            FileAccess.ReadWrite,
+            FileShare.None);
     }
 
     private static CandidateCatalogCompleted CreateCandidateCatalogTerminal(
