@@ -34,6 +34,8 @@ internal static class ExternalControlContractTests
         {
             ("unity_canonical_config_and_editor_session", UnityCanonicalCompatibility),
             ("fixed_claim_ack_and_crash_recovery", FixedClaimAckAndCrashRecovery),
+            ("terminal_index_recovery_matrix", TerminalIndexRecoveryMatrix),
+            ("atomic_replace_retry_is_bounded", AtomicReplaceRetryIsBounded),
             ("invalid_and_foreign_commands_fail_closed", InvalidAndForeignCommandsFailClosed),
             ("editor_open_first_full_and_dead_editor_gate", EditorOpenFirstFullAndDeadEditorGate),
             ("pause_resume_cancel_and_manual_incremental", PauseResumeCancelAndManualIncremental),
@@ -129,6 +131,161 @@ internal static class ExternalControlContractTests
             harness.Store.Paths.GetRequestPath(ExternalCommandSlot.Cancel)
         }.Distinct(StringComparer.OrdinalIgnoreCase).Count();
         context.CrashRecoveryCompleted = true;
+    }
+
+    private static void TerminalIndexRecoveryMatrix(ExternalControlContractContext context)
+    {
+        foreach (var state in new[]
+        {
+            IndexWorkerTerminalState.Published,
+            IndexWorkerTerminalState.Failed,
+            IndexWorkerTerminalState.Cancelled
+        })
+        {
+            var harness = context.CreateHarness("external-terminal-recovery-" + state);
+            var oldCommand = harness.CreateCommand(
+                "full_index",
+                "72fe392c-e516-4d19-8308-914ff2f490b6");
+            harness.WriteAck(
+                ExternalCommandSlot.Index,
+                oldCommand,
+                "published");
+            var commandId = state switch
+            {
+                IndexWorkerTerminalState.Published => "14fa4f65-a036-46c7-b794-a0669832bca6",
+                IndexWorkerTerminalState.Failed => "897391d4-7efd-4a43-a467-b43dfaec9d2c",
+                _ => "a5573cd4-745c-496d-8bb4-4ce67b32b5a9"
+            };
+            harness.WriteCommand(ExternalCommandSlot.Index, "full_index", commandId);
+            var claim = harness.Store.TryClaim(ExternalCommandSlot.Index, harness.Configuration)
+                ?? throw new InvalidOperationException("Recovery fixture did not create a claim.");
+            var generation = "556f00a3-74bd-4056-8f0d-e0e5c7b0f23d";
+            var result = harness.CreateRecoveredResult(commandId, generation, state);
+            if (state == IndexWorkerTerminalState.Published)
+            {
+                harness.ActiveGeneration = generation;
+            }
+            else if (state == IndexWorkerTerminalState.Cancelled)
+            {
+                harness.WriteAck(
+                    ExternalCommandSlot.Index,
+                    claim,
+                    "cancelled");
+            }
+
+            var first = harness.CreateAdapter(harness.ActiveGeneration);
+            if (state == IndexWorkerTerminalState.Failed)
+            {
+                var mismatched = result with
+                {
+                    Result = result.Result with
+                    {
+                        JobId = "job-" + Guid.NewGuid().ToString("N")
+                    }
+                };
+                RequireThrows<ProjectServiceContractException>(
+                    () => first.TryRecoverTerminalIndex(mismatched),
+                    "Mismatched recovered result was accepted for the current claim.");
+                Require(File.Exists(
+                        harness.Store.Paths.GetClaimPath(ExternalCommandSlot.Index)),
+                    "Mismatched recovered result retired the current claim.");
+            }
+
+            first.TryRecoverTerminalIndex(result);
+            var ack = harness.Store.ReadAck(ExternalCommandSlot.Index, harness.Configuration)
+                ?? throw new InvalidOperationException("Recovered result did not publish an ack.");
+            var status = harness.Store.ReadStatus(harness.Configuration)
+                ?? throw new InvalidOperationException("Recovered result did not publish status.");
+            var expectedDisposition = state switch
+            {
+                IndexWorkerTerminalState.Published => "published",
+                IndexWorkerTerminalState.Cancelled => "cancelled",
+                _ => "failed"
+            };
+            Require(
+                ack.CommandId == claim.CommandId && ack.Disposition == expectedDisposition &&
+                (state == IndexWorkerTerminalState.Failed ||
+                    (ack.ErrorCode.Length == 0 && ack.ErrorMessage.Length == 0)) &&
+                status.WorkerPhase == (state switch
+                {
+                    IndexWorkerTerminalState.Published => "complete",
+                    IndexWorkerTerminalState.Cancelled => "cancelled",
+                    _ => "failed"
+                }) &&
+                !File.Exists(harness.Store.Paths.GetClaimPath(ExternalCommandSlot.Index)),
+                "Terminal recovery did not converge ack, status, and claim state.");
+
+            var restarted = harness.CreateAdapter(harness.ActiveGeneration);
+            Require(!restarted.TryRecoverTerminalIndex(result),
+                "Idempotent restart repeated a completed claim recovery.");
+        }
+    }
+
+    private static void AtomicReplaceRetryIsBounded(ExternalControlContractContext context)
+    {
+        var statusRetry = new ScriptedAtomicReplace(
+            new IOException("sharing", unchecked((int)0x80070020)),
+            new IOException("locking", unchecked((int)0x80070021)));
+        var harness = context.CreateHarness("external-status-replace-retry", statusRetry);
+        harness.CreateAdapter().ProcessOnce();
+        harness.CreateAdapter().ProcessOnce();
+        Require(statusRetry.ReplaceCalls == 3 && statusRetry.WaitCalls == 2,
+            "Status sharing and lock violations were not retried deterministically.");
+
+        var ackRetry = new ScriptedAtomicReplace(
+            new IOException("sharing", unchecked((int)0x80070020)),
+            new IOException("locking", unchecked((int)0x80070021)));
+        var ackHarness = context.CreateHarness("external-ack-replace-retry", ackRetry);
+        ackHarness.WriteCommand(
+            ExternalCommandSlot.Index,
+            "full_index",
+            "c47bb8ba-a71e-4ae0-bd7e-c7a523211b72");
+        var command = ackHarness.Store.TryClaim(
+            ExternalCommandSlot.Index,
+            ackHarness.Configuration) ?? throw new InvalidOperationException(
+                "Ack retry fixture did not create a claim.");
+        ackHarness.WriteAck(
+            ExternalCommandSlot.Index,
+            ackHarness.CreateCommand(
+                "full_index",
+                "4e910239-bb93-4908-9d99-29ec6b44bfd6"),
+            "published");
+        ackHarness.Store.CompleteClaim(
+            command,
+            ackHarness.Configuration,
+            "cancelled",
+            ackHarness.Clock.UtcNow);
+        Require(
+            ackRetry.ReplaceCalls == 3 && ackRetry.WaitCalls == 2 &&
+            ackHarness.Store.ReadAck(ExternalCommandSlot.Index, ackHarness.Configuration)
+                ?.Disposition == "cancelled" &&
+            !File.Exists(ackHarness.Store.Paths.GetClaimPath(ExternalCommandSlot.Index)),
+            "Ack sharing and lock violations did not recover before claim retirement.");
+
+        var exhausted = new ScriptedAtomicReplace(
+            Enumerable.Range(0, ExternalControlProtocol.MaximumAtomicReplaceAttempts)
+                .Select(_ => new IOException("sharing", unchecked((int)0x80070020)))
+                .ToArray());
+        var exhaustedHarness = context.CreateHarness("external-replace-exhausted", exhausted);
+        exhaustedHarness.CreateAdapter().ProcessOnce();
+        RequireThrows<IOException>(
+            () => exhaustedHarness.CreateAdapter().ProcessOnce(),
+            "Exhausted sharing retries did not fail closed.");
+        Require(
+            exhausted.ReplaceCalls == ExternalControlProtocol.MaximumAtomicReplaceAttempts &&
+            exhausted.WaitCalls == ExternalControlProtocol.MaximumAtomicReplaceAttempts - 1,
+            "Sharing retry budget was not bounded exactly.");
+
+        var denied = new ScriptedAtomicReplace(new IOException(
+            "unrelated",
+            unchecked((int)0x80070005)));
+        var deniedHarness = context.CreateHarness("external-replace-nontarget", denied);
+        deniedHarness.CreateAdapter().ProcessOnce();
+        RequireThrows<IOException>(
+            () => deniedHarness.CreateAdapter().ProcessOnce(),
+            "A non-target I/O error was retried or suppressed.");
+        Require(denied.ReplaceCalls == 1 && denied.WaitCalls == 0,
+            "A non-target I/O error consumed retry budget.");
     }
 
     private static void InvalidAndForeignCommandsFailClosed(
@@ -481,19 +638,25 @@ internal static class ExternalControlContractTests
         public bool DeadEditorDetected { get; set; }
         public long MaximumObservedStatusBytes { get; set; }
 
-        public ExternalControlHarness CreateHarness(string name)
+        public ExternalControlHarness CreateHarness(
+            string name,
+            IExternalControlAtomicReplace? atomicReplace = null)
         {
             var root = Path.Combine(Paths.CreateCaseRoot(name), "control");
             Paths.AssertOwned(root);
-            return new ExternalControlHarness(Paths, root);
+            return new ExternalControlHarness(Paths, root, atomicReplace);
         }
     }
 
     private sealed class ExternalControlHarness
     {
-        public ExternalControlHarness(ProjectServicePaths paths, string controlRoot)
+        public ExternalControlHarness(
+            ProjectServicePaths paths,
+            string controlRoot,
+            IExternalControlAtomicReplace? atomicReplace = null)
         {
-            Store = new ExternalControlStore(paths, controlRoot);
+            Paths = paths;
+            Store = new ExternalControlStore(paths, controlRoot, atomicReplace);
             Clock = new FixedExternalControlClock(
                 new DateTimeOffset(2026, 7, 27, 10, 0, 0, TimeSpan.Zero));
             ProcessProbe = new FixedExternalEditorProcessProbe();
@@ -514,9 +677,11 @@ internal static class ExternalControlContractTests
         }
 
         public ExternalControlStore Store { get; }
+        public ProjectServicePaths Paths { get; }
         public ExternalProjectConfiguration Configuration { get; }
         public FixedExternalControlClock Clock { get; }
         public FixedExternalEditorProcessProbe ProcessProbe { get; }
+        public string? ActiveGeneration { get; set; }
 
         public ExternalProjectServiceAdapter CreateAdapter(string? activeGeneration = null)
         {
@@ -546,6 +711,20 @@ internal static class ExternalControlContractTests
             WriteBytes(Store.Paths.GetRequestPath(slot), bytes);
         }
 
+        public ExternalEditorCommand CreateCommand(string command, string commandId)
+        {
+            return new ExternalEditorCommand(
+                ExternalControlProtocol.CommandAuthority,
+                command,
+                commandId,
+                ExternalControlProtocol.CommandSchema,
+                Configuration.ConfigurationHash,
+                "2026-07-27T10:00:00Z",
+                Configuration.InstanceId,
+                Configuration.PackageVersion,
+                Configuration.ProjectId);
+        }
+
         public void WriteSession(string state, long sequence, string sessionId)
         {
             var bytes = CanonicalObject(
@@ -561,6 +740,74 @@ internal static class ExternalControlContractTests
                 ("state", JsonString(state)),
                 ("updated_utc", JsonString("2026-07-27T10:00:00Z")));
             WriteBytes(Store.Paths.EditorSessionPath, bytes);
+        }
+
+        public RecoveredIndexWorkerResult CreateRecoveredResult(
+            string commandId,
+            string generation,
+            IndexWorkerTerminalState state)
+        {
+            var jobId = "job-" + Guid.Parse(commandId).ToString("N");
+            var request = new IndexWorkerRequest(
+                IndexWorkerRequest.ExpectedSchema,
+                jobId,
+                generation,
+                ManifestDescriptorPath: Path.Combine(Paths.RunRoot, "recovery-placeholder.json"),
+                Plan: new ManifestReconcilePlan(
+                    ManifestReconcileMode.Full,
+                    new[] { ManifestReconcileReason.ManualFull },
+                    Array.Empty<string>(),
+                    Array.Empty<string>(),
+                    Array.Empty<string>()),
+                ManifestReceipt: new IndexWorkerManifestReceipt(
+                    IndexWorkerManifestReceipt.ExpectedSchema,
+                    new string('0', 64),
+                    new string('1', 64),
+                    new string('2', 64),
+                    10,
+                    8,
+                    Complete: true,
+                    Failure: null),
+                SourceRoots: Array.Empty<IndexWorkerSourceRoot>(),
+                AttemptSettings: IndexWorkerPreviewProfileComposer.Compose(
+                    IndexWorkerParallelSettingsDocument.CreateDefault(Configuration.ProjectId)),
+                ExecutionProfile: ProductionExecutionProfileSnapshot.CreatePoc(
+                    ProductionExecutionProfileRegistry.Package.Resolve(
+                        ProductionExecutionProfileRegistry.BootstrapProfileId,
+                        ProductionExecutionProfileRegistry.BootstrapProfileVersion).Limits),
+                RequireCompleteCandidate: true);
+            var published = state == IndexWorkerTerminalState.Published;
+            var result = new IndexWorkerResult(
+                IndexWorkerResult.ExpectedSchema,
+                jobId,
+                generation,
+                state,
+                published,
+                published ? null : state == IndexWorkerTerminalState.Cancelled
+                    ? "cancelled"
+                    : "fixture_failure",
+                published ? null : "terminal fixture",
+                published ? "valid_complete" : null,
+                published ? null : ActiveGeneration,
+                published ? generation : ActiveGeneration,
+                10,
+                8,
+                4,
+                3,
+                2,
+                1,
+                1,
+                1,
+                1,
+                1,
+                0,
+                1,
+                0,
+                1,
+                1,
+                IndexWorkerV4AttemptSummary.Unpinned(),
+                IndexWorkerPerformanceMetrics.Empty());
+            return new RecoveredIndexWorkerResult(request, result, published ? 4096 : 0);
         }
 
         public void WriteAck(
@@ -613,6 +860,35 @@ internal static class ExternalControlContractTests
         {
             return Alive && processId == EditorProcessId &&
                 processStartUnixMilliseconds == EditorProcessStartUnixMs;
+        }
+    }
+
+    private sealed class ScriptedAtomicReplace : IExternalControlAtomicReplace
+    {
+        private readonly Queue<IOException> failures;
+
+        public ScriptedAtomicReplace(params IOException[] failures)
+        {
+            this.failures = new Queue<IOException>(failures);
+        }
+
+        public int ReplaceCalls { get; private set; }
+        public int WaitCalls { get; private set; }
+
+        public void Replace(string sourcePath, string destinationPath)
+        {
+            ReplaceCalls++;
+            if (failures.Count != 0)
+            {
+                throw failures.Dequeue();
+            }
+
+            File.Replace(sourcePath, destinationPath, null);
+        }
+
+        public void WaitBeforeRetry(int attempt)
+        {
+            WaitCalls++;
         }
     }
 }

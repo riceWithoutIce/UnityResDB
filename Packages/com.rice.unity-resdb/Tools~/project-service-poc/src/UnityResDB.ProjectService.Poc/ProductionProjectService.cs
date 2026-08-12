@@ -101,6 +101,36 @@ internal static class ProductionProjectServiceHost
         {
             while (!cancellationToken.IsCancellationRequested)
             {
+                if (indexTask == null)
+                {
+                    try
+                    {
+                        var claimedIndex = store.PeekCommand(
+                            ExternalCommandSlot.Index,
+                            configuration);
+                        if (claimedIndex != null && File.Exists(
+                                store.Paths.GetClaimPath(ExternalCommandSlot.Index)))
+                        {
+                            var workerPaths = new IndexWorkerPaths(
+                                paths,
+                                "job-" + Guid.Parse(claimedIndex.CommandId).ToString("N"));
+                            if (File.Exists(workerPaths.ResultPath))
+                            {
+                                var recovered = ProductionIndexJob.ReadRecoveredResult(
+                                    paths,
+                                    configuration,
+                                    claimedIndex.CommandId);
+                                adapter.TryRecoverTerminalIndex(recovered);
+                            }
+                        }
+                    }
+                    catch (ProjectServiceContractException exception)
+                    {
+                        adapter.PublishRecoveryFailure(exception);
+                        throw;
+                    }
+                }
+
                 adapter.ProcessOnce();
                 var snapshot = adapter.Snapshot();
                 active = publisher.ObserveActiveControl();
@@ -297,8 +327,8 @@ internal static class ProductionProjectServiceHost
             result.Published
                 ? publisher.ObserveActiveControl()?.DatabaseBytes ?? 0
                 : 0,
-            result.FailureCode ?? string.Empty,
-            BoundMessage(result.FailureMessage));
+            disposition == "failed" ? result.FailureCode ?? string.Empty : string.Empty,
+            disposition == "failed" ? BoundMessage(result.FailureMessage) : string.Empty);
     }
 
     private static string BoundMessage(string? value)
@@ -344,7 +374,7 @@ internal static class ProductionIndexJob
         var workerPaths = new IndexWorkerPaths(paths, jobId);
         if (File.Exists(workerPaths.ResultPath))
         {
-            return IndexWorkerProtocol.ReadResult(paths, workerPaths.ResultPath);
+            return ReadRecoveredResult(paths, configuration, commandId).Result;
         }
 
         if (File.Exists(workerPaths.RequestPath))
@@ -404,6 +434,87 @@ internal static class ProductionIndexJob
         return await new IndexWorkerLauncher(paths, assemblyPath)
             .ExecuteAsync(request, cancellationToken)
             .ConfigureAwait(false);
+    }
+
+    public static RecoveredIndexWorkerResult ReadRecoveredResult(
+        ProjectServicePaths paths,
+        ExternalProjectConfiguration configuration,
+        string commandId)
+    {
+        ArgumentNullException.ThrowIfNull(paths);
+        ArgumentNullException.ThrowIfNull(configuration);
+        ExternalControlProtocol.RequireUuidV4(commandId, nameof(commandId));
+        configuration.Validate(paths.ProjectRoot);
+        var jobId = "job-" + Guid.Parse(commandId).ToString("N");
+        var workerPaths = new IndexWorkerPaths(paths, jobId);
+        if (!File.Exists(workerPaths.RequestPath) || !File.Exists(workerPaths.ResultPath))
+        {
+            throw new ProjectServiceContractException(
+                "index_worker_recovery_incomplete",
+                "Recovered Index Worker control state requires both request and terminal result.");
+        }
+
+        var request = IndexWorkerProtocol.ReadRequest(paths, workerPaths.RequestPath);
+        var result = IndexWorkerProtocol.ReadResult(paths, workerPaths.ResultPath);
+        if (request.JobId != jobId || result.JobId != jobId ||
+            result.Generation != request.Generation ||
+            request.AttemptSettings.ProjectId != configuration.ProjectId ||
+            result.ManifestRecordCount != request.ManifestReceipt.RecordCount ||
+            result.IndexedRecordCount != request.ManifestReceipt.IndexedRecordCount ||
+            result.ProcessedRecordCount > result.ManifestRecordCount)
+        {
+            throw new ProjectServiceContractException(
+                "index_worker_recovery_identity_mismatch",
+                "Recovered Index Worker request or result does not belong to the claimed command.");
+        }
+
+        var manifest = ReconcileManifestStore.Open(
+            paths,
+            request.ManifestDescriptorPath,
+            ManifestOptions);
+        if (manifest.Descriptor.Scope.SettingsHash != configuration.ConfigurationHash ||
+            request.ManifestReceipt.ScopeHash !=
+                ManifestInvariant.ComputeScopeHash(manifest.Descriptor.Scope) ||
+            request.ManifestReceipt.DescriptorSha256 !=
+                IndexWorkerProtocol.ComputeSha256(manifest.DescriptorPath) ||
+            request.ManifestReceipt.RecordCount != manifest.Descriptor.RecordCount ||
+            request.ManifestReceipt.IndexedRecordCount != manifest.Descriptor.IndexedRecordCount)
+        {
+            throw new ProjectServiceContractException(
+                "index_worker_recovery_configuration_mismatch",
+                "Recovered Index Worker input does not match the current project configuration.");
+        }
+
+        result.DocumentRangeV4.ValidateAgainst(request.AttemptSettings);
+        if (ObserveExecutionProfile(paths) != request.ExecutionProfile)
+        {
+            throw new ProjectServiceContractException(
+                "index_worker_recovery_profile_mismatch",
+                "Recovered Index Worker request does not match the active execution profile.");
+        }
+
+        var active = new Aggregator.ImmutableGenerationPublisher(
+            paths.RunRoot,
+            workerPaths.PublicationRoot).ObserveActiveControl();
+        if (result.State == IndexWorkerTerminalState.Published)
+        {
+            if (result.ActiveGenerationAfter != result.Generation ||
+                active?.Generation != result.Generation ||
+                active.CandidateStatus != result.CandidateStatus)
+            {
+                throw new ProjectServiceContractException(
+                    "index_worker_recovery_publication_mismatch",
+                    "Recovered published result does not match the active immutable generation.");
+            }
+        }
+        else if (active?.Generation != result.ActiveGenerationAfter)
+        {
+            throw new ProjectServiceContractException(
+                "index_worker_recovery_active_mismatch",
+                "Recovered terminal result does not preserve the observed active generation.");
+        }
+
+        return new RecoveredIndexWorkerResult(request, result, active?.DatabaseBytes ?? 0);
     }
 
     public static IndexWorkerResult Failed(string code, string message, bool cancelled)
@@ -894,6 +1005,11 @@ internal static class ProductionManifestScanner
         ManifestFileFingerprint Fingerprint,
         string ResourceClass);
 }
+
+internal sealed record RecoveredIndexWorkerResult(
+    IndexWorkerRequest Request,
+    IndexWorkerResult Result,
+    long ActiveDatabaseBytes);
 
 internal sealed class ProductionExcludeMatcher
 {

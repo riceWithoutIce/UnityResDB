@@ -114,6 +114,29 @@ namespace RiceWithoutIce.UnityResDB.Editor
             }
         }
 
+        public string GetClaimPath(UnityResDBExternalCommandSlot slot)
+        {
+            switch (slot)
+            {
+                case UnityResDBExternalCommandSlot.Index:
+                    return UnityResDBAtomicFile.RequireUnder(
+                        ResDbRoot,
+                        Path.Combine(ClaimsRoot, "index.claim.json"),
+                        "external index claim");
+                case UnityResDBExternalCommandSlot.RunControl:
+                    return UnityResDBAtomicFile.RequireUnder(
+                        ResDbRoot,
+                        Path.Combine(ClaimsRoot, "run-control.claim.json"),
+                        "external run-control claim");
+                case UnityResDBExternalCommandSlot.Cancel:
+                    return UnityResDBAtomicFile.RequireUnder(
+                        ResDbRoot,
+                        Path.Combine(ClaimsRoot, "cancel.claim.json"),
+                        "external cancel claim");
+                default: throw new ArgumentOutOfRangeException(nameof(slot));
+            }
+        }
+
         public void RequireSafe(string path, string description)
         {
             UnityResDBAtomicFile.RequireUnder(ResDbRoot, path, description);
@@ -322,6 +345,32 @@ namespace RiceWithoutIce.UnityResDB.Editor
                 UnityResDBProductionExecutionProfileActivationRequest.ParseCanonical,
                 out request,
                 out error);
+        }
+
+        public bool TryReadClaim(
+            UnityResDBExternalCommandSlot slot,
+            out UnityResDBExternalCommand command,
+            out string error)
+        {
+            var found = TryRead(
+                paths.GetClaimPath(slot),
+                "external " + slot + " claim",
+                UnityResDBExternalCommand.ParseCanonical,
+                out command,
+                out error);
+            if (!found || command == null || !string.IsNullOrEmpty(error))
+            {
+                return found;
+            }
+
+            if (command.Slot == slot)
+            {
+                return true;
+            }
+
+            command = null;
+            error = "External " + slot + " claim contains a command for a different fixed slot.";
+            return false;
         }
 
         public bool TryReadProfileActivationClaim(

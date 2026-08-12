@@ -8,6 +8,32 @@ using System.Text.RegularExpressions;
 
 namespace Rice.UnityResDB.ProjectService;
 
+internal interface IExternalControlAtomicReplace
+{
+    void Replace(string sourcePath, string destinationPath);
+
+    void WaitBeforeRetry(int attempt);
+}
+
+internal sealed class SystemExternalControlAtomicReplace : IExternalControlAtomicReplace
+{
+    public static readonly SystemExternalControlAtomicReplace Instance = new();
+
+    private SystemExternalControlAtomicReplace()
+    {
+    }
+
+    public void Replace(string sourcePath, string destinationPath)
+    {
+        File.Replace(sourcePath, destinationPath, null);
+    }
+
+    public void WaitBeforeRetry(int attempt)
+    {
+        Thread.Sleep(ExternalControlProtocol.AtomicReplaceRetryDelayMilliseconds);
+    }
+}
+
 internal enum ExternalCommandSlot
 {
     Index,
@@ -27,6 +53,10 @@ internal static partial class ExternalControlProtocol
     public const string LimitsProfile = "acceptance_pending";
     public const int MaximumControlBytes = 64 * 1024;
     public const long MaximumSafeInteger = 9_007_199_254_740_991L;
+    internal const int MaximumAtomicReplaceAttempts = 41;
+    internal const int AtomicReplaceRetryDelayMilliseconds = 5;
+    private const int WindowsSharingViolation = 32;
+    private const int WindowsLockViolation = 33;
 
     public static readonly string[] RequiredProviders =
     {
@@ -115,7 +145,8 @@ internal static partial class ExternalControlProtocol
         ExternalControlPaths paths,
         string path,
         T value,
-        bool replace)
+        bool replace,
+        IExternalControlAtomicReplace? atomicReplace = null)
     {
         ArgumentNullException.ThrowIfNull(paths);
         var fullPath = paths.RequireOwned(path, "external control output");
@@ -151,7 +182,10 @@ internal static partial class ExternalControlProtocol
                         "Create-new external control output already exists.");
                 }
 
-                File.Replace(temporaryPath, fullPath, null);
+                ReplaceWithSharingRetry(
+                    temporaryPath,
+                    fullPath,
+                    atomicReplace ?? SystemExternalControlAtomicReplace.Instance);
             }
             else
             {
@@ -165,6 +199,33 @@ internal static partial class ExternalControlProtocol
                 File.Delete(temporaryPath);
             }
         }
+    }
+
+    private static void ReplaceWithSharingRetry(
+        string sourcePath,
+        string destinationPath,
+        IExternalControlAtomicReplace atomicReplace)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                atomicReplace.Replace(sourcePath, destinationPath);
+                return;
+            }
+            catch (IOException exception) when (
+                attempt < MaximumAtomicReplaceAttempts &&
+                IsWindowsSharingOrLockViolation(exception))
+            {
+                atomicReplace.WaitBeforeRetry(attempt);
+            }
+        }
+    }
+
+    private static bool IsWindowsSharingOrLockViolation(IOException exception)
+    {
+        var nativeError = exception.HResult & 0xFFFF;
+        return nativeError is WindowsSharingViolation or WindowsLockViolation;
     }
 
     public static string ComputeInstanceId(string projectRoot, string projectId)

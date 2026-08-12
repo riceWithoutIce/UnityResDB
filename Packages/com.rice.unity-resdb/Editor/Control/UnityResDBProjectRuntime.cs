@@ -111,10 +111,12 @@ namespace RiceWithoutIce.UnityResDB.Editor
 
         public static bool ShouldStartService(
             bool hasPendingIndexRequest,
+            bool hasClaimedIndex,
             bool hasPendingProfileActivation,
             bool hasActiveGeneration)
         {
             return hasPendingIndexRequest ||
+                hasClaimedIndex ||
                 hasPendingProfileActivation ||
                 hasActiveGeneration;
         }

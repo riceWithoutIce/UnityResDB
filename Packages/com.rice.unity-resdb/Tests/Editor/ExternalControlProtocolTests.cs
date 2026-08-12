@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Text;
 using NUnit.Framework;
 using UnityEngine;
 
@@ -197,6 +198,70 @@ namespace RiceWithoutIce.UnityResDB.Editor.Tests
             Assert.That(
                 parsed.Authority,
                 Is.EqualTo(UnityResDBExternalControlProtocol.CommandAuthority));
+        }
+
+        [Test]
+        public void IndexClaimReadIsCanonicalProjectBoundAndReadOnly()
+        {
+            var configuration = Initialize();
+            var command = store.Enqueue(
+                UnityResDBExternalCommandKind.FullIndex,
+                Application.unityVersion,
+                new DateTime(2026, 7, 27, 8, 31, 0, DateTimeKind.Utc));
+            var claimPath = store.Paths.GetClaimPath(UnityResDBExternalCommandSlot.Index);
+            Directory.CreateDirectory(Path.GetDirectoryName(claimPath));
+            File.Move(store.Paths.IndexRequestPath, claimPath);
+            var original = File.ReadAllBytes(claimPath);
+
+            Assert.That(
+                store.TryReadClaim(
+                    UnityResDBExternalCommandSlot.Index,
+                    out var claim,
+                    out var error),
+                Is.True,
+                error);
+            Assert.That(claim.CommandId, Is.EqualTo(command.CommandId));
+            Assert.That(claim.Matches(configuration), Is.True);
+            CollectionAssert.AreEqual(original, File.ReadAllBytes(claimPath));
+
+            var foreign = Encoding.UTF8.GetString(original).Replace(
+                configuration.ProjectId,
+                "84224f24-e03a-42ed-9705-d236456575ca");
+            File.WriteAllText(claimPath, foreign, new UTF8Encoding(false));
+            Assert.That(
+                store.TryReadClaim(
+                    UnityResDBExternalCommandSlot.Index,
+                    out var mismatched,
+                    out var mismatchError),
+                Is.True,
+                mismatchError);
+            Assert.That(mismatched.Matches(configuration), Is.False);
+        }
+
+        [Test]
+        public void IndexClaimReadRejectsWrongSlotWithoutChangingBytes()
+        {
+            Initialize();
+            store.Enqueue(
+                UnityResDBExternalCommandKind.Pause,
+                Application.unityVersion,
+                new DateTime(2026, 7, 27, 8, 32, 0, DateTimeKind.Utc));
+            var requestPath = store.Paths.GetRequestPath(
+                UnityResDBExternalCommandSlot.RunControl);
+            var claimPath = store.Paths.GetClaimPath(UnityResDBExternalCommandSlot.Index);
+            Directory.CreateDirectory(Path.GetDirectoryName(claimPath));
+            File.Move(requestPath, claimPath);
+            var original = File.ReadAllBytes(claimPath);
+
+            Assert.That(
+                store.TryReadClaim(
+                    UnityResDBExternalCommandSlot.Index,
+                    out var claim,
+                    out var error),
+                Is.False);
+            Assert.That(claim, Is.Null);
+            Assert.That(error, Does.Contain("different fixed slot"));
+            CollectionAssert.AreEqual(original, File.ReadAllBytes(claimPath));
         }
 
         [Test]

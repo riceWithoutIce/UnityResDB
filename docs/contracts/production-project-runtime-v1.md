@@ -64,7 +64,13 @@ After configuration exists, the Editor supervisor may start the Project
 Service only when either:
 
 - one explicit index request is pending; or
+- one canonical project/configuration-bound index claim remains; or
+- one production profile request or claim is pending; or
 - one complete external active generation already exists.
+
+Malformed, noncanonical, foreign, or configuration-drifted claims fail closed
+with a visible `Index claim invalid` supervisor state; they do not satisfy the
+start gate.
 
 The supervisor polls with bounded project-local file and process-identity reads.
 It never scans Assets, waits for service work, opens SQLite, or calls
@@ -93,6 +99,13 @@ single Aggregator reader, and single SQLite writer. Publication switches an
 immutable generation only after the complete result validates. Failure,
 cancellation, hard pressure, or a duplicate GUID preserves the previous active
 generation.
+
+If a terminal result was atomically published before acknowledgement completed,
+host restart reuses that same result and never starts another Worker. Recovery
+requires the deterministic command/job mapping, request/result generation,
+Manifest/configuration identity, terminal publication state, and current active
+generation to agree. The host durably publishes the matching terminal ack and
+status before retiring the claim, so repeated restart is idempotent.
 
 After the explicit first full index exists, the host creates at most 16
 recursive root Watchers with 16 KiB buffers. Their callbacks retain at most 128

@@ -118,8 +118,11 @@ The Window refreshes this small control state no more than twice per second. It
 does not enumerate source roots or wait for service progress. Background
 Editor-open start remains ineligible until one complete active generation
 exists. A valid explicit index request or production-profile activation request
-or claim may independently start the Supervisor; damaged or foreign control
-state cannot.
+or claim may independently start the Supervisor. A valid project-bound Index
+claim also starts the Supervisor so an already persisted terminal Worker result
+can finish acknowledgement and status convergence. Damaged, foreign, or
+configuration-drifted request/claim state fails closed with a locatable
+supervisor error and cannot start the service.
 
 ## Legacy separation
 
@@ -145,6 +148,8 @@ hooks, or user-level Codex configuration.
   disable or reject profile submission without overwriting control state;
 - the Window never writes the Service-owned active profile binding;
 - valid profile request/claim state satisfies the bounded Supervisor start gate;
+- a valid Index claim independently satisfies the start gate while an invalid or
+  mismatched claim fails closed;
 - status reads are bounded, read-only, canonical, and project-bound; and
 - all generated files remain under the selected project's `Library/ResDB`.
 

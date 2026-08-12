@@ -75,9 +75,27 @@ namespace RiceWithoutIce.UnityResDB.Editor
                 UnityResDBExternalCommandSlot.Index,
                 out var pendingIndex,
                 out var pendingError) && pendingIndex != null;
-            if (!string.IsNullOrEmpty(pendingError))
+            if (!string.IsNullOrEmpty(pendingError) ||
+                (hasPendingIndex && !pendingIndex.Matches(configuration)))
             {
-                SetState("Index request invalid", pendingError);
+                SetState(
+                    "Index request invalid",
+                    pendingError ??
+                    "Index request does not match the active project configuration.");
+                return;
+            }
+
+            var hasClaimedIndex = ControlStore.TryReadClaim(
+                UnityResDBExternalCommandSlot.Index,
+                out var claimedIndex,
+                out var claimedError) && claimedIndex != null;
+            if (!string.IsNullOrEmpty(claimedError) ||
+                (hasClaimedIndex && !claimedIndex.Matches(configuration)))
+            {
+                SetState(
+                    "Index claim invalid",
+                    claimedError ??
+                    "Index claim does not match the active project configuration.");
                 return;
             }
 
@@ -115,6 +133,7 @@ namespace RiceWithoutIce.UnityResDB.Editor
                     UnityResDBProjectRuntime.GetActiveGenerationPath(ProjectRoot)));
             if (!UnityResDBProjectRuntime.ShouldStartService(
                     hasPendingIndex,
+                    hasClaimedIndex,
                     hasPendingProfileActivation,
                     hasActiveGeneration))
             {

@@ -126,6 +126,22 @@ semantics validate before lifecycle state changes. A published result must name
 one UUID-v4 generation; failed work requires a bounded error code and message;
 cancelled work cannot publish a generation.
 
+A restart treats a canonical Index claim as pending control-plane work. Before
+starting any Worker, the host derives the claim's deterministic job ID and, when
+the terminal result already exists, strictly reopens the persisted request,
+Manifest receipt, result, current configuration identity, and active generation.
+Any mismatch fails closed without replacing the result, acknowledgement, or
+claim. A valid recovered result maps uniformly to `published`, `failed`, or
+`cancelled`; cancelled acknowledgements contain no error fields.
+
+Terminal convergence is ordered: first publish the canonical acknowledgement,
+then publish terminal service status, then delete the still-matching claim.
+Consequently a process exit after either durable publication is idempotently
+recoverable. An existing same-command acknowledgement is accepted only when its
+terminal disposition and error fields match the recovered result. An older or
+different acknowledgement is atomically replaced and never causes the claim to
+be discarded before status convergence.
+
 ## Close and drain
 
 - Editor close while idle changes the coordinator to `stopped` immediately.
@@ -147,6 +163,12 @@ active generation, first-full gate, pause/dirty state, progress, Asset/edge
 counts, elapsed and CPU milliseconds, Working Set, database bytes, last error,
 and update time.
 
+Acknowledgement and status replacement retain durable temporary writes,
+`Flush(true)`, same-volume atomic replace, and path containment. Windows sharing
+violation 32 and lock violation 33 receive a bounded 41-attempt retry with a
+5 ms delay; budget exhaustion and every other I/O error fail closed. Writes for
+one operation remain serialized by the service loop.
+
 Status is observational. Reading it from the Unity Window cannot start, repair,
 refresh, reconcile, migrate, compact, or wait for work. Invalid or oversized
 status remains read-only and fails closed.
@@ -158,6 +180,13 @@ status remains read-only and fails closed.
 - three fixed request/claim/ack slots remain bounded;
 - claim is atomic and an existing claim is recovered without duplication;
 - ack-before-claim-delete crash recovery prevents repeat execution;
+- terminal request/result recovery validates claim, job, generation,
+  configuration, Manifest, and active-generation identity without starting a
+  second Worker;
+- published, failed, and cancelled recovery converges acknowledgement, status,
+  and claim deletion idempotently;
+- sharing/lock replacement retry succeeds within budget and fails closed on
+  exhaustion or unrelated I/O;
 - wrong-slot and foreign requests remain unchanged and unclaimed;
 - Editor open cannot start the first full index;
 - visible first full enables later automatic Editor-open start;

@@ -6,12 +6,15 @@ namespace Rice.UnityResDB.ProjectService;
 internal sealed class ExternalControlStore
 {
     private readonly ProjectServicePaths projectPaths;
+    private readonly IExternalControlAtomicReplace atomicReplace;
 
     public ExternalControlStore(
         ProjectServicePaths projectPaths,
-        string? controlRootOverride = null)
+        string? controlRootOverride = null,
+        IExternalControlAtomicReplace? atomicReplace = null)
     {
         this.projectPaths = projectPaths ?? throw new ArgumentNullException(nameof(projectPaths));
+        this.atomicReplace = atomicReplace ?? SystemExternalControlAtomicReplace.Instance;
         Paths = new ExternalControlPaths(projectPaths, controlRootOverride);
     }
 
@@ -52,7 +55,8 @@ internal sealed class ExternalControlStore
         {
             var claim = ReadCommand(slot, claimPath, "external command claim", configuration);
             var ack = ReadAck(slot, configuration);
-            if (ack != null && ack.CommandId == claim.CommandId)
+            if (slot != ExternalCommandSlot.Index &&
+                ack != null && ack.CommandId == claim.CommandId)
             {
                 DeleteClaim(claimPath);
             }
@@ -119,6 +123,24 @@ internal sealed class ExternalControlStore
         string errorCode = "",
         string errorMessage = "")
     {
+        var ack = PublishClaimAck(
+            command,
+            configuration,
+            disposition,
+            completedUtc,
+            errorCode,
+            errorMessage);
+        RetireClaim(command, configuration, ack);
+    }
+
+    public ExternalCommandAck PublishClaimAck(
+        ExternalEditorCommand command,
+        ExternalProjectConfiguration configuration,
+        string disposition,
+        DateTimeOffset completedUtc,
+        string errorCode = "",
+        string errorMessage = "")
+    {
         ArgumentNullException.ThrowIfNull(command);
         command.Validate(configuration);
         var claimPath = Paths.GetClaimPath(command.Slot);
@@ -154,11 +176,66 @@ internal sealed class ExternalControlStore
             configuration.PackageVersion,
             configuration.ProjectId);
         ack.Validate(configuration);
+        var existingAck = ReadAck(command.Slot, configuration);
+        if (existingAck != null && existingAck.CommandId == command.CommandId)
+        {
+            if (!AckMatchesTerminal(existingAck, ack))
+            {
+                throw new ProjectServiceContractException(
+                    "external_command_ack_drift",
+                    "The existing acknowledgement disagrees with the recovered terminal result.");
+            }
+
+            return existingAck;
+        }
+
         ExternalControlProtocol.WriteCanonical(
             Paths,
             Paths.GetAckPath(command.Slot),
             ack,
-            replace: true);
+            replace: true,
+            atomicReplace);
+        return ack;
+    }
+
+    public void RetireClaim(
+        ExternalEditorCommand command,
+        ExternalProjectConfiguration configuration,
+        ExternalCommandAck expectedAck)
+    {
+        ArgumentNullException.ThrowIfNull(command);
+        ArgumentNullException.ThrowIfNull(expectedAck);
+        command.Validate(configuration);
+        expectedAck.Validate(configuration);
+        var claimPath = Paths.GetClaimPath(command.Slot);
+        if (!File.Exists(claimPath))
+        {
+            return;
+        }
+
+        var persisted = ReadCommand(
+            command.Slot,
+            claimPath,
+            "external command claim",
+            configuration);
+        if (persisted.CommandId != command.CommandId)
+        {
+            throw new ProjectServiceContractException(
+                "external_command_claim_drift",
+                "The external command claim identity changed before retirement.");
+        }
+
+        var persistedAck = ReadAck(command.Slot, configuration)
+            ?? throw new ProjectServiceContractException(
+                "external_command_ack_missing",
+                "The durable acknowledgement is missing before claim retirement.");
+        if (!AckMatchesTerminal(persistedAck, expectedAck))
+        {
+            throw new ProjectServiceContractException(
+                "external_command_ack_drift",
+                "The durable acknowledgement changed before claim retirement.");
+        }
+
         DeleteClaim(claimPath);
     }
 
@@ -197,7 +274,8 @@ internal sealed class ExternalControlStore
             Paths,
             Paths.ServiceStatusPath,
             status,
-            replace: true);
+            replace: true,
+            atomicReplace);
     }
 
     public ExternalServiceStatus? ReadStatus(
@@ -243,6 +321,21 @@ internal sealed class ExternalControlStore
         {
             File.Delete(fullPath);
         }
+    }
+
+    private static bool AckMatchesTerminal(
+        ExternalCommandAck existing,
+        ExternalCommandAck expected)
+    {
+        return existing.Command == expected.Command &&
+            existing.CommandId == expected.CommandId &&
+            existing.ConfigHash == expected.ConfigHash &&
+            existing.Disposition == expected.Disposition &&
+            existing.ErrorCode == expected.ErrorCode &&
+            existing.ErrorMessage == expected.ErrorMessage &&
+            existing.InstanceId == expected.InstanceId &&
+            existing.PackageVersion == expected.PackageVersion &&
+            existing.ProjectId == expected.ProjectId;
     }
 }
 
@@ -350,6 +443,107 @@ internal sealed class ExternalProjectServiceAdapter
 
     public ExternalProjectConfiguration Configuration => configuration;
 
+    public bool TryRecoverTerminalIndex(RecoveredIndexWorkerResult recovered)
+    {
+        ArgumentNullException.ThrowIfNull(recovered);
+        if (activeInternalJobId != null)
+        {
+            return false;
+        }
+
+        var claim = store.PeekCommand(ExternalCommandSlot.Index, configuration);
+        if (claim == null)
+        {
+            return false;
+        }
+
+        var expectedJobId = "job-" + Guid.Parse(claim.CommandId).ToString("N");
+        if (recovered.Request.JobId != expectedJobId ||
+            recovered.Result.JobId != expectedJobId ||
+            recovered.Request.Generation != recovered.Result.Generation)
+        {
+            throw new ProjectServiceContractException(
+                "external_index_recovery_identity_mismatch",
+                "Recovered Index Worker controls do not belong to the current claim.");
+        }
+
+        if (activeIndexCommand != null)
+        {
+            if (activeIndexCommand.CommandId != claim.CommandId)
+            {
+                throw new ProjectServiceContractException(
+                    "external_index_recovery_claim_drift",
+                    "The admitted index command differs from the recovered claim.");
+            }
+        }
+        else
+        {
+            var snapshot = coordinator.Snapshot();
+            if (snapshot.Phase == ServicePhase.Stopped && !editorClosing)
+            {
+                coordinator.TryStart(ServiceStartOrigin.UnityWindow);
+                snapshot = coordinator.Snapshot();
+            }
+
+            if (snapshot.Phase != ServicePhase.Idle || snapshot.Paused)
+            {
+                throw new ProjectServiceContractException(
+                    "external_index_recovery_not_admitted",
+                    "The current Project Service state cannot recover the claimed terminal result.");
+            }
+
+            var kind = claim.Command switch
+            {
+                "full_index" => snapshot.HasCompleteActiveIndex
+                    ? IndexJobKind.ManualFull
+                    : IndexJobKind.FirstFull,
+                "incremental_index" => IndexJobKind.Incremental,
+                _ => throw new ProjectServiceContractException(
+                    "external_command_unsupported",
+                    "Unsupported external index command.")
+            };
+            if (coordinator.RequestIndex(kind, IndexRequestOrigin.UnityWindow) !=
+                IndexRequestDisposition.Started)
+            {
+                throw new ProjectServiceContractException(
+                    "external_index_recovery_not_admitted",
+                    "The current Project Service state rejected the claimed terminal result.");
+            }
+
+            activeIndexCommand = claim;
+        }
+
+        workerPhase = "recovering";
+        CompleteActiveIndex(
+            recovered.Result.State switch
+            {
+                IndexWorkerTerminalState.Published => "published",
+                IndexWorkerTerminalState.Cancelled => "cancelled",
+                _ => "failed"
+            },
+            recovered.Result.Published ? recovered.Result.Generation : null,
+            recovered.Result.ProcessedRecordCount,
+            recovered.Result.ManifestRecordCount,
+            recovered.Result.IdentityCount,
+            recovered.Result.FactCount,
+            recovered.Result.Published ? recovered.ActiveDatabaseBytes : 0,
+            recovered.Result.State == IndexWorkerTerminalState.Failed
+                ? recovered.Result.FailureCode ?? string.Empty
+                : string.Empty,
+            recovered.Result.State == IndexWorkerTerminalState.Failed
+                ? BoundStatusError(recovered.Result.FailureMessage ?? string.Empty)
+                : string.Empty);
+        return true;
+    }
+
+    public void PublishRecoveryFailure(ProjectServiceContractException exception)
+    {
+        ArgumentNullException.ThrowIfNull(exception);
+        lastError = BoundStatusError(exception.Code + ": " + exception.Message);
+        workerPhase = "failed";
+        PublishStatus(forceFailed: true);
+    }
+
     public bool ProcessOnce()
     {
         lastError = "";
@@ -418,12 +612,14 @@ internal sealed class ExternalProjectServiceAdapter
         }
 
         var completionUtc = clock.UtcNow;
-        if (activeIndexCommand != null)
+        var completedCommand = activeIndexCommand;
+        ExternalCommandAck? durableAck = null;
+        if (completedCommand != null)
         {
             var validationAck = new ExternalCommandAck(
                 ExternalControlProtocol.AckSchema,
-                activeIndexCommand.Command,
-                activeIndexCommand.CommandId,
+                completedCommand.Command,
+                completedCommand.CommandId,
                 ExternalControlProtocol.FormatUtc(completionUtc),
                 configuration.ConfigurationHash,
                 disposition,
@@ -433,8 +629,8 @@ internal sealed class ExternalProjectServiceAdapter
                 configuration.PackageVersion,
                 configuration.ProjectId);
             validationAck.Validate(configuration);
-            store.CompleteClaim(
-                activeIndexCommand,
+            durableAck = store.PublishClaimAck(
+                completedCommand,
                 configuration,
                 disposition,
                 completionUtc,
@@ -473,6 +669,10 @@ internal sealed class ExternalProjectServiceAdapter
         activeIndexCommand = null;
         activeInternalJobId = null;
         PublishStatus(forceFailed: disposition == "failed");
+        if (completedCommand != null && durableAck != null)
+        {
+            store.RetireClaim(completedCommand, configuration, durableAck);
+        }
     }
 
     public IndexRequestDisposition SignalAutomaticMaintenance()

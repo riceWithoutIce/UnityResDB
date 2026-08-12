@@ -134,10 +134,47 @@ internal static class ProductionHostContractTests
 
             var activated = ActivateDevelopmentExecutionProfile();
 
+            var commandId = Guid.NewGuid().ToString("D");
+            var command = new ExternalEditorCommand(
+                ExternalControlProtocol.CommandAuthority,
+                "full_index",
+                commandId,
+                ExternalControlProtocol.CommandSchema,
+                configuration.ConfigurationHash,
+                ExternalControlProtocol.FormatUtc(DateTimeOffset.UtcNow),
+                configuration.InstanceId,
+                configuration.PackageVersion,
+                configuration.ProjectId);
+            ExternalControlProtocol.WriteCanonical(
+                store.Paths,
+                store.Paths.GetRequestPath(ExternalCommandSlot.Index),
+                command,
+                replace: false);
+            _ = store.TryClaim(ExternalCommandSlot.Index, configuration)
+                ?? throw new InvalidOperationException("Production recovery fixture lost its claim.");
+            var previous = command with { CommandId = Guid.NewGuid().ToString("D") };
+            var previousAck = new ExternalCommandAck(
+                ExternalControlProtocol.AckSchema,
+                previous.Command,
+                previous.CommandId,
+                ExternalControlProtocol.FormatUtc(DateTimeOffset.UtcNow),
+                configuration.ConfigurationHash,
+                "published",
+                "",
+                "",
+                configuration.InstanceId,
+                configuration.PackageVersion,
+                configuration.ProjectId);
+            ExternalControlProtocol.WriteCanonical(
+                store.Paths,
+                store.Paths.GetAckPath(ExternalCommandSlot.Index),
+                previousAck,
+                replace: false);
+
             var result = ProductionIndexJob.RunAsync(
                     paths,
                     configuration,
-                    Guid.NewGuid().ToString("D"),
+                    commandId,
                     IndexJobKind.FirstFull,
                     typeof(Program).Assembly.Location,
                     CancellationToken.None)
@@ -160,6 +197,32 @@ internal static class ProductionHostContractTests
                 request.ExecutionProfile.ActivationEpoch == 1 &&
                 request.Limits == registered.Limits,
                 "Production request did not pin the active package execution profile.");
+            var recovered = ProductionIndexJob.RunAsync(
+                    paths,
+                    configuration,
+                    commandId,
+                    IndexJobKind.FirstFull,
+                    Path.Combine(projectRoot, "missing-worker.exe"),
+                    CancellationToken.None)
+                .GetAwaiter()
+                .GetResult();
+            Require(
+                JsonSerializer.Serialize(recovered) == JsonSerializer.Serialize(result),
+                "Persisted terminal result recovery attempted to start another Worker.");
+            var adapter = new ExternalProjectServiceAdapter(store, result.Generation);
+            Require(
+                adapter.TryRecoverTerminalIndex(
+                    ProductionIndexJob.ReadRecoveredResult(paths, configuration, commandId)),
+                "Persisted terminal result was not recovered through the claimed command.");
+            var recoveredAck = store.ReadAck(ExternalCommandSlot.Index, configuration);
+            var recoveredStatus = store.ReadStatus(configuration);
+            Require(
+                recoveredAck?.CommandId == commandId &&
+                recoveredAck.Disposition == "published" &&
+                recoveredStatus?.WorkerPhase == "complete" &&
+                recoveredStatus.ActiveGeneration == result.Generation &&
+                !File.Exists(store.Paths.GetClaimPath(ExternalCommandSlot.Index)),
+                "Recovered result did not replace old ack, converge status, and retire its claim.");
             activeGeneration = result.Generation;
         }
 
