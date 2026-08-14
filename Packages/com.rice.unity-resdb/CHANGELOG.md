@@ -12,6 +12,7 @@
 - Preserve monotonic partial Worker and Aggregator metrics in failed and cancelled results, and add unit-explicit Stable Reader, ordinary Provider execution/source/bridge, all runtime SQLite writer transaction, and heartbeat performance observations in result v3.
 - Coalesce same-phase Worker heartbeat progress in memory while retaining periodic and transition-triggered durable status publication.
 - Batch currently available Aggregator messages into bounded SQLite transactions while preserving message order, attempt atomicity, cancellation rollback, and logical-operation versus physical-commit metrics.
+- Separate the Stable Reader production class library from its executable discovery, fixture, report, options, and CLI validation harness while retaining the production assembly identity.
 - Add the explicit Project Control Window with project-bound initialization, three fixed nonblocking command slots, bounded read-only service status, and strict separation from the legacy AssetDatabase producer.
 - Add the isolated Project Service control adapter with Unity Editor session identity, atomic fixed-slot claim/ack recovery, explicit first-full/manual control dispatch, PID/start-time close detection, idle stop, busy draining, and bounded canonical status publication.
 - Add the isolated project Query Manager with one bounded queue, database worker and validated read-only SQLite connection, immutable-generation replacement pinning, current-user named-pipe transport, and batch-first query dispatch.

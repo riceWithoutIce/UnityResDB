@@ -89,6 +89,20 @@ foreach ($required in @(
     }
 }
 
+$stableReaderRuntimeAssemblies = @(
+    Get-ChildItem -LiteralPath $RuntimeRoot -Recurse -File -Filter (
+        'UnityResDB.StableReader.Poc.dll'))
+if ($stableReaderRuntimeAssemblies.Count -ne 1) {
+    throw "Expected exactly one Stable Reader production assembly, found $($stableReaderRuntimeAssemblies.Count)."
+}
+
+$stableReaderHarnessArtifacts = @(
+    Get-ChildItem -LiteralPath $RuntimeRoot -Recurse -File |
+        Where-Object { $_.Name -like 'UnityResDB.StableReader.Harness*' })
+if ($stableReaderHarnessArtifacts.Count -ne 0) {
+    throw "Production distribution contains Stable Reader validation harness artifacts."
+}
+
 $runtimeConfigPath = Join-Path $RuntimeRoot 'UnityResDB.Sidecar.runtimeconfig.json'
 if (-not (Test-Path -LiteralPath $runtimeConfigPath -PathType Leaf)) {
     throw "Runtime config is missing: $runtimeConfigPath"

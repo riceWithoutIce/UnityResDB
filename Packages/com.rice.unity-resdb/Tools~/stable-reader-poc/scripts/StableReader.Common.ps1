@@ -5,8 +5,10 @@ $script:StableReaderToolRoot = [System.IO.Path]::GetFullPath((Join-Path $PSScrip
 $script:StableReaderRepositoryRoot = [System.IO.Path]::GetFullPath(
     (Join-Path $script:StableReaderToolRoot '..\..\..\..'))
 $script:StableReaderProjectRoot = Join-Path $script:StableReaderRepositoryRoot 'FixtureProject'
-$script:StableReaderProject = Join-Path $script:StableReaderToolRoot (
+$script:StableReaderRuntimeProject = Join-Path $script:StableReaderToolRoot (
     'src\UnityResDB.StableReader.Poc\UnityResDB.StableReader.Poc.csproj')
+$script:StableReaderHarnessProject = Join-Path $script:StableReaderToolRoot (
+    'src\UnityResDB.StableReader.Harness\UnityResDB.StableReader.Harness.csproj')
 $script:StableReaderNuGetConfig = Join-Path $script:StableReaderToolRoot 'NuGet.config'
 $script:StableReaderExpectedSdk = '10.0.300'
 

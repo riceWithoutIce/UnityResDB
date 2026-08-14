@@ -36,7 +36,7 @@ Remove-StableReaderOwnedDirectory -Path $state.Layout.RuntimeRoot
 New-Item -ItemType Directory -Force -Path $state.Layout.RuntimeRoot | Out-Null
 Invoke-StableReaderDotNet -Arguments @(
     'publish',
-    $script:StableReaderProject,
+    $script:StableReaderHarnessProject,
     '--configuration', 'Release',
     '--runtime', 'win-x64',
     '--self-contained', 'false',
@@ -45,9 +45,19 @@ Invoke-StableReaderDotNet -Arguments @(
     "-p:StableReaderArtifactsRoot=$($state.Layout.ArtifactsRoot)"
 ) -ToolchainState $state
 
-$executable = Join-Path $state.Layout.RuntimeRoot 'UnityResDB.StableReader.Poc.exe'
+$executable = Join-Path $state.Layout.RuntimeRoot 'UnityResDB.StableReader.Harness.exe'
 if (-not (Test-Path -LiteralPath $executable -PathType Leaf)) {
-    throw "Stable Reader executable is missing: $executable"
+    throw "Stable Reader validation harness is missing: $executable"
+}
+
+$runtimeAssembly = Join-Path $state.Layout.RuntimeRoot 'UnityResDB.StableReader.Poc.dll'
+if (-not (Test-Path -LiteralPath $runtimeAssembly -PathType Leaf)) {
+    throw "Stable Reader production runtime is missing: $runtimeAssembly"
+}
+
+$legacyExecutable = Join-Path $state.Layout.RuntimeRoot 'UnityResDB.StableReader.Poc.exe'
+if (Test-Path -LiteralPath $legacyExecutable) {
+    throw "Stable Reader production runtime unexpectedly contains a CLI executable: $legacyExecutable"
 }
 
 $arguments = @(

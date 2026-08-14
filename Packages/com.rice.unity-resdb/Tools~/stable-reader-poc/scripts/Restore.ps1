@@ -18,7 +18,7 @@ $lockArguments = if ($Initial) {
 
 Invoke-StableReaderDotNet -Arguments (@(
     'restore',
-    $script:StableReaderProject,
+    $script:StableReaderHarnessProject,
     '--runtime', 'win-x64',
     '--configfile', $script:StableReaderNuGetConfig
 ) + $lockArguments + @(
@@ -27,7 +27,11 @@ Invoke-StableReaderDotNet -Arguments (@(
     "-p:StableReaderArtifactsRoot=$($state.Layout.ArtifactsRoot)"
 )) -ToolchainState $state
 
-$assetsPath = Join-Path $state.Layout.ArtifactsRoot (
-    'obj\UnityResDB.StableReader.Poc\project.assets.json')
-Assert-StableReaderRestoreIsolation -AssetsPath $assetsPath -ToolchainState $state
+foreach ($projectName in @(
+    'UnityResDB.StableReader.Poc',
+    'UnityResDB.StableReader.Harness')) {
+    $assetsPath = Join-Path $state.Layout.ArtifactsRoot (
+        "obj\$projectName\project.assets.json")
+    Assert-StableReaderRestoreIsolation -AssetsPath $assetsPath -ToolchainState $state
+}
 Write-Host "Stable Reader restore complete. Packages: $($state.Layout.PackagesRoot)"

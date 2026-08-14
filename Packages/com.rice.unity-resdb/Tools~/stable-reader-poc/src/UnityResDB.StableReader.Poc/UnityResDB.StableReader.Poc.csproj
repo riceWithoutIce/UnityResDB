@@ -1,7 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <OutputType>Exe</OutputType>
-    <OutputType Condition="'$(ResDBProductionRuntime)' == 'true'">Library</OutputType>
+    <OutputType>Library</OutputType>
     <AssemblyName>UnityResDB.StableReader.Poc</AssemblyName>
     <RootNamespace>Rice.UnityResDB.StableReader</RootNamespace>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
@@ -12,6 +11,7 @@
     <PackageReference Include="YamlDotNet" />
   </ItemGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="UnityResDB.StableReader.Harness" />
     <InternalsVisibleTo Include="UnityResDB.ProjectService.Poc" />
     <InternalsVisibleTo Include="UnityResDB.UnityYamlProvider.Poc" />
   </ItemGroup>

@@ -1,9 +1,38 @@
-# Unity ResDB Stable Reader POC
+# Unity ResDB Stable Reader Runtime and Validation Harness
 
-This test-only `.NET 10` `win-x64` POC is Project #17. It validates stable file
-reads, source/meta pair sealing, meta-first identity, and reviewed
-`.meta externalObjects` semantics entirely below a selected Unity project's
-`Library/ResDB`.
+The Stable Reader production assembly and its executable discovery harness are
+separate `.NET 10` projects. `UnityResDB.StableReader.Poc.dll` retains the
+existing assembly identity consumed by Provider, Aggregator, Project Service,
+and Sidecar builds. `UnityResDB.StableReader.Harness.exe` owns synthetic
+fixtures, discovery orchestration, reports, options, and CLI behavior.
+
+Production runtime ownership is limited to:
+
+- `LockedSourceTextSession.cs`
+- `MetaFirstCoordinator.cs`
+- `MetaYamlAdapter.cs`
+- `StableFileReader.cs`
+- `StableReaderModels.cs`
+- `SystemMemory.cs`
+- `WindowsFileIdentity.cs`
+
+`SystemMemory.cs` remains in the runtime because Project Service resource
+sampling consumes it directly; its original placement beside report models did
+not make it harness-only.
+
+Validation harness ownership is limited to:
+
+- `AssemblyBoundaryContract.cs`
+- `DiscoveryReport.cs`
+- `DiscoveryRunner.cs`
+- `FixtureCorpus.cs`
+- `PocOptions.cs`
+- `Program.cs`
+
+The harness references the production library through one friend assembly. Its
+first contract check reflects both built assemblies and rejects a changed
+runtime identity, a runtime-to-harness reference, missing runtime types, or any
+Fixture/Discovery/Report/Options/CLI type in the production assembly.
 
 It does not start Unity, call AssetDatabase, write SQLite, publish a generation,
 watch project files, or modify source assets, `.meta`, Package or VCS files,
@@ -40,10 +69,10 @@ Cleanup is explicit:
   -Confirm
 ```
 
-Discovery evidence cannot approve production integration or lock numeric
-budgets. Project #20 receives test-only friend access for the reviewed external
-Worker integration contract; this does not create a public Package API or
-activate source scanning.
+Discovery evidence cannot approve performance budgets. Friend access remains
+limited to the validation harness and the existing downstream runtime
+assemblies; this does not create a public Package API or activate source
+scanning.
 
 ## Discovery coverage
 

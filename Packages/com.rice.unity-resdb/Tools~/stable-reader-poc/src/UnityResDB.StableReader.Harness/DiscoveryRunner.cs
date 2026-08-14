@@ -6,6 +6,7 @@ internal sealed class DiscoveryRunner
 
     public async Task<int> RunAsync(PocOptions options)
     {
+        var assemblyBoundary = AssemblyBoundaryContract.Validate();
         var startedUtc = DateTimeOffset.UtcNow;
         var layout = PocLayout.Create(options);
         var environment = EnvironmentSnapshot.Capture(options.ProjectRoot);
@@ -53,6 +54,10 @@ internal sealed class DiscoveryRunner
             "This discovery is limited to synthetic fixture copies below the selected project's Library/ResDB. It does not scan Assets or Packages, start Unity, call AssetDatabase, write SQLite, publish a ResDB generation, modify source assets or metadata, or approve numeric production budgets.");
         DiscoveryReportWriter.Write(layout, report);
 
+        Console.WriteLine(
+            $"Stable Reader assembly boundary: {assemblyBoundary.RuntimeAssemblyName} " +
+            $"({assemblyBoundary.RuntimeTypeCount} types) + " +
+            $"{assemblyBoundary.HarnessAssemblyName} ({assemblyBoundary.HarnessTypeCount} types)");
         Console.WriteLine($"Stable Reader fixtures: {fixtures.Count(value => value.Passed)}/{fixtures.Count}");
         Console.WriteLine($"Decision: {decision}");
         Console.WriteLine($"Report JSON: {Path.Combine(layout.ReportRunRoot, "report.json")}");
