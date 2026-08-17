@@ -1,16 +1,17 @@
-# Unity ResDB Unity YAML Provider POC
+# Unity ResDB Unity YAML Provider
 
-This test-only `.NET 10` external Worker POC implements Project #18 in
-independently reviewable slices. It freezes the Provider lifecycle,
-Evidence/Fact model, bounded FactBatch contract, and mandatory Unity YAML
-extension registry. YamlDotNet `18.1.0` is isolated behind a streamed Unity YAML
-envelope and a ResDB-owned structural event boundary.
+This `.NET 10` tool contains a production Provider class library and a separate
+validation Harness. The production runtime freezes the Provider lifecycle,
+Evidence/Fact model, bounded FactBatch contract, mandatory Unity YAML extension
+registry, and the admitted document-range v4 execution path. YamlDotNet
+`18.1.0` is isolated behind a streamed Unity YAML envelope and a ResDB-owned
+structural event boundary.
 
 The Provider recognizes reviewed inline and block PPtr structures, normalizes
 Evidence, classifies relations, and leaves every valid nonzero GUID unresolved.
 Only the Aggregator may classify project, built-in, missing, excluded, or
 unavailable targets after it has the complete candidate identity/catalog view.
-Projects #19 and #20 receive test-only friend access; these POC types are not a
+Downstream runtime components receive friend access; these types are not a
 public Package API.
 
 Golden fixtures cover all mandatory extensions, multi-document headers,
@@ -20,9 +21,28 @@ cancelled files cannot commit provisional FactBatch output. Reports include
 correctness, failure taxonomy, elapsed/CPU time, allocation, process memory,
 batch pressure, and anomaly data. Numeric budgets remain acceptance inputs.
 
-The POC does not start Unity, call AssetDatabase, write SQLite, publish a
-generation, inspect source content to choose a Provider, or modify source
-assets, `.meta`, Package or VCS files, user configuration, or Package versions.
+The validation Harness does not start Unity, call AssetDatabase, write SQLite,
+publish a generation, inspect source content to choose a Provider, or modify
+source assets, `.meta`, Package or VCS files, user configuration, or Package
+versions.
+
+## Assembly boundary
+
+`UnityResDB.UnityYamlProvider.Poc` is always a Class Library. It contains the
+ordinary YAML Provider and the production-required document-range v4 profile,
+admission, planning, capacity, integrity, and final-reduction runtime.
+
+`UnityResDB.UnityYamlProvider.Harness` is an executable that references the
+Runtime. CLI dispatch, contracts, Golden corpus definitions and reports,
+calibration, generated and synthetic measurement, real-sample adjudication,
+and historical v1-v3 sessions live only in the Harness. Shared digest,
+resource-ledger, coordinate, header-grammar, and bounded range-reader
+primitives remain in the Runtime because the production v4 route executes
+them.
+
+Provider validation scripts restore and publish the Harness. Production
+Project Service, Fact Aggregator, and Sidecar builds reference only the Runtime
+and never distribute Harness files or dependencies.
 
 ## Contract tests
 

@@ -215,15 +215,6 @@ internal sealed record DocumentRangeV2Hooks(
     Func<DocumentRangeV2PlannedRange, Exception?>? CreateRangeFailure = null,
     Func<SessionResourceLedger, CancellationToken, Task>? BeforeCommitAsync = null);
 
-internal sealed record DocumentRangeV2PlannedRange(
-    int RangeIndex,
-    long StartByteOffset,
-    long EndByteOffsetExclusive,
-    bool RequiresDirectivePrefix)
-{
-    public long Length => checked(EndByteOffsetExclusive - StartByteOffset);
-}
-
 internal sealed record DocumentRangeV2CutReceipt(
     int RangeIndex,
     long NominalByteOffset,
@@ -238,17 +229,6 @@ internal sealed record DocumentRangeV2Plan(
     long ProbeBytesRead,
     IReadOnlyList<DocumentRangeV2CutReceipt> Cuts,
     IReadOnlyList<DocumentRangeV2PlannedRange> Ranges);
-
-internal sealed record DocumentRangeV2CoordinateBase(
-    int RangeIndex,
-    long StartByteOffset,
-    int DocumentOrdinal,
-    long PhysicalLine,
-    long PublishedMilliseconds);
-
-internal sealed record DocumentRangeV2RunnableRange(
-    DocumentRangeV2PlannedRange Plan,
-    DocumentRangeV2CoordinateBase CoordinateBase);
 
 internal sealed record DocumentRangeV2RangeReceipt(
     int RangeIndex,

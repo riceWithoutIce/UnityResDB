@@ -48,14 +48,24 @@ inventory, and critical file lengths before starting `mcp-bridge`.
 
 The Stable Reader production assembly is always a class library. Its discovery,
 fixture, report, options, and CLI validation capabilities belong to a separate
-Harness executable. YAML Provider, Fact Aggregator, and Project Service retain
-their respective production and contract-host build rules. A production
-Sidecar build sets `ResDBProductionRuntime=true`, so Stable Reader, YAML
-Provider, Fact Aggregator, and Project Service are embedded as DLL dependencies.
-The Project Service contract runner keeps only its root host executable while
-embedding the other three projects as DLLs. This avoids duplicate apphosts,
-`.deps.json`, and `.runtimeconfig.json` files without disabling duplicate-output
-errors.
+Harness executable.
+
+The YAML Provider production assembly is also always a class library. It owns
+the ordinary Provider and production-required document-range v4 runtime.
+Provider CLI dispatch, contracts, Golden fixtures and reports, calibration,
+measurement, real-sample validation, and historical v1-v3 sessions belong to a
+separate Harness executable that references the Runtime. The Runtime never
+references the Harness.
+
+Fact Aggregator and Project Service contract runners opt into the Provider
+Harness only for validation builds. Their production builds reference only the
+Provider Runtime. A production Sidecar build sets
+`ResDBProductionRuntime=true`, so Stable Reader, YAML Provider, Fact
+Aggregator, and Project Service are embedded as DLL dependencies while both
+validation Harnesses are absent. The Project Service contract runner keeps only
+its root host executable while embedding the other production projects as
+DLLs. This avoids duplicate apphosts, `.deps.json`, and `.runtimeconfig.json`
+files without disabling duplicate-output errors.
 
 ## 3. Unity lifecycle boundary
 

@@ -843,6 +843,10 @@ internal static class ContractTestSuite
         ContractTestContext context,
         string scenario)
     {
+#if !RESDB_PROVIDER_VALIDATION_HARNESS
+        throw new InvalidOperationException(
+            "Provider Golden validation requires the validation harness build.");
+#else
         YamlProvider.GoldenCorpusDefinitions.Validate();
         var fixtures = YamlProvider.GoldenCorpusDefinitions.Fixtures;
         var identities = CreateProviderGoldenIdentities();
@@ -991,6 +995,7 @@ internal static class ContractTestSuite
             YamlProvider.GoldenCorpusDefinitions.ReverseQueries.Count,
             providerSerializedFactBytes,
             aggregatorSerializedFactBytes);
+#endif
     }
 
     private static async Task<bool> VerifyHardPressurePreservesActiveAsync(
@@ -1001,6 +1006,10 @@ internal static class ContractTestSuite
         SqliteConnection oldReader,
         long oldAssetCount)
     {
+#if !RESDB_PROVIDER_VALIDATION_HARNESS
+        throw new InvalidOperationException(
+            "Provider Golden validation requires the validation harness build.");
+#else
         var fixture = YamlProvider.GoldenCorpusDefinitions.Fixtures.Single(value =>
             value.Name == "reviewed_material");
         var identity = CreateProviderGoldenIdentities().Single(value =>
@@ -1064,10 +1073,15 @@ internal static class ContractTestSuite
         Require(preserved,
             "Hard-pressure cancellation exposed its candidate or disrupted the old reader.");
         return preserved;
+#endif
     }
 
     private static IReadOnlyList<AssetIdentityInput> CreateProviderGoldenIdentities()
     {
+#if !RESDB_PROVIDER_VALIDATION_HARNESS
+        throw new InvalidOperationException(
+            "Provider Golden validation requires the validation harness build.");
+#else
         var identities = new List<AssetIdentityInput>();
         foreach (var fixture in YamlProvider.GoldenCorpusDefinitions.Fixtures)
         {
@@ -1107,6 +1121,7 @@ internal static class ContractTestSuite
         return identities
             .OrderBy(value => value.SourcePath, StringComparer.Ordinal)
             .ToArray();
+#endif
     }
 
     private static bool RejectIncompatibleBaseline(

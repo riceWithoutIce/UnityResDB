@@ -235,6 +235,7 @@ function Assert-AggregatorRestoreIsolation {
         'SQLitePCLRaw.lib.e_sqlite3/2.1.12',
         'SQLitePCLRaw.provider.e_sqlite3/2.1.12',
         'UnityResDB.StableReader.Poc/1.0.0',
+        'UnityResDB.UnityYamlProvider.Harness/1.0.0',
         'UnityResDB.UnityYamlProvider.Poc/1.0.0',
         'YamlDotNet/18.1.0'
     )

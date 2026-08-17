@@ -1,7 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <OutputType>Exe</OutputType>
-    <OutputType Condition="'$(ResDBProductionRuntime)' == 'true'">Library</OutputType>
+    <OutputType>Library</OutputType>
     <AssemblyName>UnityResDB.UnityYamlProvider.Poc</AssemblyName>
     <RootNamespace>Rice.UnityResDB.UnityYamlProvider</RootNamespace>
     <SelfContained>false</SelfContained>
@@ -21,6 +20,7 @@
           CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="UnityResDB.UnityYamlProvider.Harness" />
     <InternalsVisibleTo Include="UnityResDB.FactAggregator.Poc" />
     <InternalsVisibleTo Include="UnityResDB.ProjectService.Poc" />
   </ItemGroup>

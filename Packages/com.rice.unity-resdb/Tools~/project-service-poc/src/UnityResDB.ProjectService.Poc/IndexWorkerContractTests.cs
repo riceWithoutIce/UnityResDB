@@ -1586,6 +1586,10 @@ internal static class IndexWorkerContractTests
     private static async Task FailedResultPreservesPartialMetricsAsync(
         IndexWorkerContractContext context)
     {
+#if !RESDB_PROVIDER_VALIDATION_HARNESS
+        throw new InvalidOperationException(
+            "Provider Golden validation requires the validation harness build.");
+#else
         var active = context.Active ?? throw new InvalidOperationException(
             "Partial failure fixture requires an active generation.");
         var valid = YamlProvider.GoldenCorpusDefinitions.Fixtures.First(value =>
@@ -1636,6 +1640,7 @@ internal static class IndexWorkerContractTests
             after.Generation == active.Generation,
             "Failed result replaced observed partial metrics or changed the active generation.");
         context.WorkerProcesses++;
+#endif
     }
 
     private static async Task InvalidUtf8YamlPreservesActiveAsync(
@@ -2415,6 +2420,10 @@ internal static class IndexWorkerContractTests
 
         public void InitializeCorpus()
         {
+#if !RESDB_PROVIDER_VALIDATION_HARNESS
+            throw new InvalidOperationException(
+                "Provider Golden validation requires the validation harness build.");
+#else
             YamlProvider.GoldenCorpusDefinitions.Validate();
             foreach (var target in YamlProvider.GoldenCorpusDefinitions.Targets)
             {
@@ -2438,6 +2447,7 @@ internal static class IndexWorkerContractTests
                     Encoding.UTF8.GetBytes(fixture.Content),
                     externalTarget: null);
             }
+#endif
         }
 
         public ReconcileManifestSnapshot PublishManifest(string name)
@@ -2708,12 +2718,17 @@ internal static class IndexWorkerContractTests
 
         public void AppendMaterialComment()
         {
+#if !RESDB_PROVIDER_VALIDATION_HARNESS
+            throw new InvalidOperationException(
+                "Provider Golden validation requires the validation harness build.");
+#else
             var material = assets.Single(value =>
                 value.Guid == YamlProvider.GoldenCorpusDefinitions.MaterialGuid);
             File.AppendAllText(
                 material.PhysicalPath,
                 "\n# replacement generation\n",
                 new UTF8Encoding(false));
+#endif
         }
 
         public void Dispose()

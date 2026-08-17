@@ -38,6 +38,7 @@ Invoke-ProjectServiceDotNet -Arguments @(
     '--output', $state.Layout.RuntimeRoot,
     '-p:ResDBProductionRuntime=true',
     '-p:ResDBProductionHostExecutable=true',
+    '-p:ResDBValidationHarness=true',
     "-p:ProjectServiceArtifactsRoot=$($state.Layout.ArtifactsRoot)"
 ) -ToolchainState $state
 

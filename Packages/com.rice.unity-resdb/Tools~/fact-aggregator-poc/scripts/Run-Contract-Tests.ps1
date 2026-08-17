@@ -35,6 +35,7 @@ Invoke-AggregatorDotNet -Arguments @(
     '--runtime', 'win-x64',
     '--self-contained', 'false',
     '--no-restore',
+    '-p:ResDBValidationHarness=true',
     '--output', $state.Layout.RuntimeRoot,
     "-p:AggregatorArtifactsRoot=$($state.Layout.ArtifactsRoot)"
 ) -ToolchainState $state

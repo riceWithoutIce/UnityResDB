@@ -8,6 +8,8 @@
     <RuntimeFrameworkVersion>10.0.8</RuntimeFrameworkVersion>
     <SelfContained>false</SelfContained>
     <InvariantGlobalization>true</InvariantGlobalization>
+    <NuGetLockFilePath Condition="'$(ResDBValidationHarness)' == 'true'">$(MSBuildProjectDirectory)\packages.validation.lock.json</NuGetLockFilePath>
+    <DefineConstants Condition="'$(ResDBValidationHarness)' == 'true'">$(DefineConstants);RESDB_PROVIDER_VALIDATION_HARNESS</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="..\..\..\query-transport\ExternalQueryWireProtocol.cs" Link="Shared\ExternalQueryWireProtocol.cs" />
@@ -15,6 +17,11 @@
       Include="..\..\..\stable-reader-poc\src\UnityResDB.StableReader.Poc\UnityResDB.StableReader.Poc.csproj" />
     <ProjectReference
       Include="..\..\..\fact-aggregator-poc\src\UnityResDB.FactAggregator.Poc\UnityResDB.FactAggregator.Poc.csproj" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(ResDBValidationHarness)' == 'true'">
+    <ProjectReference
+      Include="..\..\..\unity-yaml-provider-poc\src\UnityResDB.UnityYamlProvider.Harness\UnityResDB.UnityYamlProvider.Harness.csproj"
+      GlobalPropertiesToRemove="RuntimeIdentifier;SelfContained" />
   </ItemGroup>
   <ItemGroup>
     <None

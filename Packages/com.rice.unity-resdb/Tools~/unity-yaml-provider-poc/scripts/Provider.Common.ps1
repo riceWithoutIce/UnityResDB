@@ -5,8 +5,11 @@ $script:ProviderToolRoot = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoo
 $script:ProviderRepositoryRoot = [System.IO.Path]::GetFullPath(
     (Join-Path $script:ProviderToolRoot '..\..\..\..'))
 $script:ProviderProjectRoot = Join-Path $script:ProviderRepositoryRoot 'FixtureProject'
-$script:ProviderProject = Join-Path $script:ProviderToolRoot (
+$script:ProviderRuntimeProject = Join-Path $script:ProviderToolRoot (
     'src\UnityResDB.UnityYamlProvider.Poc\UnityResDB.UnityYamlProvider.Poc.csproj')
+$script:ProviderHarnessProject = Join-Path $script:ProviderToolRoot (
+    'src\UnityResDB.UnityYamlProvider.Harness\UnityResDB.UnityYamlProvider.Harness.csproj')
+$script:ProviderProject = $script:ProviderHarnessProject
 $script:ProviderNuGetConfig = Join-Path $script:ProviderToolRoot 'NuGet.config'
 $script:ProviderExpectedSdk = '10.0.300'
 

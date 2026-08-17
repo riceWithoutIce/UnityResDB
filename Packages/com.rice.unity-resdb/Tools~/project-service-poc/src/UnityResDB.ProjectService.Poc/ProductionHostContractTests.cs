@@ -371,6 +371,10 @@ internal static class ProductionHostContractTests
 
         private void CreateCorpus()
         {
+#if !RESDB_PROVIDER_VALIDATION_HARNESS
+            throw new InvalidOperationException(
+                "Provider Golden validation requires the validation harness build.");
+#else
             YamlProvider.GoldenCorpusDefinitions.Validate();
             foreach (var target in YamlProvider.GoldenCorpusDefinitions.Targets)
             {
@@ -403,6 +407,7 @@ internal static class ProductionHostContractTests
             File.WriteAllText(
                 ignored + ".meta",
                 "fileFormatVersion: 2\nguid: cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd\nNativeFormatImporter:\n  externalObjects: {}\n");
+#endif
         }
 
         private void WriteAsset(string logicalPath, string guid, byte[] content)

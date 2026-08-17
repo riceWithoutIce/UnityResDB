@@ -8,6 +8,8 @@
     <RuntimeFrameworkVersion>10.0.8</RuntimeFrameworkVersion>
     <SelfContained>false</SelfContained>
     <InvariantGlobalization>true</InvariantGlobalization>
+    <NuGetLockFilePath Condition="'$(ResDBValidationHarness)' == 'true'">$(MSBuildProjectDirectory)\packages.validation.lock.json</NuGetLockFilePath>
+    <DefineConstants Condition="'$(ResDBValidationHarness)' == 'true'">$(DefineConstants);RESDB_PROVIDER_VALIDATION_HARNESS</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.Data.Sqlite" />
@@ -16,6 +18,11 @@
   <ItemGroup>
     <ProjectReference
       Include="..\..\..\unity-yaml-provider-poc\src\UnityResDB.UnityYamlProvider.Poc\UnityResDB.UnityYamlProvider.Poc.csproj"
+      GlobalPropertiesToRemove="RuntimeIdentifier;SelfContained" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(ResDBValidationHarness)' == 'true'">
+    <ProjectReference
+      Include="..\..\..\unity-yaml-provider-poc\src\UnityResDB.UnityYamlProvider.Harness\UnityResDB.UnityYamlProvider.Harness.csproj"
       GlobalPropertiesToRemove="RuntimeIdentifier;SelfContained" />
   </ItemGroup>
   <ItemGroup>

@@ -107,82 +107,8 @@ internal sealed class RandomAccessRangeStream : Stream
     }
 }
 
-internal sealed class PrefixTextReader : TextReader
-{
-    private readonly TextReader prefix;
-    private readonly TextReader source;
-    private bool prefixComplete;
-
-    public PrefixTextReader(string value, TextReader source)
-    {
-        prefix = new StringReader(value ?? throw new ArgumentNullException(nameof(value)));
-        this.source = source ?? throw new ArgumentNullException(nameof(source));
-    }
-
-    public override int Read(char[] buffer, int index, int count)
-    {
-        ArgumentNullException.ThrowIfNull(buffer);
-        return Read(buffer.AsSpan(index, count));
-    }
-
-    public override int Read(Span<char> buffer)
-    {
-        if (!prefixComplete)
-        {
-            var count = prefix.Read(buffer);
-            if (count != 0)
-            {
-                return count;
-            }
-            prefixComplete = true;
-        }
-        return source.Read(buffer);
-    }
-
-    public override int Read()
-    {
-        if (!prefixComplete)
-        {
-            var value = prefix.Read();
-            if (value >= 0)
-            {
-                return value;
-            }
-            prefixComplete = true;
-        }
-        return source.Read();
-    }
-
-    public override int Peek()
-    {
-        if (!prefixComplete)
-        {
-            var value = prefix.Peek();
-            if (value >= 0)
-            {
-                return value;
-            }
-            prefixComplete = true;
-        }
-        return source.Peek();
-    }
-
-    protected override void Dispose(bool disposing)
-    {
-        if (disposing)
-        {
-            prefix.Dispose();
-            source.Dispose();
-        }
-        base.Dispose(disposing);
-    }
-}
-
 internal static class DocumentRangeReaderFactory
 {
-    public const string DirectivePrefix =
-        "%YAML 1.1\n%TAG !u! tag:unity3d.com,2011:\n";
-
     private static readonly UTF8Encoding StrictUtf8 = new(false, true);
 
     public static (TextReader Reader, RandomAccessRangeStream Stream, UnityYamlCoordinateMap Map)
@@ -212,7 +138,7 @@ internal static class DocumentRangeReaderFactory
                 return (reader, stream, new UnityYamlCoordinateMap(0, 0));
             }
 
-            var prefixed = new PrefixTextReader(DirectivePrefix, reader);
+        var prefixed = new PrefixTextReader(ProviderDirectivePrefix.Value, reader);
             var lineOffset = checked(range.FirstDocumentPhysicalLine - 3);
             return (
                 prefixed,

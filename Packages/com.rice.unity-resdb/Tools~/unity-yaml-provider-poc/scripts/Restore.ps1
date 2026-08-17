@@ -26,7 +26,10 @@ Invoke-ProviderDotNet -Arguments (@(
     "-p:ProviderArtifactsRoot=$($state.Layout.ArtifactsRoot)"
 )) -ToolchainState $state
 
-$assetsPath = Join-Path $state.Layout.ArtifactsRoot (
-    'obj\UnityResDB.UnityYamlProvider.Poc\project.assets.json')
-Assert-ProviderRestoreIsolation -AssetsPath $assetsPath -ToolchainState $state
+foreach ($projectName in @(
+        'UnityResDB.UnityYamlProvider.Harness',
+        'UnityResDB.UnityYamlProvider.Poc')) {
+    $assetsPath = Join-Path $state.Layout.ArtifactsRoot "obj\$projectName\project.assets.json"
+    Assert-ProviderRestoreIsolation -AssetsPath $assetsPath -ToolchainState $state
+}
 Write-Host "Unity YAML Provider restore complete. Packages: $($state.Layout.PackagesRoot)"

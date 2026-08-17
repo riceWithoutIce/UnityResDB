@@ -8,6 +8,7 @@ internal static class Program
     {
         try
         {
+            var assemblyBoundary = AssemblyBoundaryContract.Validate();
             if (args.Length > 0 && string.Equals(args[0], "--mode", StringComparison.Ordinal))
             {
                 if (args.Length < 2)
@@ -136,6 +137,11 @@ internal static class Program
             ContractReportWriter.Write(reportRunRoot, report);
 
             Console.WriteLine($"Provider contract fixtures: {passed}/{fixtures.Count}");
+            Console.WriteLine(
+                $"Provider assembly boundary: {assemblyBoundary.RuntimeAssemblyName} " +
+                $"({assemblyBoundary.RuntimeTypeCount} types) + " +
+                $"{assemblyBoundary.HarnessAssemblyName} " +
+                $"({assemblyBoundary.HarnessTypeCount} types)");
             Console.WriteLine(
                 $"Golden discovery fixtures: " +
                 $"{goldenDiscovery.Fixtures.Count(value => value.Passed)}/" +

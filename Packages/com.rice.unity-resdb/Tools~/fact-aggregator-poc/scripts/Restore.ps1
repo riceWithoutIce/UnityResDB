@@ -23,6 +23,7 @@ Invoke-AggregatorDotNet -Arguments (@(
 ) + $lockArguments + @(
     '-p:RestoreFallbackFolders=',
     '-p:RestoreAdditionalProjectFallbackFolders=',
+    '-p:ResDBValidationHarness=true',
     "-p:AggregatorArtifactsRoot=$($state.Layout.ArtifactsRoot)"
 )) -ToolchainState $state
 

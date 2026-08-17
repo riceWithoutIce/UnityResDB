@@ -13,6 +13,7 @@
   <ItemGroup>
     <InternalsVisibleTo Include="UnityResDB.StableReader.Harness" />
     <InternalsVisibleTo Include="UnityResDB.ProjectService.Poc" />
+    <InternalsVisibleTo Include="UnityResDB.UnityYamlProvider.Harness" />
     <InternalsVisibleTo Include="UnityResDB.UnityYamlProvider.Poc" />
   </ItemGroup>
 </Project>

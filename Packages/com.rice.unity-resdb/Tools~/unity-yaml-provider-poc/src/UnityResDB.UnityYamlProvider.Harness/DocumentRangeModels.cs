@@ -210,21 +210,6 @@ internal sealed record DocumentRangeReceipt(
     string? FactEvidenceSha256,
     string? DiagnosticSha256);
 
-internal sealed record SessionResourceCount(
-    string Name,
-    int Acquired,
-    int Released)
-{
-    public bool Balanced => Acquired == Released;
-}
-
-internal sealed record SessionResourceReceipt(IReadOnlyList<SessionResourceCount> Resources)
-{
-    public bool Balanced => Resources.All(value => value.Balanced);
-
-    public int Outstanding => Resources.Sum(value => value.Acquired - value.Released);
-}
-
 internal sealed record DocumentRangeParseResult(
     bool Success,
     string Status,
@@ -271,30 +256,6 @@ internal sealed class DocumentRangePocException : Exception
     public int? DocumentOrdinal { get; }
 
     public long? ByteOffset { get; }
-}
-
-internal sealed record UnityYamlCoordinateMap(int DocumentIndexOffset, long SourceLineOffset)
-{
-    public UnityYamlSyntaxEvent Transform(UnityYamlSyntaxEvent value)
-    {
-        ArgumentNullException.ThrowIfNull(value);
-        var documentIndex = value.DocumentIndex < 0
-            ? value.DocumentIndex
-            : checked(value.DocumentIndex + DocumentIndexOffset);
-        var envelope = value.Envelope == null
-            ? null
-            : value.Envelope with
-            {
-                SourceLine = checked(value.Envelope.SourceLine + SourceLineOffset)
-            };
-        return value with
-        {
-            DocumentIndex = documentIndex,
-            StartLine = checked(value.StartLine + SourceLineOffset),
-            EndLine = checked(value.EndLine + SourceLineOffset),
-            Envelope = envelope
-        };
-    }
 }
 
 internal static class DocumentRangeProcessMetrics

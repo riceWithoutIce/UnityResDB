@@ -23,6 +23,7 @@ Invoke-ProjectServiceDotNet -Arguments (@(
 ) + $lockArguments + @(
     '-p:RestoreFallbackFolders=',
     '-p:RestoreAdditionalProjectFallbackFolders=',
+    '-p:ResDBValidationHarness=true',
     "-p:ProjectServiceArtifactsRoot=$($state.Layout.ArtifactsRoot)"
 )) -ToolchainState $state
 

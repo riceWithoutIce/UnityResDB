@@ -73,7 +73,7 @@ Invoke-ProviderDotNet -Arguments @(
     "-p:ProviderArtifactsRoot=$($state.Layout.ArtifactsRoot)"
 ) -ToolchainState $state
 
-$assembly = Join-Path $state.Layout.RuntimeRoot 'UnityResDB.UnityYamlProvider.Poc.dll'
+$assembly = Join-Path $state.Layout.RuntimeRoot 'UnityResDB.UnityYamlProvider.Harness.dll'
 if (-not (Test-Path -LiteralPath $assembly -PathType Leaf)) {
     throw "Unity YAML Provider assembly is missing: $assembly"
 }

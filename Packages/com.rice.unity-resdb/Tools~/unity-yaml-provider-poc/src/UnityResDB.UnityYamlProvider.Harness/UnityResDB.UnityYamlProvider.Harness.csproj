@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>UnityResDB.UnityYamlProvider.Harness</AssemblyName>
+    <RootNamespace>Rice.UnityResDB.UnityYamlProvider</RootNamespace>
+    <SelfContained>false</SelfContained>
+    <InvariantGlobalization>true</InvariantGlobalization>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\UnityResDB.UnityYamlProvider.Poc\UnityResDB.UnityYamlProvider.Poc.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="UnityResDB.FactAggregator.Poc" />
+    <InternalsVisibleTo Include="UnityResDB.ProjectService.Poc" />
+  </ItemGroup>
+</Project>
