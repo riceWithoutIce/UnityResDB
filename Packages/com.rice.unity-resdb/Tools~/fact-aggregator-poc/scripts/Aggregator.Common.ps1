@@ -122,6 +122,7 @@ function Initialize-AggregatorToolchain {
         FACT_AGGREGATOR_PROVIDER_LOCK_FILE = Join-Path $script:AggregatorToolRoot (
             'locks\UnityResDB.UnityYamlProvider.Poc.win-x64.packages.lock.json')
         UNITY_YAML_PROVIDER_ARTIFACTS_ROOT = Join-Path $layout.ArtifactsRoot 'provider'
+        STABLE_READER_ARTIFACTS_ROOT = Join-Path $layout.ArtifactsRoot 'stable-reader'
     }
 
     foreach ($directory in @(
@@ -135,7 +136,8 @@ function Initialize-AggregatorToolchain {
         $environment.NUGET_PLUGINS_CACHE_PATH,
         $environment.TEMP,
         $environment.FACT_AGGREGATOR_ARTIFACTS_ROOT,
-        $environment.UNITY_YAML_PROVIDER_ARTIFACTS_ROOT)) {
+        $environment.UNITY_YAML_PROVIDER_ARTIFACTS_ROOT,
+        $environment.STABLE_READER_ARTIFACTS_ROOT)) {
         $safeDirectory = Assert-AggregatorOwnedPath -Path $directory -AllowRoot
         Assert-AggregatorNoReparseBoundary -Path $safeDirectory
         New-Item -ItemType Directory -Force -Path $safeDirectory | Out-Null

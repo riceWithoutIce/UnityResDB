@@ -116,6 +116,7 @@ function Initialize-ProviderToolchain {
         TEMP = $layout.TempRoot
         TMP = $layout.TempRoot
         UNITY_YAML_PROVIDER_ARTIFACTS_ROOT = $layout.ArtifactsRoot
+        STABLE_READER_ARTIFACTS_ROOT = Join-Path $layout.ArtifactsRoot 'stable-reader'
     }
 
     foreach ($directory in @(
@@ -128,7 +129,8 @@ function Initialize-ProviderToolchain {
         $environment.NUGET_HTTP_CACHE_PATH,
         $environment.NUGET_PLUGINS_CACHE_PATH,
         $environment.TEMP,
-        $environment.UNITY_YAML_PROVIDER_ARTIFACTS_ROOT)) {
+        $environment.UNITY_YAML_PROVIDER_ARTIFACTS_ROOT,
+        $environment.STABLE_READER_ARTIFACTS_ROOT)) {
         $safeDirectory = Assert-ProviderOwnedPath -Path $directory -AllowRoot
         New-Item -ItemType Directory -Force -Path $safeDirectory | Out-Null
     }

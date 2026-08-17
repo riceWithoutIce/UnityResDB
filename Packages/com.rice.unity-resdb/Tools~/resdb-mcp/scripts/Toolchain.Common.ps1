@@ -81,6 +81,7 @@ function Initialize-ResDBToolchain {
         TEMP = $tempRoot
         TMP = $tempRoot
         RESDB_ARTIFACTS_ROOT = $artifactsRoot
+        STABLE_READER_ARTIFACTS_ROOT = Join-Path $artifactsRoot 'stable-reader'
         FACT_AGGREGATOR_PROVIDER_LOCK_FILE = [System.IO.Path]::GetFullPath(
             (Join-Path $script:ResDBToolRoot (
                 '..\unity-yaml-provider-poc\src\UnityResDB.UnityYamlProvider.Poc\packages.lock.json')))
@@ -92,7 +93,8 @@ function Initialize-ResDBToolchain {
         $environment.NUGET_HTTP_CACHE_PATH,
         $environment.NUGET_PLUGINS_CACHE_PATH,
         $environment.TEMP,
-        $environment.RESDB_ARTIFACTS_ROOT)) {
+        $environment.RESDB_ARTIFACTS_ROOT,
+        $environment.STABLE_READER_ARTIFACTS_ROOT)) {
         $safeDirectory = Assert-ResDBGeneratedPath -Path $directory
         New-Item -ItemType Directory -Force -Path $safeDirectory | Out-Null
     }

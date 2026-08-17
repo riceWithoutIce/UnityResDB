@@ -46,13 +46,16 @@ entry-point hash all validate. The stable PowerShell launcher independently
 validates its project binding, active pointer, manifest, required runtime
 inventory, and critical file lengths before starting `mcp-bridge`.
 
-The four reusable POC assemblies remain executable when run by their dedicated
-POC scripts. A production Sidecar build sets `ResDBProductionRuntime=true`, so
-Stable Reader, YAML Provider, Fact Aggregator, and Project Service are embedded
-as DLL dependencies. The Project Service contract runner keeps only its root
-host executable while embedding the other three projects as DLLs. This avoids
-duplicate apphosts, `.deps.json`, and `.runtimeconfig.json` files without
-disabling duplicate-output errors.
+The Stable Reader production assembly is always a class library. Its discovery,
+fixture, report, options, and CLI validation capabilities belong to a separate
+Harness executable. YAML Provider, Fact Aggregator, and Project Service retain
+their respective production and contract-host build rules. A production
+Sidecar build sets `ResDBProductionRuntime=true`, so Stable Reader, YAML
+Provider, Fact Aggregator, and Project Service are embedded as DLL dependencies.
+The Project Service contract runner keeps only its root host executable while
+embedding the other three projects as DLLs. This avoids duplicate apphosts,
+`.deps.json`, and `.runtimeconfig.json` files without disabling duplicate-output
+errors.
 
 ## 3. Unity lifecycle boundary
 
