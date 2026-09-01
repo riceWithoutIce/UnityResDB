@@ -62,6 +62,28 @@ The report templates define the required fields for `RESULT` and
 `VERIFICATION`. A packet is complete only when its task id, attempt, run, and
 source SHA are explicit.
 
+Formal task identity is allocated once by the Planner and indexed in
+[`task-registry.md`](task-registry.md). Bootstrap, pre-work, admission, and
+handoff labels are activity labels, not task ids. A task id is never reused;
+corrections and new scope receive a new id.
+
+## Source binding and next handoff
+
+The same source fields appear in every packet with one meaning:
+
+- `source_base_sha`: immutable implementation ancestry selected for the task;
+- `dispatch_sha`: the Planner's dispatch snapshot containing the frozen card;
+- `head_sha`: the Coder's non-empty implementation commit;
+- `reviewed_sha`: the Verifier's exact stable commit under review.
+
+Required ancestry is `source_base_sha` ancestor of `dispatch_sha`, and
+`dispatch_sha` ancestor of `head_sha`; `reviewed_sha` must equal the reviewed
+`head_sha`. A packet cannot substitute current `HEAD` for a missing source
+field. Every TASK, RESULT, VERIFICATION, and DECISION stage ends with a
+`next_handoff` containing `owner`, `action`, `gate`, and `dispatch_status`.
+The field records responsibility and readiness; it never sends an automatic
+notification.
+
 ## Task states
 
 The state directories are task states, not evidence labels:
@@ -105,7 +127,8 @@ files. A correction or recheck always uses a new run path.
 
 ## Entry and handoff
 
-Before dispatch, the Planner records the task card, current base SHA, writer
+Before dispatch, the Planner records the task card, source base SHA, dispatch
+SHA, writer
 ownership, protected state, test allowlist, text-read budgets, and timebox.
 Coder returns a stable non-empty commit or an explicit `PARTIAL`/`BLOCKED`
 handoff. Verifier starts only after the checkout is stable and the report

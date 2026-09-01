@@ -83,15 +83,35 @@ repair work or scope expansion.
 The workflow uses four directional packet types. Their durable fields and
 storage paths are defined by `.ai/README.md` and its templates.
 
+### Formal task identity and source binding
+
+The Planner allocates formal ids once through `.ai/task-registry.md`. A formal
+id matches `TASK-<positive decimal>` and is never reused. Bootstrap, pre-work,
+admission, handoff, and review labels are activity labels outside the formal
+task namespace. Corrections and new scope receive a new id; historical cards
+and reports are not renamed or rewritten.
+
+All packet types use the same source fields: `source_base_sha` is the immutable
+implementation ancestry selected for the task; `dispatch_sha` is the Planner
+snapshot containing the frozen card; `head_sha` is the Coder's non-empty
+implementation commit; and `reviewed_sha` is the Verifier's exact stable
+commit. Admission checks require `source_base_sha` ancestor of `dispatch_sha`,
+`dispatch_sha` ancestor of `head_sha`, and `reviewed_sha == head_sha`.
+Missing fields or a substituted current `HEAD` are admission failures.
+
 ### TASK
 
 The Planner sends a `TASK` packet to the Coder using a task card. The card
-contains the schema, task id, contract revision, base SHA, risk, objective,
-scope, non-goals, validation scope, full-regression authorization, allowlisted
+contains the schema, task id, contract revision, `source_base_sha`,
+`dispatch_sha`, risk, objective, scope, non-goals, validation scope,
+full-regression authorization, allowlisted
 commands, text-read scope, timebox, checkpoints, Unity/external boundaries,
 protected state, acceptance matrix, and handoff requirements. The task card is
 the contract: when its state enters `DOING`, its scope is frozen. A new
 requirement, module, project, or acceptance matrix requires a new task.
+The TASK packet ends with `next_handoff.owner`, `next_handoff.action`,
+`next_handoff.gate`, and `next_handoff.dispatch_status`. `dispatch_status`
+records whether the next stage is ready or pending; it does not send a message.
 
 ### RESULT
 
@@ -101,7 +121,8 @@ changes, records commands and exit codes, test and validation scope,
 preflight and bounded text-read evidence, skipped or blocked checks, scope
 deviation, protected-state status, and residual risk. `PARTIAL` is a result
 state, not a task directory: the task remains in `DOING` and `active_writer`
-may be `none`.
+may be `none`. RESULT repeats the source binding fields and ends with the same
+four-field `next_handoff` record for the Verifier.
 
 ### VERIFICATION
 
@@ -110,6 +131,8 @@ SHA. It records read-only commands, an acceptance matrix using the evidence
 labels `PASS`, `FAIL`, `BLOCKED`, `DEFERRED`, and `NOT RUN`, ordered findings,
 scope limits, and the requested disposition. A missing or contradictory
 artifact remains blocked; it is not inferred to pass.
+VERIFICATION records the same source binding fields, requires
+`reviewed_sha == head_sha`, and ends with `next_handoff` for the User decision.
 
 ### DECISION
 
@@ -120,6 +143,15 @@ The `stop` decision closes the current task as `DEFERRED`, records `stop` and
 its reason in the decision history, and makes no acceptance claim. Only an
 explicit decision may close a review, create a repair task, or widen a
 validation boundary.
+The DECISION stage also ends with `next_handoff.owner/action/gate/
+dispatch_status` for the Planner's state update; this records readiness and
+does not trigger an automatic notification.
+
+The ordered persistence sequence is: Coder writes its RESULT after the stable
+commit; Verifier writes an immutable VERIFICATION report; Planner persists that
+report and the administrative task transition; User records DECISION; Planner
+updates the task card, registry when needed, and concise status index. No stage
+may overwrite an earlier packet or infer a missing packet from current state.
 
 ### State transitions
 
@@ -234,7 +266,8 @@ must not be repeatedly probed.
 
 The Coding session must return one concise, machine-checkable packet containing:
 
-- base SHA and head SHA;
+- `source_base_sha`, `dispatch_sha`, `head_sha`, and `reviewed_sha` as
+  applicable to the packet stage;
 - commit subject and changed-file list;
 - semantic changes separated from pure moves or generated outputs;
 - commands run, exit status, and result counts;
@@ -268,6 +301,12 @@ Review begins only after all of these are true:
 3. the head SHA matches the handoff packet;
 4. the staging area and protected local state are understood;
 5. the requested evidence paths are readable or explicitly marked blocked.
+
+In addition, the task card must already be in `REVIEW`, a complete Coder
+RESULT must exist, and its `source_base_sha`, `dispatch_sha`, and `head_sha`
+must satisfy the declared ancestry. The Verifier binds `reviewed_sha` to that
+same `head_sha`. If these conditions fail, record an admission-blocked result
+and do not start review checks.
 
 If any condition is false, the result is `BLOCKED: moving snapshot` or
 `BLOCKED: unavailable evidence`. The reviewer does not continue by inspecting

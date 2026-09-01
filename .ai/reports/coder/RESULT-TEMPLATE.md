@@ -6,7 +6,8 @@ task_id: TASK-000
 attempt: 1
 run: <unique-run-id>
 result_status: COMPLETE
-base_sha: <40-hex-sha>
+source_base_sha: <40-hex-sha>
+dispatch_sha: <40-hex-sha>
 head_sha: <40-hex-sha>
 commit: <40-hex-sha>
 commit_subject: <generic subject>
@@ -51,9 +52,18 @@ external_project_used: false
 branch: main
 staged_state: empty
 protected_state: preserved and unstaged
+next_handoff:
+  owner: Verifier
+  action: <focused read-only recheck>
+  gate: <stable head_sha and report binding>
+  dispatch_status: pending
 ```
 
 `result_status` is `COMPLETE`, `PARTIAL`, or `BLOCKED`. Keep this report
 immutable after writing; corrections use a new `attempt` or `run`. Do not
 copy raw logs, absolute local paths, machine identities, or consumer content
-into the tracked report.
+into the tracked report. `source_base_sha` is the immutable implementation
+ancestry, `dispatch_sha` is the Planner dispatch snapshot, and `head_sha` is
+the Coder's non-empty commit. The Coder must record
+`next_handoff.owner/action/gate/dispatch_status`; `dispatch_status` describes
+readiness only and does not send a notification.

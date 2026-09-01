@@ -5,8 +5,10 @@ schema: verifier-report-v1
 task_id: TASK-000
 attempt: 1
 run: <unique-run-id>
-reviewed_base_sha: <40-hex-sha>
-reviewed_head_sha: <40-hex-sha>
+source_base_sha: <40-hex-sha>
+dispatch_sha: <40-hex-sha>
+head_sha: <40-hex-sha>
+reviewed_sha: <40-hex-sha>
 source_state: stable
 review_scope: focused
 validation_scope: focused
@@ -41,6 +43,11 @@ report_paths:
 decision_request: pending
 residual_risk: <remaining risk or none>
 reviewer: <role or handle, no machine identity>
+next_handoff:
+  owner: User
+  action: <record DECISION>
+  gate: <acceptance matrix and findings are complete>
+  dispatch_status: pending
 ```
 
 `acceptance_matrix.status` is one of `PASS`, `FAIL`, `BLOCKED`, `DEFERRED`,
@@ -52,3 +59,8 @@ when every required criterion is `PASS`; any required `FAIL`, `BLOCKED`,
 Findings are ordered by severity. The Verifier report is read-only evidence
 for the user decision; it never edits the task or directs new Coder work.
 Write a new run for a recheck instead of overwriting history.
+`source_base_sha` and `dispatch_sha` identify the task ancestry and dispatch
+snapshot, `head_sha` is the Coder implementation commit, and `reviewed_sha`
+must equal that stable commit. Every report must include
+`next_handoff.owner/action/gate/dispatch_status`; this is a recorded readiness
+state, not an automatic notification.

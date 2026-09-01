@@ -5,7 +5,8 @@ schema: task-v1
 task_id: TASK-000
 status: TODO
 contract_revision: workflow-v1
-base_sha: <40-hex-sha>
+source_base_sha: <40-hex-sha>
+dispatch_sha: <40-hex-sha>
 active_writer: none
 risk: small
 objective: <one independently verifiable outcome>
@@ -47,7 +48,7 @@ acceptance_matrix:
     evidence: <expected command or artifact>
     expected: PASS
 handoff_requirements:
-  - base_sha and head_sha
+  - source_base_sha, dispatch_sha, and head_sha
   - non-empty commit and changed-file list
   - commands, exit codes, counts, and skipped checks
   - validation scope and source-state binding
@@ -59,6 +60,11 @@ decision:
   reason: none
   decided_by: none
   follow_up_task: none
+next_handoff:
+  owner: <Planner, Coder, Verifier, or User>
+  action: <single next action>
+  gate: <required prerequisite or evidence>
+  dispatch_status: pending
 ```
 
 Use one card per task and keep the field names stable. Replace placeholders;
@@ -70,3 +76,8 @@ or `full`; `full` requires `full_regression_authorized: true` and named
 commands. A `PARTIAL` result is recorded in the Coder report while this card
 stays in `DOING`. A user `stop` decision is recorded in `decision.disposition`
 and normalizes this task to `DEFERRED` with the reason preserved.
+Formal task ids are allocated once in `.ai/task-registry.md`; bootstrap and
+pre-work labels are not ids. `source_base_sha` identifies implementation
+ancestry and `dispatch_sha` identifies the frozen dispatch snapshot. Every
+task card must include `next_handoff.owner`, `next_handoff.action`,
+`next_handoff.gate`, and `next_handoff.dispatch_status`.
