@@ -3,10 +3,11 @@
 ```yaml
 schema: task-v1
 task_id: TASK-002
-status: DOING
+status: REVIEW
 contract_revision: workflow-v1
-base_sha: a3b2a49d1b3bdfe8f8cc6c53dbb23fa05baf448b
-active_writer: coder
+source_base_sha: a3b2a49d1b3bdfe8f8cc6c53dbb23fa05baf448b
+dispatch_sha: 3709a2ef41eeeddd4dfd11458934c254e6ee180b
+active_writer: none
 risk: ordinary
 objective: Make formal task identity, review admission, source binding, and post-stage handoff auditable from bootstrap through user decision.
 scope:
@@ -99,11 +100,21 @@ decision:
   decided_by: none
   follow_up_task: none
 
+next_handoff:
+  owner: Verifier
+  action: Perform a focused read-only recheck of TASK-002 at the stable implementation head
+  gate: REVIEW state, immutable attempt-2 Coder RESULT, matching SHA ancestry, and preserved protected state
+  dispatch_status: ready
+
 ## Transition Log
 
 - TODO -> DOING: Planner completed admission against base
   `a3b2a49d1b3bdfe8f8cc6c53dbb23fa05baf448b`; the Coder is the sole active
   writer for this frozen documentation slice.
+- DOING -> REVIEW: Coder completed the frozen documentation slice at
+  `dc7966098968d3e174ffbc6e508123182eb0bfed`; corrected immutable
+  `attempt-2/run-20260901-02.md` is the current source-bound handoff. No
+  Verifier acceptance is implied.
 ```
 
 ## Dispatch Notes

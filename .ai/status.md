@@ -4,10 +4,10 @@
 schema: status-v1
 workflow_revision: workflow-v1
 active_task: TASK-002
-active_writer: coder
-repository_state: coding
-last_decision: accept
-last_transition: TODO -> DOING
+active_writer: none
+repository_state: review
+last_decision: none
+last_transition: DOING -> REVIEW
 ```
 
 This is a concise Planner-maintained index. The task card in its state

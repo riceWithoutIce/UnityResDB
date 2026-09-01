@@ -21,7 +21,7 @@ card path, and allocation ancestry.
 | task_id | card_path | allocated_from | current_state |
 | --- | --- | --- | --- |
 | `TASK-001` | `.ai/tasks/DONE/TASK-001.md` | `e4e447c` | `DONE` |
-| `TASK-002` | `.ai/tasks/DOING/TASK-002.md` | `a3b2a49d` | `DOING` |
+| `TASK-002` | `.ai/tasks/REVIEW/TASK-002.md` | `a3b2a49d` | `REVIEW` |
 
 `TASK-002` is reserved for the active workflow handoff slice. Its dispatch
 commit is recorded in its task card and must not be inferred from this index.
