@@ -62,8 +62,10 @@ the reviewed source.
 
 ### User decision
 
-The user decides whether findings are fixed now, accepted as risk, or
-deferred. A repair task is created only after that decision.
+The user decides whether findings are accepted, fixed, deferred, or stopped.
+A `stop` decision closes the current task as `DEFERRED`, records the stop
+reason and history, and makes no acceptance claim. A repair task is created
+only after that decision.
 
 An independent review session is optional for a release candidate or a high
 risk data, lifecycle, security, or publication change. It is not the default
