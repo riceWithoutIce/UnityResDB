@@ -3,7 +3,7 @@
 ```yaml
 schema: task-v1
 task_id: TASK-001
-status: REVIEW
+status: DONE
 contract_revision: workflow-v1
 base_sha: e4e447ce6c6cc5ce1624a326072ddfdc09f8b26e
 active_writer: none
@@ -84,10 +84,10 @@ handoff_requirements:
   - explicit statement that Unity and external projects were not used
   - Coder Result stored in a new immutable attempt/run path
 decision:
-  disposition: pending
-  normalized_state: none
-  reason: none
-  decided_by: none
+  disposition: accept
+  normalized_state: DONE
+  reason: User accepted the focused Verifier PASS and authorized the next workflow optimization slice.
+  decided_by: User
   follow_up_task: none
 
 ## Transition Log
@@ -95,6 +95,8 @@ decision:
 - TODO -> REVIEW: Coder Result is complete and bound to implementation commit
   `0b97dc599b93bf6142399a87337b54bb894857ba`; ready for focused Verifier
   recheck. No acceptance decision is implied.
+- REVIEW -> DONE: User accepted the focused Verifier PASS; no required checks
+  remain for this slice.
 ```
 
 ## Dispatch Notes
