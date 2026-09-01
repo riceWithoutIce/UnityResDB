@@ -1,0 +1,269 @@
+# Development and Review Workflow v1
+
+Status: accepted process baseline.
+
+This document defines how development tasks are divided, implemented, tested,
+reviewed, summarized, and synchronized. It is a repository process document;
+it does not change a runtime contract or authorize a production route by
+itself.
+
+## 1. Principles
+
+The workflow has four separate concerns:
+
+1. task direction and scope;
+2. implementation and evidence production;
+3. read-only review and acceptance classification;
+4. user decision and follow-up synchronization.
+
+The concerns must not be silently merged. In particular, a reviewer does not
+repair code, enlarge a Coding task, or convert an unrun test into an implied
+pass.
+
+The default unit of work is one bounded slice with one stable implementation
+checkpoint. A new requirement, a new production surface, or a new acceptance
+matrix is a new slice unless the user explicitly expands the current one.
+
+## 2. Roles and session boundaries
+
+### Requirements owner
+
+The main task session records the user-approved objective, boundaries,
+decisions, and final disposition. It does not rewrite the implementation
+while an independent Coding task is active.
+
+### Coding session
+
+The Coding session implements only the frozen slice, runs the agreed focused
+checks, creates the requested non-empty commit, and returns a stable handoff
+packet. It does not enter unrelated projects, start unapproved large tests, or
+change protected local state.
+
+### Reviewer
+
+The reviewer starts only from the stable handoff packet. Review is read-only,
+does not modify files, does not commit, and does not send work to the Coding
+session. It returns one findings summary to the user.
+
+### User decision
+
+The user decides whether findings are fixed now, accepted as risk, or
+deferred. A repair task is created only after that decision.
+
+An independent review session is optional for a release candidate or a high
+risk data, lifecycle, security, or publication change. It is not the default
+for ordinary slices.
+
+## 3. Task contract before Coding
+
+Before implementation, record the following in the task handoff or
+GitProject item:
+
+- objective and expected user-visible or system-visible outcome;
+- in-scope files, modules, and contracts;
+- explicit non-goals;
+- risk level: small, ordinary, or high-risk;
+- required tests and their evidence form;
+- tests that are allowed to be `BLOCKED`, `DEFERRED`, or `NOT RUN`;
+- Unity, external-project, network, process, and long-running-test boundaries;
+- protected local state that must remain untouched and unstaged;
+- timebox and the conditions that permit scope expansion;
+- commit and synchronization expectations.
+
+The contract is frozen before Coding starts. A discovered but unrelated issue
+is recorded as a follow-up candidate, not silently added to the slice.
+
+## 4. Coding handoff packet
+
+The Coding session must return one concise, machine-checkable packet containing:
+
+- base SHA and head SHA;
+- commit subject and changed-file list;
+- semantic changes separated from pure moves or generated outputs;
+- commands run, exit status, and result counts;
+- report paths, report schema, and the commit/source-state binding;
+- known failures, environment blocks, and unrun tests;
+- final branch, staged-state, and protected-state summary;
+- explicit statement of whether Unity or a real external project was used.
+
+Raw logs are not the handoff format. They remain at their owned evidence path;
+the packet carries only bounded excerpts, counts, timestamps, and conclusions.
+
+## 5. Review admission gate
+
+Review begins only after all of these are true:
+
+1. the Coding session is complete;
+2. the checkout is no longer moving;
+3. the head SHA matches the handoff packet;
+4. the staging area and protected local state are understood;
+5. the requested evidence paths are readable or explicitly marked blocked.
+
+If any condition is false, the result is `BLOCKED: moving snapshot` or
+`BLOCKED: unavailable evidence`. The reviewer does not continue by inspecting
+partial work.
+
+## 6. L0 status review
+
+L0 is a short, read-only admission check:
+
+- current working directory and branch;
+- HEAD, base, and commit ancestry;
+- `git status` and whitespace/error checks;
+- staged files versus the approved slice;
+- protected local state;
+- report existence and SHA/source-state binding.
+
+L0 answers whether review may proceed. It is not a full source audit.
+
+## 7. Large-text and log preflight
+
+Every `rg`, `Get-Content`, JSON load, or equivalent text read begins with a
+size preflight. Inspect file metadata first, then choose a bounded operation.
+
+The default working bands are:
+
+| Band | Default indication | Read policy |
+| --- | --- | --- |
+| Small | at most 512 KiB and roughly 5,000 lines | direct read is allowed |
+| Medium | at most 8 MiB or roughly 50,000 lines | targeted search, head/tail samples, and capped output |
+| Large | above either medium limit | no full-context read; use named patterns, counts, and local windows |
+| Very large | tens or hundreds of MiB | no broad recursive search; use a time-bounded streaming summary only when necessary |
+
+The thresholds are review defaults, not product behavior limits. Byte size is
+checked first. Exact line counting must not itself load the file into memory;
+use a bounded sample or a streaming counter whose output is discarded.
+
+For a bounded search:
+
+- restrict the file set with explicit paths or globs;
+- search for known error codes, status fields, schema names, and commit IDs;
+- cap matches and context lines;
+- return counts and representative windows rather than the whole file;
+- stop once the evidence answers the review question.
+
+Do not recursively search an entire generated-evidence tree by default. Do not
+copy a complete log into the conversation. The same rule applies to large
+Markdown, JSON, XML, diff, and source files.
+
+## 8. L1 focused review
+
+L1 is the default implementation review. It checks only the frozen slice:
+
+- semantic changes and their direct production reference paths;
+- user-path behavior, data integrity, lifecycle, configuration, and security
+  boundaries relevant to the objective;
+- contract and documentation consistency;
+- generic wording and absence of consumer-specific disclosure;
+- evidence binding to the reviewed commit.
+
+Pure moves are verified with rename/blob or equivalent mechanical checks and
+are not re-read line by line. Existing issues are reconsidered only when the
+slice changed them or they affect the declared user path.
+
+L1 does not become a repository-wide audit because a possible style,
+historical, or theoretical concern was noticed.
+
+## 9. L2 expansion triggers
+
+L2 is an explicit expansion, not an automatic next step. It is justified only
+when one of these occurs:
+
+- the handoff report and checkout disagree;
+- a semantic change touches publication, deletion, corruption recovery,
+  process ownership, credentials, or other high-risk boundaries;
+- a required evidence artifact is missing, malformed, or contradictory;
+- a user explicitly requests deeper acceptance;
+- an L1 finding cannot be classified without a focused reproduction.
+
+Before L2, state the reason, added files/tests, expected duration, and new
+boundary. Without approval, retain the narrower result and mark the unresolved
+item `BLOCKED` or `DEFERRED`.
+
+## 10. Test boundary and evidence classification
+
+Static checks and synthetic contracts are distinct from Unity, consumer,
+representative-project, and large-source acceptance. The review records each
+criterion separately:
+
+- `PASS`: the criterion has valid evidence bound to the reviewed snapshot;
+- `FAIL`: a reproducible implementation defect is confirmed;
+- `BLOCKED`: the environment or an unavailable prerequisite prevented the
+  check;
+- `DEFERRED`: the criterion is intentionally outside this slice;
+- `NOT RUN`: no attempt was made.
+
+An already documented environment block may be recorded once without repeated
+reproduction. A focused rerun is allowed only when evidence is missing or
+contradictory. Unity, large scenes/prefabs, real external projects, process
+restarts, and long-running tests require explicit authorization and a separate
+timebox.
+
+## 11. Findings and decision
+
+Findings are reported once, ordered by severity. Each actionable finding has:
+
+- precise file and location;
+- observed behavior and expected behavior;
+- impact and affected boundary;
+- evidence or reproduction;
+- classification and confidence.
+
+Use `BLOCKER` only for a normal user path that is unusable, data/configuration
+damage, unsafe external-process interruption, or a key release promise with
+no credible evidence. Theoretical hardening, rare races, style work, and
+unfrozen requirements are `FOLLOW-UP` unless the task contract says otherwise.
+
+The summary ends with one of these dispositions:
+
+- `PASS`: required gates pass and no blocker exists;
+- `PASS_WITH_FOLLOW_UP`: the slice is acceptable and only non-blocking work
+  remains;
+- `FAIL`: a code defect is confirmed;
+- `BLOCKED`: a required decision or test cannot be completed in the current
+  environment;
+- `DEFERRED`: the slice intentionally does not claim the remaining surface.
+
+`BLOCKED` is not silently converted to `PASS`, and `DEFERRED` is not silently
+converted to coverage.
+
+## 12. Remediation and re-review
+
+After the consolidated summary, the user chooses accept, fix, defer, or stop.
+
+If a fix is approved, the new Coding task contains only the accepted findings
+and their nearest regression checks. The reviewer then verifies those original
+findings and adjacent regressions only. It does not reopen a new full audit.
+
+If the result is accepted or deferred, synchronize the GitProject item and
+tracked documentation once, after the decision. Detailed paths, hashes,
+machine identities, and raw measurements remain in project-local or external
+evidence records rather than tracked summaries.
+
+## 13. Timeboxes and context continuity
+
+Default review budgets are:
+
+- small slice: 10 minutes, normally L0;
+- ordinary code slice: 20 minutes, L0 plus L1;
+- high-risk or release slice: 30 minutes, with L2 only when triggered.
+
+At roughly 70 percent of the budget, report the current conclusion and the
+reason for any remaining work. Do not continue broad exploration silently.
+
+If context is compressed or the session resumes later, continue from the
+review checklist and evidence packet. Do not repeat completed status checks,
+large-file scans, or already classified blockers.
+
+## 14. Minimal review record
+
+Every final review should be readable in this order:
+
+1. Findings, ordered by severity;
+2. acceptance matrix with `PASS`, `FAIL`, `BLOCKED`, `DEFERRED`, and `NOT RUN`;
+3. reviewed SHA and scope;
+4. final disposition;
+5. user decisions still required.
+
+This record is the basis for one GitProject synchronization and for any later
+targeted re-review.
