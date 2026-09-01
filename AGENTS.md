@@ -1,15 +1,21 @@
 # Repository Development Rules
 
-This repository follows the development and review process in
-`docs/workflows/development-review-workflow-v1.md`.
+This repository follows the development lifecycle process in
+`docs/workflows/development-lifecycle-workflow-v1.md`.
 
 ## Mandatory entry rules
 
 - Freeze the task objective, scope, non-goals, acceptance gates, test boundary,
   protected local state, and timebox before implementation starts.
+- A checkout has at most one active Coding writer. Each dispatch is one bounded
+  slice; scope expansion requires a checkpoint and a new approved slice.
 - Coding work must finish at a stable commit before review begins. A reviewer
   must not inspect a moving checkout, modify code, or interrupt an active
   Coding session.
+- Coding runs only the approved focused checks. It does not run full regression
+  automatically or create, copy, or initialize a Unity validation project.
+- A timeout, crash, or environment block produces an explicit handoff state;
+  do not reset, clean, delete, kill processes, or silently retry.
 - Review is read-only and produces one consolidated summary. The reviewer does
   not dispatch follow-up work; the user decides whether to fix, accept, or
   defer findings.

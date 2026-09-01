@@ -1,18 +1,18 @@
-# Development and Review Workflow v1
+# Development Lifecycle Workflow v1
 
 Status: accepted process baseline.
 
-This document defines how development tasks are divided, implemented, tested,
-reviewed, summarized, and synchronized. It is a repository process document;
-it does not change a runtime contract or authorize a production route by
-itself.
+This document is the single normative repository workflow for dividing,
+dispatching, implementing, testing, reviewing, summarizing, and synchronizing
+development tasks. It is a repository process document; it does not change a
+runtime contract or authorize a production route by itself.
 
 ## 1. Principles
 
 The workflow has four separate concerns:
 
-1. task direction and scope;
-2. implementation and evidence production;
+1. task direction, sizing, and dispatch;
+2. bounded implementation and focused evidence production;
 3. read-only review and acceptance classification;
 4. user decision and follow-up synchronization.
 
@@ -39,6 +39,13 @@ checks, creates the requested non-empty commit, and returns a stable handoff
 packet. It does not enter unrelated projects, start unapproved large tests, or
 change protected local state.
 
+### Writer ownership and concurrency
+
+A checkout has at most one active Coding writer. Reviewers, other Coding
+sessions, and auxiliary agents do not modify or inspect a moving checkout. If
+another writer is active or the checkout changes unexpectedly, stop admission
+and report `BLOCKED: moving snapshot`.
+
 ### Reviewer
 
 The reviewer starts only from the stable handoff packet. Review is read-only,
@@ -64,14 +71,32 @@ GitProject item:
 - explicit non-goals;
 - risk level: small, ordinary, or high-risk;
 - required tests and their evidence form;
+- the slice sizing rationale: one independently verifiable outcome, one primary
+  ownership boundary, and the directly related tests and documentation;
 - tests that are allowed to be `BLOCKED`, `DEFERRED`, or `NOT RUN`;
+- the default Coding test scope, which is focused on the changed surface and
+  does not include full regression by implication;
 - Unity, external-project, network, process, and long-running-test boundaries;
+- the named existing Unity project, if any; automatic creation, copying, or
+  initialization of a Unity validation project is prohibited;
 - protected local state that must remain untouched and unstaged;
-- timebox and the conditions that permit scope expansion;
+- active Coding timebox, checkpoint points, and the conditions that permit
+  scope expansion;
 - commit and synchronization expectations.
 
 The contract is frozen before Coding starts. A discovered but unrelated issue
 is recorded as a follow-up candidate, not silently added to the slice.
+
+A slice is too large when it combines independent outcomes, multiple primary
+ownership boundaries, architecture with migration or performance work, or a
+full regression/Unity acceptance matrix. A slice is too small when it cannot be
+independently verified; implementation, directly related focused tests, and
+the handoff belong together.
+
+Adding a production module, dependency, package or project configuration,
+Unity project, long-running test, or new acceptance matrix is a scope change.
+The Coding session completes the current atomic operation, returns a
+checkpoint, and waits for a separately approved slice.
 
 ## 4. Coding handoff packet
 
@@ -81,10 +106,18 @@ The Coding session must return one concise, machine-checkable packet containing:
 - commit subject and changed-file list;
 - semantic changes separated from pure moves or generated outputs;
 - commands run, exit status, and result counts;
+- `test_scope`, the allowed commands, the commands actually run, and the tests
+  intentionally skipped;
 - report paths, report schema, and the commit/source-state binding;
 - known failures, environment blocks, and unrun tests;
+- active Coding elapsed time, checkpoint state, and whether the slice is
+  complete or partial;
+- whether Unity was used, which already-existing project was used, and whether
+  a validation project was created; automatic creation must be `No`. Any
+  explicitly authorized setup is listed as a separate task;
 - final branch, staged-state, and protected-state summary;
-- explicit statement of whether Unity or a real external project was used.
+- explicit statement of whether a real external project was used and under
+  which authorization boundary.
 
 Raw logs are not the handoff format. They remain at their owned evidence path;
 the packet carries only bounded excerpts, counts, timestamps, and conclusions.
@@ -183,8 +216,20 @@ item `BLOCKED` or `DEFERRED`.
 ## 10. Test boundary and evidence classification
 
 Static checks and synthetic contracts are distinct from Unity, consumer,
-representative-project, and large-source acceptance. The review records each
-criterion separately:
+representative-project, and large-source acceptance. Coding defaults to the
+smallest focused checks that cover the changed surface. It must not
+automatically run a repository-wide or full regression, performance
+soak, or unrelated module matrix. Those are separate, explicitly authorized
+acceptance tasks.
+
+Coding must not automatically create, copy, initialize, or reconfigure a Unity
+validation project. An existing named project may be used only when the task
+contract authorizes it. Unity instance selection, Console/Editor inspection,
+process restart, package changes, and MCP configuration changes remain
+separate operational boundaries. An explicitly authorized project-setup task
+is separate from Coding and does not itself prove implementation acceptance.
+
+The review records each criterion separately:
 
 - `PASS`: the criterion has valid evidence bound to the reviewed snapshot;
 - `FAIL`: a reproducible implementation defect is confirmed;
@@ -241,6 +286,25 @@ machine identities, and raw measurements remain in project-local or external
 evidence records rather than tracked summaries.
 
 ## 13. Timeboxes and context continuity
+
+Coding and testing use separate time accounting. A normal Coding slice should
+fit within 20-30 minutes of active implementation, with a default hard cap of
+45 minutes. High-risk slices should use a shorter cap and be split before the
+cap is reached. Report at the start, after logical milestones, around 50 percent
+of the budget, and around 70 percent if work remains. A long-running test does
+not authorize more Coding scope and must be reported as a separate operation.
+
+At the cap, finish the current atomic operation and return a complete or
+partial handoff. Do not create a release-style commit solely to hide an
+incomplete slice; commit only a coherent non-empty slice.
+
+### Interruption and recovery
+
+On timeout, crash, or environment failure, preserve the working files and
+evidence. Do not reset, clean, delete, force-kill, or silently retry. Classify
+the result as `PARTIAL`, `BLOCKED`, or `DEFERRED` as appropriate. Resumption
+requires a fresh admission check against the current HEAD, status, and
+protected state; partial evidence never implies `PASS`.
 
 Default review budgets are:
 
