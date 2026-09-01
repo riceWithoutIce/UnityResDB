@@ -3,10 +3,10 @@
 ```yaml
 schema: task-v1
 task_id: TASK-002
-status: TODO
+status: DOING
 contract_revision: workflow-v1
 base_sha: a3b2a49d1b3bdfe8f8cc6c53dbb23fa05baf448b
-active_writer: none
+active_writer: coder
 risk: ordinary
 objective: Make formal task identity, review admission, source binding, and post-stage handoff auditable from bootstrap through user decision.
 scope:
@@ -98,6 +98,12 @@ decision:
   reason: none
   decided_by: none
   follow_up_task: none
+
+## Transition Log
+
+- TODO -> DOING: Planner completed admission against base
+  `a3b2a49d1b3bdfe8f8cc6c53dbb23fa05baf448b`; the Coder is the sole active
+  writer for this frozen documentation slice.
 ```
 
 ## Dispatch Notes
