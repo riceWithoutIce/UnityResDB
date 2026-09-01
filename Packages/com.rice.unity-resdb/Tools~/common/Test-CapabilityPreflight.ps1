@@ -91,6 +91,56 @@ try {
             -Message 'The capability probe root was not removed.'
     }
 
+    Invoke-CapabilityContractCase -Name 'cleanup failure fails closed' -Case {
+        $observedRoot = [pscustomobject]@{ Value = $null }
+        $result = Invoke-ResDBCapabilityPreflight `
+            -Capabilities @('atomic_replace') `
+            -ProbeOperations @{
+                atomic_replace = {
+                    param($root)
+                    $observedRoot.Value = $root
+                }.GetNewClosure()
+            } `
+            -CleanupOperationForTest {
+                param($root)
+                Remove-ResDBCapabilityProbeRoot -Path $root
+                throw [System.IO.IOException]::new('Injected cleanup failure.')
+            }
+        $cleanupChecks = @($result.Checks | Where-Object {
+                $_.Name -eq 'probe_cleanup'
+            })
+        Assert-CapabilityEqual `
+            -Actual $result.Status `
+            -Expected 'FAIL' `
+            -Message 'Cleanup failure was incorrectly reported as success.'
+        Assert-CapabilityEqual `
+            -Actual $result.CleanupStatus `
+            -Expected 'FAIL' `
+            -Message 'Cleanup failure status changed.'
+        Assert-CapabilityEqual `
+            -Actual $cleanupChecks.Count `
+            -Expected 1 `
+            -Message 'Cleanup failure check was not emitted exactly once.'
+        Assert-CapabilityEqual `
+            -Actual $cleanupChecks[0].Status `
+            -Expected 'FAIL' `
+            -Message 'Cleanup failure check was incorrectly reported as success.'
+        Assert-CapabilityEqual `
+            -Actual $cleanupChecks[0].Reason `
+            -Expected 'cleanup_failed' `
+            -Message 'Cleanup failure reason changed.'
+        Assert-CapabilityEqual `
+            -Actual (Get-ResDBCapabilityPreflightExitCode -Status $result.Status) `
+            -Expected 1 `
+            -Message 'Cleanup failure did not use the failure exit code.'
+        Assert-CapabilityTrue `
+            -Condition (-not [string]::IsNullOrWhiteSpace($observedRoot.Value)) `
+            -Message 'Cleanup failure test did not observe a probe root.'
+        Assert-CapabilityTrue `
+            -Condition (-not (Test-Path -LiteralPath $observedRoot.Value)) `
+            -Message 'Injected cleanup failure left the probe root in place.'
+    }
+
     Invoke-CapabilityContractCase -Name 'access denied is blocked' -Case {
         $result = Invoke-ResDBCapabilityPreflight `
             -Capabilities @('atomic_replace') `

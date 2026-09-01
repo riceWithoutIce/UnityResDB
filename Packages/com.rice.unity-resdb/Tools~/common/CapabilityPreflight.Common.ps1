@@ -263,7 +263,8 @@ function Invoke-ResDBCapabilityPreflight {
         [Parameter(Mandatory = $true)]
         [ValidateSet('atomic_replace', 'named_pipe_acl')]
         [string[]] $Capabilities,
-        [hashtable] $ProbeOperations
+        [hashtable] $ProbeOperations,
+        [scriptblock] $CleanupOperationForTest
     )
 
     $uniqueCapabilities = @($Capabilities | Select-Object -Unique)
@@ -319,7 +320,11 @@ function Invoke-ResDBCapabilityPreflight {
     } finally {
         if ($null -ne $probeRoot) {
             try {
-                Remove-ResDBCapabilityProbeRoot -Path $probeRoot
+                if ($null -ne $CleanupOperationForTest) {
+                    $null = & $CleanupOperationForTest $probeRoot
+                } else {
+                    Remove-ResDBCapabilityProbeRoot -Path $probeRoot
+                }
             } catch {
                 $cleanupException = $_.Exception
             }

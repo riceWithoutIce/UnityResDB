@@ -26,13 +26,13 @@ $preflightExitCode = Get-ResDBCapabilityPreflightExitCode -Status $preflight.Sta
 Write-Host (
     'Capability preflight: ' +
     ($preflight | ConvertTo-Json -Depth 6 -Compress))
-if ($PreflightOnly) {
-    exit $preflightExitCode
-}
 if ($preflightExitCode -ne 0) {
-    Write-Error (
+    [Console]::Error.WriteLine(
         "Capability preflight $($preflight.Status); Project Service contract tests were not started.")
     exit $preflightExitCode
+}
+if ($PreflightOnly) {
+    exit 0
 }
 
 & (Join-Path $PSScriptRoot 'Restore.ps1') -ProjectRoot $script:ProjectServiceProjectRoot
