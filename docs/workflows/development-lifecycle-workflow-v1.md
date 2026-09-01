@@ -74,8 +74,14 @@ GitProject item:
 - the slice sizing rationale: one independently verifiable outcome, one primary
   ownership boundary, and the directly related tests and documentation;
 - tests that are allowed to be `BLOCKED`, `DEFERRED`, or `NOT RUN`;
-- the default Coding test scope, which is focused on the changed surface and
+- `validation_scope`, which is one of `focused`, `affected`, or `full`;
+- `full_regression_authorized`, `allowed_test_commands`, and a separate test
+  timebox when `validation_scope` is `full`;
+- the default Coding test scope, which is `focused` on the changed surface and
   does not include full regression by implication;
+- conditional preflight checks triggered by the changed surface;
+- `text_read_scope`, including search roots, globs, and read/output budgets
+  when recursive or large evidence may be inspected;
 - Unity, external-project, network, process, and long-running-test boundaries;
 - the named existing Unity project, if any; automatic creation, copying, or
   initialization of a Unity validation project is prohibited;
@@ -98,6 +104,40 @@ Unity project, long-running test, or new acceptance matrix is a scope change.
 The Coding session completes the current atomic operation, returns a
 checkpoint, and waits for a separately approved slice.
 
+### Validation scope and authorization
+
+Every Coding slice declares exactly one validation scope:
+
+- `focused`: checks that directly cover the changed surface;
+- `affected`: explicitly named downstream modules or distribution checks;
+- `full`: repository-wide regression, a complete acceptance matrix, a soak, or
+  equivalent broad validation.
+
+`focused` is the default. `affected` and `full` are never implied by a code
+change. `full` requires `full_regression_authorized: true`, named commands, an
+explicit project boundary, and a separate timebox; for other scopes the flag
+must be `false`. The allowed command list is an allowlist; an unlisted command
+does not become authorized by implication.
+
+### Conditional preflight
+
+Every Coding slice performs the lightweight admission check: current HEAD,
+staged state, protected state, writer ownership, frozen scope, and declared
+validation scope.
+
+Additional preflight is triggered only by the changed surface:
+
+- project, restore, build, publish, or artifact changes require build-graph and
+  output-containment checks;
+- schema, cancellation, concurrency, persistence, or control-plane changes
+  require contract-boundary and deterministic fault-path checks;
+- Unity, external projects, large sources, and long-running tests require an
+  explicit task boundary and authorization.
+
+Preflight evidence may be reused while its environment fingerprint is
+unchanged. Unchanged capabilities and already classified environment blocks
+must not be repeatedly probed.
+
 ## 4. Coding handoff packet
 
 The Coding session must return one concise, machine-checkable packet containing:
@@ -106,8 +146,13 @@ The Coding session must return one concise, machine-checkable packet containing:
 - commit subject and changed-file list;
 - semantic changes separated from pure moves or generated outputs;
 - commands run, exit status, and result counts;
-- `test_scope`, the allowed commands, the commands actually run, and the tests
+- `test_scope` and `validation_scope`, `full_regression_authorized`, the exact
+  `allowed_test_commands`, the commands actually run, and the tests
   intentionally skipped;
+- conditional preflight triggers, results, and the environment fingerprint used
+  to reuse prior capability evidence;
+- declared and actual large-text search roots, budgets, and bounded results;
+- any scope deviation, including the command or search that caused it;
 - report paths, report schema, and the commit/source-state binding;
 - known failures, environment blocks, and unrun tests;
 - active Coding elapsed time, checkpoint state, and whether the slice is
@@ -151,8 +196,9 @@ L0 answers whether review may proceed. It is not a full source audit.
 
 ## 7. Large-text and log preflight
 
-Every `rg`, `Get-Content`, JSON load, or equivalent text read begins with a
-size preflight. Inspect file metadata first, then choose a bounded operation.
+This policy applies to Coding, Review, recovery, and tooling. Every `rg`,
+`Get-Content`, JSON load, or equivalent text read begins with a size preflight.
+Inspect file metadata first, then choose a bounded operation.
 
 The default working bands are:
 
@@ -163,9 +209,17 @@ The default working bands are:
 | Large | above either medium limit | no full-context read; use named patterns, counts, and local windows |
 | Very large | tens or hundreds of MiB | no broad recursive search; use a time-bounded streaming summary only when necessary |
 
-The thresholds are review defaults, not product behavior limits. Byte size is
-checked first. Exact line counting must not itself load the file into memory;
-use a bounded sample or a streaming counter whose output is discarded.
+These are workflow defaults, not product behavior limits. Byte size is checked
+first. Exact line counting must not itself load the file into memory; use a
+bounded sample or a streaming counter whose output is discarded.
+
+A recursive or large search declares its evidence question, roots, globs,
+maximum candidate files, maximum aggregate bytes, maximum matches, and maximum
+output bytes before execution. Candidate file count and aggregate size are
+checked first. Repository-root searches and recursive generated-evidence-tree
+searches are prohibited by default when they are unbounded; a bounded search
+with explicit paths or globs and output limits is allowed. An unbounded search
+requires an explicit task boundary.
 
 For a bounded search:
 
@@ -174,6 +228,7 @@ For a bounded search:
 - cap matches and context lines;
 - return counts and representative windows rather than the whole file;
 - stop once the evidence answers the review question.
+- stop and return a checkpoint when any declared search budget is exceeded.
 
 Do not recursively search an entire generated-evidence tree by default. Do not
 copy a complete log into the conversation. The same rule applies to large
@@ -243,6 +298,14 @@ reproduction. A focused rerun is allowed only when evidence is missing or
 contradictory. Unity, large scenes/prefabs, real external projects, process
 restarts, and long-running tests require explicit authorization and a separate
 timebox.
+
+The declared `allowed_test_commands` list is an execution allowlist. If a
+planned command would broaden the declared `validation_scope`, stop before
+execution and return a checkpoint for approval. If a command unexpectedly
+expands scope after starting, stop it when safe, preserve the evidence, and
+record a `scope deviation` in the handoff. A scope deviation is reported
+separately from `PASS`, `FAIL`, `BLOCKED`, `DEFERRED`, and `NOT RUN`; it does not
+authorize further exploration or convert unapproved evidence into acceptance.
 
 ## 11. Findings and decision
 

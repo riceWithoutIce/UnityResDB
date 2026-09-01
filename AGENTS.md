@@ -12,16 +12,26 @@ This repository follows the development lifecycle process in
 - Coding work must finish at a stable commit before review begins. A reviewer
   must not inspect a moving checkout, modify code, or interrupt an active
   Coding session.
-- Coding runs only the approved focused checks. It does not run full regression
-  automatically or create, copy, or initialize a Unity validation project.
+- Coding runs only the approved checks declared by `validation_scope` and
+  `allowed_test_commands`. The default is focused checks; full regression is
+  never implied and requires explicit authorization, named commands, and a
+  separate timebox. Coding does not create, copy, or initialize a Unity
+  validation project.
+- Each Coding slice declares `validation_scope` as `focused`, `affected`, or
+  `full`. A command outside that scope requires a checkpoint and a new approved
+  slice before execution.
+- Conditional preflight is proportional to the changed surface. Build, publish,
+  artifact, schema, concurrency, and control-plane changes trigger their named
+  boundary checks; unchanged environment evidence may be reused by fingerprint.
 - A timeout, crash, or environment block produces an explicit handoff state;
   do not reset, clean, delete, kill processes, or silently retry.
 - Review is read-only and produces one consolidated summary. The reviewer does
   not dispatch follow-up work; the user decides whether to fix, accept, or
   defer findings.
 - Before reading a log, report, or other large text file, inspect its size and
-  estimate its length. Use bounded, targeted reads and output limits; do not
-  load large files or whole log trees into the session context.
+  estimate its length. Every recursive or large search declares explicit roots,
+  globs, and output budgets; use bounded, targeted reads and do not load large
+  files or whole log trees into the session context.
 - Unity, real consumer projects, large sources, and long-running acceptance
   tests require an explicit test boundary and authorization. Do not infer that
   a static or synthetic result is runtime acceptance.
