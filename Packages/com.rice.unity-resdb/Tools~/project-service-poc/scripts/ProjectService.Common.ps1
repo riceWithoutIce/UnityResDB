@@ -9,6 +9,7 @@ $script:ProjectServiceProject = Join-Path $script:ProjectServiceToolRoot (
     'src\UnityResDB.ProjectService.Poc\UnityResDB.ProjectService.Poc.csproj')
 $script:ProjectServiceNuGetConfig = Join-Path $script:ProjectServiceToolRoot 'NuGet.config'
 $script:ProjectServiceExpectedSdk = '10.0.300'
+. (Join-Path $script:ProjectServiceToolRoot '..\common\CapabilityPreflight.Common.ps1')
 
 function Set-ProjectServiceProject {
     param([Parameter(Mandatory = $true)][string] $ProjectRoot)
@@ -21,6 +22,14 @@ function Set-ProjectServiceProject {
     }
 
     $script:ProjectServiceProjectRoot = $fullRoot
+}
+
+function Invoke-ProjectServiceCapabilityPreflight {
+    param([hashtable] $ProbeOperations)
+
+    return Invoke-ResDBCapabilityPreflight `
+        -Capabilities @('atomic_replace', 'named_pipe_acl') `
+        -ProbeOperations $ProbeOperations
 }
 
 function Get-ProjectServiceLayout {

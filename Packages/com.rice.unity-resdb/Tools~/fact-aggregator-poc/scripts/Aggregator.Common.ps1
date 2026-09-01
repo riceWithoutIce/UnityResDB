@@ -9,6 +9,7 @@ $script:AggregatorProject = Join-Path $script:AggregatorToolRoot (
     'src\UnityResDB.FactAggregator.Poc\UnityResDB.FactAggregator.Poc.csproj')
 $script:AggregatorNuGetConfig = Join-Path $script:AggregatorToolRoot 'NuGet.config'
 $script:AggregatorExpectedSdk = '10.0.300'
+. (Join-Path $script:AggregatorToolRoot '..\common\CapabilityPreflight.Common.ps1')
 
 function Set-AggregatorProject {
     param([Parameter(Mandatory = $true)][string] $ProjectRoot)
@@ -25,6 +26,14 @@ function Set-AggregatorProject {
     }
 
     $script:AggregatorProjectRoot = $fullRoot
+}
+
+function Invoke-AggregatorCapabilityPreflight {
+    param([hashtable] $ProbeOperations)
+
+    return Invoke-ResDBCapabilityPreflight `
+        -Capabilities @('atomic_replace') `
+        -ProbeOperations $ProbeOperations
 }
 
 function Get-AggregatorLayout {

@@ -113,6 +113,18 @@ From the repository root:
 & 'Packages/com.rice.unity-resdb/Tools~/fact-aggregator-poc/scripts/Run-Contract-Tests.ps1'
 ```
 
+The runner performs a short capability preflight before restore and build. To
+run only that preflight:
+
+```powershell
+& 'Packages/com.rice.unity-resdb/Tools~/fact-aggregator-poc/scripts/Run-Contract-Tests.ps1' -PreflightOnly
+```
+
+The Fact Aggregator preflight checks the atomic replacement primitive used by
+publication. Exit `0` means ready, exit `2` means the environment is blocked by
+an explicit platform or permission capability, and exit `1` means an unexpected
+probe or cleanup failure. A blocked preflight does not claim contract coverage.
+
 Generated state is limited to:
 
 ```text

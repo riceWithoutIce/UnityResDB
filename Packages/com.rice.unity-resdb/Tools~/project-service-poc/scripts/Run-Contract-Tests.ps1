@@ -2,6 +2,7 @@
 param(
     [string] $ProjectRoot,
     [string] $RunId,
+    [switch] $PreflightOnly,
     [ValidateRange(30, 1800)]
     [int] $HardTimeoutSeconds = 300
 )
@@ -18,6 +19,20 @@ if ([string]::IsNullOrWhiteSpace($RunId)) {
 }
 if ($RunId -notmatch '^[0-9]{8}T[0-9]{9}Z$') {
     throw 'RunId must use yyyyMMddTHHmmssfffZ.'
+}
+
+$preflight = Invoke-ProjectServiceCapabilityPreflight
+$preflightExitCode = Get-ResDBCapabilityPreflightExitCode -Status $preflight.Status
+Write-Host (
+    'Capability preflight: ' +
+    ($preflight | ConvertTo-Json -Depth 6 -Compress))
+if ($PreflightOnly) {
+    exit $preflightExitCode
+}
+if ($preflightExitCode -ne 0) {
+    Write-Error (
+        "Capability preflight $($preflight.Status); Project Service contract tests were not started.")
+    exit $preflightExitCode
 }
 
 & (Join-Path $PSScriptRoot 'Restore.ps1') -ProjectRoot $script:ProjectServiceProjectRoot

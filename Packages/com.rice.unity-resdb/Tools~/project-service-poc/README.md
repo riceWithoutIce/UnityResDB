@@ -134,6 +134,19 @@ Run from the repository root:
 & 'Packages/com.rice.unity-resdb/Tools~/project-service-poc/scripts/Run-Contract-Tests.ps1'
 ```
 
+The runner performs a short capability preflight before restore and build. To
+run only that preflight:
+
+```powershell
+& 'Packages/com.rice.unity-resdb/Tools~/project-service-poc/scripts/Run-Contract-Tests.ps1' -PreflightOnly
+```
+
+The Project Service preflight checks the atomic replacement primitive and the
+Windows named-pipe ACL primitive used by its control and query surfaces. Exit
+`0` means ready, exit `2` means the environment is blocked by an explicit
+platform or permission capability, and exit `1` means an unexpected probe or
+cleanup failure. A blocked preflight does not claim contract coverage.
+
 After publishing the POC runtime, prepare a private dataset only after the
 selected content-read scope has been reviewed and authorized:
 
