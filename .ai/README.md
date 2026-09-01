@@ -69,9 +69,11 @@ The state directories are task states, not evidence labels:
 `TODO -> DOING -> REVIEW -> DONE`
 
 `FAILED`, `BLOCKED`, and `DEFERRED` are terminal dispositions for the current
-task decision. A `PARTIAL` Coder result is not a directory: the task remains
-in `DOING`, and `active_writer` may be `none` while the user decides whether
-to resume or close it. A new scope or repair uses a new task id. Reopening a
+task decision. A `stop` decision is recorded as `stop` and normalizes the task
+to `DEFERRED`; it is not an acceptance and does not imply that required checks
+passed. A `PARTIAL` Coder result is not a directory: the task remains in
+`DOING`, and `active_writer` may be `none` while the user decides whether to
+resume or close it. A new scope or repair uses a new task id. Reopening a
 terminal task requires an explicit user decision and a recorded transition;
 history is not deleted.
 
@@ -84,15 +86,22 @@ move a task without the Planner's recorded transition.
 
 | Actor | May write | Must not write |
 | --- | --- | --- |
-| Planner | task cards, state-directory moves, `.ai/status.md`, short context indexes, and decision summaries | runtime code, implementation tests, acceptance evidence, or moving-checkout review |
+| Planner | task cards, state-directory moves, `.ai/status.md`, short context indexes, decision summaries, and report-only persistence commits for completed Verifier reports | runtime code, implementation tests, acceptance evidence, or moving-checkout review |
 | Coder | approved source/tests/docs for the frozen slice and its own Coder report | unrelated scope, protected local state, Verifier reports, or full regression without authorization |
-| Verifier | its own read-only Verifier report | source, tests, task implementation, commits, or follow-up instructions to Coder |
+| Verifier | create one immutable Verifier report in a new task/attempt/run path | source, tests, task implementation, commits, or follow-up instructions to Coder |
 | User decision | disposition and authorization for a new task | implicit scope expansion or silent acceptance of missing evidence |
 
 All writers stage only the approved slice. No actor pushes, creates or copies
 a Unity validation project automatically, starts Unity, or removes existing
 project-local generated evidence under this workflow unless a separately
 approved task says so.
+
+Verifier source review remains read-only; creating its own report is the one
+allowed evidence-output write. After the Verifier finishes, the Planner may
+stage and commit the already-complete report without changing its findings,
+evidence, or source references. That administrative commit may include the
+corresponding task-state or status-index transition, but no implementation
+files. A correction or recheck always uses a new run path.
 
 ## Entry and handoff
 

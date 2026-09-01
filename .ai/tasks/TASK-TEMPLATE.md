@@ -55,6 +55,8 @@ handoff_requirements:
   - final branch, staging, and protected-state summary
 decision:
   disposition: pending
+  normalized_state: none
+  reason: none
   decided_by: none
   follow_up_task: none
 ```
@@ -66,4 +68,5 @@ do not add model-selection or dynamic-reasoning fields in workflow v1.
 `BLOCKED`, or `DEFERRED`. `validation_scope` must be `focused`, `affected`,
 or `full`; `full` requires `full_regression_authorized: true` and named
 commands. A `PARTIAL` result is recorded in the Coder report while this card
-stays in `DOING`.
+stays in `DOING`. A user `stop` decision is recorded in `decision.disposition`
+and normalizes this task to `DEFERRED` with the reason preserved.

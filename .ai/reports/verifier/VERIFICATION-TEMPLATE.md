@@ -17,7 +17,7 @@ commands_run:
     result: <bounded result and count>
 acceptance_matrix:
   - criterion: <criterion>
-    status: PASS
+    status: NOT RUN
     evidence: <bounded evidence reference>
 findings:
   - severity: none
@@ -38,12 +38,17 @@ scope_deviation: none
 report_paths:
   raw_evidence: <owned local path or none>
   this_report: <TASK-ID/attempt/run path>
-decision_request: PASS
+decision_request: pending
 residual_risk: <remaining risk or none>
 reviewer: <role or handle, no machine identity>
 ```
 
 `acceptance_matrix.status` is one of `PASS`, `FAIL`, `BLOCKED`, `DEFERRED`,
-or `NOT RUN`. Findings are ordered by severity. The Verifier report is
-read-only evidence for the user decision; it never edits the task or directs
-new Coder work. Write a new run for a recheck instead of overwriting history.
+or `NOT RUN`. `decision_request` is `pending` until the matrix is complete;
+afterward it may be `PASS`, `PASS_WITH_FOLLOW_UP`, `FAIL`, `BLOCKED`,
+`DEFERRED`, or `STOP`. A `PASS` or `PASS_WITH_FOLLOW_UP` request is valid only
+when every required criterion is `PASS`; any required `FAIL`, `BLOCKED`,
+`DEFERRED`, or `NOT RUN` criterion requires a matching non-pass request.
+Findings are ordered by severity. The Verifier report is read-only evidence
+for the user decision; it never edits the task or directs new Coder work.
+Write a new run for a recheck instead of overwriting history.

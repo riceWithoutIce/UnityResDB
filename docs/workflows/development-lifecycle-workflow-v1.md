@@ -53,9 +53,12 @@ and report `BLOCKED: moving snapshot`.
 ### Verifier session
 
 The Verifier starts only from the stable Coder handoff packet. Verification is
-read-only, does not modify files, does not commit, and does not send work to
-the Coder session. It writes one immutable `VERIFICATION` report for the
-reviewed SHA and returns one findings summary to the user.
+read-only against the reviewed source, does not modify reviewed source files,
+does not commit, and does not send work to the Coder session. It creates one
+immutable `VERIFICATION` report for the
+reviewed SHA and returns one findings summary to the user. Creating that report
+is the only evidence-output write allowed to the Verifier; it does not modify
+the reviewed source.
 
 ### User decision
 
@@ -111,7 +114,9 @@ artifact remains blocked; it is not inferred to pass.
 The user returns a `DECISION` of accept, fix, defer, or stop. The Planner
 records the decision and any follow-up task id in the task card and status
 index. `PASS_WITH_FOLLOW_UP` is an acceptance disposition, not a task state.
-Only an explicit decision may close a review, create a repair task, or widen a
+The `stop` decision closes the current task as `DEFERRED`, records `stop` and
+its reason in the decision history, and makes no acceptance claim. Only an
+explicit decision may close a review, create a repair task, or widen a
 validation boundary.
 
 ### State transitions
@@ -129,18 +134,22 @@ TODO --dispatch--> DOING --stable RESULT--> REVIEW --accept--> DONE
 
 `FAILED`, `BLOCKED`, and `DEFERRED` preserve the current task history. A new
 scope or repair starts a new task id; reopening an old task requires an
-explicit recorded decision. Evidence labels are independent of these task
-directories.
+explicit recorded decision. A `stop` decision from any active state follows
+the same `DEFERRED` terminal path. Evidence labels are independent of these
+task directories.
 
 ### Write boundaries
 
 The Planner alone moves task cards and updates the status index. The Coder may
 write only the approved implementation slice and its Coder report. The
-Verifier may write only its Verifier report. Neither report overwrites an
+Verifier may create only its Verifier report. Neither report overwrites an
 older record: use `TASK-ID/attempt/run` storage and create a new run for
-rechecks or corrections. Raw logs, machine identities, absolute local paths,
-and temporary evidence remain outside tracked workflow records. Protected
-local state is never staged by any role.
+rechecks or corrections. After a Verifier report is complete, the Planner is
+the authorized persistence and commit owner for that immutable report and any
+administrative state transition; the Planner must not alter its evidence or
+add implementation files. Raw logs, machine identities, absolute local
+paths, and temporary evidence remain outside tracked workflow records.
+Protected local state is never staged by any role.
 
 ## 4. Task contract before Coding
 
