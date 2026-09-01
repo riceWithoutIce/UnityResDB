@@ -3,7 +3,7 @@
 ```yaml
 schema: task-v1
 task_id: TASK-001
-status: TODO
+status: REVIEW
 contract_revision: workflow-v1
 base_sha: e4e447ce6c6cc5ce1624a326072ddfdc09f8b26e
 active_writer: none
@@ -89,6 +89,12 @@ decision:
   reason: none
   decided_by: none
   follow_up_task: none
+
+## Transition Log
+
+- TODO -> REVIEW: Coder Result is complete and bound to implementation commit
+  `0b97dc599b93bf6142399a87337b54bb894857ba`; ready for focused Verifier
+  recheck. No acceptance decision is implied.
 ```
 
 ## Dispatch Notes
