@@ -5,6 +5,7 @@ param(
 )
 
 . (Join-Path $PSScriptRoot 'Toolchain.Common.ps1')
+. (Join-Path $PSScriptRoot 'DistributionVerification.Common.ps1')
 if (-not [string]::IsNullOrWhiteSpace($ProjectRoot)) {
     Set-ResDBUnityProject -ProjectRoot $ProjectRoot
 }
@@ -117,59 +118,8 @@ if ($providerHarnessArtifacts.Count -ne 0) {
     throw "Production distribution contains Unity YAML Provider validation harness artifacts."
 }
 
-$providerRuntimeAssembly = [System.Reflection.Assembly]::LoadFrom(
-    $providerRuntimeAssemblies[0].FullName)
-$providerRuntimeName = $providerRuntimeAssembly.GetName().Name
-if (-not [string]::Equals(
-        $providerRuntimeName,
-        'UnityResDB.UnityYamlProvider.Poc',
-        [System.StringComparison]::Ordinal)) {
-    throw "Unity YAML Provider production assembly identity changed: $providerRuntimeName"
-}
-$providerRuntimeTypes = @(
-    $providerRuntimeAssembly.GetTypes() | ForEach-Object Name)
-foreach ($forbiddenType in @(
-        'AssemblyBoundaryContract',
-        'Program',
-        'PocOptions',
-        'ContractTestSuite',
-        'GoldenCorpusDefinitions',
-        'GoldenDiscoverySuite',
-        'ParallelParseSession',
-        'ParallelParseSessionV2',
-        'ParallelParseSessionV3',
-        'DocumentRangeV4GeneratedCalibrationRunner',
-        'DocumentRangeV4CrossoverMeasurementRunner',
-        'DocumentRangeV4LaneStepMeasurementRunner',
-        'DocumentRangeV4RealSampleRunner')) {
-    if ($providerRuntimeTypes -contains $forbiddenType) {
-        throw "Unity YAML Provider production assembly contains validation type: $forbiddenType"
-    }
-}
-$forbiddenProviderTypeFragments = @(
-    'ContractReport',
-    'ContractRunner',
-    'ContractSuite',
-    'ContractTest',
-    'Golden',
-    'Fixture',
-    'Report',
-    'Calibration',
-    'Measurement',
-    'RealSample',
-    'ParallelParseSession')
-foreach ($runtimeType in $providerRuntimeTypes) {
-    foreach ($fragment in $forbiddenProviderTypeFragments) {
-        if ($runtimeType.Contains($fragment, [System.StringComparison]::Ordinal)) {
-            throw "Unity YAML Provider production assembly contains classified validation type: $runtimeType"
-        }
-    }
-}
-$providerRuntimeReferences = @(
-    $providerRuntimeAssembly.GetReferencedAssemblies() | ForEach-Object Name)
-if ($providerRuntimeReferences -contains 'UnityResDB.UnityYamlProvider.Harness') {
-    throw 'Unity YAML Provider production assembly references its validation harness.'
-}
+$null = Assert-ResDBProviderRuntimeAssemblyBoundary `
+    -AssemblyPath $providerRuntimeAssemblies[0].FullName
 
 $runtimeConfigPath = Join-Path $RuntimeRoot 'UnityResDB.Sidecar.runtimeconfig.json'
 if (-not (Test-Path -LiteralPath $runtimeConfigPath -PathType Leaf)) {
