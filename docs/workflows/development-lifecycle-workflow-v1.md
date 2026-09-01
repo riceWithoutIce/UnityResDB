@@ -26,18 +26,22 @@ matrix is a new slice unless the user explicitly expands the current one.
 
 ## 2. Roles and session boundaries
 
-### Requirements owner
+### Planner session
 
-The main task session records the user-approved objective, boundaries,
-decisions, and final disposition. It does not rewrite the implementation
-while an independent Coding task is active.
+The Planner session records the user-approved objective, boundaries, decisions,
+and final disposition. It organizes, splits, dispatches, maintains task state,
+and summarizes evidence. It does not rewrite runtime code, implement tests, or
+execute acceptance while an independent Coding task is active. A Planner may
+maintain task cards, state indexes, and decision summaries within the workflow
+storage boundary described in `.ai/README.md`.
 
-### Coding session
+### Coder session
 
-The Coding session implements only the frozen slice, runs the agreed focused
-checks, creates the requested non-empty commit, and returns a stable handoff
+The Coder session implements only the frozen slice, runs the agreed focused
+checks, creates the requested non-empty commit, and returns a stable `RESULT`
 packet. It does not enter unrelated projects, start unapproved large tests, or
-change protected local state.
+change protected local state. The Coder writes implementation files and its
+own report only; task-state moves remain a Planner operation.
 
 ### Writer ownership and concurrency
 
@@ -46,11 +50,12 @@ sessions, and auxiliary agents do not modify or inspect a moving checkout. If
 another writer is active or the checkout changes unexpectedly, stop admission
 and report `BLOCKED: moving snapshot`.
 
-### Reviewer
+### Verifier session
 
-The reviewer starts only from the stable handoff packet. Review is read-only,
-does not modify files, does not commit, and does not send work to the Coding
-session. It returns one findings summary to the user.
+The Verifier starts only from the stable Coder handoff packet. Verification is
+read-only, does not modify files, does not commit, and does not send work to
+the Coder session. It writes one immutable `VERIFICATION` report for the
+reviewed SHA and returns one findings summary to the user.
 
 ### User decision
 
@@ -61,7 +66,83 @@ An independent review session is optional for a release candidate or a high
 risk data, lifecycle, security, or publication change. It is not the default
 for ordinary slices.
 
-## 3. Task contract before Coding
+### Session isolation
+
+A checkout has at most one active Coder writer. The Planner and Verifier may
+read the stable checkout, but neither may inspect or modify a moving checkout.
+The user is the decision owner; a Verifier finding does not itself authorize
+repair work or scope expansion.
+
+## 3. Packet protocol and state flow
+
+The workflow uses four directional packet types. Their durable fields and
+storage paths are defined by `.ai/README.md` and its templates.
+
+### TASK
+
+The Planner sends a `TASK` packet to the Coder using a task card. The card
+contains the schema, task id, contract revision, base SHA, risk, objective,
+scope, non-goals, validation scope, full-regression authorization, allowlisted
+commands, text-read scope, timebox, checkpoints, Unity/external boundaries,
+protected state, acceptance matrix, and handoff requirements. The task card is
+the contract: when its state enters `DOING`, its scope is frozen. A new
+requirement, module, project, or acceptance matrix requires a new task.
+
+### RESULT
+
+The Coder returns a `RESULT` packet in a task/attempt/run report. It binds the
+non-empty commit to base and head SHA, lists changed files and semantic
+changes, records commands and exit codes, test and validation scope,
+preflight and bounded text-read evidence, skipped or blocked checks, scope
+deviation, protected-state status, and residual risk. `PARTIAL` is a result
+state, not a task directory: the task remains in `DOING` and `active_writer`
+may be `none`.
+
+### VERIFICATION
+
+The Verifier returns a `VERIFICATION` packet only from the exact stable head
+SHA. It records read-only commands, an acceptance matrix using the evidence
+labels `PASS`, `FAIL`, `BLOCKED`, `DEFERRED`, and `NOT RUN`, ordered findings,
+scope limits, and the requested disposition. A missing or contradictory
+artifact remains blocked; it is not inferred to pass.
+
+### DECISION
+
+The user returns a `DECISION` of accept, fix, defer, or stop. The Planner
+records the decision and any follow-up task id in the task card and status
+index. `PASS_WITH_FOLLOW_UP` is an acceptance disposition, not a task state.
+Only an explicit decision may close a review, create a repair task, or widen a
+validation boundary.
+
+### State transitions
+
+Task cards occupy exactly one of `TODO`, `DOING`, `REVIEW`, `DONE`, `FAILED`,
+`BLOCKED`, or `DEFERRED` directories:
+
+```text
+TODO --dispatch--> DOING --stable RESULT--> REVIEW --accept--> DONE
+                         |                    |--fix-------> FAILED
+                         |                    |--blocked---> BLOCKED
+                         |                    `--defer-----> DEFERRED
+                         `--PARTIAL----------> DOING
+```
+
+`FAILED`, `BLOCKED`, and `DEFERRED` preserve the current task history. A new
+scope or repair starts a new task id; reopening an old task requires an
+explicit recorded decision. Evidence labels are independent of these task
+directories.
+
+### Write boundaries
+
+The Planner alone moves task cards and updates the status index. The Coder may
+write only the approved implementation slice and its Coder report. The
+Verifier may write only its Verifier report. Neither report overwrites an
+older record: use `TASK-ID/attempt/run` storage and create a new run for
+rechecks or corrections. Raw logs, machine identities, absolute local paths,
+and temporary evidence remain outside tracked workflow records. Protected
+local state is never staged by any role.
+
+## 4. Task contract before Coding
 
 Before implementation, record the following in the task handoff or
 GitProject item:
@@ -138,7 +219,7 @@ Preflight evidence may be reused while its environment fingerprint is
 unchanged. Unchanged capabilities and already classified environment blocks
 must not be repeatedly probed.
 
-## 4. Coding handoff packet
+## 5. Coding handoff packet
 
 The Coding session must return one concise, machine-checkable packet containing:
 
@@ -167,7 +248,7 @@ The Coding session must return one concise, machine-checkable packet containing:
 Raw logs are not the handoff format. They remain at their owned evidence path;
 the packet carries only bounded excerpts, counts, timestamps, and conclusions.
 
-## 5. Review admission gate
+## 6. Review admission gate
 
 Review begins only after all of these are true:
 
@@ -181,7 +262,7 @@ If any condition is false, the result is `BLOCKED: moving snapshot` or
 `BLOCKED: unavailable evidence`. The reviewer does not continue by inspecting
 partial work.
 
-## 6. L0 status review
+## 7. L0 status review
 
 L0 is a short, read-only admission check:
 
@@ -194,7 +275,7 @@ L0 is a short, read-only admission check:
 
 L0 answers whether review may proceed. It is not a full source audit.
 
-## 7. Large-text and log preflight
+## 8. Large-text and log preflight
 
 This policy applies to Coding, Review, recovery, and tooling. Every `rg`,
 `Get-Content`, JSON load, or equivalent text read begins with a size preflight.
@@ -234,7 +315,7 @@ Do not recursively search an entire generated-evidence tree by default. Do not
 copy a complete log into the conversation. The same rule applies to large
 Markdown, JSON, XML, diff, and source files.
 
-## 8. L1 focused review
+## 9. L1 focused review
 
 L1 is the default implementation review. It checks only the frozen slice:
 
@@ -252,7 +333,7 @@ slice changed them or they affect the declared user path.
 L1 does not become a repository-wide audit because a possible style,
 historical, or theoretical concern was noticed.
 
-## 9. L2 expansion triggers
+## 10. L2 expansion triggers
 
 L2 is an explicit expansion, not an automatic next step. It is justified only
 when one of these occurs:
@@ -268,7 +349,7 @@ Before L2, state the reason, added files/tests, expected duration, and new
 boundary. Without approval, retain the narrower result and mark the unresolved
 item `BLOCKED` or `DEFERRED`.
 
-## 10. Test boundary and evidence classification
+## 11. Test boundary and evidence classification
 
 Static checks and synthetic contracts are distinct from Unity, consumer,
 representative-project, and large-source acceptance. Coding defaults to the
@@ -307,7 +388,7 @@ record a `scope deviation` in the handoff. A scope deviation is reported
 separately from `PASS`, `FAIL`, `BLOCKED`, `DEFERRED`, and `NOT RUN`; it does not
 authorize further exploration or convert unapproved evidence into acceptance.
 
-## 11. Findings and decision
+## 12. Findings and decision
 
 Findings are reported once, ordered by severity. Each actionable finding has:
 
@@ -335,7 +416,7 @@ The summary ends with one of these dispositions:
 `BLOCKED` is not silently converted to `PASS`, and `DEFERRED` is not silently
 converted to coverage.
 
-## 12. Remediation and re-review
+## 13. Remediation and re-review
 
 After the consolidated summary, the user chooses accept, fix, defer, or stop.
 
@@ -348,7 +429,7 @@ tracked documentation once, after the decision. Detailed paths, hashes,
 machine identities, and raw measurements remain in project-local or external
 evidence records rather than tracked summaries.
 
-## 13. Timeboxes and context continuity
+## 14. Timeboxes and context continuity
 
 Coding and testing use separate time accounting. A normal Coding slice should
 fit within 20-30 minutes of active implementation, with a default hard cap of
@@ -382,7 +463,7 @@ If context is compressed or the session resumes later, continue from the
 review checklist and evidence packet. Do not repeat completed status checks,
 large-file scans, or already classified blockers.
 
-## 14. Minimal review record
+## 15. Minimal review record
 
 Every final review should be readable in this order:
 

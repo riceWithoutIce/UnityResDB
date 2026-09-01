@@ -1,0 +1,105 @@
+# AI Workflow v1
+
+This directory is the repository-local index for the Planner, Coder, and
+Verifier workflow. The normative process remains in
+[`docs/workflows/development-lifecycle-workflow-v1.md`](../docs/workflows/development-lifecycle-workflow-v1.md).
+This README defines the durable file layout and write boundaries; it does not
+replace the normative workflow.
+
+## Directory layout
+
+```text
+.ai/
+  README.md
+  status.md
+  context/README.md
+  tasks/
+    TASK-TEMPLATE.md
+    TODO/
+    DOING/
+    REVIEW/
+    DONE/
+    FAILED/
+    BLOCKED/
+    DEFERRED/
+  reports/
+    coder/
+      RESULT-TEMPLATE.md
+      <TASK-ID>/attempt-<n>/run-<id>.md
+    verifier/
+      VERIFICATION-TEMPLATE.md
+      <TASK-ID>/attempt-<n>/run-<id>.md
+```
+
+Each task card is stored in exactly one state directory and is named
+`TASK-ID.md`. The template files and `.gitkeep` files are structure, not task
+records. The Planner is the owner of task-card moves and the concise
+`.ai/status.md` index.
+
+Coder and Verifier records are grouped by task, attempt, and run. A completed
+record is immutable: never overwrite or rename an existing run. A retry,
+correction, or new evidence uses a new attempt or run directory. Tracked
+reports contain bounded summaries, counts, hashes, and conclusions only;
+raw logs and machine-specific temporary evidence stay at their owned local
+evidence location and are not copied into tracked files.
+
+## Packet protocol
+
+The four packet names are directional contracts:
+
+- `TASK`: Planner sends a frozen task card to Coder. It includes scope,
+  non-goals, validation allowlist, boundaries, protected state, and acceptance
+  gates. Once the task enters `DOING`, the contract is frozen.
+- `RESULT`: Coder records implementation, focused checks, commit identity,
+  source-state binding, and skipped or blocked checks in a Coder report.
+- `VERIFICATION`: Verifier records read-only review findings and an acceptance
+  matrix against the exact stable commit in a Verifier report.
+- `DECISION`: The user decides `accept`, `fix`, `defer`, or `stop`. The Planner
+  records the disposition and any newly authorized task; a decision never
+  turns missing evidence into a pass.
+
+The report templates define the required fields for `RESULT` and
+`VERIFICATION`. A packet is complete only when its task id, attempt, run, and
+source SHA are explicit.
+
+## Task states
+
+The state directories are task states, not evidence labels:
+
+`TODO -> DOING -> REVIEW -> DONE`
+
+`FAILED`, `BLOCKED`, and `DEFERRED` are terminal dispositions for the current
+task decision. A `PARTIAL` Coder result is not a directory: the task remains
+in `DOING`, and `active_writer` may be `none` while the user decides whether
+to resume or close it. A new scope or repair uses a new task id. Reopening a
+terminal task requires an explicit user decision and a recorded transition;
+history is not deleted.
+
+Evidence and conclusion labels are independent of task states:
+`PASS`, `FAIL`, `BLOCKED`, `DEFERRED`, and `NOT RUN`. `FAILED` or `BLOCKED` in
+the task tree must not be read as a test result, and a test result must not
+move a task without the Planner's recorded transition.
+
+## Write boundaries
+
+| Actor | May write | Must not write |
+| --- | --- | --- |
+| Planner | task cards, state-directory moves, `.ai/status.md`, short context indexes, and decision summaries | runtime code, implementation tests, acceptance evidence, or moving-checkout review |
+| Coder | approved source/tests/docs for the frozen slice and its own Coder report | unrelated scope, protected local state, Verifier reports, or full regression without authorization |
+| Verifier | its own read-only Verifier report | source, tests, task implementation, commits, or follow-up instructions to Coder |
+| User decision | disposition and authorization for a new task | implicit scope expansion or silent acceptance of missing evidence |
+
+All writers stage only the approved slice. No actor pushes, creates or copies
+a Unity validation project automatically, starts Unity, or removes existing
+project-local generated evidence under this workflow unless a separately
+approved task says so.
+
+## Entry and handoff
+
+Before dispatch, the Planner records the task card, current base SHA, writer
+ownership, protected state, test allowlist, text-read budgets, and timebox.
+Coder returns a stable non-empty commit or an explicit `PARTIAL`/`BLOCKED`
+handoff. Verifier starts only after the checkout is stable and the report
+binds to the same SHA. The Planner then records the user's `DECISION` and
+updates the state directory. See the normative workflow for admission gates,
+review depth, evidence classification, and recovery rules.
