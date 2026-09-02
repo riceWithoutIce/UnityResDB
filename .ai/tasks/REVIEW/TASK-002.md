@@ -103,7 +103,7 @@ decision:
 next_handoff:
   owner: Verifier
   action: Perform a focused read-only recheck of TASK-002 at the stable implementation head
-  gate: REVIEW state, immutable attempt-2 Coder RESULT, matching SHA ancestry, and preserved protected state
+  gate: REVIEW state, immutable attempt-3 Coder RESULT, matching SHA ancestry, and preserved protected state
   dispatch_status: ready
 
 ## Transition Log
@@ -115,6 +115,10 @@ next_handoff:
   `dc7966098968d3e174ffbc6e508123182eb0bfed`; corrected immutable
   `attempt-2/run-20260901-02.md` is the current source-bound handoff. No
   Verifier acceptance is implied.
+- P1 correction handoff: Coder supplied immutable
+  `attempt-3/run-20260902-01.md`, restoring the implementation changed-file
+  and semantic-change evidence for the same stable commit. P2 remains a
+  separate unresolved process-contract finding; no acceptance is implied.
 ```
 
 ## Dispatch Notes
