@@ -67,6 +67,27 @@ Formal task identity is allocated once by the Planner and indexed in
 handoff labels are activity labels, not task ids. A task id is never reused;
 corrections and new scope receive a new id.
 
+## Registry ownership
+
+The Planner is the sole writer and administrative owner of
+`.ai/task-registry.md`. Only the Planner may create the registry, allocate a
+formal id, append an allocation row, or update a row's card path or state. The
+Planner performs those changes before dispatch or after an explicit user
+decision, and checks uniqueness and card-path consistency as part of admission.
+
+The registry's initial bootstrap is a one-time historical exception. Its
+provenance is retained in the registry so that the earlier setup remains
+auditable, but it is not permission or precedent for a Coder, Verifier, or any
+future implementation commit to create or change registry data. All subsequent
+allocations and updates are Planner-owned administrative changes.
+
+Coder and Verifier may read the registry for source and admission evidence but
+must not edit it. If implementation work appears to require a registry row,
+status-index entry, task-card move, or other Planner-owned metadata change, the
+Coder records a checkpoint and waits for a Planner update or a new task. A
+Verifier admission check fails closed on an unauthorized metadata change or a
+registry/card mismatch; it does not repair or waive the mismatch.
+
 ## Source binding and next handoff
 
 The same source fields appear in every packet with one meaning:
@@ -108,9 +129,9 @@ move a task without the Planner's recorded transition.
 
 | Actor | May write | Must not write |
 | --- | --- | --- |
-| Planner | task cards, state-directory moves, `.ai/status.md`, short context indexes, decision summaries, and report-only persistence commits for completed Verifier reports | runtime code, implementation tests, acceptance evidence, or moving-checkout review |
-| Coder | approved source/tests/docs for the frozen slice and its own Coder report | unrelated scope, protected local state, Verifier reports, or full regression without authorization |
-| Verifier | create one immutable Verifier report in a new task/attempt/run path | source, tests, task implementation, commits, or follow-up instructions to Coder |
+| Planner | `.ai/task-registry.md`, task cards, state-directory moves, `.ai/status.md`, short context indexes, decision summaries, and report-only persistence commits for completed Verifier reports | runtime code, implementation tests, acceptance evidence, or moving-checkout review |
+| Coder | approved source/tests/docs for the frozen slice and its own Coder report | `.ai/task-registry.md`, `.ai/status.md`, every task-state directory, unrelated scope, protected local state, Verifier reports, or full regression without authorization |
+| Verifier | create one immutable Verifier report in a new task/attempt/run path | source, tests, task implementation, registry/status/task-state metadata, commits, or follow-up instructions to Coder |
 | User decision | disposition and authorization for a new task | implicit scope expansion or silent acceptance of missing evidence |
 
 All writers stage only the approved slice. No actor pushes, creates or copies
@@ -127,11 +148,12 @@ files. A correction or recheck always uses a new run path.
 
 ## Entry and handoff
 
-Before dispatch, the Planner records the task card, source base SHA, dispatch
-SHA, writer
-ownership, protected state, test allowlist, text-read budgets, and timebox.
-Coder returns a stable non-empty commit or an explicit `PARTIAL`/`BLOCKED`
-handoff. Verifier starts only after the checkout is stable and the report
-binds to the same SHA. The Planner then records the user's `DECISION` and
-updates the state directory. See the normative workflow for admission gates,
-review depth, evidence classification, and recovery rules.
+Before dispatch, the Planner records the task card, registry row, source base
+SHA, actual dispatch SHA, writer ownership, protected state, test allowlist,
+text-read budgets, and timebox. The Planner is responsible for moving the card
+to `DOING`; the Coder does not move it or edit the registry/status index. Coder
+returns a stable non-empty commit or an explicit `PARTIAL`/`BLOCKED` handoff.
+Verifier starts only after the checkout is stable and the report binds to the
+same SHA. The Planner then records the user's `DECISION` and updates the state
+directory. See the normative workflow for admission gates, review depth,
+evidence classification, and recovery rules.

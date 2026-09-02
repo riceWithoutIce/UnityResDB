@@ -33,7 +33,10 @@ and final disposition. It organizes, splits, dispatches, maintains task state,
 and summarizes evidence. It does not rewrite runtime code, implement tests, or
 execute acceptance while an independent Coding task is active. A Planner may
 maintain task cards, state indexes, and decision summaries within the workflow
-storage boundary described in `.ai/README.md`.
+storage boundary described in `.ai/README.md`. The Planner is the sole owner of
+the formal task registry: only the Planner may create the registry, allocate a
+formal id, append a row, or update an existing row. Those are administrative
+operations performed before dispatch or after a recorded user decision.
 
 ### Coder session
 
@@ -41,7 +44,11 @@ The Coder session implements only the frozen slice, runs the agreed focused
 checks, creates the requested non-empty commit, and returns a stable `RESULT`
 packet. It does not enter unrelated projects, start unapproved large tests, or
 change protected local state. The Coder writes implementation files and its
-own report only; task-state moves remain a Planner operation.
+own report only; task-state moves remain a Planner operation. Its write boundary
+explicitly excludes `.ai/task-registry.md`, `.ai/status.md`, and every task
+state directory. If implementation work appears to require Planner-owned
+metadata, the Coder stops at a checkpoint and requests a Planner change or a
+new task; it does not edit the metadata as part of the implementation commit.
 
 ### Writer ownership and concurrency
 
@@ -58,7 +65,10 @@ does not commit, and does not send work to the Coder session. It creates one
 immutable `VERIFICATION` report for the
 reviewed SHA and returns one findings summary to the user. Creating that report
 is the only evidence-output write allowed to the Verifier; it does not modify
-the reviewed source.
+the reviewed source. Admission includes a changed-path check against the
+frozen Coder scope. A commit that changes the registry, status index, task-state
+directories, or other Planner-owned metadata without an explicit administrative
+checkpoint is `BLOCKED`; the Verifier does not repair or waive that violation.
 
 ### User decision
 
@@ -91,6 +101,26 @@ admission, handoff, and review labels are activity labels outside the formal
 task namespace. Corrections and new scope receive a new id; historical cards
 and reports are not renamed or rewritten.
 
+#### Registry ownership and bootstrap provenance
+
+The Planner alone may create, allocate, append, or update the formal task
+registry, including its card-path and current-state metadata. The initial
+registry bootstrap is a one-time historical exception recorded in the registry
+provenance: it was established before this ownership rule was explicit. That
+exception is retained for audit and is not a Coder precedent, permission, or
+repeatable bootstrap path. Every later allocation and every registry update
+must be a Planner-owned administrative change made outside the Coder
+implementation commit.
+
+The Planner verifies id uniqueness and registry/card consistency before sending
+a dispatch. A Coder or Verifier may read the registry for admission evidence,
+but may not write it. A requested registry, status-index, or task-state change
+is a checkpoint: the current slice pauses, and the Planner either performs the
+authorized administrative update or creates a separately scoped task. A
+Verifier fails closed when the implementation commit contains such a change
+without that checkpoint or when the registry binding is missing or
+contradictory.
+
 All packet types use the same source fields: `source_base_sha` is the immutable
 implementation ancestry selected for the task; `dispatch_sha` is the Planner
 snapshot containing the frozen card; `head_sha` is the Coder's non-empty
@@ -109,6 +139,9 @@ commands, text-read scope, timebox, checkpoints, Unity/external boundaries,
 protected state, acceptance matrix, and handoff requirements. The task card is
 the contract: when its state enters `DOING`, its scope is frozen. A new
 requirement, module, project, or acceptance matrix requires a new task.
+Before dispatch, the Planner records the registry row, the task-state location,
+the actual `dispatch_sha`, and writer ownership. The dispatch does not grant
+the Coder permission to alter any of those administrative records.
 The TASK packet ends with `next_handoff.owner`, `next_handoff.action`,
 `next_handoff.gate`, and `next_handoff.dispatch_status`. `dispatch_status`
 records whether the next stage is ready or pending; it does not send a message.
@@ -152,6 +185,9 @@ commit; Verifier writes an immutable VERIFICATION report; Planner persists that
 report and the administrative task transition; User records DECISION; Planner
 updates the task card, registry when needed, and concise status index. No stage
 may overwrite an earlier packet or infer a missing packet from current state.
+Registry and status updates are never smuggled into a Coder or Verifier commit;
+the only allowed exception is the historical bootstrap already recorded in the
+registry provenance.
 
 ### State transitions
 
@@ -174,9 +210,13 @@ task directories.
 
 ### Write boundaries
 
-The Planner alone moves task cards and updates the status index. The Coder may
-write only the approved implementation slice and its Coder report. The
-Verifier may create only its Verifier report. Neither report overwrites an
+The Planner alone creates or updates `.ai/task-registry.md`, moves task cards
+between state directories, and updates `.ai/status.md` or other concise
+administrative indexes. The Coder may write only the approved implementation
+slice and its Coder report; `.ai/task-registry.md`, `.ai/status.md`, and
+`.ai/tasks/{TODO,DOING,REVIEW,DONE,FAILED,BLOCKED,DEFERRED}/` are outside its
+write boundary. The Verifier may create only its Verifier report and may not
+change any source or administrative metadata. Neither report overwrites an
 older record: use `TASK-ID/attempt/run` storage and create a new run for
 rechecks or corrections. After a Verifier report is complete, the Planner is
 the authorized persistence and commit owner for that immutable report and any
@@ -305,8 +345,11 @@ Review begins only after all of these are true:
 In addition, the task card must already be in `REVIEW`, a complete Coder
 RESULT must exist, and its `source_base_sha`, `dispatch_sha`, and `head_sha`
 must satisfy the declared ancestry. The Verifier binds `reviewed_sha` to that
-same `head_sha`. If these conditions fail, record an admission-blocked result
-and do not start review checks.
+same `head_sha`. The Verifier also checks that the registry row, task card path,
+and task id agree and that the Coder commit contains no Planner-owned registry,
+status-index, or task-state change unless the task explicitly records an
+administrative checkpoint. If these conditions fail, record an
+admission-blocked result and do not start review checks.
 
 If any condition is false, the result is `BLOCKED: moving snapshot` or
 `BLOCKED: unavailable evidence`. The reviewer does not continue by inspecting

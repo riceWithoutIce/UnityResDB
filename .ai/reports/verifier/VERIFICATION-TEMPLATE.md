@@ -64,3 +64,14 @@ snapshot, `head_sha` is the Coder implementation commit, and `reviewed_sha`
 must equal that stable commit. Every report must include
 `next_handoff.owner/action/gate/dispatch_status`; this is a recorded readiness
 state, not an automatic notification.
+
+Verifier admission must compare the implementation commit's complete changed
+path set with the frozen Coder scope and the source-bound Result. Any
+unauthorized change to `.ai/task-registry.md`, `.ai/status.md`, a task-state
+directory, or another Planner-owned administrative record is an admission
+failure: record `BLOCKED`, identify the path, and do not start the acceptance
+matrix. A registry/card mismatch is handled the same way. Only an explicit
+Planner administrative checkpoint can authorize such metadata, and that
+checkpoint must be present in the task and handoff evidence. The historical
+registry bootstrap remains a one-time provenance exception and cannot be
+used to waive this check for later tasks.

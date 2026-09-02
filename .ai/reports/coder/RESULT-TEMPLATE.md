@@ -67,3 +67,12 @@ ancestry, `dispatch_sha` is the Planner dispatch snapshot, and `head_sha` is
 the Coder's non-empty commit. The Coder must record
 `next_handoff.owner/action/gate/dispatch_status`; `dispatch_status` describes
 readiness only and does not send a notification.
+
+`changed_files` must enumerate every path in the implementation commit, and
+`semantic_changes` must describe the scoped contract effect. The Coder Result
+must explicitly confirm that `.ai/task-registry.md`, `.ai/status.md`, and all
+task-state directories were not changed. A request to alter Planner-owned
+metadata is recorded as a checkpoint and cannot be fulfilled in this commit;
+use `PARTIAL` or `BLOCKED` with the request and gate in
+`known_failures_or_blocks` and `next_handoff`. The initial registry bootstrap
+is historical provenance, not an implementation precedent.

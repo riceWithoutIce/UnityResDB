@@ -81,3 +81,15 @@ pre-work labels are not ids. `source_base_sha` identifies implementation
 ancestry and `dispatch_sha` identifies the frozen dispatch snapshot. Every
 task card must include `next_handoff.owner`, `next_handoff.action`,
 `next_handoff.gate`, and `next_handoff.dispatch_status`.
+
+The Planner must validate the registry row, task-card path, id uniqueness, and
+the actual dispatch snapshot before moving a card to `DOING`. The Planner is
+the only role allowed to create or update `.ai/task-registry.md`,
+`.ai/status.md`, or the task-state directories. The Coder write boundary is
+limited to the listed `scope` and its own Result report; registry, status-index,
+and task-state paths are excluded even when a change would be convenient.
+When implementation work appears to need Planner-owned metadata, the Coder
+records a checkpoint and returns `PARTIAL` or `BLOCKED` until the Planner
+performs an authorized administrative update or creates a new task. The
+historical registry bootstrap is documented in the registry as a one-time
+exception and must not be copied into a new card or implementation commit.
