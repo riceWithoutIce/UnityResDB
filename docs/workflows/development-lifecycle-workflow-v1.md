@@ -24,6 +24,12 @@ The default unit of work is one bounded slice with one stable implementation
 checkpoint. A new requirement, a new production surface, or a new acceptance
 matrix is a new slice unless the user explicitly expands the current one.
 
+No session may execute a Git commit without explicit human authorization for
+that exact commit proposal. A dispatch, a continue message, a `next_handoff`,
+or a task-state transition is not commit authorization. Authorization is a
+separate, auditable decision bound to the task, proposal run, subject, and
+complete path set.
+
 ## 2. Roles and session boundaries
 
 ### Planner session
@@ -37,18 +43,26 @@ storage boundary described in `.ai/README.md`. The Planner is the sole owner of
 the formal task registry: only the Planner may create the registry, allocate a
 formal id, append a row, or update an existing row. Those are administrative
 operations performed before dispatch or after a recorded user decision.
+Planner administrative commits, including report-only persistence and
+state/registry updates, also require explicit human authorization for the
+declared batch. A report-only batch may contain completed evidence records but
+must not contain implementation files.
 
 ### Coder session
 
 The Coder session implements only the frozen slice, runs the agreed focused
-checks, creates the requested non-empty commit, and returns a stable `RESULT`
-packet. It does not enter unrelated projects, start unapproved large tests, or
-change protected local state. The Coder writes implementation files and its
-own report only; task-state moves remain a Planner operation. Its write boundary
-explicitly excludes `.ai/task-registry.md`, `.ai/status.md`, and every task
-state directory. If implementation work appears to require Planner-owned
-metadata, the Coder stops at a checkpoint and requests a Planner change or a
-new task; it does not edit the metadata as part of the implementation commit.
+checks, prepares a commit proposal, and returns a `RESULT` packet. Before
+authorization it does not run `git add` or `git commit`. After explicit
+authorization for the exact proposal, it revalidates the working-tree
+fingerprint and may execute one non-empty implementation commit, then returns
+a new source-bound `RESULT` run. It does not enter unrelated projects, start
+unapproved large tests, or change protected local state. The Coder writes
+implementation files and its own report only; task-state moves remain a
+Planner operation. Its write boundary explicitly excludes
+`.ai/task-registry.md`, `.ai/status.md`, and every task state directory. If
+implementation work appears to require Planner-owned metadata, the Coder
+stops at a checkpoint and requests a Planner change or a new task; it does not
+edit the metadata as part of the implementation commit.
 
 ### Writer ownership and concurrency
 
@@ -69,6 +83,9 @@ the reviewed source. Admission includes a changed-path check against the
 frozen Coder scope. A commit that changes the registry, status index, task-state
 directories, or other Planner-owned metadata without an explicit administrative
 checkpoint is `BLOCKED`; the Verifier does not repair or waive that violation.
+An `AWAITING_COMMIT_AUTHORIZATION` Result, a missing authorization record, or
+an authorization that does not match the proposal identity is also an
+admission failure; the Verifier does not review an uncommitted proposal.
 
 ### User decision
 
@@ -124,10 +141,13 @@ contradictory.
 All packet types use the same source fields: `source_base_sha` is the immutable
 implementation ancestry selected for the task; `dispatch_sha` is the Planner
 snapshot containing the frozen card; `head_sha` is the Coder's non-empty
-implementation commit; and `reviewed_sha` is the Verifier's exact stable
-commit. Admission checks require `source_base_sha` ancestor of `dispatch_sha`,
-`dispatch_sha` ancestor of `head_sha`, and `reviewed_sha == head_sha`.
-Missing fields or a substituted current `HEAD` are admission failures.
+implementation commit after authorization; and `reviewed_sha` is the Verifier's
+exact stable commit. A proposal-only Result retains `source_base_sha` and
+`dispatch_sha` but sets `commit` and `head_sha` to `none`; the ancestry check
+against `head_sha` is deferred until the authorized continuation. For a stable
+Result, admission requires `source_base_sha` ancestor of `dispatch_sha`,
+`dispatch_sha` ancestor of `head_sha`, and `reviewed_sha == head_sha`. Missing
+fields or a substituted current `HEAD` are admission failures.
 
 ### TASK
 
@@ -148,14 +168,41 @@ records whether the next stage is ready or pending; it does not send a message.
 
 ### RESULT
 
-The Coder returns a `RESULT` packet in a task/attempt/run report. It binds the
-non-empty commit to base and head SHA, lists changed files and semantic
-changes, records commands and exit codes, test and validation scope,
-preflight and bounded text-read evidence, skipped or blocked checks, scope
-deviation, protected-state status, and residual risk. `PARTIAL` is a result
-state, not a task directory: the task remains in `DOING` and `active_writer`
-may be `none`. RESULT repeats the source binding fields and ends with the same
-four-field `next_handoff` record for the Verifier.
+The Coder returns a `RESULT` packet in a task/attempt/run report. The first
+phase may be `AWAITING_COMMIT_AUTHORIZATION`: it records
+`commit_proposal.proposal_run`, `proposed_subject`, `proposed_files`, and a
+`working_tree_fingerprint` (optionally a `diff_fingerprint`), while `commit`
+and `head_sha` are explicitly `none`. It does not claim a stable
+implementation checkpoint and cannot enter `REVIEW`.
+
+After explicit authorization, the Coder revalidates that fingerprint and the
+proposal identity. If either changed, it records a new proposal run and
+requests authorization again. A successful continuation records a new
+source-bound `RESULT` with a non-empty commit and `head_sha`,
+`commit_authorization.status: AUTHORIZED`, `authorized_by`,
+`authorization_ref`, `execution_actor`, `revalidation: PASS`, and the complete
+changed-file list. `PARTIAL` remains a result state, not a task directory: the task remains
+in `DOING` and `active_writer` may be `none`. Every RESULT repeats the source
+fields and ends with the same four-field `next_handoff` record.
+
+### Commit authorization and batching
+
+Commit authorization is explicit and specific. It must identify the task id,
+proposal attempt/run, proposed subject, and complete proposed path set. A
+generic dispatch, a continuation request, a `next_handoff`, or a task state
+cannot satisfy this requirement. The authorization record names the human
+authorizer, the execution actor, and the authorization reference or bounded
+decision text. The Coder records those fields only after confirmation.
+
+Before executing the commit, the Coder checks that the approved path set,
+subject, base/dispatch binding, and working-tree or diff fingerprint are
+unchanged. Any drift invalidates the authorization and requires a new proposal
+and new authorization. A commit is non-empty and normally represents one
+complete task or one important coherent change. Interim checkpoints,
+status-only changes, individual report writes, and empty commits are not
+committed separately. Planner report-only persistence may batch multiple
+approved reports in one implementation-free administrative commit, with its
+own explicit authorization and file list. Verifier never commits.
 
 ### VERIFICATION
 
@@ -180,11 +227,14 @@ The DECISION stage also ends with `next_handoff.owner/action/gate/
 dispatch_status` for the Planner's state update; this records readiness and
 does not trigger an automatic notification.
 
-The ordered persistence sequence is: Coder writes its RESULT after the stable
-commit; Verifier writes an immutable VERIFICATION report; Planner persists that
-report and the administrative task transition; User records DECISION; Planner
-updates the task card, registry when needed, and concise status index. No stage
-may overwrite an earlier packet or infer a missing packet from current state.
+The ordered persistence sequence is: Coder writes a proposal RESULT; User
+explicitly authorizes the exact proposal; Coder revalidates and writes a new
+RESULT after the stable non-empty commit; Planner records the authorized
+implementation transition; Verifier writes an immutable VERIFICATION report;
+User records the final DECISION; Planner may persist that report and the
+administrative task transition in an explicitly authorized, implementation-free
+batch. No stage may overwrite an earlier packet or infer a missing packet from
+current state.
 Registry and status updates are never smuggled into a Coder or Verifier commit;
 the only allowed exception is the historical bootstrap already recorded in the
 registry provenance.
@@ -195,12 +245,18 @@ Task cards occupy exactly one of `TODO`, `DOING`, `REVIEW`, `DONE`, `FAILED`,
 `BLOCKED`, or `DEFERRED` directories:
 
 ```text
-TODO --dispatch--> DOING --stable RESULT--> REVIEW --accept--> DONE
-                         |                    |--fix-------> FAILED
-                         |                    |--blocked---> BLOCKED
-                         |                    `--defer-----> DEFERRED
-                         `--PARTIAL----------> DOING
+TODO --dispatch--> DOING --authorized stable RESULT--> REVIEW --accept--> DONE
+                         |                             |--fix-------> FAILED
+                         |                             |--blocked---> BLOCKED
+                         |                             `--defer-----> DEFERRED
+                         |--proposal/AWAITING----------> DOING
+                         `--PARTIAL--------------------> DOING
 ```
+
+The `DOING` state may also hold an `AWAITING_COMMIT_AUTHORIZATION` Result.
+Only a post-authorization, non-empty implementation commit with a complete
+source-bound Result permits the `DOING -> REVIEW` transition. A proposal-only
+Result never admits Verifier review.
 
 `FAILED`, `BLOCKED`, and `DEFERRED` preserve the current task history. A new
 scope or repair starts a new task id; reopening an old task requires an
@@ -220,9 +276,11 @@ change any source or administrative metadata. Neither report overwrites an
 older record: use `TASK-ID/attempt/run` storage and create a new run for
 rechecks or corrections. After a Verifier report is complete, the Planner is
 the authorized persistence and commit owner for that immutable report and any
-administrative state transition; the Planner must not alter its evidence or
-add implementation files. Raw logs, machine identities, absolute local
-paths, and temporary evidence remain outside tracked workflow records.
+administrative state transition, but only after explicit human authorization
+for that exact administrative batch; the Planner must not alter its evidence
+or add implementation files. The Verifier never commits. Raw logs, machine
+identities, absolute local paths, and temporary evidence remain outside tracked
+workflow records.
 Protected local state is never staged by any role.
 
 ## 4. Task contract before Coding
@@ -252,6 +310,9 @@ GitProject item:
 - protected local state that must remain untouched and unstaged;
 - active Coding timebox, checkpoint points, and the conditions that permit
   scope expansion;
+- commit policy: proposal-before-authorization, task/proposal/path binding,
+  one coherent non-empty implementation commit, and any Planner-only
+  implementation-free report batch;
 - commit and synchronization expectations.
 
 The contract is frozen before Coding starts. A discovered but unrelated issue
@@ -319,6 +380,9 @@ The Coding session must return one concise, machine-checkable packet containing:
 - declared and actual large-text search roots, budgets, and bounded results;
 - any scope deviation, including the command or search that caused it;
 - report paths, report schema, and the commit/source-state binding;
+- proposal identity, proposed subject/path set, authorization state and actor,
+  and unchanged-state revalidation; proposal-only results use `none` for
+  `commit` and `head_sha`;
 - known failures, environment blocks, and unrun tests;
 - active Coding elapsed time, checkpoint state, and whether the slice is
   complete or partial;
@@ -348,7 +412,11 @@ must satisfy the declared ancestry. The Verifier binds `reviewed_sha` to that
 same `head_sha`. The Verifier also checks that the registry row, task card path,
 and task id agree and that the Coder commit contains no Planner-owned registry,
 status-index, or task-state change unless the task explicitly records an
-administrative checkpoint. If these conditions fail, record an
+administrative checkpoint. The Result must be the post-authorization
+continuation: it must contain a non-empty commit/head SHA, a matching proposal
+identity and complete path set, a named human authorizer and execution actor,
+and a successful unchanged-state revalidation. A proposal-only or otherwise
+unauthorized Result is `BLOCKED`. If these conditions fail, record an
 admission-blocked result and do not start review checks.
 
 If any condition is false, the result is `BLOCKED: moving snapshot` or
@@ -542,6 +610,10 @@ evidence. Do not reset, clean, delete, force-kill, or silently retry. Classify
 the result as `PARTIAL`, `BLOCKED`, or `DEFERRED` as appropriate. Resumption
 requires a fresh admission check against the current HEAD, status, and
 protected state; partial evidence never implies `PASS`.
+
+`AWAITING_COMMIT_AUTHORIZATION` is a deliberate pause rather than a pass or a
+failure. It keeps the task in `DOING`, preserves the proposal evidence, and
+requires a new authorization whenever the proposal or working tree changes.
 
 Default review budgets are:
 

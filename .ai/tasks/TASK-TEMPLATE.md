@@ -43,13 +43,20 @@ unity_external_boundary:
   process_control: not-authorized
 protected_state:
   - <project-local configuration or generated evidence to preserve>
+commit_policy:
+  authorization_required: true
+  proposal_binding: task_id/attempt/run/subject/complete_path_set
+  authorization_record: authorized_by/authorization_ref/execution_actor/revalidation
+  implementation_commit: one complete task or important coherent change
+  report_only_batching: Planner-only and implementation-free
 acceptance_matrix:
   - criterion: <criterion>
     evidence: <expected command or artifact>
     expected: PASS
 handoff_requirements:
-  - source_base_sha, dispatch_sha, and head_sha
-  - non-empty commit and changed-file list
+  - source_base_sha, dispatch_sha, and result status
+  - proposal/run identity, proposed subject, complete path set, and unchanged-state or diff fingerprint before authorization
+  - explicit authorization actor and reference; non-empty commit and head_sha only after authorization
   - commands, exit codes, counts, and skipped checks
   - validation scope and source-state binding
   - scope deviation, blocked evidence, and residual risk
@@ -93,3 +100,16 @@ records a checkpoint and returns `PARTIAL` or `BLOCKED` until the Planner
 performs an authorized administrative update or creates a new task. The
 historical registry bootstrap is documented in the registry as a one-time
 exception and must not be copied into a new card or implementation commit.
+
+Every task must declare `commit_policy.authorization_required: true`. A Coder
+first returns a proposal-only Result with `result_status:
+AWAITING_COMMIT_AUTHORIZATION`, `commit: none`, and `head_sha: none`. The
+proposal is bound to this task, its attempt/run, subject, complete path set,
+and a working-tree or diff fingerprint. A generic dispatch, continuation
+message, `next_handoff`, or task state is not authorization. After the user
+authorizes that exact proposal, the Coder revalidates the fingerprint and
+records the authorizer and execution actor in a new Result before creating one
+non-empty coherent implementation commit. Drift requires a new proposal and
+authorization. Interim checkpoints, status-only changes, individual report
+writes, and empty commits are not separate commits; any report-only batch is a
+Planner-owned, implementation-free operation with its own authorization.

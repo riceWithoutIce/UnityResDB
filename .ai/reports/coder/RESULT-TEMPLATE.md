@@ -5,14 +5,29 @@ schema: coder-result-v1
 task_id: TASK-000
 attempt: 1
 run: <unique-run-id>
-result_status: COMPLETE
+result_status: AWAITING_COMMIT_AUTHORIZATION
 source_base_sha: <40-hex-sha>
 dispatch_sha: <40-hex-sha>
-head_sha: <40-hex-sha>
-commit: <40-hex-sha>
-commit_subject: <generic subject>
-changed_files:
-  - <path>
+head_sha: none
+commit: none
+commit_subject: <proposed or committed generic subject>
+commit_proposal:
+  proposal_run: <TASK-ID/attempt-<n>/run-<id>>
+  status: PENDING_AUTHORIZATION
+  proposed_subject: <generic subject>
+  proposed_files:
+    - <complete proposed path>
+  working_tree_fingerprint: <bounded fingerprint>
+  diff_fingerprint: <bounded fingerprint or none>
+commit_authorization:
+  status: PENDING
+  task_id: <TASK-ID>
+  proposal_run: <same proposal_run>
+  authorized_by: none
+  authorization_ref: none
+  execution_actor: none
+  revalidation: NOT_RUN
+changed_files: []
 semantic_changes:
   - <behavior or contract change>
 pure_moves_or_generated_outputs: []
@@ -40,7 +55,7 @@ scope_deviation: none
 report_paths:
   raw_evidence: <owned local path or none>
   this_report: <TASK-ID/attempt/run path>
-source_state_binding: <head_sha and clean/staged assertion>
+source_state_binding: <proposal base/dispatch or authorized head assertion>
 known_failures_or_blocks: []
 residual_risk: <remaining risk>
 elapsed:
@@ -53,23 +68,40 @@ branch: main
 staged_state: empty
 protected_state: preserved and unstaged
 next_handoff:
-  owner: Verifier
-  action: <focused read-only recheck>
-  gate: <stable head_sha and report binding>
+  owner: User
+  action: <authorize exact proposal or request focused read-only recheck>
+  gate: <proposal authorization or stable head_sha and report binding>
   dispatch_status: pending
 ```
 
-`result_status` is `COMPLETE`, `PARTIAL`, or `BLOCKED`. Keep this report
+`result_status` is `AWAITING_COMMIT_AUTHORIZATION`, `COMPLETE`, `PARTIAL`, or
+`BLOCKED`. Keep this report
 immutable after writing; corrections use a new `attempt` or `run`. Do not
 copy raw logs, absolute local paths, machine identities, or consumer content
 into the tracked report. `source_base_sha` is the immutable implementation
 ancestry, `dispatch_sha` is the Planner dispatch snapshot, and `head_sha` is
-the Coder's non-empty commit. The Coder must record
+the Coder's non-empty commit after authorization. The Coder must record
 `next_handoff.owner/action/gate/dispatch_status`; `dispatch_status` describes
 readiness only and does not send a notification.
 
-`changed_files` must enumerate every path in the implementation commit, and
-`semantic_changes` must describe the scoped contract effect. The Coder Result
+The proposal phase uses `result_status: AWAITING_COMMIT_AUTHORIZATION`, records
+the complete proposed path set, subject, proposal/run identity, and an
+unchanged-state or diff fingerprint, and sets `commit: none` and `head_sha:
+none`. It does not claim a stable implementation commit. A generic dispatch,
+continuation message, `next_handoff`, or task state is not authorization.
+
+After a human authorizes that exact task/proposal/run, subject, and path set,
+the Coder revalidates both fingerprints before staging or committing. A drift
+requires a new proposal/run and new authorization. The authorized continuation
+must use a new immutable Result run with `commit_authorization.status:
+AUTHORIZED`, `authorized_by`, `authorization_ref`, `execution_actor`, and
+`revalidation: PASS`; it must list the exact non-empty `changed_files`, commit,
+and head SHA. Only that continuation can be complete or enter Verifier review.
+
+`changed_files` must enumerate every path in the implementation commit (and is
+empty in a proposal-only Result); `commit_proposal.proposed_files` must contain
+the complete intended path set before authorization. `semantic_changes` must
+describe the scoped contract effect. The Coder Result
 must explicitly confirm that `.ai/task-registry.md`, `.ai/status.md`, and all
 task-state directories were not changed. A request to alter Planner-owned
 metadata is recorded as a checkpoint and cannot be fulfilled in this commit;

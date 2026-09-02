@@ -10,6 +10,17 @@ dispatch_sha: <40-hex-sha>
 head_sha: <40-hex-sha>
 reviewed_sha: <40-hex-sha>
 source_state: stable
+commit_authorization:
+  status: VERIFIED
+  task_id: <TASK-ID>
+  proposal_run: <TASK-ID/attempt-<n>/run-<id>>
+  proposed_subject: <generic subject>
+  proposed_files:
+    - <complete committed path>
+  authorized_by: <human authorizer>
+  authorization_ref: <bounded decision reference>
+  execution_actor: <Coder or Planner>
+  revalidation: PASS
 review_scope: focused
 validation_scope: focused
 full_regression_authorized: false
@@ -75,3 +86,12 @@ Planner administrative checkpoint can authorize such metadata, and that
 checkpoint must be present in the task and handoff evidence. The historical
 registry bootstrap remains a one-time provenance exception and cannot be
 used to waive this check for later tasks.
+
+Commit admission has an additional fail-closed gate. The reviewed Coder Result
+must be the post-authorization continuation, with a non-empty `commit` and
+`head_sha`, a proposal/run identity matching the task, the exact proposed
+subject and complete path set, a named human `authorized_by` value and
+`execution_actor`, and a passing unchanged-state revalidation. An
+`AWAITING_COMMIT_AUTHORIZATION` Result, a generic dispatch/continue message,
+or a missing or mismatched authorization record cannot enter `REVIEW` or the
+acceptance matrix. The Verifier remains read-only and never creates the commit.
