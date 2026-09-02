@@ -23,6 +23,7 @@ card path, and allocation ancestry.
 | `TASK-001` | `.ai/tasks/DONE/TASK-001.md` | `e4e447c` | `DONE` |
 | `TASK-002` | `.ai/tasks/FAILED/TASK-002.md` | `a3b2a49d` | `FAILED` |
 | `TASK-003` | `.ai/tasks/TODO/TASK-003.md` | `26a2855` | `TODO` |
+| `TASK-004` | `.ai/tasks/TODO/TASK-004.md` | `eaedeed` | `TODO` |
 
 `TASK-002` retains its original dispatch metadata in its historical task card;
 its terminal state and follow-up are recorded in the row above and must not be
