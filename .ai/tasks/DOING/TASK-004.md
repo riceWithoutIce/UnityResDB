@@ -3,11 +3,11 @@
 ```yaml
 schema: task-v1
 task_id: TASK-004
-status: TODO
+status: DOING
 contract_revision: workflow-v1
 source_base_sha: eaedeedc6db14cdfd1aa5d3c4b18724bdf92268e
-dispatch_sha: eaedeedc6db14cdfd1aa5d3c4b18724bdf92268e
-active_writer: none
+dispatch_sha: ff9381fdaf065eaa91a08fa312e02335507e77c0
+active_writer: coder
 risk: ordinary
 objective: Require explicit human authorization before any session executes a Git commit, define proposal binding and task-level commit batching, and preserve the stable Coder-to-Verifier source binding.
 scope:
@@ -112,10 +112,10 @@ decision:
   decided_by: none
   follow_up_task: none
 next_handoff:
-  owner: User
-  action: Review this amended commit-authorization contract; before manual dispatch, Planner must commit the frozen card/allocation record and record the resulting actual dispatch_sha.
-  gate: TASK-004 registry row and card are committed and stable with the actual dispatch snapshot, no other Coding writer is active, and the user explicitly authorizes the dispatch.
-  dispatch_status: pending
+  owner: Coder
+  action: Implement the five-file commit-authorization contract, run only the focused allowlisted checks, and return the proposal-only RESULT before any commit.
+  gate: TASK-004 card and registry row are stable, dispatch_sha is ff9381fdaf065eaa91a08fa312e02335507e77c0, and coder is the sole active writer.
+  dispatch_status: ready
 ```
 
 ## Dispatch Notes
@@ -132,7 +132,14 @@ source-bound RESULT run with the non-empty commit SHA. The implementation
 commit should cover the complete task or one important coherent change, not an
 intermediate checkpoint or an empty state transition.
 
-The Planner has prepared this card and registry row, but the amended card is
-not dispatched. Before dispatch, the Planner records the actual dispatch
-snapshot in the card and commits the frozen administrative allocation. No
-automatic commit or dispatch is performed.
+The amended card was frozen at commit
+`ff9381fdaf065eaa91a08fa312e02335507e77c0`; the Planner recorded that commit
+as `dispatch_sha` and activated this card for Coding. The Coder is the sole
+active writer for the frozen slice. No automatic commit or dispatch is
+performed.
+
+## Transition Log
+
+- TODO -> DOING: Planner completed admission against the frozen card commit
+  `ff9381fdaf065eaa91a08fa312e02335507e77c0`; the Coder is the sole active
+  writer for this documentation slice.
