@@ -6,8 +6,8 @@ workflow_revision: workflow-v1
 active_task: TASK-004
 active_writer: none
 repository_state: todo
-last_decision: fix
-last_transition: TASK-004 created TODO; TASK-003 remains TODO pending commit-policy contract
+last_decision: accept
+last_transition: TASK-003 REVIEW -> DONE after Verifier attempt-2 PASS; TASK-004 remains TODO
 ```
 
 This is a concise Planner-maintained index. The task card in its state

@@ -3,10 +3,10 @@
 ```yaml
 schema: task-v1
 task_id: TASK-003
-status: TODO
+status: DONE
 contract_revision: workflow-v1
 source_base_sha: 26a28550a866180b396faf3325ec11d397adced2
-dispatch_sha: 26a28550a866180b396faf3325ec11d397adced2
+dispatch_sha: eaedeedc6db14cdfd1aa5d3c4b18724bdf92268e
 active_writer: none
 risk: ordinary
 objective: Enforce Planner-only ownership of the formal task registry and make initial bootstrap handling auditable for all future tasks.
@@ -94,17 +94,31 @@ handoff_requirements:
   - explicit statement that Unity, external projects, and automatic validation-project creation were not used
   - Coder Result stored in a new immutable attempt/run path
 decision:
-  disposition: pending
-  normalized_state: none
-  reason: none
-  decided_by: none
+  disposition: accept
+  normalized_state: DONE
+  reason: Focused Verifier recheck passed; the original dispatch-binding finding is closed and no open finding remains within the authorized scope.
+  decided_by: User
   follow_up_task: none
 next_handoff:
-  owner: User
-  action: Dispatch TASK-003 to Coder after reviewing the frozen task card
-  gate: Planner allocation commit is stable, registry row exists, and no other Coding writer is active
+  owner: Planner
+  action: Activate TASK-004 after persisting the completed TASK-003 evidence and reviewing the next task boundary
+  gate: TASK-003 acceptance is recorded, all immutable reports are preserved, and no active Coding writer is present
   dispatch_status: ready
 ```
+
+## Transition Log
+
+- Late admission repair: the Coder completed against the task allocation
+  commit `eaedeedc6db14cdfd1aa5d3c4b18724bdf92268e` while the card still
+  carried its provisional `dispatch_sha` from the source-base checkpoint.
+  The immutable Coder Result retains that provisional value for audit; this
+  Planner card now records the actual dispatch snapshot.
+- TODO -> DOING (late admission repair): Planner records the missing admission
+  transition after confirming the actual dispatch snapshot and no active writer.
+- DOING -> REVIEW: the stable Coder commit and complete Result are available;
+  no Verifier acceptance is implied.
+- REVIEW -> DONE: User accepted the focused Verifier attempt-2 `PASS`; the
+  corrected source binding and adjacent admission regression remain preserved.
 
 ## Dispatch Notes
 
@@ -114,10 +128,9 @@ provenance and allocated this new id in the registry. The Coder may update only
 the five normative workflow/template files listed in `scope`; it must not touch
 `.ai/task-registry.md`, `.ai/status.md`, or any task-state directory.
 
-The TODO card records the current stable snapshot as its provisional
-`dispatch_sha`. Before moving the card to `DOING`, the Planner must set
-`dispatch_sha` to the actual dispatch snapshot and record the state transition.
-After a stable Coder commit and complete RESULT, the Planner will move this card
-to `REVIEW`; the Verifier will recheck only this ownership contract and its
-nearest admission regression.
+The Coder Result was written before the Planner could replace the provisional
+dispatch binding. The Planner corrected `dispatch_sha` to the actual allocation
+snapshot; the original Result and the corrected attempt remain immutable. The
+Verifier attempt-2 focused recheck passed. Runtime, Unity, external-project,
+and full-regression acceptance remain outside this task's boundary.
 ```
