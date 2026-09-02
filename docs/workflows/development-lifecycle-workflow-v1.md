@@ -177,13 +177,14 @@ implementation checkpoint and cannot enter `REVIEW`.
 
 After explicit authorization, the Coder revalidates that fingerprint and the
 proposal identity. If either changed, it records a new proposal run and
-requests authorization again. A successful continuation records a new
-source-bound `RESULT` with a non-empty commit and `head_sha`,
-`commit_authorization.status: AUTHORIZED`, `authorized_by`,
+requests authorization again. If revalidation passes, the Coder creates the
+authorized non-empty commit. Only after that commit succeeds does the Coder
+write a new immutable source-bound `RESULT` containing the commit and
+`head_sha`, `commit_authorization.status: AUTHORIZED`, `authorized_by`,
 `authorization_ref`, `execution_actor`, `revalidation: PASS`, and the complete
-changed-file list. `PARTIAL` remains a result state, not a task directory: the task remains
-in `DOING` and `active_writer` may be `none`. Every RESULT repeats the source
-fields and ends with the same four-field `next_handoff` record.
+changed-file list. `PARTIAL` remains a result state, not a task directory: the
+task remains in `DOING` and `active_writer` may be `none`. Every RESULT repeats
+the source fields and ends with the same four-field `next_handoff` record.
 
 ### Commit authorization and batching
 
@@ -228,13 +229,14 @@ dispatch_status` for the Planner's state update; this records readiness and
 does not trigger an automatic notification.
 
 The ordered persistence sequence is: Coder writes a proposal RESULT; User
-explicitly authorizes the exact proposal; Coder revalidates and writes a new
-RESULT after the stable non-empty commit; Planner records the authorized
+explicitly authorizes the exact proposal; Coder revalidates the proposal;
+Coder creates the authorized non-empty commit; Coder writes a new immutable
+source-bound RESULT containing that commit; Planner records the authorized
 implementation transition; Verifier writes an immutable VERIFICATION report;
 User records the final DECISION; Planner may persist that report and the
-administrative task transition in an explicitly authorized, implementation-free
-batch. No stage may overwrite an earlier packet or infer a missing packet from
-current state.
+administrative task transition in an explicitly authorized,
+implementation-free batch. No stage may overwrite an earlier packet or infer
+a missing packet from current state.
 Registry and status updates are never smuggled into a Coder or Verifier commit;
 the only allowed exception is the historical bootstrap already recorded in the
 registry provenance.
@@ -471,6 +473,19 @@ For a bounded search:
 - return counts and representative windows rather than the whole file;
 - stop once the evidence answers the review question.
 - stop and return a checkpoint when any declared search budget is exceeded.
+
+Exceeding any declared candidate-file, aggregate-byte, match, output-byte, or
+other text-read budget stops the current run immediately after the active tool
+operation returns. Preserve the command and observed overrun as evidence. Do
+not launch a narrower or replacement scan in the same run to continue the
+acceptance path, and do not treat replacement evidence as erasing the original
+deviation. The Coder records the overrun in `scope_deviation`, identifies the
+blocked evidence in `known_failures_or_blocks`, sets a specific
+`next_handoff`, and returns `PARTIAL` when useful work can be preserved or
+`BLOCKED` when the required gate cannot be evaluated. That run cannot report
+`COMPLETE` or advance to a commit proposal. A later immutable run may execute
+a corrected bounded scan only after fresh admission or an explicitly approved
+scope change; the earlier overrun remains part of the audit history.
 
 Do not recursively search an entire generated-evidence tree by default. Do not
 copy a complete log into the conversation. The same rule applies to large

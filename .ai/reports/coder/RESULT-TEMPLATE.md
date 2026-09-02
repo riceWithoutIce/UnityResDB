@@ -50,6 +50,9 @@ large_text_scope:
   declared_roots: []
   actual_roots: []
   budgets: <file, byte, match, and output limits>
+  budget_status: WITHIN_BUDGET
+  overruns: []
+  checkpoint: none
   bounded_results: <counts and representative conclusions>
 scope_deviation: none
 report_paths:
@@ -93,10 +96,11 @@ continuation message, `next_handoff`, or task state is not authorization.
 After a human authorizes that exact task/proposal/run, subject, and path set,
 the Coder revalidates both fingerprints before staging or committing. A drift
 requires a new proposal/run and new authorization. The authorized continuation
-must use a new immutable Result run with `commit_authorization.status:
-AUTHORIZED`, `authorized_by`, `authorization_ref`, `execution_actor`, and
-`revalidation: PASS`; it must list the exact non-empty `changed_files`, commit,
-and head SHA. Only that continuation can be complete or enter Verifier review.
+first creates the authorized non-empty commit and only then writes a new
+immutable Result run with `commit_authorization.status: AUTHORIZED`,
+`authorized_by`, `authorization_ref`, `execution_actor`, and `revalidation:
+PASS`; it must list the exact non-empty `changed_files`, commit, and head SHA.
+Only that post-commit continuation can be complete or enter Verifier review.
 
 `changed_files` must enumerate every path in the implementation commit (and is
 empty in a proposal-only Result); `commit_proposal.proposed_files` must contain
@@ -108,3 +112,16 @@ metadata is recorded as a checkpoint and cannot be fulfilled in this commit;
 use `PARTIAL` or `BLOCKED` with the request and gate in
 `known_failures_or_blocks` and `next_handoff`. The initial registry bootstrap
 is historical provenance, not an implementation precedent.
+
+`large_text_scope.budget_status` is `WITHIN_BUDGET` or `EXCEEDED`. Exceeding
+any declared text-read or search budget stops the current run after the active
+operation returns. Record the command, limit, and observed value in
+`large_text_scope.overruns`, set its `checkpoint`, describe the deviation in
+`scope_deviation`, identify the blocked evidence in
+`known_failures_or_blocks`, and provide the resumption gate in `next_handoff`.
+The result must be `PARTIAL` when useful work is preserved or `BLOCKED` when a
+required gate cannot be evaluated; it cannot be `COMPLETE` or
+`AWAITING_COMMIT_AUTHORIZATION`. Do not run a substitute scan in the same run
+and treat it as clearing the deviation. A later immutable run may use a
+corrected bounded command only after fresh admission or an explicitly approved
+scope change, while preserving the original overrun report.

@@ -58,6 +58,7 @@ handoff_requirements:
   - proposal/run identity, proposed subject, complete path set, and unchanged-state or diff fingerprint before authorization
   - explicit authorization actor and reference; non-empty commit and head_sha only after authorization
   - commands, exit codes, counts, and skipped checks
+  - text-read budget status and any overrun checkpoint
   - validation scope and source-state binding
   - scope deviation, blocked evidence, and residual risk
   - final branch, staging, and protected-state summary
@@ -107,9 +108,18 @@ AWAITING_COMMIT_AUTHORIZATION`, `commit: none`, and `head_sha: none`. The
 proposal is bound to this task, its attempt/run, subject, complete path set,
 and a working-tree or diff fingerprint. A generic dispatch, continuation
 message, `next_handoff`, or task state is not authorization. After the user
-authorizes that exact proposal, the Coder revalidates the fingerprint and
-records the authorizer and execution actor in a new Result before creating one
-non-empty coherent implementation commit. Drift requires a new proposal and
-authorization. Interim checkpoints, status-only changes, individual report
-writes, and empty commits are not separate commits; any report-only batch is a
-Planner-owned, implementation-free operation with its own authorization.
+authorizes that exact proposal, the Coder revalidates the fingerprint. Drift
+requires a new proposal and authorization. When revalidation passes, the Coder
+creates one non-empty coherent implementation commit and only then writes a
+new immutable source-bound Result containing the authorizer, execution actor,
+revalidation result, commit, and `head_sha`. Interim checkpoints, status-only
+changes, individual report writes, and empty commits are not separate commits;
+any report-only batch is a Planner-owned, implementation-free operation with
+its own authorization.
+
+Every declared `text_read_scope` is a hard boundary. If any candidate-file,
+aggregate-byte, match, output-byte, or other declared read budget is exceeded,
+the Coder stops the current run after the active operation, preserves the
+overrun, and returns `PARTIAL` or `BLOCKED`. It does not substitute a narrower
+scan in the same run and claim completion. Resumption requires a new immutable
+run after fresh admission or an explicitly approved scope change.
