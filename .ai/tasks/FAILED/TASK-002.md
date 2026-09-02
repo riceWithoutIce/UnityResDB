@@ -3,7 +3,7 @@
 ```yaml
 schema: task-v1
 task_id: TASK-002
-status: REVIEW
+status: FAILED
 contract_revision: workflow-v1
 source_base_sha: a3b2a49d1b3bdfe8f8cc6c53dbb23fa05baf448b
 dispatch_sha: 3709a2ef41eeeddd4dfd11458934c254e6ee180b
@@ -94,16 +94,16 @@ handoff_requirements:
   - explicit statement that Unity, external projects, and automatic validation-project creation were not used
   - Coder Result stored in a new immutable attempt/run path
 decision:
-  disposition: pending
-  normalized_state: none
-  reason: none
-  decided_by: none
-  follow_up_task: none
+  disposition: fix
+  normalized_state: FAILED
+  reason: User authorized a separate task to resolve the carried-forward P2 Registry ownership conflict.
+  decided_by: User
+  follow_up_task: TASK-003
 
 next_handoff:
-  owner: Verifier
-  action: Perform a focused read-only recheck of TASK-002 at the stable implementation head
-  gate: REVIEW state, immutable attempt-3 Coder RESULT, matching SHA ancestry, and preserved protected state
+  owner: Planner
+  action: Maintain TASK-003 as the separately scoped Registry ownership repair
+  gate: TASK-003 is registered with a frozen contract before any Coding dispatch
   dispatch_status: ready
 
 ## Transition Log
@@ -119,6 +119,9 @@ next_handoff:
   `attempt-3/run-20260902-01.md`, restoring the implementation changed-file
   and semantic-change evidence for the same stable commit. P2 remains a
   separate unresolved process-contract finding; no acceptance is implied.
+- REVIEW -> FAILED: User chose `fix` for the carried-forward P2 finding and
+  authorized follow-up `TASK-003`; the original history and evidence remain
+  immutable.
 ```
 
 ## Dispatch Notes

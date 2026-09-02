@@ -3,11 +3,11 @@
 ```yaml
 schema: status-v1
 workflow_revision: workflow-v1
-active_task: TASK-002
+active_task: TASK-003
 active_writer: none
-repository_state: review
-last_decision: none
-last_transition: DOING -> REVIEW
+repository_state: todo
+last_decision: fix
+last_transition: REVIEW -> FAILED; TASK-003 created TODO
 ```
 
 This is a concise Planner-maintained index. The task card in its state
