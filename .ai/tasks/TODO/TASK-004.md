@@ -9,7 +9,7 @@ source_base_sha: eaedeedc6db14cdfd1aa5d3c4b18724bdf92268e
 dispatch_sha: eaedeedc6db14cdfd1aa5d3c4b18724bdf92268e
 active_writer: none
 risk: ordinary
-objective: Require explicit human authorization before any session executes a Git commit, while preserving the stable Coder-to-Verifier source binding.
+objective: Require explicit human authorization before any session executes a Git commit, define proposal binding and task-level commit batching, and preserve the stable Coder-to-Verifier source binding.
 scope:
   - docs/workflows/development-lifecycle-workflow-v1.md
   - .ai/README.md
@@ -19,7 +19,7 @@ scope:
 non_goals:
   - changing runtime code, package behavior, or Unity content
   - changing Registry ownership, task-id syntax, or TASK-003 history
-  - executing, staging, pushing, or otherwise performing a Git commit as part of the implementation slice
+  - executing, staging, pushing, or otherwise performing a Git commit during the proposal-only phase; an authorized continuation may create one approved non-empty commit after explicit human confirmation
   - allowing an uncommitted Coder result to enter REVIEW or Verifier acceptance
   - automatic dispatch, scheduler behavior, or model selection
   - GitProject synchronization or remote actions
@@ -51,9 +51,9 @@ timebox:
   active_minutes: 20-30
   hard_cap_minutes: 45
 checkpoint:
-  start: Confirm the current source snapshot, existing protected state, TASK-003 pending state, and the old automatic-commit wording before editing.
-  midpoint: Confirm that the proposal-only Coder handoff, explicit authorization, and post-authorization stable commit states are unambiguous and do not weaken Verifier admission.
-  late: Run only the declared bounded scans and whitespace/path checks; do not stage or commit implementation files.
+  start: Confirm the current source snapshot, existing protected state, TASK-003 terminal history, and the old automatic-commit wording before editing.
+  midpoint: Confirm that proposal identity, explicit authorization, unchanged-state revalidation, and post-authorization stable commit states are unambiguous and do not weaken Verifier admission.
+  late: Run only the declared bounded scans and whitespace/path checks; keep the proposal pass uncommitted, and allow staging/one coherent commit only in a separately authorized continuation.
   expansion_rule: Any runtime change, task-state rewrite, new packet family, remote action, or additional validation matrix requires a new task.
 unity_external_boundary:
   unity: not-authorized
@@ -74,8 +74,14 @@ acceptance_matrix:
   - criterion: A generic dispatch, continue message, next_handoff, or task state cannot be treated as commit authorization; the authorization and execution actor are recorded after confirmation.
     evidence: Workflow, README, and packet-template consistency scan.
     expected: PASS
+  - criterion: Commit authorization is bound to the task and proposal/run, proposed subject, and complete path set; the Coder revalidates that the approved working tree is unchanged and requests new authorization if it drifts.
+    evidence: Workflow and Coder RESULT contract define proposal identity, unchanged-state recheck, and authorization actor.
+    expected: PASS
   - criterion: Only a post-authorization non-empty commit may move a task from DOING to REVIEW and admit Verifier review.
     evidence: State-transition and Verifier admission wording.
+    expected: PASS
+  - criterion: Commits normally represent one complete task or important coherent change; interim checkpoints, status-only changes, individual report writes, and empty commits are not committed separately, while approved report-only persistence may be batched without implementation files.
+    evidence: Normative workflow, README, and task/RESULT template commit-policy wording.
     expected: PASS
   - criterion: Planner administrative/report persistence commits retain their write boundary but also require explicit user authorization; Verifier remains non-committing.
     evidence: Role table and persistence-sequence wording.
@@ -91,8 +97,9 @@ acceptance_matrix:
     expected: PASS
 handoff_requirements:
   - source_base_sha, dispatch_sha, and result status in every Coder report
-  - commit proposal subject and complete proposed path list before authorization
+  - proposal/run identity, commit subject, complete proposed path list, and an unchanged-state or diff fingerprint before authorization
   - explicit authorization state and execution actor; head_sha and commit only after a non-empty authorized commit exists
+  - one coherent non-empty task commit rather than checkpoint or empty commits; report-only persistence is batched separately and remains implementation-free
   - commands, exit codes, validation scope, bounded text-read evidence, and skipped checks
   - explicit next_handoff with owner, action, gate, and dispatch status
   - final branch, staging, and protected-state summary
@@ -106,8 +113,8 @@ decision:
   follow_up_task: none
 next_handoff:
   owner: User
-  action: Review the frozen commit-authorization contract and manually dispatch TASK-004 to Coder after the allocation record is committed.
-  gate: TASK-004 registry row and card are stable, no other Coding writer is active, and the user explicitly authorizes the dispatch.
+  action: Review this amended commit-authorization contract; before manual dispatch, Planner must commit the frozen card/allocation record and record the resulting actual dispatch_sha.
+  gate: TASK-004 registry row and card are committed and stable with the actual dispatch snapshot, no other Coding writer is active, and the user explicitly authorizes the dispatch.
   dispatch_status: pending
 ```
 
@@ -119,9 +126,13 @@ relies on the revised commit protocol, including the pending Registry task.
 The Coder may update only the five normative workflow/template files listed in
 `scope`. On its first pass it may prepare a proposal and focused evidence, but
 it must not run `git add` or `git commit`. A later commit continuation is
-allowed only after an explicit user confirmation and must produce a new
-source-bound RESULT run with the non-empty commit SHA.
+allowed only after an explicit user confirmation tied to that proposal/run,
+subject, and path set; it must revalidate the working tree and produce a new
+source-bound RESULT run with the non-empty commit SHA. The implementation
+commit should cover the complete task or one important coherent change, not an
+intermediate checkpoint or an empty state transition.
 
-The Planner has prepared this card and registry row in the working tree. The
-allocation remains pending until the user authorizes the corresponding
-administrative commit; no automatic commit or dispatch is performed.
+The Planner has prepared this card and registry row, but the amended card is
+not dispatched. Before dispatch, the Planner records the actual dispatch
+snapshot in the card and commits the frozen administrative allocation. No
+automatic commit or dispatch is performed.
