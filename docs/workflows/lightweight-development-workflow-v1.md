@@ -1,0 +1,48 @@
+# Lightweight Development Workflow v1
+
+## Purpose
+
+Use a small Markdown task as the shared contract between Planner, Coder, and Verifier. Keep task startup, repository inspection, handoff, and verification proportional to the change.
+
+## Task contract
+
+- Every development task is written to `docs/tasks/TASK-###-short-name.md`.
+- Planner and the user align the objective, scope, constraints, and acceptance criteria before the task is written.
+- A written task must be ready for Coder to execute without a second planning or challenge round.
+- Task status is stored inside the file. Do not move files between status directories.
+- Use `docs/tasks/TASK-TEMPLATE.md` as the task structure.
+
+## Bounded inspection
+
+- At task start, run only the minimum repository-state check needed for safe work, normally one `git status --short`.
+- Do not default to full `git diff`, broad history inspection, full-repository reads, or repeated status checks.
+- Read only task files, directly affected implementation files, and necessary direct dependencies.
+- Check log or generated-file size before searching or reading it. Prefer bounded matches, head, tail, or selected ranges.
+- Preserve declared local-only and generated state. Do not scan, clean, stage, overwrite, or regenerate it unless the task explicitly requires that work.
+
+## Responsibilities and trust
+
+- Planner defines a development-ready task and intervenes only when scope, direction, acceptance, or a blocking decision must change.
+- Coder trusts the written task, implements only its scope, runs the listed focused verification, and reports changed files, results, and remaining risks.
+- Verifier trusts the task and Coder result as the starting point. Verification is limited to the acceptance criteria and adjacent regression risk.
+- Do not repeat checks already supported by adequate evidence unless the result is stale, contradictory, or relevant to a newly discovered risk.
+- Stop for user input only when requirements are materially ambiguous, protected state would be affected, a destructive action is needed, or an external prerequisite is missing.
+
+## Git boundary
+
+- Task creation and status updates are not mandatory commit points.
+- Coder does not commit automatically. Coder may recommend a commit, but the user decides whether to perform it.
+- When staging is authorized, add only explicit task paths. Do not use broad staging commands that can include unrelated local state.
+- Do not push unless the user explicitly requests it.
+
+## Handoff
+
+Every completion or block report ends with:
+
+```text
+Completed: <what was completed or why work is blocked>
+Next actor: <Planner | Coder | Verifier | User>
+Next action: <one concrete action>
+```
+
+The normal path is Planner to Coder, Coder to Verifier, and Verifier to Planner. Coder and Verifier may work directly through a focused fix/recheck cycle when the frozen task scope does not change.
