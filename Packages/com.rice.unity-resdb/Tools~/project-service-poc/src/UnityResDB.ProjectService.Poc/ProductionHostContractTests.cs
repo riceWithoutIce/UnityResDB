@@ -20,6 +20,16 @@ internal static class ProductionHostContractTests
         };
     }
 
+    public static IReadOnlyList<ContractFixtureResult> RunFocused(ProjectServicePaths suitePaths)
+    {
+        var context = new ProductionHostTestContext(suitePaths);
+        return new[]
+        {
+            RunOne("production_scan_publish_is_bounded", context.ScanAndPublish),
+            RunOne("production_host_recovers_watches_and_exits", context.HostRecoversWatchesAndExits)
+        };
+    }
+
     private static ContractFixtureResult RunOne(string name, Action run)
     {
         var stopwatch = Stopwatch.StartNew();
@@ -150,8 +160,18 @@ internal static class ProductionHostContractTests
                 store.Paths.GetRequestPath(ExternalCommandSlot.Index),
                 command,
                 replace: false);
-            _ = store.TryClaim(ExternalCommandSlot.Index, configuration)
+            var lifecycle = new IndexLifecycleReceiptStore(
+                paths,
+                "job-" + Guid.Parse(commandId).ToString("N"));
+            _ = lifecycle.EnsureExternalRequest(
+                command,
+                configuration,
+                IndexLifecycleServiceIdentity.Current(),
+                DateTimeOffset.UtcNow,
+                claimAlreadyExists: false);
+            var claimed = store.TryClaim(ExternalCommandSlot.Index, configuration)
                 ?? throw new InvalidOperationException("Production recovery fixture lost its claim.");
+            _ = lifecycle.MarkClaimed(claimed, configuration, DateTimeOffset.UtcNow);
             var previous = command with { CommandId = Guid.NewGuid().ToString("D") };
             var previousAck = new ExternalCommandAck(
                 ExternalControlProtocol.AckSchema,
@@ -177,7 +197,9 @@ internal static class ProductionHostContractTests
                     commandId,
                     IndexJobKind.FirstFull,
                     typeof(Program).Assembly.Location,
-                    CancellationToken.None)
+                    CancellationToken.None,
+                    launchObserver: observation =>
+                        lifecycle.MarkWorkerLaunched(configuration, observation))
                 .GetAwaiter()
                 .GetResult();
             Require(result.Published && result.State == IndexWorkerTerminalState.Published,
@@ -216,13 +238,28 @@ internal static class ProductionHostContractTests
                 "Persisted terminal result was not recovered through the claimed command.");
             var recoveredAck = store.ReadAck(ExternalCommandSlot.Index, configuration);
             var recoveredStatus = store.ReadStatus(configuration);
+            var terminalLifecycle = lifecycle.Read(configuration)
+                ?? throw new InvalidOperationException(
+                    "Recovered production result has no terminal lifecycle receipt.");
+            var resultPath = new IndexWorkerPaths(paths, result.JobId).ResultPath;
             Require(
                 recoveredAck?.CommandId == commandId &&
                 recoveredAck.Disposition == "published" &&
                 recoveredStatus?.WorkerPhase == "complete" &&
                 recoveredStatus.ActiveGeneration == result.Generation &&
+                terminalLifecycle.Stage == "terminal" &&
+                terminalLifecycle.TerminalState == "published" &&
+                terminalLifecycle.ResultSchema == IndexWorkerResult.ExpectedSchema &&
+                terminalLifecycle.ResultSha256 == IndexLifecycleReceiptStore.Hash(
+                    File.ReadAllBytes(resultPath)) &&
+                terminalLifecycle.Generation == result.Generation &&
+                terminalLifecycle.AckSha256 == IndexLifecycleReceiptStore.Hash(
+                    recoveredAck.ToCanonicalBytes()) &&
+                terminalLifecycle.SuccessfulLaunchCount == 1 &&
+                terminalLifecycle.MaximumConcurrentWorkers == 1 &&
+                terminalLifecycle.ClaimRetirementEligible &&
                 !File.Exists(store.Paths.GetClaimPath(ExternalCommandSlot.Index)),
-                "Recovered result did not replace old ack, converge status, and retire its claim.");
+                "Recovered result did not preserve terminal lifecycle identity, converge status, and retire its claim.");
             activeGeneration = result.Generation;
         }
 

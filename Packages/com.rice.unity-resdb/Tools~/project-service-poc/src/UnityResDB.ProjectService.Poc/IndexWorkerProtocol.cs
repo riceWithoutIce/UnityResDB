@@ -360,6 +360,10 @@ internal sealed record IndexWorkerRequest(
 {
     public const string ExpectedSchema = "resdb-index-worker-request-v3";
 
+    // The service creates this once at the launch boundary and the Worker echoes it
+    // in every durable status record.
+    public string WorkerLaunchId { get; init; } = string.Empty;
+
     [JsonIgnore]
     public IndexWorkerLimits Limits => ExecutionProfile.Limits;
 
@@ -371,6 +375,11 @@ internal sealed record IndexWorkerRequest(
             throw new ProjectServiceContractException(
                 "index_worker_request_identity_invalid",
                 "Index Worker request schema or job identity is invalid.");
+        }
+
+        if (paths.IsProduction || WorkerLaunchId.Length != 0)
+        {
+            ExternalControlProtocol.RequireUuidV4(WorkerLaunchId, "worker_launch_id");
         }
 
         Aggregator.GenerationControlDocument.RequireGeneration(Generation);
@@ -643,6 +652,7 @@ internal sealed class IndexWorkerPaths
         PublicationRoot = projectPaths.PublicationRoot;
         RequestPath = Path.Combine(ControlRoot, jobId + ".request.json");
         ResultPath = Path.Combine(ControlRoot, jobId + ".result.json");
+        LifecycleReceiptPath = Path.Combine(ControlRoot, jobId + ".lifecycle.json");
         StatusPath = Path.Combine(ControlRoot, jobId + ".status.json");
         CancelPath = Path.Combine(ControlRoot, jobId + ".cancel");
         LaunchLockPath = Path.Combine(WorkerRoot, "index-worker-launch.lock");
@@ -661,6 +671,7 @@ internal sealed class IndexWorkerPaths
             PublicationRoot,
             RequestPath,
             ResultPath,
+            LifecycleReceiptPath,
             StatusPath,
             CancelPath,
             LaunchLockPath,
@@ -687,6 +698,8 @@ internal sealed class IndexWorkerPaths
     public string RequestPath { get; }
 
     public string ResultPath { get; }
+
+    public string LifecycleReceiptPath { get; }
 
     public string StatusPath { get; }
 
@@ -729,6 +742,15 @@ internal static partial class IndexWorkerProtocol
     {
         return value != null && value.Length == length &&
             value.All(character => character is >= '0' and <= '9' or >= 'a' and <= 'f');
+    }
+
+    public static string DeriveValidationLaunchId(string jobId)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(jobId);
+        var bytes = SHA256.HashData(Encoding.UTF8.GetBytes(jobId))[..16];
+        bytes[6] = (byte)((bytes[6] & 0x0f) | 0x40);
+        bytes[8] = (byte)((bytes[8] & 0x3f) | 0x80);
+        return new Guid(bytes).ToString("D");
     }
 
     public static string ComputeSha256(string path)

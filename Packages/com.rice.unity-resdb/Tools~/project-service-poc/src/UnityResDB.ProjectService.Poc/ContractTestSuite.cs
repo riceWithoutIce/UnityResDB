@@ -123,6 +123,7 @@ internal static class ContractTestSuite
             sourceState,
             "project-service-lifecycle-v1+watcher-aggregation-v1+manifest-reconcile-v1+" +
             "index-worker-control-v1+index-worker-attempt-settings-v1+" +
+            "index-lifecycle-receipt-v1+" +
             "project-service-control-adapter-v1+" +
             "project-query-manager-v1+project-service-host-v1+" +
             "representative-project-entry-v1+representative-dataset-manifest-v1+" +

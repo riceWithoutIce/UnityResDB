@@ -25,9 +25,25 @@ internal sealed class IndexWorkerLauncher
 
     public async Task<IndexWorkerResult> ExecuteAsync(
         IndexWorkerRequest request,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        Action<IndexWorkerLaunchObservation>? launchObserver = null,
+        Action? duplicateLaunchRejected = null)
     {
         ArgumentNullException.ThrowIfNull(request);
+        if (request.WorkerLaunchId.Length == 0)
+        {
+            if (projectPaths.IsProduction)
+            {
+                throw new IndexWorkerContractException(
+                    "index_worker_launch_identity_missing",
+                    "Production Index Worker requests require a source-bound launch identity.");
+            }
+
+            request = request with
+            {
+                WorkerLaunchId = IndexWorkerProtocol.DeriveValidationLaunchId(request.JobId)
+            };
+        }
         request.Validate(projectPaths);
         cancellationToken.ThrowIfCancellationRequested();
         var paths = new IndexWorkerPaths(projectPaths, request.JobId);
@@ -50,6 +66,7 @@ internal sealed class IndexWorkerLauncher
         }
         catch (IOException exception)
         {
+            duplicateLaunchRejected?.Invoke();
             throw new IndexWorkerContractException(
                 "index_worker_launch_locked",
                 "Another Project Service launch already owns the one Index Worker slot.",
@@ -63,6 +80,29 @@ internal sealed class IndexWorkerLauncher
             using var process = Process.Start(startInfo) ?? throw new IndexWorkerContractException(
                 "index_worker_start_failed",
                 "The Index Worker child process could not be created.");
+            var processStartUtcTicks = process.StartTime.ToUniversalTime().Ticks;
+            try
+            {
+                launchObserver?.Invoke(new IndexWorkerLaunchObservation(
+                    request.WorkerLaunchId,
+                    process.Id,
+                    processStartUtcTicks));
+            }
+            catch
+            {
+                try
+                {
+                    if (!process.HasExited)
+                    {
+                        process.Kill(entireProcessTree: true);
+                    }
+                }
+                catch (InvalidOperationException) when (process.HasExited)
+                {
+                }
+
+                throw;
+            }
             var stopwatch = Stopwatch.StartNew();
             var cancellationDeadline = new IndexWorkerCancellationDeadline(
                 request.Limits.CancellationGraceMilliseconds);
@@ -104,8 +144,32 @@ internal sealed class IndexWorkerLauncher
             if (!File.Exists(paths.ResultPath))
             {
                 throw new IndexWorkerContractException(
-                    "index_worker_result_missing",
+                    "index_worker_result_missing_after_launch",
                     $"Index Worker exited with code {process.ExitCode} without a terminal result.");
+            }
+
+            IndexWorkerStatus status;
+            try
+            {
+                status = IndexWorkerProtocol.ReadStatus(projectPaths, paths.StatusPath);
+            }
+            catch (Exception exception) when (
+                exception is IOException or ProjectServiceContractException)
+            {
+                throw new IndexWorkerContractException(
+                    "index_worker_launch_identity_mismatch",
+                    "Index Worker durable status is missing or unreadable after launch.",
+                    exception);
+            }
+
+            if (status.JobId != request.JobId ||
+                status.LaunchId != request.WorkerLaunchId ||
+                status.ProcessId != process.Id ||
+                status.ProcessStartUtcTicks != processStartUtcTicks)
+            {
+                throw new IndexWorkerContractException(
+                    "index_worker_launch_identity_mismatch",
+                    "Index Worker durable status does not match the launched Worker.");
             }
 
             var result = IndexWorkerProtocol.ReadResult(projectPaths, paths.ResultPath);
@@ -484,7 +548,8 @@ internal static class IndexWorkerProcess
             paths.StatusPath,
             request.JobId,
             request.ManifestReceipt.RecordCount,
-            request.Limits.HeartbeatIntervalMilliseconds);
+            request.Limits.HeartbeatIntervalMilliseconds,
+            launchId: request.WorkerLaunchId);
         var metrics = new IndexWorkerRuntimeMetrics();
         using var cancellation = new CancellationTokenSource();
         using var v4SessionGate = new SemaphoreSlim(1, 1);
@@ -1965,6 +2030,26 @@ internal static class IndexWorkerProcess
         string message,
         IndexWorkerV4AttemptSummary v4Summary)
     {
+        if (request.WorkerLaunchId.Length != 0)
+        {
+            var process = Process.GetCurrentProcess();
+            IndexWorkerProtocol.WriteStatus(
+                projectPaths,
+                paths.StatusPath,
+                new IndexWorkerStatus(
+                    IndexWorkerStatus.ExpectedSchema,
+                    request.JobId,
+                    request.WorkerLaunchId,
+                    process.Id,
+                    process.StartTime.ToUniversalTime().Ticks,
+                    "failed",
+                    HeartbeatSequence: 0,
+                    HeartbeatUtc: DateTimeOffset.UtcNow,
+                    ProcessedRecords: 0,
+                    TotalRecords: request.ManifestReceipt.RecordCount,
+                    CancellationRequested: false));
+        }
+
         var active = TryReadActiveGeneration(projectPaths, paths);
         var result = new IndexWorkerResult(
             IndexWorkerResult.ExpectedSchema,
@@ -2732,7 +2817,7 @@ internal sealed class IndexWorkerHeartbeat : IDisposable
 {
     private readonly object sync = new();
     private readonly string jobId;
-    private readonly string launchId = Guid.NewGuid().ToString("D");
+    private readonly string launchId;
     private readonly int processId = Environment.ProcessId;
     private readonly long processStartUtcTicks = Process.GetCurrentProcess()
         .StartTime.ToUniversalTime().Ticks;
@@ -2756,9 +2841,12 @@ internal sealed class IndexWorkerHeartbeat : IDisposable
         int intervalMilliseconds,
         Action<IndexWorkerStatus>? durablePublisher = null,
         IIndexWorkerHeartbeatTimerFactory? timerFactory = null,
-        Func<DateTimeOffset>? utcNow = null)
+        Func<DateTimeOffset>? utcNow = null,
+        string? launchId = null)
     {
         this.jobId = jobId;
+        this.launchId = launchId ?? "00000000-0000-4000-8000-000000000000";
+        ExternalControlProtocol.RequireUuidV4(this.launchId, "worker_launch_id");
         this.totalRecords = totalRecords;
         this.durablePublisher = durablePublisher ?? (status =>
             IndexWorkerProtocol.WriteStatus(projectPaths, statusPath, status));

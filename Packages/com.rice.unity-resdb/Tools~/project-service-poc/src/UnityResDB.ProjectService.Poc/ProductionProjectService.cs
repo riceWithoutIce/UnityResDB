@@ -59,7 +59,13 @@ internal static class ProductionProjectServiceHost
             configuration.ProjectId,
             configuration.InstanceId,
             DateTimeOffset.UtcNow);
-        var adapter = new ExternalProjectServiceAdapter(store, active?.Generation);
+        var adapter = new ExternalProjectServiceAdapter(
+            store,
+            active?.Generation,
+            serviceIdentity: new IndexLifecycleServiceIdentity(
+                lease.Descriptor.LaunchId,
+                lease.Descriptor.ProcessId,
+                lease.Descriptor.ProcessStartUtcTicks));
         var identity = new QueryTransport.ExternalQueryWireIdentity(
             configuration.ProjectId,
             configuration.InstanceId,
@@ -179,7 +185,12 @@ internal static class ProductionProjectServiceHost
                         snapshot.Service.ActiveJobKind.Value,
                         typeof(ProjectServiceRuntime).Assembly.Location,
                         indexCancellation.Token,
-                        activePlan);
+                        activePlan,
+                        observation => adapter.RecordWorkerLaunched(
+                            snapshot.ActiveIndexCommandId!,
+                            observation),
+                        () => adapter.RecordDuplicateWorkerLaunchRejected(
+                            snapshot.ActiveIndexCommandId!));
                 }
 
                 if (snapshot.Service.CancellationRequested)
@@ -328,7 +339,8 @@ internal static class ProductionProjectServiceHost
                 ? publisher.ObserveActiveControl()?.DatabaseBytes ?? 0
                 : 0,
             disposition == "failed" ? result.FailureCode ?? string.Empty : string.Empty,
-            disposition == "failed" ? BoundMessage(result.FailureMessage) : string.Empty);
+            disposition == "failed" ? BoundMessage(result.FailureMessage) : string.Empty,
+            result);
     }
 
     private static string BoundMessage(string? value)
@@ -368,7 +380,9 @@ internal static class ProductionIndexJob
         IndexJobKind jobKind,
         string assemblyPath,
         CancellationToken cancellationToken,
-        ManifestReconcilePlan? reconcilePlan = null)
+        ManifestReconcilePlan? reconcilePlan = null,
+        Action<IndexWorkerLaunchObservation>? launchObserver = null,
+        Action? duplicateLaunchRejected = null)
     {
         var jobId = "job-" + Guid.Parse(commandId).ToString("N");
         var workerPaths = new IndexWorkerPaths(paths, jobId);
@@ -385,6 +399,7 @@ internal static class ProductionIndexJob
         }
 
         var executionProfile = ObserveExecutionProfile(paths);
+        var workerLaunchId = Guid.NewGuid().ToString("D");
 
         var attemptSettings = new IndexWorkerAttemptSettingsStore(paths)
             .LoadOrDefault(configuration.ProjectId);
@@ -430,9 +445,12 @@ internal static class ProductionIndexJob
             roots.Select(value => value.Binding).ToArray(),
             attemptSettings,
             executionProfile,
-            RequireCompleteCandidate: true);
+            RequireCompleteCandidate: true)
+        {
+            WorkerLaunchId = workerLaunchId
+        };
         return await new IndexWorkerLauncher(paths, assemblyPath)
-            .ExecuteAsync(request, cancellationToken)
+            .ExecuteAsync(request, cancellationToken, launchObserver, duplicateLaunchRejected)
             .ConfigureAwait(false);
     }
 
@@ -486,6 +504,22 @@ internal static class ProductionIndexJob
         }
 
         result.DocumentRangeV4.ValidateAgainst(request.AttemptSettings);
+        var lifecycle = new IndexLifecycleReceiptStore(paths, jobId).Read(configuration)
+            ?? throw new ProjectServiceContractException(
+                "index_lifecycle_receipt_missing",
+                "Recovered Index Worker result has no durable lifecycle receipt.");
+        if (lifecycle.Stage is not ("worker_launched" or "terminal") ||
+            lifecycle.SuccessfulLaunchCount != 1 || lifecycle.MaximumConcurrentWorkers != 1 ||
+            lifecycle.WorkerLaunchId != request.WorkerLaunchId)
+        {
+            throw new ProjectServiceContractException(
+                lifecycle.WorkerLaunchId == request.WorkerLaunchId
+                    ? "index_lifecycle_receipt_recovery_incomplete"
+                    : "index_worker_launch_identity_mismatch",
+                lifecycle.WorkerLaunchId == request.WorkerLaunchId
+                    ? "Recovered Index Worker result lacks one durable Worker launch identity."
+                    : "Recovered lifecycle evidence does not match the source-bound request identity.");
+        }
         if (ObserveExecutionProfile(paths) != request.ExecutionProfile)
         {
             throw new ProjectServiceContractException(

@@ -22,6 +22,8 @@ internal sealed class ExternalControlStore
 
     public ProjectServicePaths ProjectPaths => projectPaths;
 
+    internal IExternalControlAtomicReplace AtomicReplace => atomicReplace;
+
     public ExternalProjectConfiguration ReadConfiguration()
     {
         return ExternalControlProtocol.ReadCanonical<ExternalProjectConfiguration>(
@@ -396,6 +398,7 @@ internal sealed class ExternalProjectServiceAdapter
     private readonly ProductionExecutionProfileActivationProcessor profileActivationProcessor;
     private readonly IExternalControlClock clock;
     private readonly IExternalEditorProcessProbe editorProcessProbe;
+    private readonly IndexLifecycleServiceIdentity serviceIdentity;
     private readonly Stopwatch elapsed = Stopwatch.StartNew();
     private readonly Process process = Process.GetCurrentProcess();
 
@@ -419,7 +422,8 @@ internal sealed class ExternalProjectServiceAdapter
         ExternalControlStore store,
         string? activeGeneration = null,
         IExternalControlClock? clock = null,
-        IExternalEditorProcessProbe? editorProcessProbe = null)
+        IExternalEditorProcessProbe? editorProcessProbe = null,
+        IndexLifecycleServiceIdentity? serviceIdentity = null)
     {
         this.store = store ?? throw new ArgumentNullException(nameof(store));
         configuration = store.ReadConfiguration();
@@ -434,6 +438,22 @@ internal sealed class ExternalProjectServiceAdapter
             hasCompleteActiveIndex: activeGeneration != null);
         this.clock = clock ?? new SystemExternalControlClock();
         this.editorProcessProbe = editorProcessProbe ?? new SystemExternalEditorProcessProbe();
+        this.serviceIdentity = serviceIdentity ?? IndexLifecycleServiceIdentity.Current();
+        ExternalControlProtocol.RequireCanonicalText(
+            this.serviceIdentity.LaunchId,
+            "service_launch_id",
+            256,
+            allowEmpty: false);
+        ExternalControlProtocol.RequireSafe(
+            this.serviceIdentity.ProcessId,
+            "service_process_id",
+            positive: true);
+        if (this.serviceIdentity.ProcessStartUtcTicks <= 0)
+        {
+            throw new ProjectServiceContractException(
+                "service_launch_identity_invalid",
+                "Service process start identity must be positive.");
+        }
         profileActivationProcessor = new ProductionExecutionProfileActivationProcessor(
             new ProductionExecutionProfileActivationChannel(store),
             new ProductionExecutionProfileStore(store.ProjectPaths),
@@ -442,6 +462,38 @@ internal sealed class ExternalProjectServiceAdapter
     }
 
     public ExternalProjectConfiguration Configuration => configuration;
+
+    public void RecordWorkerLaunched(
+        string commandOrInternalJobId,
+        IndexWorkerLaunchObservation observation)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(commandOrInternalJobId);
+        var jobId = "job-" + Guid.Parse(commandOrInternalJobId).ToString("N");
+        var workerPaths = new IndexWorkerPaths(store.ProjectPaths, jobId);
+        if (File.Exists(workerPaths.RequestPath))
+        {
+            var request = IndexWorkerProtocol.ReadRequest(
+                store.ProjectPaths,
+                workerPaths.RequestPath);
+            if (request.WorkerLaunchId != observation.LaunchId)
+            {
+                throw new ProjectServiceContractException(
+                    "index_worker_launch_identity_mismatch",
+                    "Worker launch observation does not match the source-bound request identity.");
+            }
+        }
+
+        _ = new IndexLifecycleReceiptStore(store.ProjectPaths, jobId, store.AtomicReplace)
+            .MarkWorkerLaunched(configuration, observation);
+    }
+
+    public void RecordDuplicateWorkerLaunchRejected(string commandOrInternalJobId)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(commandOrInternalJobId);
+        var jobId = "job-" + Guid.Parse(commandOrInternalJobId).ToString("N");
+        _ = new IndexLifecycleReceiptStore(store.ProjectPaths, jobId, store.AtomicReplace)
+            .MarkDuplicateLaunchRejected(configuration);
+    }
 
     public bool TryRecoverTerminalIndex(RecoveredIndexWorkerResult recovered)
     {
@@ -465,6 +517,36 @@ internal sealed class ExternalProjectServiceAdapter
             throw new ProjectServiceContractException(
                 "external_index_recovery_identity_mismatch",
                 "Recovered Index Worker controls do not belong to the current claim.");
+        }
+
+        var lifecycle = new IndexLifecycleReceiptStore(
+            store.ProjectPaths,
+            expectedJobId,
+            store.AtomicReplace);
+        var claimHash = IndexLifecycleReceiptStore.Hash(claim.ToCanonicalBytes());
+        var receipt = lifecycle.Read(configuration)
+            ?? throw new ProjectServiceContractException(
+                "index_lifecycle_receipt_missing",
+                "Recovered Index Worker claim has no lifecycle receipt.");
+        if (receipt.RequestSha256 != claimHash || receipt.ClaimSha256 != claimHash)
+        {
+            throw new ProjectServiceContractException(
+                "index_lifecycle_receipt_identity_conflict",
+                "Recovered Index Worker claim does not match lifecycle request/claim evidence.");
+        }
+
+        if (receipt.WorkerLaunchId != recovered.Request.WorkerLaunchId)
+        {
+            throw new ProjectServiceContractException(
+                "index_worker_launch_identity_mismatch",
+                "Recovered lifecycle evidence does not match the source-bound request identity.");
+        }
+
+        if (receipt.Stage is not ("worker_launched" or "terminal"))
+        {
+            throw new ProjectServiceContractException(
+                "index_lifecycle_receipt_recovery_incomplete",
+                "A terminal Worker result requires prior durable Worker launch evidence.");
         }
 
         if (activeIndexCommand != null)
@@ -502,14 +584,14 @@ internal sealed class ExternalProjectServiceAdapter
                     "external_command_unsupported",
                     "Unsupported external index command.")
             };
-            if (coordinator.RequestIndex(kind, IndexRequestOrigin.UnityWindow) !=
-                IndexRequestDisposition.Started)
+            if (snapshot.Phase is not (ServicePhase.Idle or ServicePhase.Stopped) || snapshot.Paused)
             {
                 throw new ProjectServiceContractException(
                     "external_index_recovery_not_admitted",
                     "The current Project Service state rejected the claimed terminal result.");
             }
 
+            coordinator.AdoptRecoveredJob(kind, expectedJobId);
             activeIndexCommand = claim;
         }
 
@@ -532,7 +614,8 @@ internal sealed class ExternalProjectServiceAdapter
                 : string.Empty,
             recovered.Result.State == IndexWorkerTerminalState.Failed
                 ? BoundStatusError(recovered.Result.FailureMessage ?? string.Empty)
-                : string.Empty);
+                : string.Empty,
+            recovered.Result);
         return true;
     }
 
@@ -575,7 +658,8 @@ internal sealed class ExternalProjectServiceAdapter
         long edges,
         long databaseSize,
         string errorCode = "",
-        string errorMessage = "")
+        string errorMessage = "",
+        IndexWorkerResult? result = null)
     {
         if (activeIndexCommand == null && activeInternalJobId == null)
         {
@@ -613,6 +697,81 @@ internal sealed class ExternalProjectServiceAdapter
 
         var completionUtc = clock.UtcNow;
         var completedCommand = activeIndexCommand;
+        var lifecycleJobId = "job-" + Guid.Parse(
+            completedCommand?.CommandId ?? activeInternalJobId!).ToString("N");
+        var lifecycle = new IndexLifecycleReceiptStore(
+            store.ProjectPaths,
+            lifecycleJobId,
+            store.AtomicReplace);
+        IndexLifecycleReceipt? lifecycleReceipt;
+        try
+        {
+            lifecycleReceipt = lifecycle.Read(configuration);
+        }
+        catch (ProjectServiceContractException exception)
+        {
+            PublishRecoveryFailure(exception);
+            return;
+        }
+
+        var terminalFailureCode = result?.FailureCode ?? errorCode;
+        if (lifecycleReceipt is
+            {
+                Stage: "worker_launched" or "terminal",
+                SuccessfulLaunchCount: 1
+            } &&
+            (result?.JobId == "job-failed" ||
+             (result == null && IsPostLaunchConvergenceFailure(terminalFailureCode))))
+        {
+            var launchedWorkerPaths = new IndexWorkerPaths(store.ProjectPaths, lifecycleJobId);
+            var hasMatchingPersistedResult = result != null &&
+                string.Equals(result.JobId, lifecycleJobId, StringComparison.Ordinal) &&
+                File.Exists(launchedWorkerPaths.ResultPath);
+            if (!hasMatchingPersistedResult)
+            {
+                PublishRecoveryFailure(new ProjectServiceContractException(
+                    "index_worker_result_missing_after_launch",
+                    "A launched Worker result is unavailable for terminal convergence; " +
+                    "the claim remains recoverable."));
+                return;
+            }
+        }
+
+        if (lifecycleReceipt == null)
+        {
+            if (completedCommand != null)
+            {
+                lifecycleReceipt = lifecycle.EnsureExternalRequest(
+                    completedCommand,
+                    configuration,
+                    serviceIdentity,
+                    completionUtc,
+                    claimAlreadyExists: true);
+                lifecycleReceipt = lifecycle.MarkClaimed(
+                    completedCommand,
+                    configuration,
+                    completionUtc);
+            }
+            else
+            {
+                lifecycleReceipt = lifecycle.EnsureInternal(
+                    lifecycleJobId,
+                    coordinator.Snapshot().ActiveJobKind?.ToString() ?? "Incremental",
+                    configuration,
+                    serviceIdentity,
+                    completionUtc);
+            }
+        }
+        if (lifecycleReceipt.Stage == "claimed" && !store.ProjectPaths.IsProduction)
+        {
+            using var currentProcess = Process.GetCurrentProcess();
+            _ = lifecycle.MarkWorkerLaunched(
+                configuration,
+                new IndexWorkerLaunchObservation(
+                    Guid.Parse(completedCommand?.CommandId ?? activeInternalJobId!).ToString("D"),
+                    currentProcess.Id,
+                    currentProcess.StartTime.ToUniversalTime().Ticks));
+        }
         ExternalCommandAck? durableAck = null;
         if (completedCommand != null)
         {
@@ -669,9 +828,54 @@ internal sealed class ExternalProjectServiceAdapter
         activeIndexCommand = null;
         activeInternalJobId = null;
         PublishStatus(forceFailed: disposition == "failed");
+        var terminalState = disposition switch
+        {
+            "published" => IndexWorkerTerminalState.Published,
+            "cancelled" => IndexWorkerTerminalState.Cancelled,
+            _ => IndexWorkerTerminalState.Failed
+        };
+        if (result != null && result.State != terminalState)
+        {
+            throw new ProjectServiceContractException(
+                "index_lifecycle_result_state_mismatch",
+                "Terminal disposition disagrees with the supplied Worker result.");
+        }
+
+        var workerPaths = new IndexWorkerPaths(store.ProjectPaths, lifecycleJobId);
+        var hasPersistedWorkerResult = result != null &&
+            result.JobId == lifecycleJobId && File.Exists(workerPaths.ResultPath);
+        var resultSchema = hasPersistedWorkerResult || published
+            ? IndexWorkerResult.ExpectedSchema
+            : IndexLifecycleServiceTerminal.ExpectedSchema;
+        var resultHash = hasPersistedWorkerResult
+            ? IndexWorkerProtocol.ComputeSha256(workerPaths.ResultPath)
+            : IndexLifecycleReceiptStore.ServiceTerminalHash(
+                lifecycleJobId,
+                disposition,
+                errorCode,
+                errorMessage);
         if (completedCommand != null && durableAck != null)
         {
+            _ = lifecycle.MarkTerminal(
+                configuration,
+                terminalState,
+                resultHash,
+                resultSchema,
+                publishedGeneration,
+                IndexLifecycleReceiptStore.Hash(durableAck.ToCanonicalBytes()),
+                completionUtc);
             store.RetireClaim(completedCommand, configuration, durableAck);
+        }
+        else
+        {
+            _ = lifecycle.MarkTerminal(
+                configuration,
+                terminalState,
+                resultHash,
+                resultSchema,
+                publishedGeneration,
+                ackSha256: null,
+                completionUtc);
         }
     }
 
@@ -773,14 +977,44 @@ internal sealed class ExternalProjectServiceAdapter
         }
         else
         {
-            var pendingIndex = store.TryClaim(ExternalCommandSlot.Index, configuration);
+            var pendingIndex = store.PeekCommand(ExternalCommandSlot.Index, configuration);
             if (pendingIndex != null)
             {
-                store.CompleteClaim(
+                EnsurePostLaunchResultAvailable(pendingIndex);
+                var lifecycle = new IndexLifecycleReceiptStore(
+                    store.ProjectPaths,
+                    "job-" + Guid.Parse(pendingIndex.CommandId).ToString("N"),
+                    store.AtomicReplace);
+                _ = lifecycle.EnsureExternalRequest(
+                    pendingIndex,
+                    configuration,
+                    serviceIdentity,
+                    clock.UtcNow,
+                    claimAlreadyExists: File.Exists(
+                        store.Paths.GetClaimPath(ExternalCommandSlot.Index)));
+                pendingIndex = store.TryClaim(ExternalCommandSlot.Index, configuration)
+                    ?? throw new ProjectServiceContractException(
+                        "external_index_claim_lost",
+                        "Index request disappeared during cancellation claim.");
+                _ = lifecycle.MarkClaimed(pendingIndex, configuration, clock.UtcNow);
+                var ack = store.PublishClaimAck(
                     pendingIndex,
                     configuration,
                     "cancelled",
                     clock.UtcNow);
+                _ = lifecycle.MarkTerminal(
+                    configuration,
+                    IndexWorkerTerminalState.Cancelled,
+                    IndexLifecycleReceiptStore.ServiceTerminalHash(
+                        "job-" + Guid.Parse(pendingIndex.CommandId).ToString("N"),
+                        "cancelled",
+                        "",
+                        ""),
+                    IndexLifecycleServiceTerminal.ExpectedSchema,
+                    generation: null,
+                    ackSha256: IndexLifecycleReceiptStore.Hash(ack.ToCanonicalBytes()),
+                    completedUtc: clock.UtcNow);
+                store.RetireClaim(pendingIndex, configuration, ack);
             }
         }
 
@@ -810,7 +1044,13 @@ internal sealed class ExternalProjectServiceAdapter
 
     private void ProcessIndex()
     {
-        if (activeIndexCommand != null || activeInternalJobId != null ||
+        if (activeIndexCommand != null)
+        {
+            EnsurePostLaunchResultAvailable(activeIndexCommand);
+            return;
+        }
+
+        if (activeInternalJobId != null ||
             store.PeekCommand(ExternalCommandSlot.Index, configuration) == null)
         {
             return;
@@ -828,10 +1068,30 @@ internal sealed class ExternalProjectServiceAdapter
             return;
         }
 
+        var observed = store.PeekCommand(ExternalCommandSlot.Index, configuration)
+            ?? throw new ProjectServiceContractException(
+                "external_index_claim_lost",
+                "Index request disappeared during claim.");
+        EnsurePostLaunchResultAvailable(observed);
+        var observedLifecycle = new IndexLifecycleReceiptStore(
+            store.ProjectPaths,
+            "job-" + Guid.Parse(observed.CommandId).ToString("N"),
+            store.AtomicReplace);
+        _ = observedLifecycle.EnsureExternalRequest(
+            observed,
+            configuration,
+            serviceIdentity,
+            clock.UtcNow,
+            claimAlreadyExists: File.Exists(store.Paths.GetClaimPath(ExternalCommandSlot.Index)));
         var command = store.TryClaim(ExternalCommandSlot.Index, configuration)
             ?? throw new ProjectServiceContractException(
                 "external_index_claim_lost",
                 "Index request disappeared during claim.");
+        var lifecycle = new IndexLifecycleReceiptStore(
+            store.ProjectPaths,
+            "job-" + Guid.Parse(command.CommandId).ToString("N"),
+            store.AtomicReplace);
+        _ = lifecycle.MarkClaimed(command, configuration, clock.UtcNow);
         var kind = command.Command switch
         {
             "full_index" => snapshot.HasCompleteActiveIndex
@@ -859,6 +1119,60 @@ internal sealed class ExternalProjectServiceAdapter
             clock.UtcNow,
             "index_not_admitted",
             "The current Project Service state cannot admit this index command.");
+    }
+
+    private void EnsurePostLaunchResultAvailable(ExternalEditorCommand command)
+    {
+        var jobId = "job-" + Guid.Parse(command.CommandId).ToString("N");
+        var workerPaths = new IndexWorkerPaths(store.ProjectPaths, jobId);
+        var lifecycle = new IndexLifecycleReceiptStore(
+            store.ProjectPaths,
+            jobId,
+            store.AtomicReplace).Read(configuration);
+        if (lifecycle == null || lifecycle.SuccessfulLaunchCount != 1 ||
+            lifecycle.Stage is not ("worker_launched" or "terminal"))
+        {
+            return;
+        }
+
+        if (!File.Exists(workerPaths.ResultPath))
+        {
+            throw new ProjectServiceContractException(
+                "index_worker_result_missing_after_launch",
+                "A launched Worker has no terminal result; the claim remains recoverable.");
+        }
+
+        try
+        {
+            var request = IndexWorkerProtocol.ReadRequest(store.ProjectPaths, workerPaths.RequestPath);
+            var result = IndexWorkerProtocol.ReadResult(store.ProjectPaths, workerPaths.ResultPath);
+            if (request.JobId != jobId || result.JobId != jobId ||
+                result.Generation != request.Generation ||
+                request.WorkerLaunchId != lifecycle.WorkerLaunchId)
+            {
+                throw new InvalidDataException(
+                    "Worker result identity does not match the launched request.");
+            }
+        }
+        catch (Exception exception) when (
+            exception is IOException or InvalidDataException or ProjectServiceContractException)
+        {
+            throw new ProjectServiceContractException(
+                "index_worker_result_missing_after_launch",
+                "A launched Worker result is missing, malformed, or mismatched; the claim remains recoverable.",
+                exception);
+        }
+
+        throw new ProjectServiceContractException(
+            "index_worker_recovery_required",
+            "A launched Worker result is awaiting terminal recovery; a second Worker is not admitted.");
+    }
+
+    private static bool IsPostLaunchConvergenceFailure(string? code)
+    {
+        return !string.IsNullOrWhiteSpace(code) &&
+            (code.StartsWith("index_worker_", StringComparison.Ordinal) ||
+             string.Equals(code, "index_cancelled", StringComparison.Ordinal));
     }
 
     private void ProcessProfileActivation()
@@ -925,6 +1239,17 @@ internal sealed class ExternalProjectServiceAdapter
         }
 
         activeInternalJobId = Guid.NewGuid().ToString("D");
+        var snapshot = coordinator.Snapshot();
+        var lifecycle = new IndexLifecycleReceiptStore(
+            store.ProjectPaths,
+            "job-" + Guid.Parse(activeInternalJobId).ToString("N"),
+            store.AtomicReplace);
+        _ = lifecycle.EnsureInternal(
+            "job-" + Guid.Parse(activeInternalJobId).ToString("N"),
+            snapshot.ActiveJobKind?.ToString() ?? "Incremental",
+            configuration,
+            serviceIdentity,
+            clock.UtcNow);
         workerPhase = "reconciling";
         processedRecords = 0;
         totalRecords = 0;

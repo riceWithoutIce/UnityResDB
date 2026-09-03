@@ -35,6 +35,13 @@ internal static class ExternalControlContractTests
             ("unity_canonical_config_and_editor_session", UnityCanonicalCompatibility),
             ("fixed_claim_ack_and_crash_recovery", FixedClaimAckAndCrashRecovery),
             ("terminal_index_recovery_matrix", TerminalIndexRecoveryMatrix),
+            ("lifecycle_receipt_ordering_and_terminal_evidence", LifecycleReceiptOrderingAndTerminalEvidence),
+            ("post_launch_missing_result_fails_closed", PostLaunchMissingResultFailsClosed),
+            ("worker_launch_id_is_source_bound", WorkerLaunchIdIsSourceBound),
+            ("lifecycle_receipt_conflicts_fail_closed", LifecycleReceiptConflictsFailClosed),
+            ("lifecycle_receipt_is_canonical_bounded_and_retried", LifecycleReceiptIsCanonicalBoundedAndRetried),
+            ("lifecycle_receipt_write_failure_preserves_claim", LifecycleReceiptWriteFailurePreservesClaim),
+            ("internal_lifecycle_uses_canonical_absence", InternalLifecycleUsesCanonicalAbsence),
             ("atomic_replace_retry_is_bounded", AtomicReplaceRetryIsBounded),
             ("invalid_and_foreign_commands_fail_closed", InvalidAndForeignCommandsFailClosed),
             ("editor_open_first_full_and_dead_editor_gate", EditorOpenFirstFullAndDeadEditorGate),
@@ -58,6 +65,23 @@ internal static class ExternalControlContractTests
                 context.BusyDrainPassed,
                 context.DeadEditorDetected,
                 context.MaximumObservedStatusBytes));
+    }
+
+    public static IReadOnlyList<ContractFixtureResult> RunFocused(ProjectServicePaths paths)
+    {
+        var context = new ExternalControlContractContext(paths);
+        return new[]
+        {
+            RunOne(context, "fixed_claim_ack_and_crash_recovery", FixedClaimAckAndCrashRecovery),
+            RunOne(context, "terminal_index_recovery_matrix", TerminalIndexRecoveryMatrix),
+            RunOne(context, "lifecycle_receipt_ordering_and_terminal_evidence", LifecycleReceiptOrderingAndTerminalEvidence),
+            RunOne(context, "post_launch_missing_result_fails_closed", PostLaunchMissingResultFailsClosed),
+            RunOne(context, "worker_launch_id_is_source_bound", WorkerLaunchIdIsSourceBound),
+            RunOne(context, "lifecycle_receipt_conflicts_fail_closed", LifecycleReceiptConflictsFailClosed),
+            RunOne(context, "lifecycle_receipt_is_canonical_bounded_and_retried", LifecycleReceiptIsCanonicalBoundedAndRetried),
+            RunOne(context, "lifecycle_receipt_write_failure_preserves_claim", LifecycleReceiptWriteFailurePreservesClaim),
+            RunOne(context, "internal_lifecycle_uses_canonical_absence", InternalLifecycleUsesCanonicalAbsence)
+        };
     }
 
     private static void UnityCanonicalCompatibility(ExternalControlContractContext context)
@@ -157,6 +181,15 @@ internal static class ExternalControlContractTests
                 _ => "a5573cd4-745c-496d-8bb4-4ce67b32b5a9"
             };
             harness.WriteCommand(ExternalCommandSlot.Index, "full_index", commandId);
+            var command = harness.CreateCommand("full_index", commandId);
+            _ = new IndexLifecycleReceiptStore(
+                harness.Paths,
+                "job-" + Guid.Parse(commandId).ToString("N")).EnsureExternalRequest(
+                    command,
+                    harness.Configuration,
+                    IndexLifecycleServiceIdentity.Current(),
+                    harness.Clock.UtcNow,
+                    claimAlreadyExists: false);
             var claim = harness.Store.TryClaim(ExternalCommandSlot.Index, harness.Configuration)
                 ?? throw new InvalidOperationException("Recovery fixture did not create a claim.");
             var generation = "556f00a3-74bd-4056-8f0d-e0e5c7b0f23d";
@@ -219,6 +252,336 @@ internal static class ExternalControlContractTests
             Require(!restarted.TryRecoverTerminalIndex(result),
                 "Idempotent restart repeated a completed claim recovery.");
         }
+    }
+
+    private static void LifecycleReceiptOrderingAndTerminalEvidence(
+        ExternalControlContractContext context)
+    {
+        var harness = context.CreateHarness("external-lifecycle-receipt");
+        var commandId = "f938d9a0-9b1f-4cc5-9f70-13ac7d6f2b20";
+        harness.WriteCommand(ExternalCommandSlot.Index, "full_index", commandId);
+        var adapter = harness.CreateAdapter();
+        Require(adapter.ProcessOnce(), "Lifecycle receipt command admission failed.");
+
+        var jobId = "job-" + Guid.Parse(commandId).ToString("N");
+        var lifecycle = new IndexLifecycleReceiptStore(harness.Paths, jobId);
+        var claimed = lifecycle.Read(harness.Configuration)
+            ?? throw new InvalidOperationException("Claimed lifecycle receipt was not published.");
+        var commandHash = IndexLifecycleReceiptStore.Hash(
+            harness.CreateCommand("full_index", commandId).ToCanonicalBytes());
+        Require(
+            claimed.Stage == "claimed" && claimed.Origin == "external" &&
+            claimed.RequestSha256 == commandHash && claimed.ClaimSha256 == commandHash &&
+            claimed.SuccessfulLaunchCount == 0 && claimed.MaximumConcurrentWorkers == 0,
+            "Lifecycle receipt did not durably capture the validated request and claim stages.");
+
+        var generation = "4adf2e3a-8d14-44b7-a872-4b9aef5d0e61";
+        adapter.CompleteActiveIndex("published", generation, 10, 10, 8, 4, 65_536);
+        var terminal = lifecycle.Read(harness.Configuration)
+            ?? throw new InvalidOperationException("Terminal lifecycle receipt was not published.");
+        var ack = harness.Store.ReadAck(ExternalCommandSlot.Index, harness.Configuration)
+            ?? throw new InvalidOperationException("Terminal acknowledgement was not published.");
+        Require(
+            terminal.Stage == "terminal" && terminal.TerminalState == "published" &&
+            terminal.ResultSchema == IndexWorkerResult.ExpectedSchema &&
+            terminal.Generation == generation && terminal.ResultSha256.Length == 64 &&
+            terminal.AckSha256 == IndexLifecycleReceiptStore.Hash(ack.ToCanonicalBytes()) &&
+            terminal.SuccessfulLaunchCount == 1 && terminal.MaximumConcurrentWorkers == 1 &&
+            terminal.ClaimRetirementEligible &&
+            !File.Exists(harness.Store.Paths.GetClaimPath(ExternalCommandSlot.Index)),
+            "Terminal lifecycle evidence did not preserve ordering or claim retirement eligibility.");
+    }
+
+    private static void PostLaunchMissingResultFailsClosed(
+        ExternalControlContractContext context)
+    {
+        var activeGeneration = "6f8a5c2d-2a3e-4ad6-90bc-0e2b1e1e2ac0";
+        var harness = context.CreateHarness("post-launch-missing-result");
+        var commandId = "5f3b1f19-0f0f-43e8-9c8e-9b2a4bbf9e21";
+        harness.WriteCommand(ExternalCommandSlot.Index, "full_index", commandId);
+        var adapter = harness.CreateAdapter(activeGeneration);
+        Require(adapter.ProcessOnce(), "Missing-result fixture failed to admit the Index claim.");
+
+        var launchId = "8f1c5e0d-9f0d-4f8b-8b4d-bb6f4a7a4e18";
+        adapter.RecordWorkerLaunched(
+            commandId,
+            new IndexWorkerLaunchObservation(
+                launchId,
+                Environment.ProcessId,
+                Process.GetCurrentProcess().StartTime.ToUniversalTime().Ticks));
+
+        var jobId = "job-" + Guid.Parse(commandId).ToString("N");
+        var workerPaths = new IndexWorkerPaths(harness.Paths, jobId);
+        if (File.Exists(workerPaths.ResultPath))
+        {
+            File.Delete(workerPaths.ResultPath);
+        }
+
+        Require(
+            !adapter.ProcessOnce(),
+            "A launched Worker without a terminal result was admitted again.");
+        adapter.CompleteActiveIndex(
+            "failed",
+            null,
+            0,
+            0,
+            0,
+            0,
+            0,
+            "index_worker_result_missing_after_launch",
+            "synthetic parent failure");
+        var status = harness.Store.ReadStatus(harness.Configuration)
+            ?? throw new InvalidOperationException("Missing-result fixture did not publish status.");
+        var receipt = new IndexLifecycleReceiptStore(harness.Paths, jobId)
+            .Read(harness.Configuration)
+            ?? throw new InvalidOperationException("Missing-result fixture lost its lifecycle receipt.");
+        Require(
+            status.ServiceState == "failed" && status.WorkerPhase == "failed" &&
+            status.LastError.Contains(
+                "index_worker_result_missing_after_launch",
+                StringComparison.Ordinal) &&
+            status.ActiveGeneration == activeGeneration &&
+            receipt.Stage == "worker_launched" && receipt.WorkerLaunchId == launchId &&
+            File.Exists(harness.Store.Paths.GetClaimPath(ExternalCommandSlot.Index)) &&
+            harness.Store.ReadAck(ExternalCommandSlot.Index, harness.Configuration) == null &&
+            !File.Exists(workerPaths.ResultPath),
+            "Missing post-launch result did not fail closed while preserving recovery evidence.");
+
+        var malformed = context.CreateHarness("post-launch-malformed-result");
+        var malformedCommandId = "9b3a3d3c-1c6e-41a3-8ad7-9c3f8b6e0a12";
+        malformed.WriteCommand(ExternalCommandSlot.Index, "full_index", malformedCommandId);
+        var malformedAdapter = malformed.CreateAdapter(activeGeneration);
+        Require(malformedAdapter.ProcessOnce(), "Malformed-result fixture failed to admit the Index claim.");
+        malformedAdapter.RecordWorkerLaunched(
+            malformedCommandId,
+            new IndexWorkerLaunchObservation(
+                launchId,
+                Environment.ProcessId,
+                Process.GetCurrentProcess().StartTime.ToUniversalTime().Ticks));
+        var malformedPaths = new IndexWorkerPaths(
+            malformed.Paths,
+            "job-" + Guid.Parse(malformedCommandId).ToString("N"));
+        Directory.CreateDirectory(malformedPaths.ControlRoot);
+        File.WriteAllText(malformedPaths.ResultPath, "{}\n", new UTF8Encoding(false));
+        Require(
+            !malformedAdapter.ProcessOnce(),
+            "A malformed post-launch result was admitted for terminal convergence.");
+        var malformedStatus = malformed.Store.ReadStatus(malformed.Configuration)
+            ?? throw new InvalidOperationException("Malformed-result fixture did not publish status.");
+        Require(
+            malformedStatus.LastError.Contains(
+                "index_worker_result_missing_after_launch",
+                StringComparison.Ordinal) &&
+            File.Exists(malformed.Store.Paths.GetClaimPath(ExternalCommandSlot.Index)) &&
+            malformed.Store.ReadAck(ExternalCommandSlot.Index, malformed.Configuration) == null,
+            "Malformed post-launch result did not preserve the recoverable claim.");
+
+        var restarted = harness.CreateAdapter(activeGeneration);
+        Require(
+            !restarted.ProcessOnce(),
+            "Restart admitted a second Worker after a missing post-launch result.");
+        var restartedReceipt = new IndexLifecycleReceiptStore(harness.Paths, jobId)
+            .Read(harness.Configuration)
+            ?? throw new InvalidOperationException("Restart lost the lifecycle receipt.");
+        Require(
+            restartedReceipt.Stage == "worker_launched" &&
+            restartedReceipt.WorkerLaunchId == launchId &&
+            File.Exists(harness.Store.Paths.GetClaimPath(ExternalCommandSlot.Index)) &&
+            harness.Store.ReadAck(ExternalCommandSlot.Index, harness.Configuration) == null,
+            "Restart changed post-launch evidence or retired the recoverable claim.");
+    }
+
+    private static void WorkerLaunchIdIsSourceBound(
+        ExternalControlContractContext context)
+    {
+        var launchId = "4a1f5a10-fb83-4b7c-8f59-6e1f2ccf9f42";
+        var statuses = new List<IndexWorkerStatus>();
+        using var heartbeat = new IndexWorkerHeartbeat(
+            context.Paths,
+            new IndexWorkerPaths(context.Paths, "launch-id-source").StatusPath,
+            "launch-id-source",
+            totalRecords: 3,
+            intervalMilliseconds: 60_000,
+            durablePublisher: statuses.Add,
+            launchId: launchId);
+        heartbeat.Update("building_candidate", 1, cancelled: false);
+        heartbeat.Update("completed", 3, cancelled: false);
+        Require(
+            statuses.Count == 3 && statuses.All(value => value.LaunchId == launchId) &&
+            statuses.Select(value => value.LaunchId).Distinct(StringComparer.Ordinal).Single() == launchId,
+            "Worker durable status generated or substituted a launch identity.");
+    }
+
+    private static void LifecycleReceiptConflictsFailClosed(
+        ExternalControlContractContext context)
+    {
+        var harness = context.CreateHarness("external-lifecycle-conflict");
+        var commandId = "e30c5e92-c4dd-4c25-a1e7-c0e7bb4f7114";
+        var command = harness.CreateCommand("full_index", commandId);
+        var jobId = "job-" + Guid.Parse(commandId).ToString("N");
+        var lifecycle = new IndexLifecycleReceiptStore(harness.Paths, jobId);
+        _ = lifecycle.EnsureExternalRequest(
+            command,
+            harness.Configuration,
+            IndexLifecycleServiceIdentity.Current(),
+            harness.Clock.UtcNow,
+            claimAlreadyExists: false);
+        RequireThrows<ProjectServiceContractException>(
+            () => lifecycle.MarkWorkerLaunched(
+                harness.Configuration,
+                new IndexWorkerLaunchObservation(
+                    "f0c5d8de-68e7-47f6-8b1a-5a1d7d9d2f31",
+                    4242,
+                    1)),
+            "Worker launch evidence skipped the durable claim stage.");
+        var receipt = lifecycle.Read(harness.Configuration)
+            ?? throw new InvalidOperationException("Conflict fixture lost its request receipt.");
+        Require(
+            receipt.Stage == "request_validated" && receipt.ClaimSha256.Length == 0 &&
+            !File.Exists(harness.Store.Paths.GetClaimPath(ExternalCommandSlot.Index)),
+            "Lifecycle conflict mutated the receipt or command claim.");
+
+        var missing = context.CreateHarness("external-lifecycle-missing-preclaim");
+        var missingId = "6b9368b6-a3af-4247-9d15-209102cd2c24";
+        missing.WriteCommand(ExternalCommandSlot.Index, "full_index", missingId);
+        var missingClaim = missing.Store.TryClaim(
+            ExternalCommandSlot.Index,
+            missing.Configuration) ?? throw new InvalidOperationException(
+                "Missing-receipt fixture did not create its claim.");
+        RequireThrows<ProjectServiceContractException>(
+            () => new IndexLifecycleReceiptStore(
+                missing.Paths,
+                "job-" + Guid.Parse(missingId).ToString("N")).EnsureExternalRequest(
+                    missingClaim,
+                    missing.Configuration,
+                    IndexLifecycleServiceIdentity.Current(),
+                    missing.Clock.UtcNow,
+                    claimAlreadyExists: true),
+            "An existing claim without pre-claim evidence was retroactively accepted.");
+        Require(
+            File.Exists(missing.Store.Paths.GetClaimPath(ExternalCommandSlot.Index)),
+            "Missing pre-claim evidence caused the claim to be deleted.");
+    }
+
+    private static void LifecycleReceiptIsCanonicalBoundedAndRetried(
+        ExternalControlContractContext context)
+    {
+        var atomicReplace = new ScriptedAtomicReplace(
+            new IOException("sharing", unchecked((int)0x80070020)),
+            new IOException("locking", unchecked((int)0x80070021)));
+        var harness = context.CreateHarness("external-lifecycle-canonical-retry");
+        var commandId = "27a2b405-60b5-494e-8b76-7d20f11f6a9c";
+        var command = harness.CreateCommand("full_index", commandId);
+        harness.WriteCommand(ExternalCommandSlot.Index, "full_index", commandId);
+        var jobId = "job-" + Guid.Parse(commandId).ToString("N");
+        var lifecycle = new IndexLifecycleReceiptStore(
+            harness.Paths,
+            jobId,
+            atomicReplace);
+        _ = lifecycle.EnsureExternalRequest(
+            command,
+            harness.Configuration,
+            IndexLifecycleServiceIdentity.Current(),
+            harness.Clock.UtcNow,
+            claimAlreadyExists: false);
+        var claimed = harness.Store.TryClaim(ExternalCommandSlot.Index, harness.Configuration)
+            ?? throw new InvalidOperationException("Canonical lifecycle fixture lost its claim.");
+        var receipt = lifecycle.MarkClaimed(claimed, harness.Configuration, harness.Clock.UtcNow);
+        var bytes = File.ReadAllBytes(lifecycle.Path);
+        Require(
+            atomicReplace.ReplaceCalls == 3 && atomicReplace.WaitCalls == 2 &&
+            bytes.Length <= 64 * 1024 && bytes[^1] == (byte)'\n' &&
+            bytes.AsSpan().SequenceEqual(ExternalControlProtocol.SerializeCanonical(receipt)) &&
+            Path.GetDirectoryName(lifecycle.Path) ==
+                new IndexWorkerPaths(harness.Paths, jobId).ControlRoot,
+            "Lifecycle receipt did not retain canonical size, path, or retry semantics.");
+
+        File.WriteAllBytes(lifecycle.Path, new byte[64 * 1024 + 1]);
+        RequireThrows<ProjectServiceContractException>(
+            () => lifecycle.Read(harness.Configuration),
+            "Oversized lifecycle receipt was accepted.");
+    }
+
+    private static void LifecycleReceiptWriteFailurePreservesClaim(
+        ExternalControlContractContext context)
+    {
+        var atomicReplace = new ScriptedAtomicReplace();
+        var harness = context.CreateHarness("external-lifecycle-write-failure", atomicReplace);
+        var commandId = "f945c0cc-c47e-480c-860d-41eac6c1fc5f";
+        harness.WriteCommand(ExternalCommandSlot.Index, "full_index", commandId);
+        var adapter = harness.CreateAdapter();
+        Require(adapter.ProcessOnce(), "Lifecycle write-failure fixture was not admitted.");
+        adapter.RecordWorkerLaunched(
+            commandId,
+            new IndexWorkerLaunchObservation(
+                "21623a3f-9963-4d6c-ac21-d9009af3be5e",
+                Environment.ProcessId,
+                Process.GetCurrentProcess().StartTime.ToUniversalTime().Ticks));
+        File.Delete(harness.Store.Paths.ServiceStatusPath);
+        atomicReplace.FailNext(new IOException(
+            "unrelated",
+            unchecked((int)0x80070005)));
+        var failure = RequireThrows<ProjectServiceContractException>(
+            () => adapter.CompleteActiveIndex(
+                "failed",
+                null,
+                1,
+                2,
+                0,
+                0,
+                0,
+                "fixture_failure",
+                "fixture failure"),
+            "Lifecycle receipt write failure did not fail closed.");
+        var lifecycle = new IndexLifecycleReceiptStore(harness.Paths, "job-" +
+            Guid.Parse(commandId).ToString("N")).Read(harness.Configuration);
+        Require(
+            failure.Code == "index_lifecycle_receipt_write_failed" &&
+            lifecycle?.Stage == "worker_launched" &&
+            File.Exists(harness.Store.Paths.GetClaimPath(ExternalCommandSlot.Index)),
+            "Lifecycle write failure retired the claim or changed the prior durable receipt.");
+    }
+
+    private static void InternalLifecycleUsesCanonicalAbsence(
+        ExternalControlContractContext context)
+    {
+        var harness = context.CreateHarness("internal-lifecycle");
+        var activeGeneration = "6ab5e31d-aa31-4c9e-af39-a50fd26c8818";
+        harness.WriteSession("open", 0, SessionId);
+        var adapter = harness.CreateAdapter(activeGeneration);
+        Require(adapter.ProcessOnce(), "Internal lifecycle fixture did not observe Editor state.");
+        Require(
+            adapter.SignalAutomaticMaintenance() == IndexRequestDisposition.Started,
+            "Internal lifecycle fixture did not admit automatic maintenance.");
+        var jobId = adapter.Snapshot().ActiveIndexCommandId
+            ?? throw new InvalidOperationException("Internal lifecycle fixture has no job ID.");
+        adapter.RecordWorkerLaunched(
+            jobId,
+            new IndexWorkerLaunchObservation(
+                "1a93b691-93f3-4ef5-9554-7836f685ee52",
+                Environment.ProcessId,
+                Process.GetCurrentProcess().StartTime.ToUniversalTime().Ticks));
+        adapter.CompleteActiveIndex(
+            "failed",
+            null,
+            2,
+            3,
+            0,
+            0,
+            0,
+            "fixture_failure",
+            "fixture failure");
+        var receipt = new IndexLifecycleReceiptStore(
+            harness.Paths,
+            "job-" + Guid.Parse(jobId).ToString("N")).Read(harness.Configuration)
+            ?? throw new InvalidOperationException("Internal lifecycle receipt is missing.");
+        Require(
+            receipt.Origin == "internal" && receipt.Stage == "terminal" &&
+            receipt.CommandId.Length == 0 && receipt.Command.Length == 0 &&
+            receipt.Authority.Length == 0 && receipt.RequestSha256.Length == 0 &&
+            receipt.ClaimSha256.Length == 0 && receipt.AckSha256.Length == 0 &&
+            receipt.ClaimRetirementEligible,
+            "Internal lifecycle receipt forged external command evidence.");
     }
 
     private static void AtomicReplaceRetryIsBounded(ExternalControlContractContext context)
@@ -554,16 +917,16 @@ internal static class ExternalControlContractTests
         }
     }
 
-    private static void RequireThrows<T>(Action action, string message)
+    private static T RequireThrows<T>(Action action, string message)
         where T : Exception
     {
         try
         {
             action();
         }
-        catch (T)
+        catch (T exception)
         {
-            return;
+            return exception;
         }
 
         throw new InvalidOperationException(message);
@@ -775,7 +1138,10 @@ internal static class ExternalControlContractTests
                     ProductionExecutionProfileRegistry.Package.Resolve(
                         ProductionExecutionProfileRegistry.BootstrapProfileId,
                         ProductionExecutionProfileRegistry.BootstrapProfileVersion).Limits),
-                RequireCompleteCandidate: true);
+                RequireCompleteCandidate: true)
+            {
+                WorkerLaunchId = commandId
+            };
             var published = state == IndexWorkerTerminalState.Published;
             var result = new IndexWorkerResult(
                 IndexWorkerResult.ExpectedSchema,
@@ -807,6 +1173,23 @@ internal static class ExternalControlContractTests
                 1,
                 IndexWorkerV4AttemptSummary.Unpinned(),
                 IndexWorkerPerformanceMetrics.Empty());
+            var persistedClaim = Store.PeekCommand(
+                ExternalCommandSlot.Index,
+                Configuration) ?? throw new InvalidOperationException(
+                    "Recovery fixture requires a persisted Index claim.");
+            var lifecycle = new IndexLifecycleReceiptStore(Paths, jobId);
+            _ = lifecycle.EnsureExternalRequest(
+                persistedClaim,
+                Configuration,
+                IndexLifecycleServiceIdentity.Current(),
+                Clock.UtcNow,
+                claimAlreadyExists: true);
+            _ = lifecycle.MarkWorkerLaunched(
+                Configuration,
+                new IndexWorkerLaunchObservation(
+                    commandId,
+                    Environment.ProcessId,
+                    Process.GetCurrentProcess().StartTime.ToUniversalTime().Ticks));
             return new RecoveredIndexWorkerResult(request, result, published ? 4096 : 0);
         }
 
@@ -874,6 +1257,11 @@ internal static class ExternalControlContractTests
 
         public int ReplaceCalls { get; private set; }
         public int WaitCalls { get; private set; }
+
+        public void FailNext(IOException failure)
+        {
+            failures.Enqueue(failure);
+        }
 
         public void Replace(string sourcePath, string destinationPath)
         {
