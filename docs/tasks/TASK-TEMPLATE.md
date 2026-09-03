@@ -15,6 +15,9 @@ Describe the problem and expected result.
 ## Constraints
 
 - List compatibility, safety, performance, and protected-state boundaries.
+- Do not query AIServer Memory or Wiki unless the user explicitly requests it for this task.
+- Coder and Verifier must not launch Unity, create a Unity project, or start a background Unity validation process.
+- If the required Unity MCP connection is unavailable, notify the user; do not attempt to start, reconnect, or reconfigure it.
 
 ## Non-goals
 
@@ -28,7 +31,10 @@ Describe the problem and expected result.
 
 ## Verification
 
-- List only the checks required for this task. Do not request a full regression by default.
+- Exact command, test suite, or menu entry: `<required check>`
+- Expected duration: `<= 10 minutes`, or notify the user before execution.
+- Adjacent regression suite: `<none or one named suite>`
+- Do not request a full regression by default.
 
 ## Result
 

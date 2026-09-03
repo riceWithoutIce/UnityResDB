@@ -20,6 +20,14 @@ Use a small Markdown task as the shared contract between Planner, Coder, and Ver
 - Check log or generated-file size before searching or reading it. Prefer bounded matches, head, tail, or selected ranges.
 - Preserve declared local-only and generated state. Do not scan, clean, stage, overwrite, or regenerate it unless the task explicitly requires that work.
 
+## AIServer Memory and Wiki boundary
+
+- Do not query AIServer Memory or Wiki as a default task-start, planning, implementation, or verification step.
+- Query AIServer Memory or Wiki only when the user explicitly requests it for the current task.
+- Treat repository source, the current task card, and current runtime evidence as authoritative. AIServer Memory and Wiki may be stale and must not override them.
+- When an explicitly requested query is used, identify potentially stale conclusions and verify drift-prone facts against the current workspace before acting.
+- AIServer Memory or Wiki content alone is not acceptance evidence.
+
 ## Responsibilities and trust
 
 - Planner defines a development-ready task and intervenes only when scope, direction, acceptance, or a blocking decision must change.
@@ -27,6 +35,24 @@ Use a small Markdown task as the shared contract between Planner, Coder, and Ver
 - Verifier trusts the task and Coder result as the starting point. Verification is limited to the acceptance criteria and adjacent regression risk.
 - Do not repeat checks already supported by adequate evidence unless the result is stale, contradictory, or relevant to a newly discovered risk.
 - Stop for user input only when requirements are materially ambiguous, protected state would be affected, a destructive action is needed, or an external prerequisite is missing.
+
+## Verification budget
+
+- Coder runs only the affected-module build, directly relevant contract tests, and failed tests needed by the task.
+- Verifier checks the acceptance criteria and may add at most one adjacent regression suite by default.
+- Full-repository tests, all Unity Test Runner suites, complete index rebuilds, performance matrices, large-source reads, and external-project scans are excluded by default.
+- The task `Verification` section must name the exact command, test suite, or menu entry. `Run relevant tests` is not sufficient.
+- Notify the user before expanding verification across unrelated modules or starting a verification step expected to exceed 10 minutes.
+- If a running check unexpectedly exceeds 10 minutes, notify the user and do not start further checks until directed. Do not terminate an external process unless instructed.
+- A fix recheck covers the original failure and its adjacent regression only; it does not restart a full review.
+- Full regression is allowed only for a release task or when the user explicitly authorizes it.
+
+## Unity boundary
+
+- Coder and Verifier do not launch Unity, create a Unity project, or start Unity, BatchMode, or other Unity validation processes in the background.
+- Unity work may use only a project already opened by the user and an already available project-level Unity MCP connection.
+- If Unity MCP is unavailable, disconnected, or cannot identify the required project, stop Unity-related work and notify the user.
+- Do not start, restart, reconnect, reconfigure, or probe alternative Unity MCP endpoints. Do not fall back to a locally launched Unity validation process.
 
 ## Git boundary
 
