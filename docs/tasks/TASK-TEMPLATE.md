@@ -1,8 +1,17 @@
 # TASK-###: Task title
 
+<!--
+Save a new card as TASK-###-short-name.md, then remove this comment.
+The task number must be historically unique. The slug uses 2-5 lowercase ASCII
+words separated by single hyphens, targets 16-24 characters, and must not exceed
+32 characters excluding TASK-###- and .md. Do not rename a dispatched task.
+-->
+
 ## Status
 
 TODO
+
+- Parent task: `none`
 
 ## Execution Profiles
 

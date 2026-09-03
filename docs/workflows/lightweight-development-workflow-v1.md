@@ -13,6 +13,16 @@ Use a small Markdown task as the shared contract between Planner, Coder, and Ver
 - Task status is stored inside the file. Do not move files between status directories.
 - Use `docs/tasks/TASK-TEMPLATE.md` as the task structure.
 
+## Task file naming
+
+- A task card filename uses `TASK-###-<slug>.md`. The three-digit number is the canonical task identity; the slug is only a readable description and is never used for routing or status decisions.
+- A task number is unique across current and historical repository task paths. Never reuse a number from a removed, reverted, archived, or earlier task namespace.
+- The slug contains 2 to 5 lowercase ASCII words separated by single hyphens and uses only `[a-z0-9-]`. Its recommended length is 16 to 24 characters and its hard maximum is 32 characters, excluding `TASK-###-` and `.md`.
+- Name the stable action or object. Do not put consumer-specific names, machine paths, dates, task status, session names, Profile IDs, or incidental implementation detail in the slug.
+- Do not rename a task after dispatch. Existing dispatched filenames that predate this rule remain immutable historical exceptions and are not batch-renamed.
+- Divide one task internally with stable labels such as `S1`, `S2`, `P1-1`, or `P1-2`. A slice that needs independent ownership, status, dispatch, or acceptance receives a new task number and records `Parent task: TASK-###` in its Status metadata.
+- A material objective change creates a new task number; changing the slug must not be used to rewrite task history.
+
 ## Session routing
 
 - Planner selects `standard` or `deep` for each participating role before dispatch.
