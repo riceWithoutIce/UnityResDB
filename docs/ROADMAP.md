@@ -335,10 +335,14 @@ manual policy。fallback 仍需显式、版本化启用，默认
 ### Phase 5：代表性大型项目验收
 
 - 先做只读 Manifest、资源分层和覆盖分析，再执行有界 Parser/Provider/Worker 验收。
+- 当前 External Worker 路线进入代表性工程前，必须先完成一次独立的分阶段耗时基线；该基线与历史 Phase 5/10A shadow measurement 分开，不得互相替代。
+- 分阶段基线至少覆盖 admission/identity、Manifest 与 source-meta read、planning、Parser/Provider、integrity/reduction、Aggregator/SQLite publication、cleanup/recovery，并同时记录 inclusive 与 exclusive wall time，避免嵌套阶段重复计时。
+- 只有在分阶段基线完成、生命周期证据和 runtime 版本 Gate 关闭后，才可进入代表性工程预评估；预评估通过后仍需用户明确授权一次完整运行。
 - 按预先锁定的 cold/warm、内存、CPU、磁盘、超时、取消、查询和 Editor 共存矩阵执行。
 - 分开验证首次完整索引、启动 reconcile、Watcher 自动维护、Service/Worker 恢复和查询
   连续性。
 - 记录大型场景或其他文件级异常为产品覆盖边界，不修改消费者资源来追求指标。
+- 未完成、超时或人工停止的运行只能记为 `INCOMPLETE`/`DEFERRED`；不得根据中途百分比线性外推完整耗时，也不得把部分结果写成性能通过。
 - 若 manual fallback 已按合同启用，任何仍为 `manual_required` 的 Scene 覆盖记为
   `DEFERRED`，不能写成完整 Scene coverage PASS。
 - filter、degraded publication、严格 Parser 或搜索索引变更必须另行版本化设计。
@@ -373,6 +377,19 @@ headroom；通过后不能为一次失败提高上限、删除样本或隐式缩
 
 所有指标独立成立，不计算加权总分。更快的实现不能用速度抵消峰值内存、磁盘放大、
 长尾或 Editor 干扰。
+
+### 8.1 时间口径与发布层级
+
+- `compile/build time` 只表示 Package、Project Service 或验证程序集的编译/还原时间；
+  `index build time` 从 admission/Manifest 开始，覆盖读取、解析、聚合、SQLite、发布和
+  cleanup；`end-to-end wall time` 还必须单独说明用户确认、Unity 操作和观察等待。
+- 约 5 分钟是已定义 workload 的工程目标，10 分钟以内是当前开发优先目标；正式发布必须
+  另设不超过 60 分钟的绝对墙钟上限。开发验证 profile 的较长 timeout 只用于诊断，不能
+  转化为发布承诺。
+- 每个完整运行必须有逐阶段 receipt；缺少阶段边界、只记录总耗时或混入用户等待的结果，
+  只能作为观测数据，不能作为性能 Gate 证据。
+- 任一步骤预计或实际超过 10 分钟时，先通知 User，不启动额外检查；是否继续代表性运行
+  由 User 单独决定，不能自动重试、切换 Parser 或放宽安全边界。
 
 ## 9. 硬停止条件
 
@@ -577,6 +594,11 @@ immutable generation publication 已通过有界 256 MiB 生成输入接通：�
 规划为 2 range/worker/Parser，2 个 Parser 并发完成后汇总为单次 `unity_yaml_v1` Provider attempt，
 发布一个 `valid_complete` generation。result-v3、详细收据、零 fallback、source/meta identity、
 SQLite integrity、终态 ownership 与进程退出后的及时删除均通过，生成大型来源残留为零。
+
+当前执行顺序固定为：先完成生命周期修复及 focused recheck，再完成一次更新 runtime 的
+Fixture focused recheck；随后建立当前 External Worker 的分阶段耗时基线，基于数据决定校验、
+重复读取或 I/O 的优化；最后才进行代表性工程的只读预评估和一次手动授权运行。该顺序不授权
+在前置 Gate 关闭前重复 Full Index、部署旧 runtime 或启动大型工程。
 
 下一主线继续仓库 fixture 与代表性工程的覆盖、资源、自动维护和恢复验收。任何代表性大型来源读取
 仍需提前通知并单独授权，且功能通过、性能通过和已接受的覆盖边界必须分别记录；合成或仓库 fixture
