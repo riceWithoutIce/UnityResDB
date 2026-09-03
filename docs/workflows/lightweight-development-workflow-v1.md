@@ -9,8 +9,17 @@ Use a small Markdown task as the shared contract between Planner, Coder, and Ver
 - Every development task is written to `docs/tasks/TASK-###-short-name.md`.
 - Planner and the user align the objective, scope, constraints, and acceptance criteria before the task is written.
 - A written task must be ready for Coder to execute without a second planning or challenge round.
+- Every task declares its Coder and Verifier profiles according to [Session Profile Routing v1](../contracts/session-profile-routing-v1.md).
 - Task status is stored inside the file. Do not move files between status directories.
 - Use `docs/tasks/TASK-TEMPLATE.md` as the task structure.
+
+## Session routing
+
+- Planner selects `standard` or `deep` for each participating role before dispatch.
+- Planner resolves the declared Profile once and routes only to its exact pre-created session.
+- If the required session is missing, ambiguous, mismatched, or unavailable, notify the user using the routing contract format. Do not create a session or choose a fallback automatically.
+- A busy Profile remains pending. Both Coder profiles share one exclusive writer boundary for this checkout.
+- Session IDs and other runtime binding state are not written to the repository.
 
 ## Bounded inspection
 

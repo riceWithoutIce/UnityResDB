@@ -4,6 +4,12 @@
 
 TODO
 
+## Execution Profiles
+
+- Coder: resdb.coder.standard
+- Verifier: resdb.verifier.standard
+- Selection reason: Describe why standard or deep reasoning is appropriate.
+
 ## Objective
 
 Describe the problem and expected result.

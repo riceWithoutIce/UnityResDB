@@ -2,6 +2,10 @@
 
 These contracts freeze protocol and query behavior before later storage and MCP implementations.
 
+## Development routing
+
+- [Session Profile Routing v1](session-profile-routing-v1.md)
+
 ## Current source-index route
 
 - [External Source Reference Index v1 decision](external-source-reference-index-v1.md)
