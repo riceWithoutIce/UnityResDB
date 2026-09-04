@@ -190,7 +190,8 @@ internal static class ProductionProjectServiceHost
                             snapshot.ActiveIndexCommandId!,
                             observation),
                         () => adapter.RecordDuplicateWorkerLaunchRejected(
-                            snapshot.ActiveIndexCommandId!));
+                            snapshot.ActiveIndexCommandId!),
+                        adapter.GetActiveJobTiming(snapshot.ActiveIndexCommandId));
                 }
 
                 if (snapshot.Service.CancellationRequested)
@@ -382,10 +383,12 @@ internal static class ProductionIndexJob
         CancellationToken cancellationToken,
         ManifestReconcilePlan? reconcilePlan = null,
         Action<IndexWorkerLaunchObservation>? launchObserver = null,
-        Action? duplicateLaunchRejected = null)
+        Action? duplicateLaunchRejected = null,
+        ServiceIndexJobTimingSession? jobTiming = null)
     {
         var jobId = "job-" + Guid.Parse(commandId).ToString("N");
         var workerPaths = new IndexWorkerPaths(paths, jobId);
+        jobTiming?.EnterManifestBuild();
         if (File.Exists(workerPaths.ResultPath))
         {
             return ReadRecoveredResult(paths, configuration, commandId).Result;
@@ -449,6 +452,7 @@ internal static class ProductionIndexJob
         {
             WorkerLaunchId = workerLaunchId
         };
+        jobTiming?.EnterWorkerLaunchHandoff();
         return await new IndexWorkerLauncher(paths, assemblyPath)
             .ExecuteAsync(request, cancellationToken, launchObserver, duplicateLaunchRejected)
             .ConfigureAwait(false);

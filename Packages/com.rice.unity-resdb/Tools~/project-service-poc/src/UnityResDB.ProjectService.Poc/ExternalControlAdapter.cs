@@ -399,11 +399,13 @@ internal sealed class ExternalProjectServiceAdapter
     private readonly IExternalControlClock clock;
     private readonly IExternalEditorProcessProbe editorProcessProbe;
     private readonly IndexLifecycleServiceIdentity serviceIdentity;
+    private readonly IIndexJobMonotonicClock timingClock;
     private readonly Stopwatch elapsed = Stopwatch.StartNew();
     private readonly Process process = Process.GetCurrentProcess();
 
     private ExternalEditorCommand? activeIndexCommand;
     private string? activeInternalJobId;
+    private ServiceIndexJobTimingSession? activeJobTiming;
     private string? activeGeneration;
     private string? editorSessionId;
     private string? editorSessionHash;
@@ -423,7 +425,8 @@ internal sealed class ExternalProjectServiceAdapter
         string? activeGeneration = null,
         IExternalControlClock? clock = null,
         IExternalEditorProcessProbe? editorProcessProbe = null,
-        IndexLifecycleServiceIdentity? serviceIdentity = null)
+        IndexLifecycleServiceIdentity? serviceIdentity = null,
+        IIndexJobMonotonicClock? timingClock = null)
     {
         this.store = store ?? throw new ArgumentNullException(nameof(store));
         configuration = store.ReadConfiguration();
@@ -439,6 +442,7 @@ internal sealed class ExternalProjectServiceAdapter
         this.clock = clock ?? new SystemExternalControlClock();
         this.editorProcessProbe = editorProcessProbe ?? new SystemExternalEditorProcessProbe();
         this.serviceIdentity = serviceIdentity ?? IndexLifecycleServiceIdentity.Current();
+        this.timingClock = timingClock ?? SystemIndexJobMonotonicClock.Instance;
         ExternalControlProtocol.RequireCanonicalText(
             this.serviceIdentity.LaunchId,
             "service_launch_id",
@@ -485,6 +489,10 @@ internal sealed class ExternalProjectServiceAdapter
 
         _ = new IndexLifecycleReceiptStore(store.ProjectPaths, jobId, store.AtomicReplace)
             .MarkWorkerLaunched(configuration, observation);
+        if (activeJobTiming?.JobId == jobId)
+        {
+            activeJobTiming.EnterWorkerWait();
+        }
     }
 
     public void RecordDuplicateWorkerLaunchRejected(string commandOrInternalJobId)
@@ -699,6 +707,8 @@ internal sealed class ExternalProjectServiceAdapter
         var completedCommand = activeIndexCommand;
         var lifecycleJobId = "job-" + Guid.Parse(
             completedCommand?.CommandId ?? activeInternalJobId!).ToString("N");
+        activeJobTiming?.EnterTerminalConvergence(
+            completedCurrentPhase: result?.JobId == lifecycleJobId);
         var lifecycle = new IndexLifecycleReceiptStore(
             store.ProjectPaths,
             lifecycleJobId,
@@ -854,9 +864,10 @@ internal sealed class ExternalProjectServiceAdapter
                 disposition,
                 errorCode,
                 errorMessage);
+        IndexLifecycleReceipt terminalLifecycle;
         if (completedCommand != null && durableAck != null)
         {
-            _ = lifecycle.MarkTerminal(
+            terminalLifecycle = lifecycle.MarkTerminal(
                 configuration,
                 terminalState,
                 resultHash,
@@ -868,7 +879,7 @@ internal sealed class ExternalProjectServiceAdapter
         }
         else
         {
-            _ = lifecycle.MarkTerminal(
+            terminalLifecycle = lifecycle.MarkTerminal(
                 configuration,
                 terminalState,
                 resultHash,
@@ -877,6 +888,14 @@ internal sealed class ExternalProjectServiceAdapter
                 ackSha256: null,
                 completionUtc);
         }
+
+        TryPublishServiceTiming(
+            terminalLifecycle,
+            disposition,
+            publishedGeneration,
+            resultSchema,
+            resultHash);
+        activeJobTiming = null;
     }
 
     public IndexRequestDisposition SignalAutomaticMaintenance()
@@ -887,12 +906,18 @@ internal sealed class ExternalProjectServiceAdapter
             return IndexRequestDisposition.Rejected;
         }
 
+        var internalJobId = Guid.NewGuid().ToString("D");
+        var timing = ServiceIndexJobTimingSession.TryStart(
+            "job-" + Guid.Parse(internalJobId).ToString("N"),
+            IndexJobKind.Incremental,
+            "internal",
+            timingClock);
         var disposition = coordinator.RequestIndex(
             IndexJobKind.Incremental,
             IndexRequestOrigin.AutomaticMaintenance);
         if (disposition == IndexRequestDisposition.Started)
         {
-            StartInternalJob();
+            StartInternalJob(internalJobId, timing);
         }
 
         PublishStatus(forceFailed: false);
@@ -901,12 +926,23 @@ internal sealed class ExternalProjectServiceAdapter
 
     public bool StartTailMaintenance()
     {
-        if (!editorOpen || !coordinator.StartTailJob())
+        if (!editorOpen)
         {
             return false;
         }
 
-        StartInternalJob();
+        var internalJobId = Guid.NewGuid().ToString("D");
+        var timing = ServiceIndexJobTimingSession.TryStart(
+            "job-" + Guid.Parse(internalJobId).ToString("N"),
+            IndexJobKind.TailReconcile,
+            "internal",
+            timingClock);
+        if (!coordinator.StartTailJob())
+        {
+            return false;
+        }
+
+        StartInternalJob(internalJobId, timing);
         PublishStatus(forceFailed: false);
         return true;
     }
@@ -921,6 +957,13 @@ internal sealed class ExternalProjectServiceAdapter
             editorClosing,
             workerPhase,
             lastError);
+    }
+
+    public ServiceIndexJobTimingSession? GetActiveJobTiming(string commandOrInternalJobId)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(commandOrInternalJobId);
+        var jobId = "job-" + Guid.Parse(commandOrInternalJobId).ToString("N");
+        return activeJobTiming?.JobId == jobId ? activeJobTiming : null;
     }
 
     private void ObserveEditorSession()
@@ -1072,6 +1115,21 @@ internal sealed class ExternalProjectServiceAdapter
             ?? throw new ProjectServiceContractException(
                 "external_index_claim_lost",
                 "Index request disappeared during claim.");
+        var kind = observed.Command switch
+        {
+            "full_index" => snapshot.HasCompleteActiveIndex
+                ? IndexJobKind.ManualFull
+                : IndexJobKind.FirstFull,
+            "incremental_index" => IndexJobKind.Incremental,
+            _ => throw new ProjectServiceContractException(
+                "external_command_unsupported",
+                "Unsupported external index command.")
+        };
+        var timing = ServiceIndexJobTimingSession.TryStart(
+            "job-" + Guid.Parse(observed.CommandId).ToString("N"),
+            kind,
+            "external",
+            timingClock);
         EnsurePostLaunchResultAvailable(observed);
         var observedLifecycle = new IndexLifecycleReceiptStore(
             store.ProjectPaths,
@@ -1092,20 +1150,11 @@ internal sealed class ExternalProjectServiceAdapter
             "job-" + Guid.Parse(command.CommandId).ToString("N"),
             store.AtomicReplace);
         _ = lifecycle.MarkClaimed(command, configuration, clock.UtcNow);
-        var kind = command.Command switch
-        {
-            "full_index" => snapshot.HasCompleteActiveIndex
-                ? IndexJobKind.ManualFull
-                : IndexJobKind.FirstFull,
-            "incremental_index" => IndexJobKind.Incremental,
-            _ => throw new ProjectServiceContractException(
-                "external_command_unsupported",
-                "Unsupported external index command.")
-        };
         var disposition = coordinator.RequestIndex(kind, IndexRequestOrigin.UnityWindow);
         if (disposition == IndexRequestDisposition.Started)
         {
             activeIndexCommand = command;
+            activeJobTiming = timing;
             workerPhase = "reconciling";
             processedRecords = 0;
             totalRecords = 0;
@@ -1231,28 +1280,78 @@ internal sealed class ExternalProjectServiceAdapter
         store.WriteStatus(status, configuration);
     }
 
-    private void StartInternalJob()
+    private void StartInternalJob(
+        string internalJobId,
+        ServiceIndexJobTimingSession? timing)
     {
         if (activeIndexCommand != null || activeInternalJobId != null)
         {
             throw new InvalidOperationException("An index job already owns the adapter.");
         }
 
-        activeInternalJobId = Guid.NewGuid().ToString("D");
+        ExternalControlProtocol.RequireUuidV4(internalJobId, nameof(internalJobId));
+        activeInternalJobId = internalJobId;
         var snapshot = coordinator.Snapshot();
+        var jobId = "job-" + Guid.Parse(activeInternalJobId).ToString("N");
         var lifecycle = new IndexLifecycleReceiptStore(
             store.ProjectPaths,
-            "job-" + Guid.Parse(activeInternalJobId).ToString("N"),
+            jobId,
             store.AtomicReplace);
         _ = lifecycle.EnsureInternal(
-            "job-" + Guid.Parse(activeInternalJobId).ToString("N"),
+            jobId,
             snapshot.ActiveJobKind?.ToString() ?? "Incremental",
             configuration,
             serviceIdentity,
             clock.UtcNow);
+        activeJobTiming = timing;
         workerPhase = "reconciling";
         processedRecords = 0;
         totalRecords = 0;
+    }
+
+    private void TryPublishServiceTiming(
+        IndexLifecycleReceipt lifecycle,
+        string disposition,
+        string? publishedGeneration,
+        string resultSchema,
+        string resultHash)
+    {
+        var timing = activeJobTiming;
+        if (timing == null)
+        {
+            return;
+        }
+
+        _ = IndexJobPhaseTimingDiagnostics.TryPublish(() =>
+        {
+            var timingStore = new IndexJobTimingStore(
+                store.ProjectPaths,
+                lifecycle.JobId,
+                store.AtomicReplace);
+            var workerTiming = IndexJobPhaseTimingDiagnostics.ObserveWorkerTiming(
+                timingStore,
+                lifecycle,
+                resultSchema,
+                resultHash,
+                disposition,
+                publishedGeneration ?? "");
+            var lifecyclePath = new IndexWorkerPaths(
+                store.ProjectPaths,
+                lifecycle.JobId).LifecycleReceiptPath;
+            var receipt = timing.TryComplete(
+                configuration,
+                lifecycle,
+                disposition,
+                publishedGeneration ?? "",
+                resultSchema,
+                resultHash,
+                ExternalControlProtocol.ComputeSha256(File.ReadAllBytes(lifecyclePath)),
+                workerTiming);
+            if (receipt != null)
+            {
+                timingStore.PublishService(receipt);
+            }
+        });
     }
 
     private static string BoundStatusError(string value)

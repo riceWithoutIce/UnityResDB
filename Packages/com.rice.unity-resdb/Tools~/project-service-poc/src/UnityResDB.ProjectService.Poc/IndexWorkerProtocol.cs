@@ -653,6 +653,8 @@ internal sealed class IndexWorkerPaths
         RequestPath = Path.Combine(ControlRoot, jobId + ".request.json");
         ResultPath = Path.Combine(ControlRoot, jobId + ".result.json");
         LifecycleReceiptPath = Path.Combine(ControlRoot, jobId + ".lifecycle.json");
+        WorkerPhaseTimingPath = Path.Combine(ControlRoot, jobId + ".worker-phase-timing.json");
+        JobTimingPath = Path.Combine(ControlRoot, jobId + ".job-timing.json");
         StatusPath = Path.Combine(ControlRoot, jobId + ".status.json");
         CancelPath = Path.Combine(ControlRoot, jobId + ".cancel");
         LaunchLockPath = Path.Combine(WorkerRoot, "index-worker-launch.lock");
@@ -672,6 +674,8 @@ internal sealed class IndexWorkerPaths
             RequestPath,
             ResultPath,
             LifecycleReceiptPath,
+            WorkerPhaseTimingPath,
+            JobTimingPath,
             StatusPath,
             CancelPath,
             LaunchLockPath,
@@ -700,6 +704,10 @@ internal sealed class IndexWorkerPaths
     public string ResultPath { get; }
 
     public string LifecycleReceiptPath { get; }
+
+    public string WorkerPhaseTimingPath { get; }
+
+    public string JobTimingPath { get; }
 
     public string StatusPath { get; }
 
@@ -777,9 +785,20 @@ internal static partial class IndexWorkerProtocol
         ProjectServicePaths paths,
         string path)
     {
-        var request = ReadCanonical<IndexWorkerRequest>(paths, path, "Index Worker request");
+        return ReadRequestWithSha256(paths, path).Request;
+    }
+
+    public static (IndexWorkerRequest Request, string Sha256) ReadRequestWithSha256(
+        ProjectServicePaths paths,
+        string path)
+    {
+        var request = ReadCanonical<IndexWorkerRequest>(
+            paths,
+            path,
+            "Index Worker request",
+            out var sha256);
         request.Validate(paths);
-        return request;
+        return (request, sha256);
     }
 
     public static void WriteStatus(
@@ -847,6 +866,16 @@ internal static partial class IndexWorkerProtocol
         string description)
         where T : class
     {
+        return ReadCanonical<T>(paths, path, description, out _);
+    }
+
+    private static T ReadCanonical<T>(
+        ProjectServicePaths paths,
+        string path,
+        string description,
+        out string sha256)
+        where T : class
+    {
         var fullPath = RequireRunOwnedPath(paths, path);
         var info = new FileInfo(fullPath);
         if (!info.Exists || info.Length is < 2 or > MaximumControlBytes)
@@ -886,6 +915,7 @@ internal static partial class IndexWorkerProtocol
                 description + " is not canonical protocol JSON.");
         }
 
+        sha256 = Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
         return value;
     }
 

@@ -498,8 +498,12 @@ internal static class IndexWorkerProcess
 
     public static async Task<int> RunAsync(
         ProjectServicePaths projectPaths,
-        string requestPath)
+        string requestPath,
+        IIndexJobMonotonicClock? timingClock = null)
     {
+        var phaseTimer = IndexJobPhaseTimer.TryStart(
+            IndexJobPhaseTimingContract.WorkerPhases,
+            timingClock);
         IndexWorkerRequest request;
         try
         {
@@ -512,6 +516,7 @@ internal static class IndexWorkerProcess
         }
 
         var paths = new IndexWorkerPaths(projectPaths, request.JobId);
+        var timingStore = new IndexJobTimingStore(projectPaths, request.JobId);
         var pinnedV4Settings = IndexWorkerV4PinnedSettings.FromHandoff(
             request.AttemptSettings);
         var v4Receipts = new IndexWorkerV4ReceiptStore(
@@ -532,13 +537,20 @@ internal static class IndexWorkerProcess
         }
         catch (IOException exception)
         {
-            WriteEarlyFailure(
+            phaseTimer?.EnterTerminal(completedCurrentPhase: false);
+            var earlyResult = WriteEarlyFailure(
                 projectPaths,
                 paths,
                 request,
                 "index_worker_already_active",
                 exception.Message,
                 v4Receipts.Snapshot());
+            TryPublishWorkerTiming(
+                request,
+                earlyResult,
+                paths,
+                timingStore,
+                phaseTimer?.Stop());
             return 0;
         }
 
@@ -570,6 +582,7 @@ internal static class IndexWorkerProcess
             heartbeat.Update("recovering", 0, cancellation.IsCancellationRequested);
             recoveredStagingCount = RecoverOwnedStaging(projectPaths, paths);
             CreateOwnedStaging(projectPaths, paths.JobStagingRoot);
+            phaseTimer?.MoveTo("manifest_baseline");
             result = await ExecuteCoreAsync(
                 projectPaths,
                 paths,
@@ -580,6 +593,7 @@ internal static class IndexWorkerProcess
                 v4Receipts,
                 v4EngineBinaryHash,
                 metrics,
+                phaseTimer,
                 recoveredStagingCount,
                 guard.CancellationToken).ConfigureAwait(false);
         }
@@ -658,6 +672,7 @@ internal static class IndexWorkerProcess
             }
         }
 
+        phaseTimer?.EnterTerminal(completedCurrentPhase: result.Published);
         heartbeat.Update(
             result.Published ? "completed" : result.State == IndexWorkerTerminalState.Cancelled
                 ? "cancelled"
@@ -681,6 +696,13 @@ internal static class IndexWorkerProcess
             DeleteOwnedStaging(projectPaths, paths.JobStagingRoot);
         }
 
+        TryPublishWorkerTiming(
+            request,
+            result,
+            paths,
+            timingStore,
+            phaseTimer?.Stop());
+
         return 0;
     }
 
@@ -694,6 +716,7 @@ internal static class IndexWorkerProcess
         IndexWorkerV4ReceiptStore v4Receipts,
         string v4EngineBinaryHash,
         IndexWorkerRuntimeMetrics metrics,
+        IndexJobPhaseTimer? phaseTimer,
         int recoveredStagingCount,
         CancellationToken cancellationToken)
     {
@@ -731,6 +754,7 @@ internal static class IndexWorkerProcess
             defaultMaxRetries: 1);
         Aggregator.AggregatorRunResult candidate;
 
+        phaseTimer?.MoveTo("candidate_build");
         heartbeat.Update("building_candidate", 0, cancellationToken.IsCancellationRequested);
         await using (var aggregator = new Aggregator.SingleWriterFactAggregator(
             paths.CandidateDatabasePath,
@@ -844,6 +868,7 @@ internal static class IndexWorkerProcess
             }
         }
 
+        phaseTimer?.MoveTo("candidate_validation");
         heartbeat.Update(
             "validating_candidate",
             metrics.Capture().ProcessedRecordCount,
@@ -858,6 +883,7 @@ internal static class IndexWorkerProcess
                 "This job requires a valid_complete candidate before publication.");
         }
 
+        phaseTimer?.MoveTo("publication");
         heartbeat.Update(
             "publishing",
             metrics.Capture().ProcessedRecordCount,
@@ -2022,7 +2048,7 @@ internal static class IndexWorkerProcess
         }
     }
 
-    private static void WriteEarlyFailure(
+    private static IndexWorkerResult WriteEarlyFailure(
         ProjectServicePaths projectPaths,
         IndexWorkerPaths paths,
         IndexWorkerRequest request,
@@ -2080,6 +2106,29 @@ internal static class IndexWorkerProcess
             v4Summary,
             IndexWorkerPerformanceMetrics.Empty());
         IndexWorkerProtocol.WriteResult(projectPaths, paths.ResultPath, result);
+        return result;
+    }
+
+    private static void TryPublishWorkerTiming(
+        IndexWorkerRequest request,
+        IndexWorkerResult result,
+        IndexWorkerPaths paths,
+        IndexJobTimingStore store,
+        IndexJobTimingSnapshot? snapshot)
+    {
+        _ = IndexJobPhaseTimingDiagnostics.TryPublish(() =>
+        {
+            var receipt = IndexJobPhaseTimingDiagnostics.TryCreateWorkerReceipt(
+                request,
+                result,
+                snapshot,
+                IndexWorkerProtocol.ComputeSha256(paths.RequestPath),
+                IndexWorkerProtocol.ComputeSha256(paths.ResultPath));
+            if (receipt != null)
+            {
+                store.PublishWorker(receipt);
+            }
+        });
     }
 
     private static IndexWorkerResult FailedResult(

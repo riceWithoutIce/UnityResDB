@@ -10,7 +10,9 @@ internal static class ProductionHostContractTests
 {
     public static IReadOnlyList<ContractFixtureResult> Run(ProjectServicePaths suitePaths)
     {
-        var context = new ProductionHostTestContext(suitePaths);
+        var context = new ProductionHostTestContext(
+            suitePaths,
+            allowFocusedSyntheticCorpus: false);
         return new[]
         {
             RunOne("production_scan_publish_is_bounded", context.ScanAndPublish),
@@ -22,7 +24,9 @@ internal static class ProductionHostContractTests
 
     public static IReadOnlyList<ContractFixtureResult> RunFocused(ProjectServicePaths suitePaths)
     {
-        var context = new ProductionHostTestContext(suitePaths);
+        var context = new ProductionHostTestContext(
+            suitePaths,
+            allowFocusedSyntheticCorpus: true);
         return new[]
         {
             RunOne("production_scan_publish_is_bounded", context.ScanAndPublish),
@@ -71,11 +75,15 @@ internal static class ProductionHostContractTests
         private readonly ProjectServicePaths paths;
         private readonly ExternalControlStore store;
         private readonly ExternalProjectConfiguration configuration;
+        private readonly bool allowFocusedSyntheticCorpus;
         private readonly string editorSessionId = Guid.NewGuid().ToString("D");
         private string? activeGeneration;
 
-        public ProductionHostTestContext(ProjectServicePaths suitePaths)
+        public ProductionHostTestContext(
+            ProjectServicePaths suitePaths,
+            bool allowFocusedSyntheticCorpus)
         {
+            this.allowFocusedSyntheticCorpus = allowFocusedSyntheticCorpus;
             var caseRoot = suitePaths.CreateCaseRoot("production-host");
             projectRoot = Path.Combine(caseRoot, "UnityProject");
             Directory.CreateDirectory(Path.Combine(projectRoot, "Assets"));
@@ -207,6 +215,19 @@ internal static class ProductionHostContractTests
             var request = IndexWorkerProtocol.ReadRequest(
                 paths,
                 new IndexWorkerPaths(paths, result.JobId).RequestPath);
+            var resultPaths = new IndexWorkerPaths(paths, result.JobId);
+            var workerTiming = new IndexJobTimingStore(paths, result.JobId).ReadWorker()
+                ?? throw new InvalidOperationException(
+                    "Production Worker execution did not publish phase timing.");
+            Require(workerTiming.JobId == result.JobId &&
+                workerTiming.WorkerLaunchId == request.WorkerLaunchId &&
+                workerTiming.RequestSha256 == IndexWorkerProtocol.ComputeSha256(
+                    resultPaths.RequestPath) &&
+                workerTiming.ResultSha256 == IndexWorkerProtocol.ComputeSha256(
+                    resultPaths.ResultPath) &&
+                workerTiming.TerminalOutcome == "published" &&
+                workerTiming.PublishedGeneration == result.Generation,
+                "Production Worker timing was not bound to its request and result.");
             var registered = ProductionExecutionProfileRegistry.Package.Resolve(
                 ProductionExecutionProfileRegistry.DevelopmentValidationProfileId,
                 ProductionExecutionProfileRegistry.DevelopmentValidationProfileVersion);
@@ -291,6 +312,17 @@ internal static class ProductionHostContractTests
             WriteEditorSession("closing", sequence: 2);
             Require(host.Wait(TimeSpan.FromSeconds(10)) && host.Result == 0,
                 "The production host did not exit after an idle Editor close.");
+            var timingRoot = Path.Combine(paths.RunRoot, "worker", "control");
+            var serviceTimings = Directory.GetFiles(timingRoot, "*.job-timing.json")
+                .Select(path => Path.GetFileName(path)[..^".job-timing.json".Length])
+                .Select(jobId => new IndexJobTimingStore(paths, jobId).ReadService())
+                .Where(receipt => receipt != null)
+                .ToArray();
+            Require(serviceTimings.Any(receipt =>
+                    receipt!.Origin == "internal" &&
+                    receipt.WorkerTimingStatus == IndexJobPhaseTimingContract.WorkerTimingValid &&
+                    receipt.TerminalOutcome == "published"),
+                "Production automatic maintenance did not publish nested Service timing.");
             var owner = ProjectServiceLease.ReadOwner(store.Paths.ServiceStateRoot);
             Require(owner?.LeaseState == "stopped",
                 "The production host did not durably release its service lease.");
@@ -316,6 +348,18 @@ internal static class ProductionHostContractTests
                 {
                     transientReadFailures++;
                     if (transientReadFailures >= 4)
+                    {
+                        throw;
+                    }
+
+                    Thread.Sleep(1);
+                    continue;
+                }
+                catch (IOException exception) when (
+                    (exception.HResult & 0xFFFF) is 32 or 33)
+                {
+                    transientReadFailures++;
+                    if (transientReadFailures >= 20)
                     {
                         throw;
                     }
@@ -408,9 +452,24 @@ internal static class ProductionHostContractTests
 
         private void CreateCorpus()
         {
+            _ = allowFocusedSyntheticCorpus;
 #if !RESDB_PROVIDER_VALIDATION_HARNESS
-            throw new InvalidOperationException(
-                "Provider Golden validation requires the validation harness build.");
+            if (!allowFocusedSyntheticCorpus)
+            {
+                throw new InvalidOperationException(
+                    "Provider Golden validation requires the validation harness build.");
+            }
+
+            WriteAsset(
+                "Assets/Golden/Targets/GoldenBehaviour.cs",
+                "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                Encoding.UTF8.GetBytes("internal sealed class GoldenBehaviour {}\n"));
+            WriteAsset(
+                "Assets/Golden/Basic.prefab",
+                "bcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbc",
+                Encoding.UTF8.GetBytes(
+                    "%YAML 1.1\n%TAG !u! tag:unity3d.com,2011:\n" +
+                    "--- !u!1 &1\nGameObject:\n  m_Name: Basic\n"));
 #else
             YamlProvider.GoldenCorpusDefinitions.Validate();
             foreach (var target in YamlProvider.GoldenCorpusDefinitions.Targets)
@@ -423,7 +482,7 @@ internal static class ProductionHostContractTests
             {
                 WriteAsset(fixture.SourcePath, fixture.SourceGuid, Encoding.UTF8.GetBytes(fixture.Content));
             }
-
+#endif
             WriteAsset(
                 "Assets/Config.asmdef",
                 "abababababababababababababababab",
@@ -444,7 +503,6 @@ internal static class ProductionHostContractTests
             File.WriteAllText(
                 ignored + ".meta",
                 "fileFormatVersion: 2\nguid: cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd\nNativeFormatImporter:\n  externalObjects: {}\n");
-#endif
         }
 
         private void WriteAsset(string logicalPath, string guid, byte[] content)
