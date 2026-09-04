@@ -120,6 +120,23 @@ Manifest/configuration identity, terminal publication state, and current active
 generation to agree. The host durably publishes the matching terminal ack and
 status before retiring the claim, so repeated restart is idempotent.
 
+For every admitted external or automatic Index job, the host also maintains one
+project-local `resdb-project-service-index-lifecycle-v1` receipt under the Worker
+control root. Its canonical, bounded and atomically replaced record carries the
+request/claim hash chain (external jobs), service and Worker launch identities,
+successful launch count, maximum concurrent Worker count, duplicate-launch
+rejection evidence, terminal result schema and hash, published generation when
+applicable, acknowledgement hash for external commands, and claim retirement
+eligibility. A published Worker result is strictly
+`resdb-index-worker-result-v3`; a failure or cancellation before Worker launch uses
+the bounded `resdb-project-service-index-terminal-v1` service terminal record.
+Receipt stages are monotonic from `request_validated` to
+`claimed`, `worker_launched`, and `terminal`; automatic jobs begin at `claimed`
+with canonical absence for external command fields. Missing, conflicting, or
+noncanonical evidence fails closed and preserves the claim and prior active
+generation. Terminal convergence remains ordered as acknowledgement and service
+status, terminal receipt, then matching claim retirement.
+
 After the explicit first full index exists, the host creates at most 16
 recursive root Watchers with 16 KiB buffers. Their callbacks retain at most 128
 detailed paths and 100,000 events per two-second quiet window. Every host start

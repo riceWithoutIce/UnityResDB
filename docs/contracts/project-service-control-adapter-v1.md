@@ -102,6 +102,29 @@ A newer Window request may coexist with one active claim because both locations
 are fixed. Per command class, retained request, claim, and ack state therefore
 remains constant-sized and independent of asset or event count.
 
+Each admitted Index job also owns one bounded `resdb-project-service-index-lifecycle-v1`
+receipt at `Library/ResDB/service/external-v1/runtime/worker/control/<job-id>.lifecycle.json`
+(or the isomorphic synthetic run root). The receipt is strict canonical JSON with one
+trailing LF, a 64 KiB cap, project-local containment, reparse checks, atomic durable
+replacement, and the same bounded sharing/lock retry policy as other control files.
+It records immutable project/configuration identity, request and claim hashes,
+service and Worker process identities, launch/concurrency evidence, terminal result
+schema/hash, generation where published, acknowledgement hash for external commands,
+and whether claim retirement is eligible. Internal reconcile and tail jobs use the
+same schema with `origin=internal` and canonical empty external command fields.
+
+The durable stages are monotonic: `request_validated`, `claimed`,
+`worker_launched`, then `terminal`. An internal job begins at `claimed` because it
+has no external request or claim. A stage or identity conflict fails closed and keeps
+the existing receipt and claim. Terminal convergence publishes the command ack and
+service status, then the terminal receipt, and only then retires the matching claim.
+Restart reuses a persisted terminal result and receipt; it never launches a second
+Worker. A receipt write failure therefore leaves the claim available for recovery.
+A published Worker terminal record is strictly `resdb-index-worker-result-v3`.
+Failure or cancellation before Worker launch instead hashes the bounded
+`resdb-project-service-index-terminal-v1` service terminal record; it does not
+fabricate a Worker result.
+
 Malformed, noncanonical, wrong-slot, foreign-project, or incompatible requests
 remain byte-for-byte in their original location. The adapter publishes a failed
 status but does not repair, replace, quarantine, or acknowledge them.
