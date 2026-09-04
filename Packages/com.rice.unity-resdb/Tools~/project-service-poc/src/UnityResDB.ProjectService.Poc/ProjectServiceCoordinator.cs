@@ -203,6 +203,26 @@ internal sealed class ProjectServiceCoordinator
         return true;
     }
 
+    public void AdoptRecoveredJob(IndexJobKind kind, string jobId)
+    {
+        if (phase != ServicePhase.Stopped && phase != ServicePhase.Idle)
+        {
+            throw new InvalidOperationException("A recovered Index Worker requires an idle service.");
+        }
+
+        if (activeWorkers != 0 || string.IsNullOrWhiteSpace(jobId))
+        {
+            throw new InvalidOperationException("Recovered Index Worker ownership is inconsistent.");
+        }
+
+        activeWorkers = 1;
+        maximumConcurrentWorkers = Math.Max(maximumConcurrentWorkers, activeWorkers);
+        cancellationRequested = false;
+        activeJobId = jobId;
+        activeJobKind = kind;
+        phase = ServicePhase.Running;
+    }
+
     public void CompleteActiveJob(bool success, bool publishedCompleteActiveIndex)
     {
         if (phase != ServicePhase.Running && phase != ServicePhase.Draining)
