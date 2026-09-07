@@ -15,6 +15,14 @@ internal static class Program
                 return args.Length == 0 ? 2 : 0;
             }
 
+            if (TryRunRepresentativeCommand(
+                    args,
+                    RepresentativeProjectCommandDispatcher.Run,
+                    out var representativeExitCode))
+            {
+                return representativeExitCode;
+            }
+
             switch (args[0])
             {
                 case "build":
@@ -50,6 +58,32 @@ internal static class Program
         {
             Console.Error.WriteLine(error.GetType().Name + ": " + error.Message);
             return 1;
+        }
+    }
+
+    internal static bool TryRunRepresentativeCommand(
+        string[] args,
+        Func<string, string[], int> dispatch,
+        out int exitCode)
+    {
+        ArgumentNullException.ThrowIfNull(args);
+        ArgumentNullException.ThrowIfNull(dispatch);
+        if (args.Length == 0)
+        {
+            exitCode = 0;
+            return false;
+        }
+
+        switch (args[0])
+        {
+            case RepresentativeProjectCommandDispatcher.PrepareManifestCommand:
+            case RepresentativeProjectCommandDispatcher.ComposeEntryCommand:
+            case RepresentativeProjectCommandDispatcher.PreflightCommand:
+                exitCode = dispatch(args[0], args[1..]);
+                return true;
+            default:
+                exitCode = 0;
+                return false;
         }
     }
 
@@ -268,6 +302,17 @@ internal static class Program
         Console.WriteLine(
             "  worker --project-root <Unity project root> --mode <production|poc> " +
             "[--run-id <id>] --request <path>");
+        Console.WriteLine(
+            "  representative-prepare-manifest --project-root <Unity project root> " +
+            "--output <project-local dataset directory> --root <logical root> " +
+            "[--root <logical root>] [--exclude <logical path>]...");
+        Console.WriteLine(
+            "  representative-compose-entry --project-root <Unity project root> " +
+            "--dataset <project-local dataset directory> " +
+            "--request <project-local request JSON> --entry <project-local entry JSON>");
+        Console.WriteLine(
+            "  representative-preflight --project-root <Unity project root> " +
+            "--evidence <project-local entry JSON> --report <project-local result JSON>");
         Console.WriteLine(
             "  native-info --runtime-root <published runtime root> " +
             "[--expected-sqlite-version <version>]");

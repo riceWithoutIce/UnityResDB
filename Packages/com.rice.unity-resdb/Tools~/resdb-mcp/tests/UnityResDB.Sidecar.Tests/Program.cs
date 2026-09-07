@@ -15,6 +15,13 @@ internal static partial class Program
 {
     public static int Main(string[] args)
     {
+        if (args.Length == 3 &&
+            string.Equals(args[0], "--focused-representative-cli", StringComparison.Ordinal) &&
+            string.Equals(args[1], "--sidecar", StringComparison.Ordinal))
+        {
+            return RepresentativeCliFocusedTests.Run(Path.GetFullPath(args[2]));
+        }
+
         if (args.Length == 9 &&
             string.Equals(args[0], "--client-acceptance", StringComparison.Ordinal) &&
             string.Equals(args[1], "--workspace-root", StringComparison.Ordinal) &&

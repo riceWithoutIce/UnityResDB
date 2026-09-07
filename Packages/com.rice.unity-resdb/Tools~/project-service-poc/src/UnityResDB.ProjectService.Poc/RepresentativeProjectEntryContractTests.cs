@@ -21,6 +21,7 @@ internal static class RepresentativeProjectEntryContractTests
         ("representative_entry_rejects_stale_capture", RejectStaleCapture),
         ("representative_entry_requires_explicit_authorization", RequireExplicitAuthorization),
         ("representative_entry_requires_rollback_and_zero_ownership", RequireRollbackAndZeroOwnership),
+        ("representative_entry_cli_propagates_ready_and_blocked", CliPropagatesReadyAndBlocked),
         ("representative_entry_confines_evidence_and_result_paths", ConfineEvidenceAndResultPaths)
     };
 
@@ -259,6 +260,82 @@ internal static class RepresentativeProjectEntryContractTests
                 "outstanding_resources_detected",
                 StringComparer.Ordinal),
             "Outstanding Worker ownership was not retained.");
+    }
+
+    private static void CliPropagatesReadyAndBlocked(TestContext context)
+    {
+        var now = DateTimeOffset.UtcNow;
+        var ready = context.CreateReadyEvidence() with
+        {
+            CapturedUtc = FormatUtc(now.AddMinutes(-1)),
+            ExpiresUtc = FormatUtc(now.AddMinutes(10)),
+            Authorization = context.CreateReadyEvidence().Authorization with
+            {
+                AuthorizedUtc = FormatUtc(now.AddMinutes(-1)),
+                ExpiresUtc = FormatUtc(now.AddMinutes(10))
+            }
+        };
+        var blocked = ready with
+        {
+            Authorization = new RepresentativeEntryAuthorization(
+                Status: "pending",
+                Stage: "stage_4_canary",
+                AuthorizationId: string.Empty,
+                AuthorizedUtc: string.Empty,
+                ExpiresUtc: string.Empty,
+                SingleRun: true,
+                LargeSourceReadAuthorized: false,
+                FullBuildAuthorized: false)
+        };
+
+        var readyRoot = context.CreateCaseRoot("cli-ready");
+        var blockedRoot = context.CreateCaseRoot("cli-blocked");
+        var readyEvidence = Path.Combine(readyRoot, "entry.json");
+        var readyReport = Path.Combine(readyRoot, "result.json");
+        var blockedEvidence = Path.Combine(blockedRoot, "entry.json");
+        var blockedReport = Path.Combine(blockedRoot, "result.json");
+        context.WriteEvidence(readyEvidence, ready);
+        context.WriteEvidence(blockedEvidence, blocked);
+
+        var originalOutput = Console.Out;
+        var originalError = Console.Error;
+        using var output = new StringWriter();
+        using var error = new StringWriter();
+        int readyExit;
+        int blockedExit;
+        try
+        {
+            Console.SetOut(output);
+            Console.SetError(error);
+            readyExit = RepresentativeProjectCommandDispatcher.Run(
+                RepresentativeProjectCommandDispatcher.PreflightCommand,
+                new[]
+                {
+                    "--project-root", context.ProjectRoot,
+                    "--evidence", readyEvidence,
+                    "--report", readyReport
+                });
+            blockedExit = RepresentativeProjectCommandDispatcher.Run(
+                RepresentativeProjectCommandDispatcher.PreflightCommand,
+                new[]
+                {
+                    "--project-root", context.ProjectRoot,
+                    "--evidence", blockedEvidence,
+                    "--report", blockedReport
+                });
+        }
+        finally
+        {
+            Console.SetOut(originalOutput);
+            Console.SetError(originalError);
+        }
+
+        var consoleOutput = output.ToString();
+        Require(readyExit == 0 && blockedExit == 2 && error.ToString().Length == 0 &&
+            File.Exists(readyReport) && File.Exists(blockedReport),
+            "The shared preflight CLI did not propagate ready and blocked exit codes.");
+        Require(!consoleOutput.Contains(context.ProjectRoot, StringComparison.OrdinalIgnoreCase),
+            "The shared preflight CLI disclosed its generated project path.");
     }
 
     private static void ConfineEvidenceAndResultPaths(TestContext context)

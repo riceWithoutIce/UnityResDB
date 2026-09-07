@@ -6,36 +6,10 @@ internal static class Program
     {
         try
         {
-            if (args.Length != 0 && string.Equals(
-                args[0],
-                "representative-prepare-manifest",
-                StringComparison.Ordinal))
+            if (args.Length != 0 &&
+                RepresentativeProjectCommandDispatcher.IsSupportedCommand(args[0]))
             {
-                return RunRepresentativeManifestPreparation(args[1..]);
-            }
-
-            if (args.Length != 0 && string.Equals(
-                args[0],
-                "representative-preflight",
-                StringComparison.Ordinal))
-            {
-                var preflightOptions = RepresentativePreflightOptions.Parse(args[1..]);
-                var result = RepresentativeProjectEntryHarness.Run(
-                    preflightOptions.ProjectRoot,
-                    preflightOptions.EvidencePath,
-                    preflightOptions.ReportPath);
-                Console.WriteLine(
-                    $"Representative entry decision: {result.Decision}; " +
-                    $"reasons={string.Join(',', result.ReasonCodes)}");
-                return result.Ready ? 0 : 2;
-            }
-
-            if (args.Length != 0 && string.Equals(
-                args[0],
-                "representative-compose-entry",
-                StringComparison.Ordinal))
-            {
-                return RunRepresentativeEntryComposition(args[1..]);
+                return RepresentativeProjectCommandDispatcher.Run(args[0], args[1..]);
             }
 
             if (args.Length != 0 && string.Equals(args[0], "service", StringComparison.Ordinal))
@@ -115,6 +89,32 @@ internal static class Program
                 return fixtures.All(value => value.Passed) ? 0 : 1;
             }
 
+            if (args.Length != 0 && string.Equals(
+                    args[0],
+                    "focused-representative-contracts",
+                    StringComparison.Ordinal))
+            {
+                var focusedOptions = PocOptions.Parse(args[1..]);
+                var focusedPaths = new ProjectServicePaths(
+                    focusedOptions.ProjectRoot,
+                    focusedOptions.RunId);
+                focusedPaths.AssertOwned(focusedPaths.RunRoot);
+                Directory.CreateDirectory(focusedPaths.RunRoot);
+                var fixtures = RepresentativeDatasetManifestContractTests.Run(focusedPaths)
+                    .Concat(RepresentativeProjectEntryCompositionContractTests.Run(focusedPaths))
+                    .Concat(RepresentativeProjectEntryContractTests.Run(focusedPaths))
+                    .ToArray();
+                Console.WriteLine(
+                    $"Focused representative fixtures: " +
+                    $"{fixtures.Count(value => value.Passed)}/{fixtures.Length}");
+                foreach (var fixture in fixtures.Where(value => !value.Passed))
+                {
+                    Console.Error.WriteLine($"{fixture.Name}: {fixture.Difference}");
+                }
+
+                return fixtures.All(value => value.Passed) ? 0 : 1;
+            }
+
             var options = PocOptions.Parse(args);
             var paths = new ProjectServicePaths(options.ProjectRoot, options.RunId);
             paths.AssertOwned(paths.RunRoot);
@@ -141,82 +141,6 @@ internal static class Program
         }
     }
 
-    private static int RunRepresentativeManifestPreparation(string[] args)
-    {
-        using var cancellation = new CancellationTokenSource();
-        ConsoleCancelEventHandler cancelHandler = (_, eventArgs) =>
-        {
-            eventArgs.Cancel = true;
-            cancellation.Cancel();
-        };
-        Console.CancelKeyPress += cancelHandler;
-        try
-        {
-            var options = RepresentativeDatasetPrepareOptions.Parse(args);
-            _ = new RepresentativeDatasetPreparer()
-                .PrepareAsync(options, cancellation.Token)
-                .GetAwaiter()
-                .GetResult();
-            Console.WriteLine("Representative dataset capture: published.");
-            return 0;
-        }
-        catch (OperationCanceledException)
-        {
-            Console.Error.WriteLine("Representative dataset capture failed: cancelled.");
-            return 1;
-        }
-        catch (ProjectServiceContractException exception)
-        {
-            Console.Error.WriteLine(
-                "Representative dataset capture failed: " + exception.Code + ".");
-            return 1;
-        }
-        catch (ArgumentException)
-        {
-            Console.Error.WriteLine(
-                "Representative dataset capture failed: invalid_arguments.");
-            return 1;
-        }
-        catch (Exception)
-        {
-            Console.Error.WriteLine(
-                "Representative dataset capture failed: unexpected_failure.");
-            return 1;
-        }
-        finally
-        {
-            Console.CancelKeyPress -= cancelHandler;
-        }
-    }
-
-    private static int RunRepresentativeEntryComposition(string[] args)
-    {
-        try
-        {
-            var options = RepresentativeEntryComposeOptions.Parse(args);
-            _ = RepresentativeProjectEntryComposer.Compose(options);
-            Console.WriteLine("Representative entry composition: published.");
-            return 0;
-        }
-        catch (ProjectServiceContractException exception)
-        {
-            Console.Error.WriteLine(
-                "Representative entry composition failed: " + exception.Code + ".");
-            return 1;
-        }
-        catch (ArgumentException)
-        {
-            Console.Error.WriteLine(
-                "Representative entry composition failed: invalid_arguments.");
-            return 1;
-        }
-        catch (Exception)
-        {
-            Console.Error.WriteLine(
-                "Representative entry composition failed: unexpected_failure.");
-            return 1;
-        }
-    }
 }
 
 internal sealed record WorkerOptions(

@@ -43,6 +43,23 @@ if (-not (Test-Path -LiteralPath $executable -PathType Leaf)) {
     throw "Self-contained executable is missing: $executable"
 }
 
+$productionEntryPoints = @(
+    Get-ChildItem -LiteralPath $RuntimeRoot -Recurse -File -Filter 'UnityResDB*.exe')
+if ($productionEntryPoints.Count -ne 1 -or
+    -not [string]::Equals(
+        $productionEntryPoints[0].Name,
+        'UnityResDB.Sidecar.exe',
+        [System.StringComparison]::Ordinal)) {
+    throw 'Production distribution must contain exactly one UnityResDB executable entry point.'
+}
+
+$validationHarnessArtifacts = @(
+    Get-ChildItem -LiteralPath $RuntimeRoot -Recurse -File |
+        Where-Object { $_.Name -like 'UnityResDB.*Harness*' })
+if ($validationHarnessArtifacts.Count -ne 0) {
+    throw 'Production distribution contains validation Harness artifacts.'
+}
+
 $licenseRoot = Join-Path $RuntimeRoot 'licenses'
 $expectedLicenseHashes = @{
     'Microsoft.Data.Sqlite-LICENSE.txt' = '18647d26bc4c4d892a5fd29de1264d10906b3124cafa98313300ff300441c7f0'
@@ -239,6 +256,27 @@ if ($providerHarnessDependencyEntries -ne 0) {
 $reportedVersion = (& $executable version 2>&1 | Out-String).Trim()
 if ($LASTEXITCODE -ne 0 -or $reportedVersion -cne '0.3.0-preview.1') {
     throw "Published runtime reports an unexpected package version: $reportedVersion"
+}
+
+$helpOutput = (& $executable --help 2>&1 | Out-String)
+if ($LASTEXITCODE -ne 0 -or
+    [System.Text.Encoding]::UTF8.GetByteCount($helpOutput) -gt 16384) {
+    throw 'Published runtime help is unavailable or exceeds its bounded output.'
+}
+$actualRepresentativeCommands = @(
+    $helpOutput -split "`r?`n" |
+        ForEach-Object { $_.Trim() } |
+        Where-Object { $_.StartsWith('representative-', [System.StringComparison]::Ordinal) } |
+        ForEach-Object { ($_ -split ' ', 2)[0] })
+$expectedRepresentativeCommands = @(
+    'representative-prepare-manifest',
+    'representative-compose-entry',
+    'representative-preflight')
+if ($actualRepresentativeCommands.Count -ne $expectedRepresentativeCommands.Count -or
+    [string]::Join("`n", $actualRepresentativeCommands) -cne
+        [string]::Join("`n", $expectedRepresentativeCommands) -or
+    $helpOutput.Contains('focused-', [System.StringComparison]::Ordinal)) {
+    throw 'Published runtime representative command allowlist is incomplete or expanded.'
 }
 
 & $executable native-info --runtime-root $RuntimeRoot --expected-sqlite-version '3.53.3'
