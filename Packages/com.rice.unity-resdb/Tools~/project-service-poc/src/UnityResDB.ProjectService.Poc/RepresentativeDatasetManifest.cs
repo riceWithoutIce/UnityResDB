@@ -1,5 +1,4 @@
 using System.Buffers;
-using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Runtime.ExceptionServices;
@@ -190,13 +189,15 @@ internal sealed class RepresentativeDatasetPreparer
     private readonly Func<DateTimeOffset> clock;
     private readonly Func<Guid> datasetIdFactory;
     private readonly Action<RepresentativeDatasetHashObservation>? afterStableHash;
+    private readonly RepresentativeCaptureDependencies captureDependencies;
 
     public RepresentativeDatasetPreparer()
         : this(
             new StableReader.StableFileReader(),
             () => DateTimeOffset.UtcNow,
             Guid.NewGuid,
-            afterStableHash: null)
+            afterStableHash: null,
+            captureDependencies: null)
     {
     }
 
@@ -204,24 +205,37 @@ internal sealed class RepresentativeDatasetPreparer
         StableReader.StableFileReader stableReader,
         Func<DateTimeOffset> clock,
         Func<Guid> datasetIdFactory,
-        Action<RepresentativeDatasetHashObservation>? afterStableHash)
+        Action<RepresentativeDatasetHashObservation>? afterStableHash,
+        RepresentativeCaptureDependencies? captureDependencies = null)
     {
         this.stableReader = stableReader ?? throw new ArgumentNullException(nameof(stableReader));
         this.clock = clock ?? throw new ArgumentNullException(nameof(clock));
         this.datasetIdFactory = datasetIdFactory ??
             throw new ArgumentNullException(nameof(datasetIdFactory));
         this.afterStableHash = afterStableHash;
+        this.captureDependencies = captureDependencies ??
+            RepresentativeCaptureDependencies.Production;
     }
 
-    public async Task<RepresentativeDatasetPrepareResult> PrepareAsync(
+    public Task<RepresentativeDatasetPrepareResult> PrepareAsync(
         RepresentativeDatasetPrepareOptions options,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken) =>
+        PrepareAsync(
+            options,
+            cancellationToken,
+            new RepresentativeCaptureCancellationState(captureDependencies.Clock));
+
+    internal async Task<RepresentativeDatasetPrepareResult> PrepareAsync(
+        RepresentativeDatasetPrepareOptions options,
+        CancellationToken cancellationToken,
+        RepresentativeCaptureCancellationState cancellation)
     {
         ArgumentNullException.ThrowIfNull(options);
-        cancellationToken.ThrowIfCancellationRequested();
+        ArgumentNullException.ThrowIfNull(cancellation);
         var paths = new RepresentativeDatasetPaths(
             options.ProjectRoot,
             options.OutputDirectory);
+        var phaseTimer = new RepresentativeCapturePhaseTimer(captureDependencies.Clock);
         var normalizedRoots = NormalizeRoots(options.LogicalRoots);
         var normalizedExcludes = NormalizeExcludes(options.Excludes);
         var roots = ProductionSourceRootResolver.Resolve(paths.ProjectRoot, normalizedRoots);
@@ -231,33 +245,40 @@ internal sealed class RepresentativeDatasetPreparer
         ValidateSourceRoots(paths.ProjectRoot, roots);
         var scope = CreateScope(normalizedRoots, normalizedExcludes);
         var datasetId = FormatDatasetId(datasetIdFactory());
-        var stopwatch = Stopwatch.StartNew();
+        RepresentativeCaptureSession? capture = null;
 
         try
         {
+            paths.ValidateStart();
+            capture = new RepresentativeCaptureSession(
+                scope.ScopeSha256,
+                captureDependencies.EvidenceSinkFactory(paths),
+                captureDependencies,
+                phaseTimer);
+            capture.ThrowIfCancellationRequested(cancellationToken, cancellation);
             paths.Begin();
-            var telemetry = new TelemetryBuilder();
+            var telemetry = new TelemetryBuilder(capture);
             var matcher = new ProductionExcludeMatcher(normalizedExcludes);
             var preInventoryPath = Path.Combine(paths.WorkDirectory, "pre-inventory.jsonl");
-            var preMetaBytes = 0L;
             BoundedExternalJsonlSorter.Sort(
                 ObserveInventory(
                     ProductionManifestScanner.Enumerate(
                         roots,
                         matcher,
                         cancellationToken,
-                        continueOnInvalidMeta: true),
-                    value => preMetaBytes = checked(
-                        preMetaBytes + (value.MetaFingerprint?.Length ?? 0))),
+                        continueOnInvalidMeta: true,
+                        readObserver: telemetry.AddInventoryRead),
+                    value => telemetry.AddLegacyMetaInventoryBytes(
+                        value.MetaFingerprint?.Length ?? 0)),
                 preInventoryPath,
                 Path.Combine(paths.WorkDirectory, "pre-sort"),
                 SortOptions,
                 ManifestInvariant.PathComparer,
                 value => ManifestInvariant.ValidateRecord(value, manifestScope),
                 ManifestInvariant.ValidateUniquePath);
-            telemetry.AddMetaContentBytes(preMetaBytes);
             var preInventorySha256 = BoundedExternalJsonlSorter.ComputeSha256(
                 preInventoryPath);
+            MoveTo(capture, "stable_capture");
 
             var recordsPath = Path.Combine(paths.StagingDirectory, RecordsFileName);
             var identityJournalPath = Path.Combine(paths.WorkDirectory, "identity-journal.jsonl");
@@ -279,31 +300,34 @@ internal sealed class RepresentativeDatasetPreparer
                         inventoryRecord,
                         roots,
                         telemetry,
+                        capture,
+                        cancellation,
                         cancellationToken).ConfigureAwait(false);
                     recordsWriter.Write(captured.Record);
                     journalWriter.Write(captured.Identity);
                     aggregate.Add(captured.Record);
+                    capture.AddProcessedRecord();
                 }
             }
+            MoveTo(capture, "post_inventory");
 
             var postInventoryPath = Path.Combine(paths.WorkDirectory, "post-inventory.jsonl");
-            var postMetaBytes = 0L;
             BoundedExternalJsonlSorter.Sort(
                 ObserveInventory(
                     ProductionManifestScanner.Enumerate(
                         roots,
                         matcher,
                         cancellationToken,
-                        continueOnInvalidMeta: true),
-                    value => postMetaBytes = checked(
-                        postMetaBytes + (value.MetaFingerprint?.Length ?? 0))),
+                        continueOnInvalidMeta: true,
+                        readObserver: telemetry.AddInventoryRead),
+                    value => telemetry.AddLegacyMetaInventoryBytes(
+                        value.MetaFingerprint?.Length ?? 0)),
                 postInventoryPath,
                 Path.Combine(paths.WorkDirectory, "post-sort"),
                 SortOptions,
                 ManifestInvariant.PathComparer,
                 value => ManifestInvariant.ValidateRecord(value, manifestScope),
                 ManifestInvariant.ValidateUniquePath);
-            telemetry.AddMetaContentBytes(postMetaBytes);
             var postInventorySha256 = BoundedExternalJsonlSorter.ComputeSha256(
                 postInventoryPath);
             if (!FilesEqual(preInventoryPath, postInventoryPath))
@@ -313,13 +337,17 @@ internal sealed class RepresentativeDatasetPreparer
                     "The source inventory changed during representative dataset capture.");
             }
 
+            MoveTo(capture, "identity_revalidation");
             ValidateFinalIdentities(
                 identityJournalPath,
                 roots,
                 telemetry,
+                capture,
+                cancellation,
                 cancellationToken);
+            capture.ThrowIfCancellationRequested(cancellationToken, cancellation);
+            MoveTo(capture, "manifest_finalize");
             paths.RemoveWorkDirectory();
-            stopwatch.Stop();
 
             var aggregateValue = aggregate.Build();
             var recordsInfo = new FileInfo(recordsPath);
@@ -339,31 +367,115 @@ internal sealed class RepresentativeDatasetPreparer
                     StrongIdentityRequired: true,
                     AllRecordsRevalidated: true),
                 aggregateValue,
-                telemetry.Build(stopwatch.ElapsedMilliseconds));
+                telemetry.Build(capture.GetElapsedMilliseconds()));
             ValidateManifest(manifest);
             var manifestPath = Path.Combine(paths.StagingDirectory, ManifestFileName);
             WriteManifest(manifestPath, manifest);
             var manifestSha256 = BoundedExternalJsonlSorter.ComputeSha256(manifestPath);
+            capture.ThrowIfCancellationRequested(cancellationToken, cancellation);
+            captureDependencies.BeforePhaseTransition?.Invoke("atomic_publish");
+            capture.ThrowIfCancellationRequested(cancellationToken, cancellation);
+            capture.MoveTo("atomic_publish");
+            capture.ThrowIfCancellationRequested(cancellationToken, cancellation);
+            captureDependencies.BeforePublish?.Invoke();
+            capture.ThrowIfCancellationRequested(cancellationToken, cancellation);
             paths.Publish();
+            capture.MarkDatasetPublished(datasetId, manifestSha256);
+            capture.ThrowIfCancellationRequested(cancellationToken, cancellation);
+            _ = capture.CompleteSuccess();
             return new RepresentativeDatasetPrepareResult(manifest, manifestSha256);
         }
         catch (Exception exception)
         {
-            stopwatch.Stop();
+            if (capture == null)
+            {
+                ExceptionDispatchInfo.Capture(exception).Throw();
+            }
+
+            var cancelled = exception is OperationCanceledException ||
+                cancellationToken.IsCancellationRequested;
             try
             {
+                if (!capture!.IsTerminal && cancelled)
+                {
+                    try
+                    {
+                        capture.ThrowIfCancellationRequested(cancellationToken, cancellation);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                    }
+                }
+
+                if (!capture.IsTerminal)
+                {
+                    capture.BeginCleanup(completedCurrentPhase: paths.Published);
+                }
+
+                captureDependencies.BeforeCleanup?.Invoke();
                 paths.Cleanup();
             }
             catch (Exception cleanupException)
             {
+                TryCompleteBlocked(
+                    capture!,
+                    "representative_dataset_cleanup_failed",
+                    "cleanup_failed",
+                    cleanupCompleted: false);
                 throw new ProjectServiceContractException(
                     "representative_dataset_cleanup_failed",
                     "Representative dataset staging cleanup failed.",
                     new AggregateException(exception, cleanupException));
             }
 
+            if (!capture!.IsTerminal)
+            {
+                if (cancelled)
+                {
+                    _ = capture.CompleteCancelled();
+                }
+                else
+                {
+                    var reason = exception is ProjectServiceContractException contract
+                        ? contract.Code
+                        : "unexpected_failure";
+                    _ = capture.CompleteBlocked(
+                        reason,
+                        paths.Published ? "failed_preserved" : "none");
+                }
+            }
+
             ExceptionDispatchInfo.Capture(exception).Throw();
             throw;
+        }
+        finally
+        {
+            capture?.Dispose();
+        }
+
+        void MoveTo(RepresentativeCaptureSession session, string phase)
+        {
+            captureDependencies.BeforePhaseTransition?.Invoke(phase);
+            session.MoveTo(phase);
+        }
+    }
+
+    private static void TryCompleteBlocked(
+        RepresentativeCaptureSession capture,
+        string reason,
+        string detail,
+        bool cleanupCompleted)
+    {
+        try
+        {
+            if (!capture.IsTerminal)
+            {
+                _ = capture.CompleteBlocked(reason, detail, cleanupCompleted);
+            }
+        }
+        catch
+        {
+            // The cleanup failure remains authoritative.
         }
     }
 
@@ -371,6 +483,8 @@ internal sealed class RepresentativeDatasetPreparer
         ManifestRecord record,
         IReadOnlyList<ProductionSourceRoot> roots,
         TelemetryBuilder telemetry,
+        RepresentativeCaptureSession capture,
+        RepresentativeCaptureCancellationState cancellation,
         CancellationToken cancellationToken)
     {
         StableReader.FileSeal? source = null;
@@ -384,6 +498,8 @@ internal sealed class RepresentativeDatasetPreparer
                 "meta",
                 record.MetaFingerprint,
                 telemetry,
+                capture,
+                cancellation,
                 cancellationToken).ConfigureAwait(false);
         }
 
@@ -396,11 +512,15 @@ internal sealed class RepresentativeDatasetPreparer
                 "source",
                 record.SourceFingerprint,
                 telemetry,
+                capture,
+                cancellation,
                 cancellationToken).ConfigureAwait(false);
         }
 
         if (record.SourceFingerprint != null && record.MetaFingerprint != null)
         {
+            captureDependencies.BeforeContentStream?.Invoke("meta_revalidation");
+            capture.ThrowIfCancellationRequested(cancellationToken, cancellation);
             var validation = await stableReader.ValidateSealAsync(
                 meta ?? throw new InvalidOperationException("Indexed meta seal is missing."),
                 cancellationToken).ConfigureAwait(false);
@@ -439,8 +559,12 @@ internal sealed class RepresentativeDatasetPreparer
         string contentKind,
         ManifestFileFingerprint expected,
         TelemetryBuilder telemetry,
+        RepresentativeCaptureSession capture,
+        RepresentativeCaptureCancellationState cancellation,
         CancellationToken cancellationToken)
     {
+        captureDependencies.BeforeContentStream?.Invoke(contentKind);
+        capture.ThrowIfCancellationRequested(cancellationToken, cancellation);
         var result = await stableReader.ReadAsync(
             path,
             StableHashRequest,
@@ -484,6 +608,8 @@ internal sealed class RepresentativeDatasetPreparer
         string journalPath,
         IReadOnlyList<ProductionSourceRoot> roots,
         TelemetryBuilder telemetry,
+        RepresentativeCaptureSession capture,
+        RepresentativeCaptureCancellationState cancellation,
         CancellationToken cancellationToken)
     {
         foreach (var record in
@@ -491,7 +617,7 @@ internal sealed class RepresentativeDatasetPreparer
                 journalPath,
                 MaximumRecordBytes))
         {
-            cancellationToken.ThrowIfCancellationRequested();
+            capture.ThrowIfCancellationRequested(cancellationToken, cancellation);
             var logicalRecord = new ManifestRecord(
                 record.LogicalPath,
                 record.ScopeRoot,
@@ -1022,37 +1148,69 @@ internal sealed class RepresentativeDatasetPreparer
 
     private sealed class TelemetryBuilder
     {
+        private readonly RepresentativeCaptureSession capture;
         private long sourceContentBytesRead;
         private long metaContentBytesRead;
         private long stableHashPassCount;
         private long finalIdentityCheckCount;
 
+        public TelemetryBuilder(RepresentativeCaptureSession capture)
+        {
+            this.capture = capture ?? throw new ArgumentNullException(nameof(capture));
+        }
+
         public void AddSourceHash(StableReader.StableReadResult result)
         {
             sourceContentBytesRead = checked(sourceContentBytesRead + result.BytesRead);
             stableHashPassCount = checked(stableHashPassCount + result.HashPasses);
+            capture.AddSourceRead(result.BytesRead, result.HashPasses);
         }
 
         public void AddMetaHash(StableReader.StableReadResult result)
         {
             metaContentBytesRead = checked(metaContentBytesRead + result.BytesRead);
             stableHashPassCount = checked(stableHashPassCount + result.HashPasses);
+            capture.AddMetaRead(result.BytesRead, result.HashPasses);
         }
 
         public void AddMetaValidation(StableReader.SealValidationResult result)
         {
             metaContentBytesRead = checked(metaContentBytesRead + result.BytesRead);
             stableHashPassCount = checked(stableHashPassCount + result.HashPasses);
+            capture.AddMetaRead(result.BytesRead, result.HashPasses);
         }
 
-        public void AddMetaContentBytes(long value)
+        public void AddInventoryRead(ProductionManifestReadObservation observation)
         {
-            metaContentBytesRead = checked(metaContentBytesRead + value);
+            if (observation.BytesRead < 0)
+            {
+                throw new InvalidDataException(
+                    "Production manifest inventory reported a negative read count.");
+            }
+
+            switch (observation.ContentKind)
+            {
+                case "source":
+                    capture.AddSourceInventoryBytes(observation.BytesRead);
+                    break;
+                case "meta":
+                    capture.AddMetaInventoryBytes(observation.BytesRead);
+                    break;
+                default:
+                    throw new InvalidDataException(
+                        "Production manifest inventory reported an unknown content kind.");
+            }
+        }
+
+        public void AddLegacyMetaInventoryBytes(long bytes)
+        {
+            metaContentBytesRead = checked(metaContentBytesRead + bytes);
         }
 
         public void AddFinalIdentityCheck()
         {
             finalIdentityCheckCount = checked(finalIdentityCheckCount + 1);
+            capture.AddFinalIdentityCheck();
         }
 
         public RepresentativeDatasetTelemetry Build(long elapsedMilliseconds)
@@ -1123,6 +1281,55 @@ internal sealed class RepresentativeDatasetPaths
     public string StagingDirectory { get; }
 
     public string WorkDirectory { get; }
+
+    public bool Published => published;
+
+    public string AssertEvidencePath(string path, string description)
+    {
+        var fullPath = entryPaths.AssertTemporaryPath(path).TrimEnd('\\', '/');
+        var captureRoot = Path.GetFullPath(CaptureDirectory).TrimEnd('\\', '/');
+        if (!string.Equals(fullPath, captureRoot, StringComparison.OrdinalIgnoreCase) &&
+            !string.Equals(
+                Path.GetDirectoryName(fullPath)?.TrimEnd('\\', '/'),
+                captureRoot,
+                StringComparison.OrdinalIgnoreCase))
+        {
+            throw new ProjectServiceContractException(
+                "representative_capture_evidence_path_invalid",
+                description + " must be the capture directory or its direct child.");
+        }
+
+        return fullPath;
+    }
+
+    public void ValidateStart()
+    {
+        if (File.Exists(OutputDirectory) || Directory.Exists(OutputDirectory))
+        {
+            throw new ProjectServiceContractException(
+                "representative_dataset_output_exists",
+                "Representative dataset output already exists and cannot be replaced.");
+        }
+
+        if (File.Exists(CaptureDirectory))
+        {
+            throw new ProjectServiceContractException(
+                "representative_dataset_capture_parent_invalid",
+                "Representative dataset capture parent is not a directory.");
+        }
+
+        foreach (var evidenceName in new[] { "capture-status.json", "capture-result.json" })
+        {
+            var evidencePath = entryPaths.AssertTemporaryPath(
+                Path.Combine(CaptureDirectory, evidenceName));
+            if (File.Exists(evidencePath) || Directory.Exists(evidencePath))
+            {
+                throw new ProjectServiceContractException(
+                    "representative_capture_evidence_exists",
+                    "Representative capture evidence already exists and cannot be replaced.");
+            }
+        }
+    }
 
     public void Begin()
     {

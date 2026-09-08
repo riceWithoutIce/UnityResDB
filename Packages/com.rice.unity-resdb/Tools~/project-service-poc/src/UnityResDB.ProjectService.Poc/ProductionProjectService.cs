@@ -745,7 +745,8 @@ internal static class ProductionManifestScanner
         IReadOnlyList<ProductionSourceRoot> roots,
         ProductionExcludeMatcher excludes,
         CancellationToken cancellationToken,
-        bool continueOnInvalidMeta = false)
+        bool continueOnInvalidMeta = false,
+        Action<ProductionManifestReadObservation>? readObserver = null)
     {
         foreach (var root in roots)
         {
@@ -761,7 +762,7 @@ internal static class ProductionManifestScanner
                         continue;
                     }
 
-                    var meta = ReadMeta(path);
+                    var meta = ReadMeta(path, cancellationToken, readObserver);
                     if (!meta.Success)
                     {
                         if (!continueOnInvalidMeta)
@@ -795,7 +796,7 @@ internal static class ProductionManifestScanner
                 var metaPath = path + ".meta";
                 if (!File.Exists(metaPath))
                 {
-                    var source = ObserveSource(path, cancellationToken);
+                    var source = ObserveSource(path, cancellationToken, readObserver);
                     yield return new ManifestRecord(
                         logicalPath,
                         root.Scope.LogicalRoot,
@@ -807,7 +808,7 @@ internal static class ProductionManifestScanner
                     continue;
                 }
 
-                var metaIdentity = ReadMeta(metaPath);
+                var metaIdentity = ReadMeta(metaPath, cancellationToken, readObserver);
                 if (!metaIdentity.Success)
                 {
                     if (!continueOnInvalidMeta)
@@ -815,7 +816,7 @@ internal static class ProductionManifestScanner
                         throw MetaFailure(metaIdentity);
                     }
 
-                    var source = ObserveSource(path, cancellationToken);
+                    var source = ObserveSource(path, cancellationToken, readObserver);
                     yield return new ManifestRecord(
                         logicalPath,
                         root.Scope.LogicalRoot,
@@ -828,7 +829,7 @@ internal static class ProductionManifestScanner
                     continue;
                 }
 
-                var indexedSource = ObserveSource(path, cancellationToken);
+                var indexedSource = ObserveSource(path, cancellationToken, readObserver);
                 yield return new ManifestRecord(
                     logicalPath,
                     root.Scope.LogicalRoot,
@@ -904,7 +905,8 @@ internal static class ProductionManifestScanner
 
     private static SourceScanObservation ObserveSource(
         string path,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Action<ProductionManifestReadObservation>? readObserver)
     {
         var before = Fingerprint(path);
         var extensionClass = StableReader.StableResourceClassPolicy.Classify(path);
@@ -917,33 +919,41 @@ internal static class ProductionManifestScanner
             before.Length,
             StableReader.StableResourceClassPolicy.BinaryEvidencePrefixBytes));
         var prefix = prefixLength == 0 ? Array.Empty<byte>() : new byte[prefixLength];
-        using (var stream = new FileStream(
-            path,
-            FileMode.Open,
-            FileAccess.Read,
-            FileShare.ReadWrite | FileShare.Delete,
-            StableReader.StableResourceClassPolicy.BinaryEvidencePrefixBytes,
-            FileOptions.SequentialScan))
+        cancellationToken.ThrowIfCancellationRequested();
+        var captured = 0;
+        try
         {
-            var captured = 0;
-            while (captured < prefix.Length)
+            using (var stream = new FileStream(
+                path,
+                FileMode.Open,
+                FileAccess.Read,
+                FileShare.ReadWrite | FileShare.Delete,
+                StableReader.StableResourceClassPolicy.BinaryEvidencePrefixBytes,
+                FileOptions.SequentialScan))
             {
-                cancellationToken.ThrowIfCancellationRequested();
-                var count = stream.Read(prefix, captured, prefix.Length - captured);
-                if (count == 0)
+                while (captured < prefix.Length)
                 {
-                    break;
+                    cancellationToken.ThrowIfCancellationRequested();
+                    var count = stream.Read(prefix, captured, prefix.Length - captured);
+                    if (count == 0)
+                    {
+                        break;
+                    }
+
+                    captured += count;
                 }
 
-                captured += count;
+                if (captured != prefix.Length)
+                {
+                    throw new ProjectServiceContractException(
+                        "source_changed_during_scan",
+                        "A source file changed during bounded classification evidence capture.");
+                }
             }
-
-            if (captured != prefix.Length)
-            {
-                throw new ProjectServiceContractException(
-                    "source_changed_during_scan",
-                    "A source file changed during bounded classification evidence capture.");
-            }
+        }
+        finally
+        {
+            readObserver?.Invoke(new ProductionManifestReadObservation("source", captured));
         }
 
         cancellationToken.ThrowIfCancellationRequested();
@@ -959,32 +969,53 @@ internal static class ProductionManifestScanner
             StableReader.StableResourceClassPolicy.Classify(path, prefix));
     }
 
-    private static MetaScanResult ReadMeta(string path)
+    private static MetaScanResult ReadMeta(
+        string path,
+        CancellationToken cancellationToken,
+        Action<ProductionManifestReadObservation>? readObserver)
     {
         var before = Fingerprint(path);
         if (before.Length > ProductionIndexJob.MaximumMetaBytesForScanner)
         {
+            readObserver?.Invoke(new ProductionManifestReadObservation("meta", 0));
             return MetaScanResult.Failed(
                 "meta_input_too_large",
                 "A .meta file exceeds the bounded scanner input limit.");
         }
 
-        StableReader.MetaParseResult parsed;
-        using (var stream = new FileStream(
-            path,
-            FileMode.Open,
-            FileAccess.Read,
-            FileShare.ReadWrite | FileShare.Delete,
-            64 * 1024,
-            FileOptions.SequentialScan))
+        StableReader.MetaParseResult? parsed = null;
+        long bytesRead = 0;
+        cancellationToken.ThrowIfCancellationRequested();
+        try
         {
-            parsed = new StableReader.MetaYamlAdapter().Parse(stream);
-            if (stream.Position != before.Length)
+            using (var stream = new FileStream(
+                path,
+                FileMode.Open,
+                FileAccess.Read,
+                FileShare.ReadWrite | FileShare.Delete,
+                64 * 1024,
+                FileOptions.SequentialScan))
             {
-                throw new ProjectServiceContractException(
-                    "meta_changed_during_scan",
-                    "A .meta file was not completely consumed during Manifest observation.");
+                try
+                {
+                    parsed = new StableReader.MetaYamlAdapter().Parse(stream);
+                }
+                finally
+                {
+                    bytesRead = stream.Position;
+                }
+
+                if (bytesRead != before.Length)
+                {
+                    throw new ProjectServiceContractException(
+                        "meta_changed_during_scan",
+                        "A .meta file was not completely consumed during Manifest observation.");
+                }
             }
+        }
+        finally
+        {
+            readObserver?.Invoke(new ProductionManifestReadObservation("meta", bytesRead));
         }
 
         if (before != Fingerprint(path))
@@ -994,11 +1025,13 @@ internal static class ProductionManifestScanner
                 "A .meta file changed while the Manifest was being observed.");
         }
 
-        return parsed.Success && parsed.Identity != null
-            ? MetaScanResult.Passed(parsed.Identity)
+        var parsedResult = parsed ?? throw new InvalidOperationException(
+            "The .meta parser returned no result.");
+        return parsedResult.Success && parsedResult.Identity != null
+            ? MetaScanResult.Passed(parsedResult.Identity)
             : MetaScanResult.Failed(
-                parsed.Outcome,
-                parsed.Message ?? "A .meta file failed structured parsing.");
+                parsedResult.Outcome,
+                parsedResult.Message ?? "A .meta file failed structured parsing.");
     }
 
     private static ProjectServiceContractException MetaFailure(MetaScanResult result)
@@ -1043,6 +1076,10 @@ internal static class ProductionManifestScanner
         ManifestFileFingerprint Fingerprint,
         string ResourceClass);
 }
+
+internal readonly record struct ProductionManifestReadObservation(
+    string ContentKind,
+    long BytesRead);
 
 internal sealed record RecoveredIndexWorkerResult(
     IndexWorkerRequest Request,

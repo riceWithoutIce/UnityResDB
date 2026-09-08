@@ -25,18 +25,48 @@ public static class RepresentativeProjectCommandDispatcher
 
     private static int RunManifestPreparation(string[] rawArguments)
     {
+        return RunManifestPreparation(
+            rawArguments,
+            SystemIndexJobMonotonicClock.Instance,
+            new SystemRepresentativeCaptureDeadline(),
+            static (options, token, cancellation) =>
+                new RepresentativeDatasetPreparer().PrepareAsync(options, token, cancellation));
+    }
+
+    internal static int RunManifestPreparation(
+        string[] rawArguments,
+        IIndexJobMonotonicClock clock,
+        IRepresentativeCaptureDeadline deadline,
+        Func<
+            RepresentativeDatasetPrepareOptions,
+            CancellationToken,
+            RepresentativeCaptureCancellationState,
+            Task<RepresentativeDatasetPrepareResult>> prepare)
+    {
+        ArgumentNullException.ThrowIfNull(rawArguments);
+        ArgumentNullException.ThrowIfNull(clock);
+        ArgumentNullException.ThrowIfNull(deadline);
+        ArgumentNullException.ThrowIfNull(prepare);
         using var cancellation = new CancellationTokenSource();
+        using var linkedCancellation = CancellationTokenSource.CreateLinkedTokenSource(
+            cancellation.Token,
+            deadline.Token);
+        var cancellationState = new RepresentativeCaptureCancellationState(clock);
+        using var deadlineRegistration = deadline.Token.Register(
+            static state => ((RepresentativeCaptureCancellationState)state!).Request(
+                RepresentativeCaptureContract.DeadlineCancellation),
+            cancellationState);
         ConsoleCancelEventHandler cancelHandler = (_, eventArgs) =>
         {
             eventArgs.Cancel = true;
+            cancellationState.Request(RepresentativeCaptureContract.UserCancellation);
             cancellation.Cancel();
         };
         Console.CancelKeyPress += cancelHandler;
         try
         {
             var options = RepresentativeDatasetPrepareOptions.Parse(rawArguments);
-            _ = new RepresentativeDatasetPreparer()
-                .PrepareAsync(options, cancellation.Token)
+            _ = prepare(options, linkedCancellation.Token, cancellationState)
                 .GetAwaiter()
                 .GetResult();
             Console.WriteLine("Representative dataset capture: published.");
@@ -68,6 +98,7 @@ public static class RepresentativeProjectCommandDispatcher
         finally
         {
             Console.CancelKeyPress -= cancelHandler;
+            deadline.Dispose();
         }
     }
 

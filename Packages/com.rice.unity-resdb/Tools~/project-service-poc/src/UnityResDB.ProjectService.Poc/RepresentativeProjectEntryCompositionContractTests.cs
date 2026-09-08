@@ -41,6 +41,45 @@ internal static class RepresentativeProjectEntryCompositionContractTests
         }.Select(value => RunOne(context, value.Name, value.Run)).ToArray();
     }
 
+    public static IReadOnlyList<ContractFixtureResult> RunCaptureReceiptFocused(
+        ProjectServicePaths paths)
+    {
+        var context = new TestContext(paths);
+        return new[]
+        {
+            RunOne(
+                context,
+                "representative_composition_requires_source_bound_capture_receipt",
+                RequiresSourceBoundCaptureReceipt)
+        };
+    }
+
+    private static void RequiresSourceBoundCaptureReceipt(TestContext context)
+    {
+        var missing = context.CreateSmallCapture("missing-capture-receipt");
+        File.Delete(Path.Combine(missing.CaptureDirectory, "capture-result.json"));
+        context.WriteRequest(missing, context.CreateReadyRequest(missing.ManifestSha256));
+        var missingFailure = RequireThrows<ProjectServiceContractException>(() =>
+            context.Compose(missing));
+        Require(missingFailure.Code == "representative_capture_evidence_invalid",
+            "Composition accepted a Dataset without terminal capture evidence.");
+
+        var mismatch = context.CreateSmallCapture("mismatched-capture-receipt");
+        var paths = new RepresentativeDatasetPaths(context.ProjectRoot, mismatch.DatasetDirectory);
+        var store = new RepresentativeCaptureEvidenceStore(paths);
+        var receipt = store.ReadResult();
+        File.Delete(store.ResultPath);
+        store.PublishResult(receipt with
+        {
+            Dataset = receipt.Dataset with { ManifestSha256 = new string('f', 64) }
+        });
+        context.WriteRequest(mismatch, context.CreateReadyRequest(mismatch.ManifestSha256));
+        var mismatchFailure = RequireThrows<ProjectServiceContractException>(() =>
+            context.Compose(mismatch));
+        Require(mismatchFailure.Code == "representative_entry_capture_receipt_mismatch",
+            "Composition accepted terminal capture evidence bound to another Manifest.");
+    }
+
     private static ContractFixtureResult RunOne(
         TestContext context,
         string name,
@@ -370,6 +409,22 @@ internal static class RepresentativeProjectEntryCompositionContractTests
         throw new InvalidOperationException("Expected the operation to fail.");
     }
 
+    private static TException RequireThrows<TException>(Action action)
+        where TException : Exception
+    {
+        try
+        {
+            action();
+        }
+        catch (TException exception)
+        {
+            return exception;
+        }
+
+        throw new InvalidOperationException(
+            "Expected " + typeof(TException).Name + ".");
+    }
+
     private static long ToMicroseconds(long ticks)
     {
         return (long)Math.Round(
@@ -607,6 +662,9 @@ internal static class RepresentativeProjectEntryCompositionContractTests
                 Path.Combine(
                     clone.DatasetDirectory,
                     RepresentativeDatasetPreparer.RecordsFileName));
+            File.Copy(
+                Path.Combine(source.CaptureDirectory, "capture-result.json"),
+                Path.Combine(clone.CaptureDirectory, "capture-result.json"));
             return clone with
             {
                 ManifestSha256 = source.ManifestSha256,
@@ -892,11 +950,68 @@ internal static class RepresentativeProjectEntryCompositionContractTests
                 stream.WriteByte((byte)'\n');
             }
 
-            return capture with
+            var published = capture with
             {
                 ManifestSha256 = BoundedExternalJsonlSorter.ComputeSha256(manifestPath),
                 SourceBytes = sourceBytes
             };
+            PublishCaptureReceipt(published, manifest);
+            return published;
+        }
+
+        private void PublishCaptureReceipt(
+            DatasetCapture capture,
+            RepresentativeDatasetManifest manifest)
+        {
+            const long frequency = 10;
+            var phases = RepresentativeCaptureContract.PhaseNames.Select((name, index) =>
+            {
+                var duration = index == RepresentativeCaptureContract.PhaseNames.Length - 1
+                    ? 0L
+                    : 1L;
+                var target = RepresentativeCaptureContract.TicksForSeconds(
+                    frequency,
+                    RepresentativeCaptureContract.PhaseTargetSeconds[index]);
+                return new RepresentativeCapturePhase(
+                    name,
+                    RepresentativeCaptureContract.PhaseRoles[index],
+                    Entered: true,
+                    Completed: true,
+                    duration,
+                    target,
+                    TargetMissed: false);
+            }).ToArray();
+            var wall = phases.Sum(value => value.DurationTicks);
+            var receipt = new RepresentativeCaptureResult(
+                RepresentativeCaptureContract.ResultSchema,
+                FinalHeartbeatSequence: 1,
+                manifest.Scope.ScopeSha256,
+                RepresentativeCaptureContract.TechnicalPass,
+                TerminalReason: "completed",
+                TerminalDetail: "none",
+                frequency,
+                wall,
+                RepresentativeCaptureContract.TicksForSeconds(
+                    frequency,
+                    RepresentativeCaptureContract.CaptureTargetSeconds),
+                CaptureTargetMissed: false,
+                phases,
+                new RepresentativeCaptureCounters(
+                    manifest.Aggregate.RecordCount,
+                    manifest.Telemetry.SourceContentBytesRead,
+                    manifest.Telemetry.MetaContentBytesRead,
+                    manifest.Telemetry.StableHashPassCount,
+                    manifest.Telemetry.FinalIdentityCheckCount,
+                    manifest.Telemetry.MaximumOpenStreams),
+                RepresentativeCaptureContract.NoCancellation,
+                CancellationRequestTick: 0,
+                new RepresentativeCaptureDatasetBinding(
+                    Published: true,
+                    manifest.Schema,
+                    manifest.DatasetId,
+                    capture.ManifestSha256));
+            var paths = new RepresentativeDatasetPaths(ProjectRoot, capture.DatasetDirectory);
+            new RepresentativeCaptureEvidenceStore(paths).PublishResult(receipt);
         }
 
         private DatasetCapture CreateCaptureDirectories(string name)

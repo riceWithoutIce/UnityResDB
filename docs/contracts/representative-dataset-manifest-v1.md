@@ -16,7 +16,7 @@ The descriptor and JSONL record shapes are defined by
 
 ## 1. Ownership and privacy
 
-One capture is published only below:
+One capture publishes its Dataset only below:
 
 ```text
 Library/ResDB/reports/representative-project-entry-v1/<capture>/dataset/
@@ -28,6 +28,12 @@ The final directory contains exactly:
 manifest.json
 records-by-path.jsonl
 ```
+
+The direct capture parent also owns `capture-status.json` and one immutable
+`capture-result.json` under the
+[Representative Capture Observability v1 contract](representative-capture-observability-v1.md).
+Those control documents remain outside `dataset/` and do not change its exact
+two-file atomic publication shape.
 
 The detailed records contain project-relative logical paths and source/meta
 SHA-256 values. They are private local evidence: they must not be committed,
@@ -137,6 +143,15 @@ dataset is nonempty. The descriptor records actual bytes read, complete hash
 passes, final identity checks, elapsed time, and an immutable
 `maximum_open_streams = 1`.
 
+Manifest telemetry preserves the legacy accounting boundary: source content
+bytes count stable capture reads, while meta content bytes include inventory
+fingerprint lengths, stable capture, and pair revalidation reads. The separate
+terminal capture receipt counts both source and meta inventory stream bytes as
+well as stable capture/revalidation bytes. Its inventory counters are measured
+at the stream boundary, so an opaque structured-extension prefix remains
+counted and an oversized `.meta` rejected before opening remains zero. This
+receipt accounting does not alter the legacy Dataset descriptor or digest.
+
 The `manifest_sha256` consumed by the representative entry evidence is the
 lowercase SHA-256 of the complete `manifest.json` bytes, including its final
 LF. The entry's sanitized projection and aggregate lock are computed later;
@@ -158,7 +173,9 @@ Those values remain independent inputs to
 [Representative Project Entry Composition v1](representative-project-entry-composition-v1.md),
 which produces evidence governed by
 [Representative Project Entry v1](representative-project-entry-v1.md). Missing
-inputs must block composition rather than receive guessed defaults.
+inputs must block composition rather than receive guessed defaults. Composition
+also requires a strict successful terminal capture result whose scope, Dataset
+identity, schema, and Manifest digest exactly bind this Dataset.
 
 ## 7. CLI and validation
 
@@ -172,10 +189,12 @@ representative-prepare-manifest
   [--exclude <production exclude expression> ...]
 ```
 
-Exit `0` means the final two-file capture was atomically published, including
-any deterministic per-file `invalid_meta` records. Exit `1` means a structural,
-stability, safety, or cancellation failure prevented a trustworthy final
-capture. The command never starts the canary.
+Exit `0` means the final two-file capture and its bound immutable successful
+receipt were published, including any deterministic per-file `invalid_meta`
+records. Exit `1` means a structural, stability, evidence, safety, or
+cancellation failure prevented a trustworthy final capture. A receipt-write
+failure after Dataset publication preserves that Dataset but still fails
+closed. The command never starts the canary.
 
 Contract tests must cover deterministic records, aggregate arithmetic,
 missing/orphan/invalid states, invalid-meta continuation and listing, source

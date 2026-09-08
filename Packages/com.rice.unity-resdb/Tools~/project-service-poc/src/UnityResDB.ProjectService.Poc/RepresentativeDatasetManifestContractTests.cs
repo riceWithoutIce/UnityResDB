@@ -20,6 +20,8 @@ internal static class RepresentativeDatasetManifestContractTests
     {
         ("representative_dataset_records_are_deterministic", RecordsAreDeterministic),
         ("representative_dataset_aggregate_and_states_are_exact", AggregateAndStatesAreExact),
+        ("representative_capture_receipt_counts_opaque_prefix_reads", ReceiptCountsOpaquePrefixReads),
+        ("representative_capture_receipt_counts_unopened_oversized_meta_as_zero", ReceiptCountsUnopenedOversizedMetaAsZero),
         ("representative_dataset_invalid_meta_is_listed_and_continues", InvalidMetaIsListedAndContinues),
         ("representative_dataset_scope_and_excludes_are_production_aligned", ScopeAndExcludesAreProductionAligned),
         ("representative_dataset_sources_are_immutable_and_released", SourcesAreImmutableAndReleased),
@@ -182,6 +184,70 @@ internal static class RepresentativeDatasetManifestContractTests
         var records = ReadRecords(output);
         Require(records.Count == 1 && records[0].LogicalPath == "Assets/First/keep.asset",
             "Representative capture did not apply the production exclude matcher.");
+    }
+
+    private static void ReceiptCountsOpaquePrefixReads(TestContext context)
+    {
+        var project = context.CreateProject("receipt-opaque-prefix");
+        var pair = project.WritePair(
+            "binary.asset",
+            new byte[] { 0xff, 0x00 },
+            GuidText(40));
+        var output = project.Output("capture");
+        var result = context.Prepare(project, output);
+        var receipt = ReadCaptureResult(project, output);
+
+        var sourceLength = new FileInfo(pair.SourcePath).Length;
+        var sourcePrefixBytes = Math.Min(
+            sourceLength,
+            StableReader.StableResourceClassPolicy.BinaryEvidencePrefixBytes);
+        Require(ReadRecords(output).Single().ResourceClass == "opaque",
+            "The binary structured-extension fixture did not remain opaque.");
+        Require(receipt.Counters.SourceContentBytesRead ==
+                checked(sourceLength + 2 * sourcePrefixBytes),
+            "The terminal receipt did not count both actual opaque-prefix reads.");
+        Require(result.Manifest.Telemetry.SourceContentBytesRead == sourceLength,
+            "Legacy Dataset telemetry changed its stable-hash-only source semantics.");
+    }
+
+    private static void ReceiptCountsUnopenedOversizedMetaAsZero(TestContext context)
+    {
+        var project = context.CreateProject("receipt-oversized-meta");
+        var source = project.WriteMissing("oversized.asset", new byte[] { 0x01 });
+        var meta = source + ".meta";
+        File.WriteAllBytes(
+            meta,
+            new byte[ProductionIndexJob.MaximumMetaBytesForScanner + 1]);
+
+        var observedMetaBytes = 0L;
+        var records = ProductionManifestScanner.Enumerate(
+                ProductionSourceRootResolver.Resolve(project.Root, new[] { "Assets" }),
+                new ProductionExcludeMatcher(Array.Empty<string>()),
+                CancellationToken.None,
+                continueOnInvalidMeta: true,
+                readObserver: observation =>
+                {
+                    if (observation.ContentKind == "meta")
+                    {
+                        observedMetaBytes = checked(observedMetaBytes + observation.BytesRead);
+                    }
+                })
+            .ToArray();
+        Require(records.Length == 1 &&
+                records[0].State == ManifestRecordState.InvalidMeta &&
+                records[0].FailureCode == "meta_input_too_large",
+            "The oversized .meta fixture did not remain an explicit invalid-meta record.");
+        Require(observedMetaBytes == 0,
+            "The oversized .meta inventory branch reported bytes without opening its stream.");
+
+        var output = project.Output("capture");
+        var result = context.Prepare(project, output);
+        var receipt = ReadCaptureResult(project, output);
+        var metaLength = new FileInfo(meta).Length;
+        Require(receipt.Counters.MetaContentBytesRead == checked(2 * metaLength),
+            "The terminal receipt included unopened oversized-meta inventory bytes.");
+        Require(result.Manifest.Telemetry.MetaContentBytesRead == checked(4 * metaLength),
+            "Legacy Dataset telemetry changed its inventory fingerprint-byte semantics.");
     }
 
     private static void InvalidMetaIsListedAndContinues(TestContext context)
@@ -377,6 +443,15 @@ internal static class RepresentativeDatasetManifestContractTests
                 Path.Combine(output, RepresentativeDatasetPreparer.RecordsFileName),
                 RepresentativeDatasetPreparer.MaximumRecordBytes)
             .ToArray();
+    }
+
+    private static RepresentativeCaptureResult ReadCaptureResult(
+        SyntheticProject project,
+        string output)
+    {
+        return new RepresentativeCaptureEvidenceStore(
+                new RepresentativeDatasetPaths(project.Root, output))
+            .ReadResult();
     }
 
     private static string GuidText(int value)

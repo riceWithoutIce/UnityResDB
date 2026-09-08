@@ -46,6 +46,10 @@ These contracts freeze protocol and query behavior before later storage and MCP 
 - [Representative Project Entry v1 JSON Schema](representative-project-entry-v1.schema.json)
 - [Representative Dataset Manifest v1 contract](representative-dataset-manifest-v1.md)
 - [Representative Dataset Manifest v1 JSON Schema](representative-dataset-manifest-v1.schema.json)
+- [Representative Capture Observability v1 contract](representative-capture-observability-v1.md)
+- [Representative Capture Status v1 JSON Schema](representative-capture-status-v1.schema.json)
+- [Representative Capture Result v1 JSON Schema](representative-capture-result-v1.schema.json)
+- [User-facing Safety and Tools v1 contract](user-facing-safety-and-tools-v1.md)
 
 The 2026-07-25 decision replaces the AssetDatabase producer as the primary v1
 fact source. Earlier producer and Phase 5 documents remain historical evidence;
@@ -85,5 +89,6 @@ controls.
 - [Large-project build and query concurrency contract](large-project-build-and-query-concurrency-contract.md)
 - [External Source Worker representative-project entry contract](representative-project-entry-v1.md)
 - [Representative-project private dataset manifest contract](representative-dataset-manifest-v1.md)
+- [Representative-project capture observability contract](representative-capture-observability-v1.md)
 
 Machine-checkable protocol schemas and examples are stored beside these documents.

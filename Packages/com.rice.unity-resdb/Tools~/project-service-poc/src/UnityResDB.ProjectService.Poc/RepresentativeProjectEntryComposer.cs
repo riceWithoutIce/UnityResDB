@@ -397,6 +397,23 @@ internal static class RepresentativeProjectEntryComposer
                 manifestBytes,
                 StrictJsonOptions) ?? throw new JsonException("Dataset manifest was null.");
             ValidateManifest(manifest, manifestBytes);
+            var receipt = new RepresentativeCaptureEvidenceStore(
+                    new RepresentativeDatasetPaths(paths.ProjectRoot, paths.DatasetDirectory))
+                .ReadResult();
+            if (receipt.Outcome is not (
+                    RepresentativeCaptureContract.TechnicalPass or
+                    RepresentativeCaptureContract.PerformanceTargetMissed) ||
+                !receipt.Dataset.Published ||
+                receipt.Dataset.ManifestSchema != manifest.Schema ||
+                receipt.Dataset.DatasetId != manifest.DatasetId ||
+                receipt.Dataset.ManifestSha256 != manifestSha256 ||
+                receipt.ScopeSha256 != manifest.Scope.ScopeSha256)
+            {
+                throw new ProjectServiceContractException(
+                    "representative_entry_capture_receipt_mismatch",
+                    "The terminal capture receipt does not authorize this Dataset Manifest.");
+            }
+
             var builder = new DatasetProjectionBuilder(manifest, settings);
             using (var reader = new CanonicalDatasetRecordReader(paths.RecordsPath))
             {

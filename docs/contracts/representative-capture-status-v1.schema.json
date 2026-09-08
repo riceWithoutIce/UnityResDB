@@ -1,0 +1,106 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.rice.unity-resdb/resdb-representative-capture-status-v1.schema.json",
+  "title": "UnityResDB Representative Capture Status v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "heartbeat_sequence",
+    "scope_sha256",
+    "clock_frequency_hz",
+    "capture_wall_ticks",
+    "current_phase",
+    "phases",
+    "counters",
+    "cancellation_source",
+    "cancellation_request_tick",
+    "dataset",
+    "terminal_outcome",
+    "terminal_reason",
+    "terminal_detail"
+  ],
+  "properties": {
+    "schema": { "const": "resdb-representative-capture-status-v1" },
+    "heartbeat_sequence": { "$ref": "#/$defs/positiveSafeInteger" },
+    "scope_sha256": { "$ref": "#/$defs/sha256" },
+    "clock_frequency_hz": { "$ref": "#/$defs/positiveSafeInteger" },
+    "capture_wall_ticks": { "$ref": "#/$defs/safeInteger" },
+    "current_phase": {
+      "enum": [
+        "",
+        "pre_inventory",
+        "stable_capture",
+        "post_inventory",
+        "identity_revalidation",
+        "manifest_finalize",
+        "atomic_publish",
+        "owned_cleanup"
+      ]
+    },
+    "phases": { "$ref": "#/$defs/phases" },
+    "counters": { "$ref": "#/$defs/counters" },
+    "cancellation_source": {
+      "enum": ["none", "user_interrupt", "deadline", "external"]
+    },
+    "cancellation_request_tick": { "$ref": "#/$defs/safeInteger" },
+    "dataset": { "$ref": "#/$defs/dataset" },
+    "terminal_outcome": {
+      "enum": [
+        "active",
+        "technical_pass",
+        "performance_target_missed",
+        "cancelled",
+        "blocked",
+        "deferred"
+      ]
+    },
+    "terminal_reason": { "$ref": "#/$defs/reasonOrEmpty" },
+    "terminal_detail": { "enum": ["none", "failed_preserved", "cleanup_failed"] }
+  },
+  "$defs": {
+    "safeInteger": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+    "positiveSafeInteger": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
+    "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "reasonOrEmpty": { "type": "string", "maxLength": 96, "pattern": "^$|^[a-z0-9_]+$" },
+    "phase": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "role", "entered", "completed", "duration_ticks", "target_ticks", "target_missed"],
+      "properties": {
+        "name": { "enum": ["pre_inventory", "stable_capture", "post_inventory", "identity_revalidation", "manifest_finalize", "atomic_publish", "owned_cleanup"] },
+        "role": { "enum": ["mixed_scope_discovery_and_acceptance_sealing", "production_equivalent_candidate", "acceptance_strengthening_candidate", "production_equivalent_on_failure"] },
+        "entered": { "type": "boolean" },
+        "completed": { "type": "boolean" },
+        "duration_ticks": { "$ref": "#/$defs/safeInteger" },
+        "target_ticks": { "$ref": "#/$defs/safeInteger" },
+        "target_missed": { "type": "boolean" }
+      }
+    },
+    "phases": { "type": "array", "minItems": 7, "maxItems": 7, "items": { "$ref": "#/$defs/phase" } },
+    "counters": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["processed_records", "source_content_bytes_read", "meta_content_bytes_read", "stable_hash_pass_count", "final_identity_check_count", "maximum_open_streams"],
+      "properties": {
+        "processed_records": { "$ref": "#/$defs/safeInteger" },
+        "source_content_bytes_read": { "$ref": "#/$defs/safeInteger" },
+        "meta_content_bytes_read": { "$ref": "#/$defs/safeInteger" },
+        "stable_hash_pass_count": { "$ref": "#/$defs/safeInteger" },
+        "final_identity_check_count": { "$ref": "#/$defs/safeInteger" },
+        "maximum_open_streams": { "$ref": "#/$defs/safeInteger" }
+      }
+    },
+    "dataset": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["published", "manifest_schema", "dataset_id", "manifest_sha256"],
+      "properties": {
+        "published": { "type": "boolean" },
+        "manifest_schema": { "type": "string", "maxLength": 128 },
+        "dataset_id": { "type": "string", "maxLength": 36 },
+        "manifest_sha256": { "type": "string", "maxLength": 64 }
+      }
+    }
+  }
+}
