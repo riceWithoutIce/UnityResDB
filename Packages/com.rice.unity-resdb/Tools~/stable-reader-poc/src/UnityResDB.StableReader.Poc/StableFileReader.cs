@@ -15,6 +15,62 @@ internal sealed class StableFileReader
         StableReadRequest request,
         CancellationToken cancellationToken)
     {
+        return await ReadCoreAsync(
+                path,
+                request,
+                allowWeakFallback: true,
+                cancellationToken: cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    public async Task<StableReadResult> ReadStrongAsync(
+        string path,
+        StableReadRequest request,
+        CancellationToken cancellationToken)
+    {
+        return await ReadCoreAsync(
+                path,
+                request,
+                allowWeakFallback: false,
+                cancellationToken: cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    public StrongFileIdentityLease OpenStrongIdentityLease(
+        string path,
+        CancellationToken cancellationToken)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        cancellationToken.ThrowIfCancellationRequested();
+        FileStream? stream = null;
+        try
+        {
+            stream = OpenSharedRead(path);
+            var handle = WindowsFileIdentity.CaptureHandle(stream.SafeFileHandle);
+            var currentPath = WindowsFileIdentity.CapturePath(path);
+            if (!handle.EquivalentTo(currentPath) || handle.DeletePending)
+            {
+                throw new StableReaderException(
+                    "changed_during_identity_capture",
+                    "The opened strong-identity handle did not match its current path.");
+            }
+
+            var lease = new StrongFileIdentityLease(path, stream, handle);
+            stream = null;
+            return lease;
+        }
+        finally
+        {
+            stream?.Dispose();
+        }
+    }
+
+    private async Task<StableReadResult> ReadCoreAsync(
+        string path,
+        StableReadRequest request,
+        bool allowWeakFallback,
+        CancellationToken cancellationToken)
+    {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
         if (request.MaximumCapturedBytes < 0)
         {
@@ -29,6 +85,15 @@ internal sealed class StableFileReader
 
         if (request.ForceWeakIdentity)
         {
+            if (!allowWeakFallback)
+            {
+                return Failed(
+                    "strong_identity_unavailable",
+                    "The caller required strong identity.",
+                    Array.Empty<ReadPassRecord>(),
+                    0) with { IdentityReason = "forced_weak_fixture" };
+            }
+
             var forcedWeak = await ReadWeakAsync(path, request, cancellationToken).ConfigureAwait(false);
             return forcedWeak with { IdentityReason = "forced_weak_fixture" };
         }
@@ -64,6 +129,18 @@ internal sealed class StableFileReader
         }
         catch (WeakIdentityUnavailableException exception)
         {
+            if (!allowWeakFallback)
+            {
+                return Failed(
+                    "strong_identity_unavailable",
+                    exception.Message,
+                    Array.Empty<ReadPassRecord>(),
+                    0) with
+                {
+                    IdentityReason = "windows_file_id_info_basic_standard"
+                };
+            }
+
             var weak = await ReadWeakAsync(path, request, cancellationToken).ConfigureAwait(false);
             return weak with
             {
@@ -844,5 +921,50 @@ internal sealed class StableFileReader
                 elapsedMicroseconds,
                 peakWorkingSetBytes);
         }
+    }
+}
+
+internal sealed class StrongFileIdentityLease : IDisposable
+{
+    private readonly FileStream stream;
+    private bool disposed;
+
+    internal StrongFileIdentityLease(string path, FileStream stream, FileSignature signature)
+    {
+        Path = path;
+        this.stream = stream;
+        Signature = signature;
+    }
+
+    public string Path { get; }
+
+    public FileSignature Signature { get; }
+
+    public FileSignature Validate(CancellationToken cancellationToken)
+    {
+        ObjectDisposedException.ThrowIf(disposed, this);
+        cancellationToken.ThrowIfCancellationRequested();
+        var handle = WindowsFileIdentity.CaptureHandle(stream.SafeFileHandle);
+        var currentPath = WindowsFileIdentity.CapturePath(Path);
+        if (!Signature.EquivalentTo(handle) || !handle.EquivalentTo(currentPath) ||
+            handle.DeletePending)
+        {
+            throw new StableReaderException(
+                "changed_during_identity_capture",
+                "The strong file identity changed before final validation.");
+        }
+
+        return handle;
+    }
+
+    public void Dispose()
+    {
+        if (disposed)
+        {
+            return;
+        }
+
+        disposed = true;
+        stream.Dispose();
     }
 }

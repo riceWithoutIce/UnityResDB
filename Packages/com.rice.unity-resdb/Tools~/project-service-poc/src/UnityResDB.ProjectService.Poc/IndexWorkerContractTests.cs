@@ -39,7 +39,7 @@ internal sealed record IndexWorkerContractExecution(
     IReadOnlyList<ContractFixtureResult> Fixtures,
     IndexWorkerIntegrationObservation Observation);
 
-internal static class IndexWorkerContractTests
+internal static partial class IndexWorkerContractTests
 {
     private static readonly ManifestStoreOptions ManifestOptions = new(
         new ExternalSortOptions(64, 4, 256 * 1024));
@@ -2508,6 +2508,11 @@ internal static class IndexWorkerContractTests
             AddAsset(logicalPath, guid, resourceClass, content, externalTarget: null);
         }
 
+        public string GetAssetPhysicalPath(string logicalPath)
+        {
+            return assets.Single(value => value.LogicalPath == logicalPath).PhysicalPath;
+        }
+
         public V4GeneratedFixture AddGeneratedV4PublicationScene(
             string logicalPath,
             string guid,
@@ -2639,7 +2644,8 @@ internal static class IndexWorkerContractTests
         public IndexWorkerRequest CreateRequest(
             string jobId,
             ReconcileManifestSnapshot manifest,
-            IndexWorkerLimits limits)
+            IndexWorkerLimits limits,
+            string? workerLaunchId = null)
         {
             return new IndexWorkerRequest(
                 IndexWorkerRequest.ExpectedSchema,
@@ -2659,7 +2665,22 @@ internal static class IndexWorkerContractTests
                 new[] { SourceBinding },
                 CreateAttemptSettings(),
                 ProductionExecutionProfileSnapshot.CreatePoc(limits),
-                RequireCompleteCandidate: true);
+                RequireCompleteCandidate: true)
+            {
+                WorkerLaunchId = workerLaunchId ?? CreateValidationWorkerLaunchId(jobId)
+            };
+        }
+
+        private static string CreateValidationWorkerLaunchId(string jobId)
+        {
+            var digest = SHA256.HashData(
+                Encoding.UTF8.GetBytes("validation-worker-launch-v4\0" + jobId));
+            var bytes = digest[..16];
+            bytes[6] = (byte)((bytes[6] & 0x0f) | 0x40);
+            bytes[8] = (byte)((bytes[8] & 0x3f) | 0x80);
+            var hex = Convert.ToHexString(bytes).ToLowerInvariant();
+            return $"{hex[..8]}-{hex[8..12]}-{hex[12..16]}-" +
+                $"{hex[16..20]}-{hex[20..]}";
         }
 
         public IndexWorkerAttemptSettingsHandoff CreateAttemptSettings()

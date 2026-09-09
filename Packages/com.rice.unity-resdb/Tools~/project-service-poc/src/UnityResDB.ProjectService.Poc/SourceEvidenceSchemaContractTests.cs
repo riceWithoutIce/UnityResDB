@@ -351,7 +351,10 @@ internal static class SourceEvidenceSchemaContractTests
         char evidenceDigest,
         long sourceLength)
     {
-        var sourceDigest = Hash('b');
+        var evidence = Hash(evidenceDigest);
+        var sourceDigest = evidenceKind == Aggregator.SourceEvidenceKinds.ContentSha256V1
+            ? Hash('b')
+            : evidence;
         return new Aggregator.AssetIdentityInput(
             GuidFor(index),
             $"Assets/{index}.asset",
@@ -363,7 +366,7 @@ internal static class SourceEvidenceSchemaContractTests
             evidenceKind,
             evidenceKind == Aggregator.SourceEvidenceKinds.ContentSha256V1
                 ? sourceDigest
-                : Hash(evidenceDigest),
+                : evidence,
             sourceLength);
     }
 

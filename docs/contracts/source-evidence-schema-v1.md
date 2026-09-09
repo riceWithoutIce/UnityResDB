@@ -25,14 +25,19 @@ digest must equal the row's complete `source_sha256`. Existing complete-read
 routes emit this kind with the SHA-256 and length they already observe, without
 changing how they read the source.
 
-`strong_identity_v1` owns a complete strong-identity SHA-256. TASK-023 defines
-and validates its durable representation with bounded generated fixtures; it
-does not add a production identity-only source lane.
+`strong_identity_v1` owns a complete strong-identity SHA-256. Its canonical
+preimage and digest encoding are defined by the Fast Full Rebuild contract.
+The required `source_sha256` column remains a v5 structural compatibility slot
+for this kind: it must exactly mirror `source_evidence_digest`, and consumers
+must not interpret it as a source-content hash. The identity-only Worker route
+populates both fields from the same strong-identity digest without reading any
+source-body byte.
 
 `strong_identity_prefix_v1` is diagnostic-only. It is not a valid durable kind
 and cannot enter, validate, or publish in a v5 generation. Missing fields,
 unknown kinds, non-lowercase or malformed digests, negative or non-integer
-lengths, and a content digest that contradicts `source_sha256` fail closed.
+lengths, and any durable Evidence digest that contradicts `source_sha256` fail
+closed.
 
 Source Evidence is stored only on `assets`. It is semantically and structurally
 separate from `reference_evidence`, which continues to identify where a graph
@@ -84,6 +89,7 @@ place.
 
 ## Scope boundary
 
-This contract does not define or activate a new source reader, identity-only
-lane, ordinary/large YAML policy, Source Epoch, capacity governor, performance
-threshold, user setting, or extension UI. Those remain independent changes.
+This contract activates the identity-only Worker read boundary for `code_target`
+and `opaque` records. It does not change ordinary/large YAML policy, Source
+Epoch, the capacity governor, performance thresholds, user settings, or
+extension UI. Those remain independent changes.

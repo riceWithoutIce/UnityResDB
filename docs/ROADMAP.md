@@ -754,7 +754,7 @@ TASK-020 的一次脱敏代表性 capture 共耗时 `3295.344s`，其中 `stable
 2. `TASK-021-fast-full-rebuild-contract`：`DONE`，Fast/Forensic、Evidence、Epoch 与失败合同已冻结。
 3. `TASK-022-rebuild-measurement-foundation`：`DONE`，建立可比较的分层 measurement 基础。
 4. `TASK-023-source-evidence-schema`：`DONE`，新 Evidence schema 与 generation 迁移边界已完成聚焦验收。
-5. `TASK-024-identity-only-lane`：`BACKLOG`，实现 code/opaque 强身份通道。
+5. `TASK-024-identity-only-lane`：`DONE`，code/opaque 强身份通道已完成聚焦验收。
 6. `TASK-025-ordinary-yaml-single-stream`：`BACKLOG`，合并普通 YAML 读取、解析、哈希与稳定验证。
 7. `TASK-026-source-epoch-convergence`：`BACKLOG`，实现 Watcher-first Epoch 与有界收敛。
 8. `TASK-027-global-capacity-governor`：`BACKLOG`，统一 I/O、Parser 与内存 admission。

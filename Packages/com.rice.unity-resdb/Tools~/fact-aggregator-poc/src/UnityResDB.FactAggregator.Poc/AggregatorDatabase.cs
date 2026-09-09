@@ -181,8 +181,7 @@ internal sealed class AggregatorDatabase : IDisposable
           freshness TEXT NOT NULL CHECK (freshness IN ('candidate', 'stale')),
           last_failure_code TEXT,
           CHECK ((fact_meta_sha256 IS NULL) = (fact_source_sha256 IS NULL)),
-          CHECK (source_evidence_kind <> 'content_sha256_v1' OR
-            source_evidence_digest = source_sha256)
+          CHECK (source_evidence_digest = source_sha256)
         ) STRICT, WITHOUT ROWID;
 
         CREATE TABLE target_catalog (
@@ -778,8 +777,7 @@ internal sealed class AggregatorDatabase : IDisposable
                    OR length(source_evidence_digest) <> 64
                    OR source_evidence_digest GLOB '*[^0-9a-f]*'
                    OR source_length < 0
-                   OR (source_evidence_kind = 'content_sha256_v1' AND
-                       source_evidence_digest <> source_sha256);
+                   OR source_evidence_digest <> source_sha256;
                 """) != 0)
         {
             throw new AggregatorContractException(
@@ -1846,8 +1844,7 @@ internal sealed class AggregatorDatabase : IDisposable
                    OR length(source_evidence_digest) <> 64
                    OR source_evidence_digest GLOB '*[^0-9a-f]*'
                    OR source_length < 0
-                   OR (source_evidence_kind = 'content_sha256_v1' AND
-                       source_evidence_digest <> source_sha256);
+                   OR source_evidence_digest <> source_sha256;
                 """) != 0)
         {
             throw new InvalidDataException("SQLite Source Evidence is invalid.");

@@ -172,12 +172,11 @@ internal sealed record AssetIdentityInput
                 "Source Evidence length must be non-negative.");
         }
 
-        if (sourceEvidenceKind == SourceEvidenceKinds.ContentSha256V1 &&
-            !string.Equals(SourceEvidenceDigest, SourceSha256, StringComparison.Ordinal))
+        if (!string.Equals(SourceEvidenceDigest, SourceSha256, StringComparison.Ordinal))
         {
             throw new AggregatorContractException(
                 "source_evidence_contradictory",
-                "Content Source Evidence must identify the complete source digest.");
+                "Durable Source Evidence must match the v5 compatibility digest slot.");
         }
 
         SourceLength = sourceLength;

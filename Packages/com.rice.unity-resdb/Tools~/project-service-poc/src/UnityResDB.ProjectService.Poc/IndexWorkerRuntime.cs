@@ -772,6 +772,9 @@ internal static class IndexWorkerProcess
             new StableReader.MetaYamlAdapter(),
             defaultQuietWindowMilliseconds: 1,
             defaultMaxRetries: 1);
+        var identityOnlyReader = new StableReader.IdentityOnlyAssetReader(
+            stableFileReader,
+            new StableReader.MetaYamlAdapter());
         Aggregator.AggregatorRunResult candidate;
 
         phaseTimer?.MoveTo("candidate_build");
@@ -804,15 +807,14 @@ internal static class IndexWorkerProcess
 
                         if (record.State == ManifestRecordState.Indexed)
                         {
-                            metrics.ParserStarted();
-                            try
+                            var resolved = resolver.Resolve(record);
+                            if (IsIdentityOnlyResourceClass(record.ResourceClass))
                             {
-                                var resolved = resolver.Resolve(record);
                                 guard.AdmitInput(
-                                    record.SourceFingerprint!.Length,
-                                    record.MetaFingerprint!.Length);
-                                var outcome = await ReadStablePairAsync(
-                                    stableCoordinator,
+                                    sourceBytes: 0,
+                                    metaBytes: record.MetaFingerprint!.Length);
+                                var outcome = await ReadIdentityOnlyPairAsync(
+                                    identityOnlyReader,
                                     record,
                                     resolved.SourcePath,
                                     metrics,
@@ -835,33 +837,65 @@ internal static class IndexWorkerProcess
                                         token).ConfigureAwait(false);
                                 }
 
-                                if (identity.NodeKind == Aggregator.AssetNodeKind.Structured)
+                            }
+                            else
+                            {
+                                metrics.ParserStarted();
+                                try
                                 {
-                                    metrics.RecordProviderAttempt();
-                                    await PublishUnityYamlFactsAsync(
-                                        aggregator,
-                                        limits.FactBatchLimits,
-                                        request,
+                                    guard.AdmitInput(
+                                        record.SourceFingerprint!.Length,
+                                        record.MetaFingerprint!.Length);
+                                    var outcome = await ReadStablePairAsync(
+                                        stableCoordinator,
                                         record,
                                         resolved.SourcePath,
-                                        projectPaths.ProjectRoot,
-                                        resolved.SyntheticYamlReadDelayMilliseconds,
-                                        outcome.Node,
-                                        outcome.SourceSeal!,
-                                        outcome.MetaSeal!,
-                                        outcome.Telemetry.BytesRead,
-                                        stableFileReader,
-                                        guard,
-                                        v4Executor,
-                                        v4Receipts,
-                                        v4EngineBinaryHash,
                                         metrics,
                                         token).ConfigureAwait(false);
+                                    var identity = CreateIdentity(record, outcome.Node!);
+                                    await aggregator.PublishAsync(
+                                        new Aggregator.AssetIdentityAccepted(identity),
+                                        token).ConfigureAwait(false);
+                                    metrics.RecordIdentity();
+
+                                    if (outcome.Node!.ExternalObjectEdges.Count != 0)
+                                    {
+                                        metrics.RecordProviderAttempt();
+                                        await PublishMetaFactsAsync(
+                                            aggregator,
+                                            limits.FactBatchLimits,
+                                            request.JobId,
+                                            record,
+                                            outcome.Node.ExternalObjectEdges,
+                                            token).ConfigureAwait(false);
+                                    }
+
+                                    metrics.RecordProviderAttempt();
+                                    await PublishUnityYamlFactsAsync(
+                                            aggregator,
+                                            limits.FactBatchLimits,
+                                            request,
+                                            record,
+                                            resolved.SourcePath,
+                                            projectPaths.ProjectRoot,
+                                            resolved.SyntheticYamlReadDelayMilliseconds,
+                                            outcome.Node,
+                                            outcome.SourceSeal!,
+                                            outcome.MetaSeal!,
+                                            outcome.Telemetry.BytesRead,
+                                            stableFileReader,
+                                            guard,
+                                            v4Executor,
+                                            v4Receipts,
+                                            v4EngineBinaryHash,
+                                            metrics,
+                                            token)
+                                        .ConfigureAwait(false);
                                 }
-                            }
-                            finally
-                            {
-                                metrics.ParserStopped();
+                                finally
+                                {
+                                    metrics.ParserStopped();
+                                }
                             }
                         }
 
@@ -988,6 +1022,55 @@ internal static class IndexWorkerProcess
         return resourceClass is "yaml_candidate" or "opaque" or "code_target";
     }
 
+    private static bool IsIdentityOnlyResourceClass(string resourceClass)
+    {
+        return resourceClass is "code_target" or "opaque";
+    }
+
+    private static async Task<StableReader.IdentityOnlyReadOutcome> ReadIdentityOnlyPairAsync(
+        StableReader.IdentityOnlyAssetReader reader,
+        ManifestRecord record,
+        string physicalPath,
+        IndexWorkerRuntimeMetrics metrics,
+        CancellationToken cancellationToken)
+    {
+        ValidateFingerprint(physicalPath, record.SourceFingerprint!, "source");
+        ValidateFingerprint(physicalPath + ".meta", record.MetaFingerprint!, "meta");
+        var outcome = await reader.ProcessAsync(
+            new StableReader.IdentityOnlyReadScenario(
+                record.LogicalPath,
+                physicalPath,
+                record.ResourceClass),
+            cancellationToken).ConfigureAwait(false);
+        metrics.RecordStableReader(outcome.Telemetry);
+        if (!outcome.Success || outcome.Node == null || outcome.SourceSignature == null ||
+            outcome.MetaSeal == null ||
+            !string.Equals(outcome.Node.Guid, record.Guid, StringComparison.Ordinal))
+        {
+            throw new IndexWorkerContractException(
+                outcome.Success ? "manifest_guid_drift" : outcome.Outcome,
+                outcome.Message ?? outcome.Outcome);
+        }
+
+        if (!string.Equals(outcome.Node.ResourceClass, record.ResourceClass, StringComparison.Ordinal))
+        {
+            throw new IndexWorkerContractException(
+                "manifest_resource_class_drift",
+                "Strong source evidence did not match the Manifest resource class.");
+        }
+
+        if (outcome.SourceSignature.Length != record.SourceFingerprint!.Length)
+        {
+            throw new IndexWorkerContractException(
+                "manifest_source_drift",
+                "Strong source identity length did not match the accepted Manifest fingerprint.");
+        }
+
+        ValidateFingerprint(physicalPath, record.SourceFingerprint, "source");
+        ValidateFingerprint(physicalPath + ".meta", record.MetaFingerprint!, "meta");
+        return outcome;
+    }
+
     private static Aggregator.AssetIdentityInput CreateIdentity(
         ManifestRecord record,
         StableReader.AssetIdentityNode node)
@@ -1018,9 +1101,9 @@ internal static class IndexWorkerProcess
             coverage,
             node.MetaSha256,
             node.SourceSha256,
-            Aggregator.SourceEvidenceKinds.ContentSha256V1,
-            node.SourceSha256,
-            record.SourceFingerprint!.Length);
+            node.SourceEvidenceKind,
+            node.SourceEvidenceDigest,
+            node.SourceLength);
     }
 
     private static async Task PublishMetaFactsAsync(

@@ -10,11 +10,14 @@ internal static class StableResourceClassPolicy
         new[] { ".prefab", ".unity", ".mat", ".asset", ".anim", ".controller" },
         StringComparer.OrdinalIgnoreCase);
 
+    private static readonly HashSet<string> CodeTargetExtensions = new(
+        new[] { ".cs", ".shader", ".lua" },
+        StringComparer.OrdinalIgnoreCase);
+
     public static string Classify(string path)
     {
         var extension = Path.GetExtension(path);
-        if (extension.Equals(".cs", StringComparison.OrdinalIgnoreCase) ||
-            extension.Equals(".shader", StringComparison.OrdinalIgnoreCase))
+        if (CodeTargetExtensions.Contains(extension))
         {
             return "code_target";
         }
@@ -66,6 +69,9 @@ internal sealed record AssetIdentityNode(
     string OutgoingCoverage,
     string MetaSha256,
     string SourceSha256,
+    string SourceEvidenceKind,
+    string SourceEvidenceDigest,
+    long SourceLength,
     IReadOnlyList<MetaExternalObjectEdge> ExternalObjectEdges);
 
 internal sealed record ReadPassMeasurement(
@@ -317,6 +323,9 @@ internal sealed class MetaFirstCoordinator
                 coverage,
                 metaRead.Seal.Sha256,
                 sourceRead.Seal.Sha256,
+                "content_sha256_v1",
+                sourceRead.Seal.Sha256,
+                sourceRead.Seal.Length,
                 edges);
             return new AssetReadOutcome(
                 scenario.Name,
