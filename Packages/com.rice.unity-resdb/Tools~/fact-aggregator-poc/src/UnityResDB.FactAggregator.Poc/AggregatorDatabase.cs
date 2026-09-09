@@ -10,6 +10,9 @@ internal sealed record StoredAssetState(
     string SourcePath,
     string MetaSha256,
     string SourceSha256,
+    string? SourceEvidenceKind,
+    string? SourceEvidenceDigest,
+    long? SourceLength,
     string? FactMetaSha256,
     string? FactSourceSha256,
     string Validity,
@@ -60,6 +63,8 @@ internal sealed record StoredFileAttempt(
     int DiagnosticCount);
 
 internal sealed record StagingDatabaseSnapshot(
+    string SchemaIdentity,
+    int SchemaVersion,
     string CandidateStatus,
     string? BaselineLogicalContentSha256,
     long BaselineAssetCount,
@@ -86,6 +91,8 @@ internal sealed record StagingDatabaseSnapshot(
     IReadOnlyList<string> IntegrityResults);
 
 internal sealed record PublishedDatabaseQuerySnapshot(
+    string SchemaIdentity,
+    int SchemaVersion,
     string CandidateStatus,
     long AssetCount,
     long EvidenceCount,
@@ -114,8 +121,10 @@ internal static class SqliteRuntime
 internal sealed class AggregatorDatabase : IDisposable
 {
     public const int ApplicationId = 0x52534442;
-    public const int SchemaVersion = 4;
-    public const string SchemaIdentity = "external-fact-staging-v4";
+    public const int SchemaVersion = 5;
+    public const string SchemaIdentity = "external-fact-staging-v5";
+    public const int LegacySchemaVersion = 4;
+    public const string LegacySchemaIdentity = "external-fact-staging-v4";
     public const string FactSchema = "normalized-reference-v2";
     public const string CoverageSchema = "external-source-coverage-v1";
     public const string TempStoreMode = "file";
@@ -124,11 +133,11 @@ internal sealed class AggregatorDatabase : IDisposable
 
     private const string SchemaSql = """
         PRAGMA application_id = 0x52534442;
-        PRAGMA user_version = 4;
+        PRAGMA user_version = 5;
 
         CREATE TABLE staging_metadata (
           singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
-          schema_identity TEXT NOT NULL CHECK (schema_identity = 'external-fact-staging-v4'),
+          schema_identity TEXT NOT NULL CHECK (schema_identity = 'external-fact-staging-v5'),
           fact_schema TEXT NOT NULL CHECK (fact_schema = 'normalized-reference-v2'),
           coverage_schema TEXT NOT NULL CHECK (coverage_schema = 'external-source-coverage-v1'),
           state TEXT NOT NULL CHECK (state IN ('building', 'validated')),
@@ -155,6 +164,12 @@ internal sealed class AggregatorDatabase : IDisposable
             CHECK (length(meta_sha256) = 64 AND meta_sha256 NOT GLOB '*[^0-9a-f]*'),
           source_sha256 TEXT NOT NULL
             CHECK (length(source_sha256) = 64 AND source_sha256 NOT GLOB '*[^0-9a-f]*'),
+          source_evidence_kind TEXT NOT NULL
+            CHECK (source_evidence_kind IN ('content_sha256_v1', 'strong_identity_v1')),
+          source_evidence_digest TEXT NOT NULL
+            CHECK (length(source_evidence_digest) = 64 AND
+              source_evidence_digest NOT GLOB '*[^0-9a-f]*'),
+          source_length INTEGER NOT NULL CHECK (source_length >= 0),
           fact_meta_sha256 TEXT
             CHECK (fact_meta_sha256 IS NULL OR (
               length(fact_meta_sha256) = 64 AND fact_meta_sha256 NOT GLOB '*[^0-9a-f]*')),
@@ -165,7 +180,9 @@ internal sealed class AggregatorDatabase : IDisposable
           completeness TEXT NOT NULL CHECK (completeness IN ('pending', 'complete', 'unknown')),
           freshness TEXT NOT NULL CHECK (freshness IN ('candidate', 'stale')),
           last_failure_code TEXT,
-          CHECK ((fact_meta_sha256 IS NULL) = (fact_source_sha256 IS NULL))
+          CHECK ((fact_meta_sha256 IS NULL) = (fact_source_sha256 IS NULL)),
+          CHECK (source_evidence_kind <> 'content_sha256_v1' OR
+            source_evidence_digest = source_sha256)
         ) STRICT, WITHOUT ROWID;
 
         CREATE TABLE target_catalog (
@@ -374,11 +391,14 @@ internal sealed class AggregatorDatabase : IDisposable
         command.CommandText = """
             INSERT INTO assets(
               guid, source_path, resource_class, node_kind, outgoing_coverage,
-              meta_sha256, source_sha256, fact_meta_sha256, fact_source_sha256,
+              meta_sha256, source_sha256,
+              source_evidence_kind, source_evidence_digest, source_length,
+              fact_meta_sha256, fact_source_sha256,
               validity, completeness, freshness, last_failure_code)
             VALUES (
               $guid, $path, $class, $node, $coverage,
-              $meta, $source, $fact_meta, $fact_source,
+              $meta, $source, $evidence_kind, $evidence_digest, $source_length,
+              $fact_meta, $fact_source,
               'valid', $completeness, 'candidate', NULL);
             """;
         command.Parameters.AddWithValue("$guid", identity.Guid);
@@ -388,6 +408,9 @@ internal sealed class AggregatorDatabase : IDisposable
         command.Parameters.AddWithValue("$coverage", EnumText(identity.OutgoingCoverage));
         command.Parameters.AddWithValue("$meta", identity.MetaSha256);
         command.Parameters.AddWithValue("$source", identity.SourceSha256);
+        command.Parameters.AddWithValue("$evidence_kind", identity.SourceEvidenceKind);
+        command.Parameters.AddWithValue("$evidence_digest", identity.SourceEvidenceDigest);
+        command.Parameters.AddWithValue("$source_length", identity.SourceLength);
         var identityFactsComplete = identity.NodeKind != AssetNodeKind.Structured;
         AddNullable(command, "$fact_meta", identityFactsComplete ? identity.MetaSha256 : null);
         AddNullable(command, "$fact_source", identityFactsComplete ? identity.SourceSha256 : null);
@@ -444,13 +467,22 @@ internal sealed class AggregatorDatabase : IDisposable
         try
         {
             readerConnection = OpenReadOnly(baseline.DatabasePath);
+            var baselineSchema = RequireValidatedMetadata(
+                readerConnection,
+                allowLegacyV4: true);
+            if (baselineSchema.SchemaVersion == LegacySchemaVersion)
+            {
+                throw new AggregatorContractException(
+                    "source_evidence_full_rebuild_required",
+                    "A v4 generation cannot be used as a v5 incremental baseline.");
+            }
+
             using (var begin = readerConnection.CreateCommand())
             {
                 begin.CommandText = "BEGIN;";
                 begin.ExecuteNonQuery();
             }
 
-            RequireValidatedMetadata(readerConnection);
             var integrity = ReadSingleColumn(readerConnection, "PRAGMA integrity_check;");
             if (integrity.Count != 1 ||
                 !string.Equals(integrity[0], "ok", StringComparison.Ordinal) ||
@@ -737,6 +769,22 @@ internal sealed class AggregatorDatabase : IDisposable
             throw new AggregatorContractException(
                 "candidate_fact_provenance_missing",
                 "Complete or stale facts require their last-known-good source hashes.");
+        }
+
+        if (ScalarLong(
+                """
+                SELECT count(*) FROM assets
+                WHERE source_evidence_kind NOT IN ('content_sha256_v1', 'strong_identity_v1')
+                   OR length(source_evidence_digest) <> 64
+                   OR source_evidence_digest GLOB '*[^0-9a-f]*'
+                   OR source_length < 0
+                   OR (source_evidence_kind = 'content_sha256_v1' AND
+                       source_evidence_digest <> source_sha256);
+                """) != 0)
+        {
+            throw new AggregatorContractException(
+                "source_evidence_invalid",
+                "Candidate Source Evidence is missing, malformed, or contradictory.");
         }
 
         ResolveTargetStates();
@@ -1082,7 +1130,7 @@ internal sealed class AggregatorDatabase : IDisposable
         cancellationToken.ThrowIfCancellationRequested();
         SqliteRuntime.Initialize();
         using var connection = OpenReadOnly(databasePath);
-        RequireValidatedMetadata(connection);
+        var schema = RequireValidatedMetadata(connection, allowLegacyV4: true);
         RequireSingleIntegrityResult(connection, "PRAGMA integrity_check;", "ok", cancellationToken);
         RequireNoRows(connection, "PRAGMA foreign_key_check;", cancellationToken);
         using var metadata = connection.CreateCommand();
@@ -1106,6 +1154,8 @@ internal sealed class AggregatorDatabase : IDisposable
         }
 
         var snapshot = new PublishedDatabaseQuerySnapshot(
+            schema.SchemaIdentity,
+            schema.SchemaVersion,
             reader.GetString(0),
             reader.GetInt64(1),
             reader.GetInt64(2),
@@ -1125,7 +1175,7 @@ internal sealed class AggregatorDatabase : IDisposable
         IReadOnlyList<string> integrityResults)
     {
         using var connection = OpenReadOnly(databasePath);
-        RequireValidatedMetadata(connection);
+        var schema = RequireValidatedMetadata(connection, allowLegacyV4: true);
         string candidateStatus;
         string? baselineLogicalContentSha256;
         long baselineAssetCount;
@@ -1152,27 +1202,59 @@ internal sealed class AggregatorDatabase : IDisposable
         var assets = new List<StoredAssetState>();
         using (var command = connection.CreateCommand())
         {
-            command.CommandText = """
-                SELECT guid, source_path, meta_sha256, source_sha256,
-                       fact_meta_sha256, fact_source_sha256,
-                       validity, completeness, freshness, last_failure_code
-                FROM assets
-                ORDER BY guid;
-                """;
+            command.CommandText = schema.SchemaVersion == SchemaVersion
+                ? """
+                    SELECT guid, source_path, meta_sha256, source_sha256,
+                           source_evidence_kind, source_evidence_digest, source_length,
+                           fact_meta_sha256, fact_source_sha256,
+                           validity, completeness, freshness, last_failure_code
+                    FROM assets
+                    ORDER BY guid;
+                    """
+                : """
+                    SELECT guid, source_path, meta_sha256, source_sha256,
+                           fact_meta_sha256, fact_source_sha256,
+                           validity, completeness, freshness, last_failure_code
+                    FROM assets
+                    ORDER BY guid;
+                    """;
             using var reader = command.ExecuteReader();
             while (reader.Read())
             {
-                assets.Add(new StoredAssetState(
-                    reader.GetString(0),
-                    reader.GetString(1),
-                    reader.GetString(2),
-                    reader.GetString(3),
-                    NullableString(reader, 4),
-                    NullableString(reader, 5),
-                    reader.GetString(6),
-                    reader.GetString(7),
-                    reader.GetString(8),
-                    NullableString(reader, 9)));
+                if (schema.SchemaVersion == SchemaVersion)
+                {
+                    assets.Add(new StoredAssetState(
+                        reader.GetString(0),
+                        reader.GetString(1),
+                        reader.GetString(2),
+                        reader.GetString(3),
+                        reader.GetString(4),
+                        reader.GetString(5),
+                        reader.GetInt64(6),
+                        NullableString(reader, 7),
+                        NullableString(reader, 8),
+                        reader.GetString(9),
+                        reader.GetString(10),
+                        reader.GetString(11),
+                        NullableString(reader, 12)));
+                }
+                else
+                {
+                    assets.Add(new StoredAssetState(
+                        reader.GetString(0),
+                        reader.GetString(1),
+                        reader.GetString(2),
+                        reader.GetString(3),
+                        null,
+                        null,
+                        null,
+                        NullableString(reader, 4),
+                        NullableString(reader, 5),
+                        reader.GetString(6),
+                        reader.GetString(7),
+                        reader.GetString(8),
+                        NullableString(reader, 9)));
+                }
             }
         }
 
@@ -1274,6 +1356,8 @@ internal sealed class AggregatorDatabase : IDisposable
         }
 
         return new StagingDatabaseSnapshot(
+            schema.SchemaIdentity,
+            schema.SchemaVersion,
             candidateStatus,
             baselineLogicalContentSha256,
             baselineAssetCount,
@@ -1711,12 +1795,15 @@ internal sealed class AggregatorDatabase : IDisposable
         }
     }
 
-    private static void RequireValidatedMetadata(SqliteConnection connection)
+    private static DatabaseSchemaDescriptor RequireValidatedMetadata(
+        SqliteConnection connection,
+        bool allowLegacyV4 = false)
     {
-        if (ScalarLong(connection, "PRAGMA application_id;") != ApplicationId ||
-            ScalarLong(connection, "PRAGMA user_version;") != SchemaVersion)
+        var applicationId = ScalarLong(connection, "PRAGMA application_id;");
+        var schemaVersion = checked((int)ScalarLong(connection, "PRAGMA user_version;"));
+        if (applicationId != ApplicationId)
         {
-            throw new InvalidDataException("SQLite staging application or schema version changed.");
+            throw new InvalidDataException("SQLite staging application identity changed.");
         }
 
         using var command = connection.CreateCommand();
@@ -1726,9 +1813,13 @@ internal sealed class AggregatorDatabase : IDisposable
             FROM staging_metadata WHERE singleton = 1;
             """;
         using var reader = command.ExecuteReader();
-        if (!reader.Read() ||
-            !string.Equals(reader.GetString(0), SchemaIdentity, StringComparison.Ordinal) ||
-            !string.Equals(reader.GetString(1), FactSchema, StringComparison.Ordinal) ||
+        if (!reader.Read())
+        {
+            throw new InvalidDataException("SQLite staging metadata is missing.");
+        }
+
+        var schemaIdentity = reader.GetString(0);
+        if (!string.Equals(reader.GetString(1), FactSchema, StringComparison.Ordinal) ||
             !string.Equals(reader.GetString(2), CoverageSchema, StringComparison.Ordinal) ||
             !string.Equals(reader.GetString(3), "validated", StringComparison.Ordinal) ||
             reader.GetString(4) is not ("valid_complete" or "valid_degraded") ||
@@ -1736,10 +1827,38 @@ internal sealed class AggregatorDatabase : IDisposable
         {
             throw new InvalidDataException("SQLite staging metadata is invalid or unvalidated.");
         }
+        reader.Close();
+
+        var current = schemaVersion == SchemaVersion &&
+            string.Equals(schemaIdentity, SchemaIdentity, StringComparison.Ordinal);
+        var legacy = allowLegacyV4 && schemaVersion == LegacySchemaVersion &&
+            string.Equals(schemaIdentity, LegacySchemaIdentity, StringComparison.Ordinal);
+        if (!current && !legacy)
+        {
+            throw new InvalidDataException("SQLite staging schema identity is unsupported.");
+        }
+
+        if (current && ScalarLong(
+                connection,
+                """
+                SELECT count(*) FROM assets
+                WHERE source_evidence_kind NOT IN ('content_sha256_v1', 'strong_identity_v1')
+                   OR length(source_evidence_digest) <> 64
+                   OR source_evidence_digest GLOB '*[^0-9a-f]*'
+                   OR source_length < 0
+                   OR (source_evidence_kind = 'content_sha256_v1' AND
+                       source_evidence_digest <> source_sha256);
+                """) != 0)
+        {
+            throw new InvalidDataException("SQLite Source Evidence is invalid.");
+        }
+
+        return new DatabaseSchemaDescriptor(schemaIdentity, schemaVersion);
     }
 
     private static string ComputeLogicalContentSha256(SqliteConnection connection)
     {
+        var schema = RequireValidatedMetadata(connection, allowLegacyV4: true);
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         AppendValue(hash, "staging_metadata");
         AppendQuery(
@@ -1754,14 +1873,24 @@ internal sealed class AggregatorDatabase : IDisposable
         AppendQuery(
             connection,
             hash,
-            """
-            SELECT guid, source_path, resource_class, node_kind, outgoing_coverage,
-                   meta_sha256, source_sha256,
-                   coalesce(fact_meta_sha256, ''), coalesce(fact_source_sha256, ''),
-                   validity, completeness, freshness,
-                   coalesce(last_failure_code, '')
-            FROM assets ORDER BY guid;
-            """);
+            schema.SchemaVersion == SchemaVersion
+                ? """
+                    SELECT guid, source_path, resource_class, node_kind, outgoing_coverage,
+                           meta_sha256, source_sha256,
+                           source_evidence_kind, source_evidence_digest, source_length,
+                           coalesce(fact_meta_sha256, ''), coalesce(fact_source_sha256, ''),
+                           validity, completeness, freshness,
+                           coalesce(last_failure_code, '')
+                    FROM assets ORDER BY guid;
+                    """
+                : """
+                    SELECT guid, source_path, resource_class, node_kind, outgoing_coverage,
+                           meta_sha256, source_sha256,
+                           coalesce(fact_meta_sha256, ''), coalesce(fact_source_sha256, ''),
+                           validity, completeness, freshness,
+                           coalesce(last_failure_code, '')
+                    FROM assets ORDER BY guid;
+                    """);
         AppendValue(hash, "target_catalog");
         AppendQuery(
             connection,
@@ -1816,6 +1945,10 @@ internal sealed class AggregatorDatabase : IDisposable
             """);
         return Convert.ToHexString(hash.GetHashAndReset()).ToLowerInvariant();
     }
+
+    private readonly record struct DatabaseSchemaDescriptor(
+        string SchemaIdentity,
+        int SchemaVersion);
 
     private static void AppendQuery(
         SqliteConnection connection,

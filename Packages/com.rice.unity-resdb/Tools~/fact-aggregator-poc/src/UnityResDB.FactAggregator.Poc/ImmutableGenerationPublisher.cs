@@ -100,7 +100,8 @@ internal sealed record GenerationControlDocument(
 
         RequireGeneration(Generation);
         if (DatabaseFile != ExpectedDatabaseFile ||
-            StagingSchema != AggregatorDatabase.SchemaIdentity ||
+            StagingSchema != AggregatorDatabase.SchemaIdentity &&
+                StagingSchema != AggregatorDatabase.LegacySchemaIdentity ||
             FactSchema != AggregatorDatabase.FactSchema ||
             CoverageSchema != AggregatorDatabase.CoverageSchema ||
             CandidateStatus is not ("valid_complete" or "valid_degraded") ||
@@ -250,6 +251,7 @@ internal sealed record GenerationControlDocument(
 
 internal sealed record PublishedGeneration(
     string Generation,
+    string StagingSchema,
     string CandidateStatus,
     string LogicalContentSha256,
     string DatabaseSha256,
@@ -323,7 +325,9 @@ internal sealed class ImmutableGenerationPublisher
             "validated Aggregator candidate");
         PublicationPath.RequireNoReparsePoints(candidatePath, ownedRoot, "Aggregator candidate");
         var inspectedCandidate = AggregatorDatabase.Inspect(candidatePath);
-        if (inspectedCandidate.LogicalContentSha256 != candidate.Database.LogicalContentSha256 ||
+        if (inspectedCandidate.SchemaIdentity != AggregatorDatabase.SchemaIdentity ||
+            inspectedCandidate.SchemaVersion != AggregatorDatabase.SchemaVersion ||
+            inspectedCandidate.LogicalContentSha256 != candidate.Database.LogicalContentSha256 ||
             inspectedCandidate.CandidateStatus != candidate.Database.CandidateStatus)
         {
             throw new PublicationContractException(
@@ -542,6 +546,7 @@ internal sealed class ImmutableGenerationPublisher
     {
         return new PublishedGeneration(
             manifest.Generation,
+            manifest.StagingSchema,
             manifest.CandidateStatus,
             manifest.LogicalContentSha256,
             manifest.DatabaseSha256,
@@ -612,6 +617,7 @@ internal sealed class ImmutableGenerationPublisher
         var database = AggregatorDatabase.Inspect(databasePath);
         if (databaseBytes != manifest.DatabaseBytes ||
             databaseHash != manifest.DatabaseSha256 ||
+            database.SchemaIdentity != manifest.StagingSchema ||
             database.LogicalContentSha256 != manifest.LogicalContentSha256 ||
             database.CandidateStatus != manifest.CandidateStatus)
         {
@@ -688,7 +694,8 @@ internal sealed class ImmutableGenerationPublisher
         var database = AggregatorDatabase.ValidatePublishedForQuery(
             databasePath,
             cancellationToken);
-        if (database.CandidateStatus != manifest.CandidateStatus)
+        if (database.SchemaIdentity != manifest.StagingSchema ||
+            database.CandidateStatus != manifest.CandidateStatus)
         {
             throw new PublicationContractException(
                 "publication_database_status",

@@ -35,10 +35,14 @@ terminals delete provisional rows and cannot become commit-eligible.
 The complete current identity/catalog view ends with one count-checked terminal.
 Missing or mismatched terminals fail closed, so an interrupted enumeration
 cannot turn absent identities into deletions. A replacement build may open one
-validated baseline database through one generation-scoped read-only connection;
+validated v5 baseline database through one generation-scoped read-only connection;
 it never opens one reader per file, attempt, batch, or session. Baseline
 identities are streamed into a disk-backed SQLite temp table rather than an
-unbounded managed collection.
+unbounded managed collection. Published v4 generations remain read-only
+query-compatible, but selecting one for incremental construction returns
+`source_evidence_full_rebuild_required`. Newly built candidates use
+`external-fact-staging-v5` and the Source Evidence contract in
+`docs/contracts/source-evidence-schema-v1.md`.
 
 Current identity hashes and last-known-good fact-source hashes are stored
 separately. Existing GUID parse failures retain old evidence as stale, including

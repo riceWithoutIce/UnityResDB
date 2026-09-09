@@ -711,7 +711,10 @@ internal static class ExternalQueryContractTests
                 nodeKind,
                 coverage,
                 new string(hash, 64),
-                new string(hash, 64));
+                new string(hash, 64),
+                Aggregator.SourceEvidenceKinds.ContentSha256V1,
+                new string(hash, 64),
+                sourceLength: value + 1L);
         }
 
         private static Aggregator.ReferenceFactInput Fact(

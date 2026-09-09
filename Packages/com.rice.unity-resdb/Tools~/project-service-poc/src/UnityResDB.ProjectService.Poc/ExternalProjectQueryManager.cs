@@ -98,7 +98,7 @@ internal sealed class PublishedExternalGenerationQueryBackend : IExternalGenerat
             Aggregator.GenerationControlDocument.ActiveSchema,
             published.Generation,
             Aggregator.GenerationControlDocument.ExpectedDatabaseFile,
-            Aggregator.AggregatorDatabase.SchemaIdentity,
+            published.StagingSchema,
             Aggregator.AggregatorDatabase.FactSchema,
             Aggregator.AggregatorDatabase.CoverageSchema,
             published.CandidateStatus,

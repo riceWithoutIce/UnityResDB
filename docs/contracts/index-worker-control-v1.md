@@ -298,6 +298,11 @@ the complete identity/catalog terminal or create one Worker per changed file.
   without ordinary Parser fallback.
 - A validated baseline uses one generation-scoped read-only connection for
   last-known-good semantics.
+- New candidates use Source Evidence v5. A v4 generation remains read-only
+  query compatible but cannot be attached to an incremental candidate; that
+  boundary returns `source_evidence_full_rebuild_required` before copying any
+  baseline row. A complete Full Rebuild builds a fresh v5 candidate and leaves
+  v4 selected until the existing atomic active-pointer commit.
 - Queries continue reading the prior immutable generation until the active
   pointer commit. A connection already pinned to the old SQLite file remains
   readable after the switch.

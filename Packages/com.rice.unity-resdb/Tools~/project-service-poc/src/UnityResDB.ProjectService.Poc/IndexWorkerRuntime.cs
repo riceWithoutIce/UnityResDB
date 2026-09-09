@@ -7,6 +7,24 @@ using YamlProvider = Rice.UnityResDB.UnityYamlProvider;
 
 namespace Rice.UnityResDB.ProjectService;
 
+internal static class IndexWorkerSourceEvidence
+{
+    public const string FullRebuildRequired = "source_evidence_full_rebuild_required";
+
+    public static void RequireCompatibleBaseline(
+        Aggregator.PublishedGeneration? active,
+        ManifestReconcileMode mode)
+    {
+        if (active?.StagingSchema == Aggregator.AggregatorDatabase.LegacySchemaIdentity &&
+            mode != ManifestReconcileMode.Full)
+        {
+            throw new IndexWorkerContractException(
+                FullRebuildRequired,
+                "A v4 generation cannot be used as a v5 incremental baseline.");
+        }
+    }
+}
+
 internal sealed class IndexWorkerLauncher
 {
     private readonly ProjectServicePaths projectPaths;
@@ -732,7 +750,9 @@ internal static class IndexWorkerProcess
             projectPaths.RunRoot,
             paths.PublicationRoot);
         var activeBefore = publisher.ReadActive();
-        var baseline = activeBefore == null
+        IndexWorkerSourceEvidence.RequireCompatibleBaseline(activeBefore, request.Plan.Mode);
+
+        var baseline = activeBefore == null || request.Plan.Mode == ManifestReconcileMode.Full
             ? null
             : new Aggregator.BaselineGenerationInput(
                 activeBefore.DatabasePath,
@@ -997,7 +1017,10 @@ internal static class IndexWorkerProcess
             nodeKind,
             coverage,
             node.MetaSha256,
-            node.SourceSha256);
+            node.SourceSha256,
+            Aggregator.SourceEvidenceKinds.ContentSha256V1,
+            node.SourceSha256,
+            record.SourceFingerprint!.Length);
     }
 
     private static async Task PublishMetaFactsAsync(

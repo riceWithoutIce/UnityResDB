@@ -1092,7 +1092,10 @@ internal static class ContractTestSuite
                 AssetNodeKind.Structured,
                 OutgoingCoverageKind.Structured,
                 HashUtf8("meta:" + fixture.SourceGuid + "\n"),
-                HashUtf8(fixture.Content)));
+                HashUtf8(fixture.Content),
+                SourceEvidenceKinds.ContentSha256V1,
+                HashUtf8(fixture.Content),
+                Encoding.UTF8.GetByteCount(fixture.Content)));
         }
 
         foreach (var target in YamlProvider.GoldenCorpusDefinitions.Targets)
@@ -1115,7 +1118,10 @@ internal static class ContractTestSuite
                 nodeKind,
                 outgoingCoverage,
                 HashUtf8("meta:" + target.Guid + "\n"),
-                HashBytes(target.Content)));
+                HashBytes(target.Content),
+                SourceEvidenceKinds.ContentSha256V1,
+                HashBytes(target.Content),
+                target.Content.LongLength));
         }
 
         return identities
@@ -1860,7 +1866,7 @@ internal static class ContractTestSuite
         Require(ScalarText(
             connection,
             "SELECT schema_identity || '|' || fact_schema || '|' || coverage_schema || '|' || state || '|' || candidate_status FROM staging_metadata;") ==
-            "external-fact-staging-v4|normalized-reference-v2|external-source-coverage-v1|validated|valid_complete",
+            "external-fact-staging-v5|normalized-reference-v2|external-source-coverage-v1|validated|valid_complete",
             "Staging schema identity or validation state changed.");
         Require(ScalarLong(
             connection,
@@ -2119,7 +2125,10 @@ internal static class ContractTestSuite
             nodeKind,
             outgoingCoverage,
             new string(metaHashCharacter, 64),
-            new string(sourceHashCharacter, 64));
+            new string(sourceHashCharacter, 64),
+            SourceEvidenceKinds.ContentSha256V1,
+            new string(sourceHashCharacter, 64),
+            sourceLength: index + 1L);
     }
 
     private static ReferenceFactInput CreateFact(

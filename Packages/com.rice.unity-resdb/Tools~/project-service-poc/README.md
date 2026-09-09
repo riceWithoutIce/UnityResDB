@@ -111,7 +111,7 @@ active generation; accurately marked abandoned staging is recovered without
 deleting unmarked or immutable generation directories.
 
 Each Unity YAML attempt can carry one linked deadline. Staging schema
-`external-fact-staging-v4` retains its attempt class, elapsed time, bytes read,
+`external-fact-staging-v5` retains its attempt class, elapsed time, bytes read,
 diagnostics, provisional counts, committed Fact count, and failure details;
 timed-out attempts commit zero Facts. The production default requires
 `valid_complete`, so every source or `.meta` Provider failure preserves the

@@ -44,6 +44,16 @@ internal enum TargetCatalogKind
     PackageUnavailable
 }
 
+internal static class SourceEvidenceKinds
+{
+    public const string ContentSha256V1 = "content_sha256_v1";
+    public const string StrongIdentityV1 = "strong_identity_v1";
+    public const string DiagnosticPrefixV1 = "strong_identity_prefix_v1";
+
+    public static bool IsDurable(string value) =>
+        value is ContentSha256V1 or StrongIdentityV1;
+}
+
 internal sealed record SourceDocumentIdentity(
     int DocumentIndex,
     long ClassId,
@@ -124,7 +134,10 @@ internal sealed record AssetIdentityInput
         AssetNodeKind nodeKind,
         OutgoingCoverageKind outgoingCoverage,
         string metaSha256,
-        string sourceSha256)
+        string sourceSha256,
+        string sourceEvidenceKind,
+        string sourceEvidenceDigest,
+        long sourceLength)
     {
         Guid = AggregatorValue.RequireGuid(guid, nameof(guid));
         if (AggregatorValue.IsKnownBuiltInGuid(Guid))
@@ -141,6 +154,33 @@ internal sealed record AssetIdentityInput
         OutgoingCoverage = outgoingCoverage;
         MetaSha256 = AggregatorValue.RequireSha256(metaSha256, nameof(metaSha256));
         SourceSha256 = AggregatorValue.RequireSha256(sourceSha256, nameof(sourceSha256));
+        if (!SourceEvidenceKinds.IsDurable(sourceEvidenceKind))
+        {
+            throw new AggregatorContractException(
+                "source_evidence_kind_invalid",
+                "Source Evidence kind is not valid for durable v5 storage.");
+        }
+
+        SourceEvidenceKind = sourceEvidenceKind;
+        SourceEvidenceDigest = AggregatorValue.RequireSha256(
+            sourceEvidenceDigest,
+            nameof(sourceEvidenceDigest));
+        if (sourceLength < 0)
+        {
+            throw new AggregatorContractException(
+                "source_evidence_length_invalid",
+                "Source Evidence length must be non-negative.");
+        }
+
+        if (sourceEvidenceKind == SourceEvidenceKinds.ContentSha256V1 &&
+            !string.Equals(SourceEvidenceDigest, SourceSha256, StringComparison.Ordinal))
+        {
+            throw new AggregatorContractException(
+                "source_evidence_contradictory",
+                "Content Source Evidence must identify the complete source digest.");
+        }
+
+        SourceLength = sourceLength;
     }
 
     public string Guid { get; }
@@ -156,6 +196,12 @@ internal sealed record AssetIdentityInput
     public string MetaSha256 { get; }
 
     public string SourceSha256 { get; }
+
+    public string SourceEvidenceKind { get; }
+
+    public string SourceEvidenceDigest { get; }
+
+    public long SourceLength { get; }
 }
 
 internal sealed record BaselineGenerationInput
