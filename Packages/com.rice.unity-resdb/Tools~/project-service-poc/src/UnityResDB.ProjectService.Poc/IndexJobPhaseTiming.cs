@@ -538,6 +538,8 @@ internal sealed class IndexJobTimingStore
 
     public string RequestPath { get; }
 
+    public ProjectServicePaths ProjectPaths => projectPaths;
+
     public int WorkerDurablePublicationCount { get; private set; }
 
     public int ServiceDurablePublicationCount { get; private set; }

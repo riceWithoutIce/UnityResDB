@@ -655,6 +655,7 @@ internal sealed class IndexWorkerPaths
         LifecycleReceiptPath = Path.Combine(ControlRoot, jobId + ".lifecycle.json");
         WorkerPhaseTimingPath = Path.Combine(ControlRoot, jobId + ".worker-phase-timing.json");
         JobTimingPath = Path.Combine(ControlRoot, jobId + ".job-timing.json");
+        RebuildMeasurementPath = Path.Combine(ControlRoot, jobId + ".rebuild-measurement.json");
         StatusPath = Path.Combine(ControlRoot, jobId + ".status.json");
         CancelPath = Path.Combine(ControlRoot, jobId + ".cancel");
         LaunchLockPath = Path.Combine(WorkerRoot, "index-worker-launch.lock");
@@ -676,6 +677,7 @@ internal sealed class IndexWorkerPaths
             LifecycleReceiptPath,
             WorkerPhaseTimingPath,
             JobTimingPath,
+            RebuildMeasurementPath,
             StatusPath,
             CancelPath,
             LaunchLockPath,
@@ -708,6 +710,8 @@ internal sealed class IndexWorkerPaths
     public string WorkerPhaseTimingPath { get; }
 
     public string JobTimingPath { get; }
+
+    public string RebuildMeasurementPath { get; }
 
     public string StatusPath { get; }
 

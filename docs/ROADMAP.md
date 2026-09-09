@@ -335,9 +335,17 @@ manual policy。fallback 仍需显式、版本化启用，默认
 ### Phase 5：代表性大型项目验收
 
 - 先做只读 Manifest、资源分层和覆盖分析，再执行有界 Parser/Provider/Worker 验收。
+- TASK-020 已完成一次脱敏代表性 Dataset capture：完整性、源不可变、取消/清理和结构化
+  telemetry 均可用，但总耗时远高于用户 Full Rebuild 的 10 分钟目标，因此只记为“技术闭环完成、
+  产品性能未通过”。后续先完成 Fast Full Rebuild 重构和投影门禁，不直接重复真实完整运行。
 - 当前 External Worker 路线进入代表性工程前，必须先完成一次独立的分阶段耗时基线；该基线与历史 Phase 5/10A shadow measurement 分开，不得互相替代。
 - 分阶段基线至少覆盖 admission/identity、Manifest 与 source-meta read、planning、Parser/Provider、integrity/reduction、Aggregator/SQLite publication、cleanup/recovery，并同时记录 inclusive 与 exclusive wall time，避免嵌套阶段重复计时。
 - 只有在分阶段基线完成、生命周期证据和 runtime 版本 Gate 关闭后，才可进入代表性工程预评估；预评估通过后仍需用户明确授权一次完整运行。
+- TODO（非阻塞）：记录代表性工程 Stage A admission 的独立墙钟与分阶段耗时，至少区分
+  Runtime identity、control/profile binding、quiescence/lease、resource headroom 和 output
+  containment；AI 会话、工具往返、人工等待与产品检查时间必须分开。先取得重复基线，再决定
+  是否增加一次调用、只读、fail-closed 的批量 admission receipt；该工具不得枚举或读取资源树，
+  也不得成为当前 Stage 4A、Dataset capture 或完整运行的前置阻断开发项。
 - 按预先锁定的 cold/warm、内存、CPU、磁盘、超时、取消、查询和 Editor 共存矩阵执行。
 - 分开验证首次完整索引、启动 reconcile、Watcher 自动维护、Service/Worker 恢复和查询
   连续性。
@@ -354,6 +362,10 @@ manual policy。fallback 仍需显式、版本化启用，默认
 
 - 冻结支持矩阵、离线自包含分发、移除/清理流程和迁移策略。
 - 将监控指标、诊断、版本兼容与弃用政策纳入发布门。
+- TODO（非阻塞）：统一 SQLite 诊断与分发边界。只使用随 Runtime 发布并经版本校验的
+  SQLite 引擎执行正式只读完整性检查；将不支持 `STRICT` 表的旧外部客户端明确分类为
+  `inspection_client_incompatible`。离线发布前验证固定版本原生库可用；SQLite 升级或额外
+  打包 `sqlite3` CLI 必须基于安全、兼容性或离线需求另行评审，不因外部客户端过旧而触发。
 - 只把可跨项目复用的结论写回产品文档；现场证据保留在外部记录。
 
 ## 8. 验收指标
@@ -367,8 +379,9 @@ headroom；通过后不能为一次失败提高上限、删除样本或隐式缩
 - `search`/`get` p95 目标低于 50 ms。
 - `dependencies`/`references` p95 目标低于 100 ms。
 - Service 在已有可用 generation 且无 pending 时启动目标低于 2 秒。
-- 代表性 100,000+ 资源完整构建目标约为 5 分钟；这是一个独立验收维度，不是自动
-  timeout，也不能抵消内存、CPU、磁盘、取消、正确性或 Editor 共存失败。
+- 代表性 100,000+ 资源的用户 Full Rebuild 正式目标不超过 10 分钟；约 5 分钟保留为
+  后续优化目标。这是一个独立验收维度，不是自动 timeout，也不能抵消内存、CPU、磁盘、
+  取消、正确性或 Editor 共存失败。诊断用 Forensic Capture 不受该产品时间目标约束。
 - 构建与查询并行时，Unity 和 AI 工作必须保留已锁定的可用内存、CPU 和磁盘 headroom。
 - 删除当前 checkout 的 `Library/ResDB` 后能够经显式权限门完整重建。
 - Unity/Service 不在线时只能报告明确的 offline/stale 状态，不能声称 `fresh`。
@@ -383,9 +396,9 @@ headroom；通过后不能为一次失败提高上限、删除样本或隐式缩
 - `compile/build time` 只表示 Package、Project Service 或验证程序集的编译/还原时间；
   `index build time` 从 admission/Manifest 开始，覆盖读取、解析、聚合、SQLite、发布和
   cleanup；`end-to-end wall time` 还必须单独说明用户确认、Unity 操作和观察等待。
-- 约 5 分钟是已定义 workload 的工程目标，10 分钟以内是当前开发优先目标；正式发布必须
-  另设不超过 60 分钟的绝对墙钟上限。开发验证 profile 的较长 timeout 只用于诊断，不能
-  转化为发布承诺。
+- 用户 Full Rebuild 的正式目标是 10 分钟以内，约 5 分钟是后续优化目标；诊断用
+  Forensic Capture 必须独立标识，不能转化为产品性能承诺。正式发布仍需设置有界硬停止线，
+  但该安全上限不等于目标耗时。开发验证 profile 的较长 timeout 也只用于诊断。
 - 每个完整运行必须有逐阶段 receipt；缺少阶段边界、只记录总耗时或混入用户等待的结果，
   只能作为观测数据，不能作为性能 Gate 证据。
 - 任一步骤预计或实际超过 10 分钟时，先通知 User，不启动额外检查；是否继续代表性运行
@@ -678,3 +691,72 @@ mismatch 或 foreign 状态在启动前 fail closed，ack 本身不是启动原�
 该 producer slice 已通过 Unity 2022.3 实际 Bee/Roslyn 编译、0 error/warning Console 检查、39/39 个不读取资源的
 EditMode 控制面回归和 121/121 个完整生成 Project Service 合同；Project Control 可从正式菜单打开。验收未发出
 索引命令、未打开 Scene、未运行真实 Worker 构建，也未读取代表性来源。
+
+### 10.1 Fast Full Rebuild 重构路线
+
+TASK-021 的规范合同已冻结于
+[Fast Full Rebuild Contract v1](contracts/fast-full-rebuild-v1.md)。该合同只定义
+Fast/Forensic 边界、Evidence、Source Epoch、容量、迁移和投影门禁；实现与真实运行仍按
+后续任务和单独授权推进。
+
+TASK-020 的一次脱敏代表性 capture 共耗时 `3295.344s`，其中 `stable_capture` 为
+`3009.985s`（`91.34%`）。receipt 记录读取 `72.581 GiB`，平均吞吐
+`22.554 MiB/s`；opaque source 约 `41.961 GiB`，占 source bytes 的 `58.66%`。
+该证据说明主要问题不是外围复核门槛，而是当前稳定读取策略对不需要正文解析的资源仍执行了
+完整内容读取。TASK-020 自身已完成且数据可信，但不能作为 Full Rebuild 性能 PASS。
+
+产品运行模式拆分为两条明确路径：
+
+- **Fast Full Rebuild** 是默认用户路径，必须保持完整索引语义、源不可变、失败原子性和
+  generation publication 正确性，并满足 `<=600s` 目标。
+- **Forensic Capture** 是显式诊断路径，可以执行更强的逐文件内容封存与复核；其耗时不得
+  混入或替代 Fast Full Rebuild 的产品指标。
+- 两条路径必须拥有不同的 command/profile/result identity，禁止静默从 Fast 降级到 Forensic。
+
+第一版 source route 与 Evidence 冻结如下：
+
+- `.meta` 单次流式读取，同时完成解析和完整内容 SHA-256；最终稳定性只复核强身份。
+- allowlisted 普通 Unity YAML 使用一个 source 流同时完成严格 UTF-8、Parser、SHA-256 和
+  稳定性确认，不再由 Stable Reader 与 Provider 重复完整读取。
+- `.cs`、`.shader`、`.lua` 属于 `code_target`，仅记录强身份，不读取正文；不解析 Lua 动态、
+  配置或字符串引用。
+- `.luac` 与普通二进制资源属于 `opaque`，默认只记录强身份。无法取得完整强身份时只允许
+  版本化的有界 prefix probe 降级，并必须显式标记 Evidence 类型。
+- 大型 Unity YAML 第一版继续复用现有 v4 独立策略，只补统一 route、容量与 telemetry；是否
+  重构大型 YAML 数据路径由新 benchmark 决定，不作为 Fast 路线首个实现的前置条件。
+
+新 generation 统一使用 `source_evidence_kind`、`source_evidence_digest` 和
+`source_length`。YAML 使用 `content_sha256_v1`，identity-only/opaque 使用
+`strong_identity_v1`，有界二进制探针降级使用 `strong_identity_prefix_v1`，`.meta` digest
+仍是真实完整内容 SHA-256。旧 generation 只读兼容；新旧 Evidence schema 不做混合增量，首次
+新 schema Full Rebuild 通过完整 candidate 原子切换。
+
+正确性与并发边界保持不降级：
+
+- Facts 先写入 provisional staging，只有 source/meta 最终验证通过后才允许事务提升。
+- Watcher 必须早于初始轻量 Inventory 启动；构建期间按路径合并事件，最多执行 3 个有界
+  收敛轮次并等待 quiet window。Watcher overflow、source drift 或无法收敛均 fail closed。
+- 最终轻量 Inventory 只比较路径与紧凑强身份，不重新完整读取 opaque/code source。
+- 引入 Worker 进程级 Global Capacity Governor，统一管理 `metadata_io`、`content_stream`、
+  `parser` 与 `memory`。普通 source-heavy lane 与大型 YAML session 第一版互斥。
+- 保留单 SQLite Writer、有界 FactBatch/backpressure、单 Worker publication ownership；不向
+  用户暴露 Worker 或 Parser 数量。
+
+性能判断先走合成与投影门禁：identity-only 并发比较 `1/2/4/8`，ordinary YAML 比较
+`1/2/4`，大型 YAML 只回归现有四 Parser 路线，并增加 mixed synthetic benchmark。允许只读
+现有 Dataset JSONL 生成脱敏的后缀与大小桶 histogram，但不得为投影重新打开 source。预测
+`<=600s` 才进入一次人工授权的真实 Full Rebuild；`>600s` 且 `<=750s` 继续优化最大卡点；`>750s`
+停止真实运行计划并返回架构优化。正确性合同始终是硬门，不因投影或速度放宽。
+
+执行顺序与当前状态：
+
+1. `TASK-020-representative-stage4a-observability-attempt`：`DONE`，技术闭环完成、性能未通过。
+2. `TASK-021-fast-full-rebuild-contract`：`DONE`，Fast/Forensic、Evidence、Epoch 与失败合同已冻结。
+3. `TASK-022-rebuild-measurement-foundation`：`DONE`，建立可比较的分层 measurement 基础。
+4. `TASK-023-source-evidence-schema`：`BACKLOG`，实现新 Evidence schema 与 generation 迁移边界。
+5. `TASK-024-identity-only-lane`：`BACKLOG`，实现 code/opaque 强身份通道。
+6. `TASK-025-ordinary-yaml-single-stream`：`BACKLOG`，合并普通 YAML 读取、解析、哈希与稳定验证。
+7. `TASK-026-source-epoch-convergence`：`BACKLOG`，实现 Watcher-first Epoch 与有界收敛。
+8. `TASK-027-global-capacity-governor`：`BACKLOG`，统一 I/O、Parser 与内存 admission。
+9. `TASK-028-rebuild-projection-gate`：`BACKLOG`，完成合成矩阵、脱敏投影和真实运行准入判断。
+10. 只有 TASK-028 预测通过且 User 单独授权后，才执行下一次代表性 Full Rebuild。

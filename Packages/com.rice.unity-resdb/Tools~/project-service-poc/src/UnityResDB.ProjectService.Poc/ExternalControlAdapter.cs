@@ -894,7 +894,9 @@ internal sealed class ExternalProjectServiceAdapter
             disposition,
             publishedGeneration,
             resultSchema,
-            resultHash);
+            resultHash,
+            result,
+            completedCommand);
         activeJobTiming = null;
     }
 
@@ -1314,7 +1316,9 @@ internal sealed class ExternalProjectServiceAdapter
         string disposition,
         string? publishedGeneration,
         string resultSchema,
-        string resultHash)
+        string resultHash,
+        IndexWorkerResult? result,
+        ExternalEditorCommand? completedCommand)
     {
         var timing = activeJobTiming;
         if (timing == null)
@@ -1322,12 +1326,13 @@ internal sealed class ExternalProjectServiceAdapter
             return;
         }
 
+        var timingStore = new IndexJobTimingStore(
+            store.ProjectPaths,
+            lifecycle.JobId,
+            store.AtomicReplace);
+        IndexWorkerTimingObservation? workerTimingObservation = null;
         _ = IndexJobPhaseTimingDiagnostics.TryPublish(() =>
         {
-            var timingStore = new IndexJobTimingStore(
-                store.ProjectPaths,
-                lifecycle.JobId,
-                store.AtomicReplace);
             var workerTiming = IndexJobPhaseTimingDiagnostics.ObserveWorkerTiming(
                 timingStore,
                 lifecycle,
@@ -1335,6 +1340,7 @@ internal sealed class ExternalProjectServiceAdapter
                 resultHash,
                 disposition,
                 publishedGeneration ?? "");
+            workerTimingObservation = workerTiming;
             var lifecyclePath = new IndexWorkerPaths(
                 store.ProjectPaths,
                 lifecycle.JobId).LifecycleReceiptPath;
@@ -1352,6 +1358,16 @@ internal sealed class ExternalProjectServiceAdapter
                 timingStore.PublishService(receipt);
             }
         });
+        _ = RebuildMeasurementIntegration.TryPublish(
+            configuration,
+            lifecycle,
+            result,
+            timingStore,
+            resultSchema,
+            resultHash,
+            completedCommand,
+            workerTimingObservation,
+            store.AtomicReplace);
     }
 
     private static string BoundStatusError(string value)
