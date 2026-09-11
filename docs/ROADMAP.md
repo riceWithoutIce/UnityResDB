@@ -748,15 +748,41 @@ TASK-020 的一次脱敏代表性 capture 共耗时 `3295.344s`，其中 `stable
 `<=600s` 才进入一次人工授权的真实 Full Rebuild；`>600s` 且 `<=750s` 继续优化最大卡点；`>750s`
 停止真实运行计划并返回架构优化。正确性合同始终是硬门，不因投影或速度放宽。
 
-执行顺序与当前状态：
+当前路线按能力里程碑维护；TASK 编号只在任务卡实际创建时分配，不再为未来 backlog 预占编号。临时插入的
+修复或验证任务不得迫使已完成任务改号，也不得改变产品能力的依赖顺序。状态统一使用 `DONE`、`NEXT`、
+`PLANNED`、`CONDITIONAL` 和 `DEFERRED`。
+
+已完成的合同、数据通道与验证基础设施：
 
 1. `TASK-020-representative-stage4a-observability-attempt`：`DONE`，技术闭环完成、性能未通过。
 2. `TASK-021-fast-full-rebuild-contract`：`DONE`，Fast/Forensic、Evidence、Epoch 与失败合同已冻结。
 3. `TASK-022-rebuild-measurement-foundation`：`DONE`，建立可比较的分层 measurement 基础。
 4. `TASK-023-source-evidence-schema`：`DONE`，新 Evidence schema 与 generation 迁移边界已完成聚焦验收。
 5. `TASK-024-identity-only-lane`：`DONE`，code/opaque 强身份通道已完成聚焦验收。
-6. `TASK-025-ordinary-yaml-single-stream`：`BACKLOG`，合并普通 YAML 读取、解析、哈希与稳定验证。
-7. `TASK-026-source-epoch-convergence`：`BACKLOG`，实现 Watcher-first Epoch 与有界收敛。
-8. `TASK-027-global-capacity-governor`：`BACKLOG`，统一 I/O、Parser 与内存 admission。
-9. `TASK-028-rebuild-projection-gate`：`BACKLOG`，完成合成矩阵、脱敏投影和真实运行准入判断。
-10. 只有 TASK-028 预测通过且 User 单独授权后，才执行下一次代表性 Full Rebuild。
+6. `TASK-025-ordinary-yaml-single-stream`：`DONE`，普通 YAML 单流读取、解析、哈希、稳定验证和超时边界已完成聚焦验收。
+7. `TASK-026-validation-storage-lifecycle`：`DONE`，作为临时插入的跨任务验证基础设施，已完成共享缓存、
+   run 隔离、容量准入、严格 ownership、终态清理和有界 evidence；它不替代 Source Epoch 产品能力。
+
+后续产品主线保持以下能力顺序：
+
+1. **Source Epoch Convergence**：`NEXT`。下一张实际任务卡使用 `TASK-027`；实现 Watcher-first、零正文
+   Inventory、按路径事件合并、最多三轮有界收敛与 quiet window，并对 overflow、漂移、取消和不收敛 fail closed。
+2. **Global Capacity Governor**：`PLANNED`。统一 `metadata_io`、`content_stream`、`parser` 与 `memory`
+   admission；不单独暴露 Worker/Parser 数量，普通 source-heavy lane 与大型 YAML session 第一版互斥。
+3. **Fast Full Rebuild Integration Closure**：`PLANNED`。把全部 source lane、Source Epoch、Governor、
+   新旧 Evidence schema 迁移、candidate validation、单 Writer 和原子 generation publication 接入同一条可执行 Fast 路径，
+   先以小型 mixed synthetic workload 证明端到端正确性。
+4. **Rebuild Projection Gate**：`PLANNED`。执行 identity-only `1/2/4/8`、ordinary YAML `1/2/4`、
+   现有四 Parser 大型 YAML 回归和 mixed synthetic matrix；只使用已有 Dataset JSONL 的脱敏后缀/大小桶，禁止为投影重新打开 source。
+5. **Representative Full Rebuild**：`CONDITIONAL`。仅当所有正确性门通过且投影 `<=600s` 时，才由 User
+   单独授权唯一一次真实运行；`>600s` 且 `<=750s` 返回最大卡点做 focused 优化，`>750s` 返回架构调整。
+6. **Productization And Release**：`PLANNED`。在代表性验收通过后收敛 Unity UI、高级配置、文档、
+   package 验证、一次完整回归和发布候选验收；约 `300s` 继续作为后续优化目标，不阻断首个 `<=600s` 版本。
+
+每个实现切片默认只运行直接相关的 focused synthetic 验收；组合 synthetic 只在 Integration Closure 执行，
+并发矩阵只在 Projection Gate 执行，完整回归只在发布收敛阶段执行。Coder/Verifier 不主动启动或创建 Unity 工程；
+需要 Unity、Runtime 部署或真实资源读取时必须先通知 User 并取得该阶段的单独授权。
+
+以下内容保留为非阻断 `DEFERRED` 队列，不抢占当前产品主线：validation run 的 colliding-RunId 分配竞态、
+deadline 配置化、外部 SQLite 诊断工具兼容性、Stage A admission 耗时、独立的大型 YAML v4 后续优化，
+以及 extension policy/高级 UI。只有它们成为当前阶段的实际阻断，或由 User 明确提升优先级时，才创建任务卡并分配 TASK 编号。
