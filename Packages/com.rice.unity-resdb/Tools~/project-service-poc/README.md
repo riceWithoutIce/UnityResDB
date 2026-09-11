@@ -120,19 +120,32 @@ source assets. Any degraded-publication or coverage-filter policy requires a
 separate generic, versioned configuration and is not bundled as a consumer
 preset.
 
-All generated state is confined to:
+Validation harness storage is resolved in this order: an explicit
+`-ValidationRoot`, `UNITY_RESDB_VALIDATION_ROOT`, then the repository-local
+`.codex-artifacts/unityresdb-validation` default. The operating-system
+temporary directory is never an implicit validation root. Each invocation owns
+one run directory while package and HTTP caches are shared:
 
 ```text
-<unity-project>/Library/ResDB/poc/project-service-v1/
-<unity-project>/Library/ResDB/reports/project-service-v1/runs/<run-id>/
+<validation-root>/cache/
+<validation-root>/runs/<suite>/<run-id>/
+<validation-root>/evidence/<suite>/<run-id>/result.json
 ```
 
-Run from the repository root:
+Run the bounded contract harness from the repository root:
 
 ```powershell
-& 'Packages/com.rice.unity-resdb/Tools~/project-service-poc/scripts/Restore.ps1' -Initial
 & 'Packages/com.rice.unity-resdb/Tools~/project-service-poc/scripts/Run-Contract-Tests.ps1'
 ```
+
+The runner performs one locked restore, one no-restore build, and the selected
+contract command inside the same owned run. A `finally` boundary publishes a
+bounded canonical result and removes build, publish, temporary, synthetic
+dataset, and detailed record files. Cache provisioning is serialized, and the
+cache becomes reusable only after the locked restore and lock-digest checks
+succeed. `Clean.ps1` accepts one exact suite/run identity and reclaims it only
+when strict ownership and dead-process checks succeed; it never scans or
+removes an arbitrary parent directory.
 
 After publishing the POC runtime, prepare a private dataset only after the
 selected content-read scope has been reviewed and authorized:

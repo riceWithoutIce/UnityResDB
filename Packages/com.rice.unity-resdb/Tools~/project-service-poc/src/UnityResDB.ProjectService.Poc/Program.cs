@@ -114,6 +114,30 @@ internal static class Program
 
             if (args.Length != 0 && string.Equals(
                     args[0],
+                    "focused-ordinary-yaml-single-stream",
+                    StringComparison.Ordinal))
+            {
+                var focusedOptions = PocOptions.Parse(args[1..]);
+                var focusedPaths = new ProjectServicePaths(
+                    focusedOptions.ProjectRoot,
+                    focusedOptions.RunId);
+                focusedPaths.AssertOwned(focusedPaths.RunRoot);
+                Directory.CreateDirectory(focusedPaths.RunRoot);
+                var fixtures = IndexWorkerContractTests
+                    .RunOrdinaryYamlSingleStreamFocused(focusedPaths);
+                Console.WriteLine(
+                    $"Focused ordinary YAML single-stream fixtures: " +
+                    $"{fixtures.Count(value => value.Passed)}/{fixtures.Count}");
+                foreach (var fixture in fixtures.Where(value => !value.Passed))
+                {
+                    Console.Error.WriteLine($"{fixture.Name}: {fixture.Difference}");
+                }
+
+                return fixtures.All(value => value.Passed) ? 0 : 1;
+            }
+
+            if (args.Length != 0 && string.Equals(
+                    args[0],
                     "focused-rebuild-measurement",
                     StringComparison.Ordinal))
             {

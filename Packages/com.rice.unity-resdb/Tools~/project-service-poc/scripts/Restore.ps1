@@ -1,35 +1,75 @@
 [CmdletBinding()]
 param(
     [switch] $Initial,
-    [string] $ProjectRoot
+    [string] $ProjectRoot,
+    [string] $ValidationRoot,
+    [string] $RunId
 )
 
 . (Join-Path $PSScriptRoot 'ProjectService.Common.ps1')
+if ($Initial) {
+    throw 'Bounded validation restore requires the existing locked dependency graph.'
+}
 if (-not [string]::IsNullOrWhiteSpace($ProjectRoot)) {
     Set-ProjectServiceProject -ProjectRoot $ProjectRoot
 }
-
-$state = Initialize-ProjectServiceToolchain
-$lockArguments = if ($Initial) {
-    @('--force-evaluate', '-p:RestoreLockedMode=false')
-} else {
-    @('--locked-mode')
+if ([string]::IsNullOrWhiteSpace($RunId)) {
+    $RunId = [DateTime]::UtcNow.ToString(
+        'yyyyMMddTHHmmssfffZ',
+        [Globalization.CultureInfo]::InvariantCulture)
 }
-Invoke-ProjectServiceDotNet -Arguments (@(
-    'restore',
-    $script:ProjectServiceProject,
-    '--runtime', 'win-x64',
-    '--configfile', $script:ProjectServiceNuGetConfig
-) + $lockArguments + @(
-    '-p:RestoreFallbackFolders=',
-    '-p:RestoreAdditionalProjectFallbackFolders=',
-    '-p:ResDBValidationHarness=true',
-    "-p:ProjectServiceArtifactsRoot=$($state.Layout.ArtifactsRoot)"
-)) -ToolchainState $state
 
-Assert-ProjectServiceRestoreIsolation `
-    -AssetsPath (Join-Path $state.Layout.ArtifactsRoot (
-        'obj\UnityResDB.ProjectService.Poc\project.assets.json')) `
-    -ToolchainState $state
+$stateArguments = @{ RunId = $RunId }
+if ($PSBoundParameters.ContainsKey('ValidationRoot')) {
+    $stateArguments.ValidationRoot = $ValidationRoot
+}
+$sourceDigest = Get-ProjectServiceValidationSourceDigest
+$lockDigests = Get-ProjectServiceValidationLockDigests
+$state = New-ProjectServiceValidationToolchain @stateArguments
+$stopwatch = [Diagnostics.Stopwatch]::StartNew()
+$status = 'success'
+$originalError = $null
+$pendingError = $null
+$completion = $null
+try {
+    Invoke-ProjectServiceLockedRestore `
+        -ToolchainState $state `
+        -ExpectedLockDigests $lockDigests
+} catch [System.Management.Automation.PipelineStoppedException] {
+    $status = 'cancelled'
+    $originalError = $_.Exception.Message
+    $pendingError = $_
+} catch [System.OperationCanceledException] {
+    $status = 'cancelled'
+    $originalError = $_.Exception.Message
+    $pendingError = $_
+} catch {
+    $status = 'failure'
+    $originalError = $_.Exception.Message
+    $pendingError = $_
+} finally {
+    $stopwatch.Stop()
+    $completion = Complete-ValidationWorkspaceRun `
+        -Context $state.Context `
+        -Status $status `
+        -CommandIdentity 'project-service-locked-restore' `
+        -SourceSnapshotDigest $sourceDigest `
+        -ElapsedMilliseconds $stopwatch.ElapsedMilliseconds `
+        -OriginalError $originalError `
+        -RetainedLogTail 'none'
+}
 
-Write-Host "Project Service restore complete. Packages: $($state.Layout.PackagesRoot)"
+if ($null -ne $pendingError) {
+    if ($completion.CleanupOutcome -cne 'removed' -or
+        -not [string]::IsNullOrWhiteSpace($completion.EvidenceError)) {
+        Write-Warning 'Validation cleanup or evidence publication also failed; the original error remains authoritative.'
+    }
+    throw $pendingError
+}
+if ($completion.CleanupOutcome -cne 'removed') {
+    throw "Validation workspace cleanup failed: $($completion.CleanupError)"
+}
+if (-not [string]::IsNullOrWhiteSpace($completion.EvidenceError)) {
+    throw "Validation evidence publication failed: $($completion.EvidenceError)"
+}
+Write-Host 'Project Service locked restore completed; the owned run was removed.'

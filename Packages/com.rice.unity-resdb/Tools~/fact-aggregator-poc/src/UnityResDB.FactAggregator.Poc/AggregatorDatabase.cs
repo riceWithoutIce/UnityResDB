@@ -419,6 +419,66 @@ internal sealed class AggregatorDatabase : IDisposable
         ExecuteConstrainedInCurrentBoundary(command, "insert asset identity");
     }
 
+    public void AcceptProvisionalIdentity(ProvisionalAssetIdentityInput identity)
+    {
+        EnsureWritable();
+        ArgumentNullException.ThrowIfNull(identity);
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            INSERT INTO assets(
+              guid, source_path, resource_class, node_kind, outgoing_coverage,
+              meta_sha256, source_sha256,
+              source_evidence_kind, source_evidence_digest, source_length,
+              fact_meta_sha256, fact_source_sha256,
+              validity, completeness, freshness, last_failure_code)
+            VALUES (
+              $guid, $path, $class, $node, $coverage,
+              $meta, $pending,
+              'content_sha256_v1', $pending, $source_length,
+              NULL, NULL,
+              'valid', 'pending', 'candidate', NULL);
+            """;
+        command.Parameters.AddWithValue("$guid", identity.Guid);
+        command.Parameters.AddWithValue("$path", identity.SourcePath);
+        command.Parameters.AddWithValue("$class", identity.ResourceClass);
+        command.Parameters.AddWithValue("$node", EnumText(identity.NodeKind));
+        command.Parameters.AddWithValue("$coverage", EnumText(identity.OutgoingCoverage));
+        command.Parameters.AddWithValue("$meta", identity.MetaSha256);
+        command.Parameters.AddWithValue("$pending", new string('0', 64));
+        command.Parameters.AddWithValue("$source_length", identity.SourceLength);
+        ExecuteConstrainedInCurrentBoundary(command, "insert provisional asset identity");
+    }
+
+    public void FinalizeIdentity(AssetIdentityInput identity)
+    {
+        EnsureWritable();
+        ArgumentNullException.ThrowIfNull(identity);
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            UPDATE assets
+            SET source_sha256 = $source,
+                source_evidence_kind = $evidence_kind,
+                source_evidence_digest = $evidence_digest,
+                source_length = $source_length,
+                fact_source_sha256 = CASE
+                  WHEN fact_source_sha256 IS NULL THEN NULL ELSE $source END
+            WHERE guid = $guid AND source_path = $path AND resource_class = $class
+              AND node_kind = $node AND outgoing_coverage = $coverage
+              AND meta_sha256 = $meta AND completeness = 'pending';
+            """;
+        command.Parameters.AddWithValue("$guid", identity.Guid);
+        command.Parameters.AddWithValue("$path", identity.SourcePath);
+        command.Parameters.AddWithValue("$class", identity.ResourceClass);
+        command.Parameters.AddWithValue("$node", EnumText(identity.NodeKind));
+        command.Parameters.AddWithValue("$coverage", EnumText(identity.OutgoingCoverage));
+        command.Parameters.AddWithValue("$meta", identity.MetaSha256);
+        command.Parameters.AddWithValue("$source", identity.SourceSha256);
+        command.Parameters.AddWithValue("$evidence_kind", identity.SourceEvidenceKind);
+        command.Parameters.AddWithValue("$evidence_digest", identity.SourceEvidenceDigest);
+        command.Parameters.AddWithValue("$source_length", identity.SourceLength);
+        ExecuteConstrainedInCurrentBoundary(command, "finalize asset identity");
+    }
+
     public void AcceptTargetCatalogBatch(TargetCatalogBatchInput batch)
     {
         EnsureWritable();

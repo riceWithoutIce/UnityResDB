@@ -91,7 +91,7 @@ internal sealed record SealValidationResult(
 internal sealed record LockedSourceTextRequest(
     string Path,
     long ExpectedLength,
-    string ExpectedSha256,
+    string? ExpectedSha256,
     bool ForceWeakIdentity,
     IReadProgressProbe? Probe);
 

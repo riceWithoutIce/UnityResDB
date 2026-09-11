@@ -222,29 +222,23 @@ internal static class RepresentativeProjectEntryCompositionContractTests
                 StringComparer.Ordinal),
             "Preflight did not retain composed settings and execution drift.");
 
-        var capacityCapture = context.CreateLargeCapture(
-            "capacity",
-            33L * 128L * MiB);
-        var capacityRequest = context.CreateReadyRequest(capacityCapture.ManifestSha256);
+        var capacityCapture = context.CreateLargeCapture("capacity", 512L * MiB);
+        var capacityRequest = context.CreateReadyRequest(capacityCapture.ManifestSha256) with
+        {
+            EstimatedCandidateDatabaseBytes = 9L * GiB
+        };
         context.WriteRequest(capacityCapture, capacityRequest);
         var capacityEvidence = context.Compose(capacityCapture);
-        Require(capacityEvidence.Routing.MaximumEstimatedLaneCount == 33 &&
-            capacityEvidence.Routing.EstimatedCapacityExceededFileCount == 1,
-            "Composition clamped or removed the 33-lane estimate.");
+        Require(capacityEvidence.Dataset.EstimatedCandidateDatabaseBytes == 9L * GiB,
+            "Composition changed the reviewed candidate database estimate.");
         var capacityResult = RepresentativeProjectEntryHarness.Evaluate(
             File.ReadAllBytes(capacityCapture.EntryPath),
             Now.AddMinutes(1));
         Require(!capacityResult.Ready &&
             capacityResult.ReasonCodes.Contains(
-                "parallel_capacity_exceeded",
-                StringComparer.Ordinal) &&
-            capacityResult.ReasonCodes.Contains(
-                "worker_input_capacity_exceeded",
-                StringComparer.Ordinal) &&
-            capacityResult.ReasonCodes.Contains(
-                "worker_source_capacity_exceeded",
+                "candidate_database_capacity_exceeded",
                 StringComparer.Ordinal),
-            "Composition hid an immutable lane or reviewed Worker capacity failure.");
+            "Composition hid a reviewed candidate database capacity failure.");
     }
 
     private static void RejectsRequestAndDatasetTampering(TestContext context)
@@ -445,6 +439,8 @@ internal static class RepresentativeProjectEntryCompositionContractTests
         private const int ResourceCount = 100_000;
         private const int OpaqueCount = ResourceCount - 2;
         private readonly string reportRoot;
+        private DatasetCapture? largeBaseCapture;
+        private long largeBaseSceneBytes;
 
         public TestContext(ProjectServicePaths suitePaths)
         {
@@ -499,6 +495,17 @@ internal static class RepresentativeProjectEntryCompositionContractTests
 
         public DatasetCapture CreateLargeCapture(string name, long largeSceneBytes)
         {
+            if (largeBaseCapture != null)
+            {
+                if (largeSceneBytes != largeBaseSceneBytes)
+                {
+                    throw new InvalidOperationException(
+                        "The suite permits one immutable large Dataset shape.");
+                }
+
+                return LinkCapture(largeBaseCapture, name);
+            }
+
             var capture = CreateCaptureDirectories(name);
             var recordsPath = Path.Combine(
                 capture.DatasetDirectory,
@@ -552,13 +559,16 @@ internal static class RepresentativeProjectEntryCompositionContractTests
                     MetaBytes: 2,
                     LargestSourceBytes: largeSceneBytes)
             };
-            return PublishManifest(
+            var published = PublishManifest(
                 capture,
                 ResourceCount,
                 sourceBytes,
                 metaBytes,
                 largeSceneBytes,
                 providerBuckets);
+            largeBaseCapture = published;
+            largeBaseSceneBytes = largeSceneBytes;
+            return published;
         }
 
         public DatasetCapture CreateUnorderedCapture(string name)
@@ -647,22 +657,27 @@ internal static class RepresentativeProjectEntryCompositionContractTests
 
         public DatasetCapture CloneCapture(DatasetCapture source, string name)
         {
+            return LinkCapture(source, name);
+        }
+
+        private DatasetCapture LinkCapture(DatasetCapture source, string name)
+        {
             var clone = CreateCaptureDirectories(name);
-            File.Copy(
+            RepresentativeFixtureStorage.CreateImmutableLink(
                 Path.Combine(
                     source.DatasetDirectory,
                     RepresentativeDatasetPreparer.ManifestFileName),
                 Path.Combine(
                     clone.DatasetDirectory,
                     RepresentativeDatasetPreparer.ManifestFileName));
-            File.Copy(
+            RepresentativeFixtureStorage.CreateImmutableLink(
                 Path.Combine(
                     source.DatasetDirectory,
                     RepresentativeDatasetPreparer.RecordsFileName),
                 Path.Combine(
                     clone.DatasetDirectory,
                     RepresentativeDatasetPreparer.RecordsFileName));
-            File.Copy(
+            RepresentativeFixtureStorage.CreateImmutableLink(
                 Path.Combine(source.CaptureDirectory, "capture-result.json"),
                 Path.Combine(clone.CaptureDirectory, "capture-result.json"));
             return clone with

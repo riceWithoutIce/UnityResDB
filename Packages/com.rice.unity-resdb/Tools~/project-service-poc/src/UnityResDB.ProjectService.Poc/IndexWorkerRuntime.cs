@@ -767,14 +767,15 @@ internal static class IndexWorkerProcess
                 request.Limits.MaximumTargetCatalogEntriesPerBatch,
                 request.Limits.MaximumTargetCatalogBytesPerBatch));
         var stableFileReader = new StableReader.StableFileReader();
+        var metaAdapter = new StableReader.MetaYamlAdapter();
         var stableCoordinator = new StableReader.MetaFirstCoordinator(
             stableFileReader,
-            new StableReader.MetaYamlAdapter(),
+            metaAdapter,
             defaultQuietWindowMilliseconds: 1,
             defaultMaxRetries: 1);
         var identityOnlyReader = new StableReader.IdentityOnlyAssetReader(
             stableFileReader,
-            new StableReader.MetaYamlAdapter());
+            metaAdapter);
         Aggregator.AggregatorRunResult candidate;
 
         phaseTimer?.MoveTo("candidate_build");
@@ -840,61 +841,116 @@ internal static class IndexWorkerProcess
                             }
                             else
                             {
-                                metrics.ParserStarted();
-                                try
+                                guard.AdmitInput(
+                                    record.SourceFingerprint!.Length,
+                                    record.MetaFingerprint!.Length);
+                                using var preparation = await PrepareYamlRouteAsync(
+                                    stableFileReader,
+                                    metaAdapter,
+                                    record,
+                                    resolved.SourcePath,
+                                    v4Executor,
+                                    v4Receipts.Settings,
+                                    metrics,
+                                    token).ConfigureAwait(false);
+                                if (preparation.Route.ParallelAttemptAdmitted)
                                 {
-                                    guard.AdmitInput(
-                                        record.SourceFingerprint!.Length,
-                                        record.MetaFingerprint!.Length);
-                                    var outcome = await ReadStablePairAsync(
-                                        stableCoordinator,
-                                        record,
-                                        resolved.SourcePath,
-                                        metrics,
-                                        token).ConfigureAwait(false);
-                                    var identity = CreateIdentity(record, outcome.Node!);
-                                    await aggregator.PublishAsync(
-                                        new Aggregator.AssetIdentityAccepted(identity),
-                                        token).ConfigureAwait(false);
-                                    metrics.RecordIdentity();
-
-                                    if (outcome.Node!.ExternalObjectEdges.Count != 0)
+                                    preparation.Dispose();
+                                    metrics.ParserStarted();
+                                    try
                                     {
-                                        metrics.RecordProviderAttempt();
-                                        await PublishMetaFactsAsync(
-                                            aggregator,
-                                            limits.FactBatchLimits,
-                                            request.JobId,
+                                        var outcome = await ReadStablePairAsync(
+                                            stableCoordinator,
                                             record,
-                                            outcome.Node.ExternalObjectEdges,
+                                            resolved.SourcePath,
+                                            metrics,
                                             token).ConfigureAwait(false);
-                                    }
+                                        var identity = CreateIdentity(record, outcome.Node!);
+                                        await aggregator.PublishAsync(
+                                            new Aggregator.AssetIdentityAccepted(identity),
+                                            token).ConfigureAwait(false);
+                                        metrics.RecordIdentity();
 
-                                    metrics.RecordProviderAttempt();
-                                    await PublishUnityYamlFactsAsync(
+                                        if (outcome.Node!.ExternalObjectEdges.Count != 0)
+                                        {
+                                            metrics.RecordProviderAttempt();
+                                            await PublishMetaFactsAsync(
+                                                aggregator,
+                                                limits.FactBatchLimits,
+                                                request.JobId,
+                                                record,
+                                                outcome.Node.ExternalObjectEdges,
+                                                token).ConfigureAwait(false);
+                                        }
+
+                                        metrics.RecordProviderAttempt();
+                                        await PublishUnityYamlFactsAsync(
                                             aggregator,
                                             limits.FactBatchLimits,
                                             request,
                                             record,
                                             resolved.SourcePath,
                                             projectPaths.ProjectRoot,
-                                            resolved.SyntheticYamlReadDelayMilliseconds,
                                             outcome.Node,
+                                            preparation.Route.AdmissionHandoff ??
+                                                throw new IndexWorkerContractException(
+                                                    "index_worker_v4_admission_handoff_missing",
+                                                    "A pre-admitted v4 route has no source-bound admission handoff."),
                                             outcome.SourceSeal!,
                                             outcome.MetaSeal!,
                                             outcome.Telemetry.BytesRead,
-                                            stableFileReader,
                                             guard,
                                             v4Executor,
                                             v4Receipts,
                                             v4EngineBinaryHash,
-                                            metrics,
                                             token)
-                                        .ConfigureAwait(false);
+                                            .ConfigureAwait(false);
+                                    }
+                                    finally
+                                    {
+                                        metrics.ParserStopped();
+                                    }
                                 }
-                                finally
+                                else
                                 {
-                                    metrics.ParserStopped();
+                                    using var readMeasurement = new OrdinaryProviderReadMeasurement(
+                                        preparation.SourceSession,
+                                        metrics);
+                                    var provisional = new Aggregator.ProvisionalAssetIdentityInput(
+                                        record.Guid!,
+                                        record.LogicalPath,
+                                        record.ResourceClass,
+                                        Aggregator.AssetNodeKind.Structured,
+                                        Aggregator.OutgoingCoverageKind.Structured,
+                                        preparation.MetaSha256,
+                                        record.SourceFingerprint.Length);
+                                    await aggregator.PublishAsync(
+                                        new Aggregator.ProvisionalAssetIdentityAccepted(provisional),
+                                        token).ConfigureAwait(false);
+                                    metrics.RecordIdentity();
+                                    v4Receipts.RecordDecision(
+                                        record.LogicalPath,
+                                        record.Guid!,
+                                        preparation.Route);
+                                    metrics.RecordProviderAttempt();
+                                    metrics.ParserStarted();
+                                    try
+                                    {
+                                        await PublishOrdinaryYamlFactsAsync(
+                                            aggregator,
+                                            limits.FactBatchLimits,
+                                            request,
+                                            record,
+                                            resolved.SourcePath,
+                                            resolved.SyntheticYamlReadDelayMilliseconds,
+                                            preparation,
+                                            metrics,
+                                            token).ConfigureAwait(false);
+                                    }
+                                    finally
+                                    {
+                                        metrics.ParserStopped();
+                                    }
                                 }
                             }
                         }
@@ -1071,6 +1127,113 @@ internal static class IndexWorkerProcess
         return outcome;
     }
 
+    private static async Task<OrdinaryYamlPreparation> PrepareYamlRouteAsync(
+        StableReader.StableFileReader stableFileReader,
+        StableReader.MetaYamlAdapter metaAdapter,
+        ManifestRecord record,
+        string physicalPath,
+        IndexWorkerDocumentRangeV4Executor v4Executor,
+        IndexWorkerV4PinnedSettings settings,
+        IndexWorkerRuntimeMetrics metrics,
+        CancellationToken cancellationToken)
+    {
+        ValidateFingerprint(physicalPath, record.SourceFingerprint!, "source");
+        ValidateFingerprint(physicalPath + ".meta", record.MetaFingerprint!, "meta");
+        var metaRead = await stableFileReader.ReadStrongAsync(
+            physicalPath + ".meta",
+            new StableReader.StableReadRequest(
+                CaptureContent: true,
+                ForceWeakIdentity: false,
+                QuietWindowMilliseconds: 1,
+                MaximumCapturedBytes: 4 * 1024 * 1024,
+                Probe: null),
+            cancellationToken).ConfigureAwait(false);
+        metrics.RecordStableReaderMeta(metaRead);
+        if (!metaRead.Success || metaRead.Seal == null || metaRead.Content == null)
+        {
+            throw new IndexWorkerContractException(
+                metaRead.Outcome,
+                metaRead.Message ?? "The ordinary YAML meta read failed.");
+        }
+
+        var parsed = metaAdapter.Parse(metaRead.Content);
+        if (!parsed.Success || parsed.Identity == null)
+        {
+            throw new IndexWorkerContractException(
+                parsed.Outcome,
+                parsed.Message ?? "The ordinary YAML meta parse failed.");
+        }
+        if (!string.Equals(parsed.Identity.Guid, record.Guid, StringComparison.Ordinal))
+        {
+            throw new IndexWorkerContractException(
+                "manifest_guid_drift",
+                "The ordinary YAML meta GUID did not match the Manifest.");
+        }
+
+        StableReader.StrongFileIdentityLease? metaLease = null;
+        StableReader.LockedSourceTextSession? sourceSession = null;
+        try
+        {
+            metaLease = stableFileReader.OpenStrongIdentityLease(
+                physicalPath + ".meta",
+                cancellationToken);
+            if (!metaRead.Seal.Signature.EquivalentTo(metaLease.Signature))
+            {
+                throw new IndexWorkerContractException(
+                    "changed_during_read",
+                    "The ordinary YAML meta identity changed after its single content pass.");
+            }
+
+            sourceSession = StableReader.LockedSourceTextSession.Open(
+                new StableReader.LockedSourceTextRequest(
+                    physicalPath,
+                    record.SourceFingerprint!.Length,
+                    ExpectedSha256: null,
+                    ForceWeakIdentity: false,
+                    Probe: null),
+                cancellationToken);
+            var prefix = sourceSession.ReadPrefix(
+                YamlProvider.DocumentRangeV4UnityYamlPrefixClassifier.MaximumPrefixProbeBytes);
+            var route = v4Executor.SelectRoute(
+                record.LogicalPath,
+                sourceSession.InitialIdentity,
+                metaLease.Signature,
+                settings,
+                prefix);
+            var edges = parsed.Identity.ExternalObjects.Select(value =>
+                new StableReader.MetaExternalObjectEdge(
+                    parsed.Identity.Guid,
+                    value.TargetGuid,
+                    "meta_external_object",
+                    value.TargetFileId,
+                    value.SerializedType,
+                    value.FirstType,
+                    value.FirstAssembly,
+                    value.FirstName,
+                    value.SourceLine,
+                    value.SourceColumn)).ToArray();
+            var preparation = new OrdinaryYamlPreparation(
+                sourceSession,
+                metaLease,
+                metaRead.Seal,
+                edges,
+                prefix,
+                route);
+            sourceSession = null;
+            metaLease = null;
+            return preparation;
+        }
+        catch (DecoderFallbackException exception)
+        {
+            throw FatalYamlFailure("invalid_utf8", record.LogicalPath, exception);
+        }
+        finally
+        {
+            sourceSession?.Dispose();
+            metaLease?.Dispose();
+        }
+    }
+
     private static Aggregator.AssetIdentityInput CreateIdentity(
         ManifestRecord record,
         StableReader.AssetIdentityNode node)
@@ -1188,17 +1351,15 @@ internal static class IndexWorkerProcess
         ManifestRecord record,
         string physicalPath,
         string projectRoot,
-        int syntheticYamlReadDelayMilliseconds,
         StableReader.AssetIdentityNode initialNode,
+        IndexWorkerV4AdmissionHandoff admissionHandoff,
         StableReader.FileSeal lockedSource,
         StableReader.FileSeal lockedMeta,
         long identityReadBytes,
-        StableReader.StableFileReader stableFileReader,
         IndexWorkerResourceGuard guard,
         IndexWorkerDocumentRangeV4Executor v4Executor,
         IndexWorkerV4ReceiptStore v4Receipts,
         string v4EngineBinaryHash,
-        IndexWorkerRuntimeMetrics metrics,
         CancellationToken cancellationToken)
     {
         var v4Route = await v4Executor.ExecuteAsync(
@@ -1214,7 +1375,8 @@ internal static class IndexWorkerProcess
                 projectRoot,
                 SessionId: request.JobId + "-" + record.Guid,
                 v4EngineBinaryHash,
-                v4Receipts.Settings),
+                v4Receipts.Settings,
+                AdmissionHandoff: admissionHandoff),
             cancellationToken).ConfigureAwait(false);
         v4Receipts.RecordDecision(record.LogicalPath, record.Guid!, v4Route);
         if (v4Route.ParallelAttemptAdmitted)
@@ -1233,7 +1395,25 @@ internal static class IndexWorkerProcess
             return;
         }
 
-        using var attemptMeasurement = new OrdinaryProviderAttemptMeasurement(metrics);
+        throw new IndexWorkerContractException(
+            "index_worker_v4_route_drift",
+            "A pre-admitted v4 source no longer satisfied the same admission decision.");
+    }
+
+    private static async Task PublishOrdinaryYamlFactsAsync(
+        Aggregator.SingleWriterFactAggregator aggregator,
+        Aggregator.FactBatchLimits aggregatorLimits,
+        IndexWorkerRequest request,
+        ManifestRecord record,
+        string physicalPath,
+        int syntheticYamlReadDelayMilliseconds,
+        OrdinaryYamlPreparation preparation,
+        IndexWorkerRuntimeMetrics metrics,
+        CancellationToken cancellationToken)
+    {
+        using var attemptMeasurement = new OrdinaryProviderAttemptMeasurement(
+            metrics,
+            preparation.SourceSession.ReadMicroseconds);
         using var fileCancellation = CancellationTokenSource.CreateLinkedTokenSource(
             cancellationToken);
         if (request.Limits.YamlFileTimeoutMilliseconds != 0)
@@ -1244,15 +1424,19 @@ internal static class IndexWorkerProcess
         var fileToken = fileCancellation.Token;
         var stopwatch = Stopwatch.StartNew();
         var diagnosticCount = 0;
-        HashingReadStream? hashingProgress = null;
         var providerLimits = new YamlProvider.FactBatchLimits(
             request.Limits.MaximumFactCountPerBatch,
             request.Limits.MaximumFactBytesPerBatch);
         var bridge = new Aggregator.ProviderAttemptAggregatorBridge(
             aggregator,
             aggregatorLimits,
-            cancellationToken);
-        YamlProvider.FileCompleted? deferredCompletion = null;
+            fileToken);
+        YamlProvider.ProviderFileMessage? deferredTerminal = null;
+        Aggregator.AssetIdentityInput? finalizedIdentity = null;
+        var identityPublished = false;
+        var metaFactsPublished = false;
+        var attemptId = request.JobId + "-yaml-" + record.Guid;
+
         void PublishBridge(
             YamlProvider.ProviderFileMessage message,
             Aggregator.ProviderAttemptEvidence? evidence = null)
@@ -1264,8 +1448,24 @@ internal static class IndexWorkerProcess
         {
             return new Aggregator.ProviderAttemptEvidence(
                 stopwatch.ElapsedMilliseconds,
-                hashingProgress?.BytesRead ?? 0,
+                preparation.SourceSession.BytesRead,
                 diagnosticCount);
+        }
+
+        void PublishTimeoutFailure(YamlProvider.FileFailed timeout)
+        {
+            attemptMeasurement.MeasureBridgePublication(() =>
+                aggregator.PublishAsync(
+                    new Aggregator.ProviderFileFailed(
+                        timeout.AttemptId,
+                        timeout.SourcePath,
+                        timeout.FailureCode,
+                        timeout.FailureMessage,
+                        timeout.Cancelled,
+                        bridge.BatchCount,
+                        bridge.FactCount,
+                        Evidence()),
+                    cancellationToken).AsTask().GetAwaiter().GetResult());
         }
 
         bool IsLocalTimeout()
@@ -1277,57 +1477,90 @@ internal static class IndexWorkerProcess
 
         void Accept(YamlProvider.ProviderFileMessage message)
         {
-            if (message is YamlProvider.FileCompleted completed)
+            if (message is YamlProvider.FileCompleted or YamlProvider.FileFailed)
             {
-                deferredCompletion = completed;
-                return;
-            }
+                if (deferredTerminal != null)
+                {
+                    throw new IndexWorkerContractException(
+                        "provider_duplicate_terminal",
+                        "Unity YAML Provider emitted more than one terminal message.");
+                }
 
-            if (message is YamlProvider.FileFailed failed)
-            {
-                var translated = IsLocalTimeout() && failed.Cancelled
-                    ? failed with
-                    {
-                        FailureCode = "file_timeout",
-                        FailureMessage = "Unity YAML file exceeded its configured parsing deadline."
-                    }
-                    : failed;
-                PublishBridge(translated, Evidence());
+                deferredTerminal = message is YamlProvider.FileFailed failed &&
+                    IsLocalTimeout() && failed.Cancelled
+                        ? failed with
+                        {
+                            FailureCode = "file_timeout",
+                            FailureMessage =
+                                "Unity YAML file exceeded its configured parsing deadline."
+                        }
+                        : message;
                 return;
             }
 
             PublishBridge(message);
         }
 
-        var attemptId = request.JobId + "-yaml-" + record.Guid;
-        using var stream = new FileStream(
-            physicalPath,
-            FileMode.Open,
-            FileAccess.Read,
-            FileShare.ReadWrite | FileShare.Delete,
-            64 * 1024,
-            FileOptions.SequentialScan);
-        RejectNonUtf8Bom(stream);
-        using var hashingStream = new HashingReadStream(stream);
-        using var readMeasurement = new OrdinaryProviderReadMeasurement(hashingStream, metrics);
-        hashingProgress = hashingStream;
-        using var reader = new StreamReader(
-            hashingStream,
-            new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true),
-            detectEncodingFromByteOrderMarks: true,
-            bufferSize: 64 * 1024,
-            leaveOpen: true);
-        TextReader providerReader = syntheticYamlReadDelayMilliseconds == 0
-            ? reader
-            : new SyntheticDelayedTextReader(
-                reader,
-                syntheticYamlReadDelayMilliseconds,
-                fileToken);
+        async Task FinalizeIdentityAndMetaAsync(CancellationToken finalizationToken)
+        {
+            finalizationToken.ThrowIfCancellationRequested();
+            finalizedIdentity ??= CompleteOrdinaryIdentity(
+                record,
+                physicalPath,
+                preparation,
+                finalizationToken);
+            finalizationToken.ThrowIfCancellationRequested();
+            if (!identityPublished)
+            {
+                await aggregator.PublishAsync(
+                    new Aggregator.AssetIdentityFinalized(finalizedIdentity!),
+                    finalizationToken).ConfigureAwait(false);
+                identityPublished = true;
+            }
+
+            finalizationToken.ThrowIfCancellationRequested();
+            if (!metaFactsPublished && preparation.ExternalObjectEdges.Count != 0)
+            {
+                metrics.RecordProviderAttempt();
+                await PublishMetaFactsAsync(
+                    aggregator,
+                    aggregatorLimits,
+                    request.JobId,
+                    record,
+                    preparation.ExternalObjectEdges,
+                    cancellationToken).ConfigureAwait(false);
+                metaFactsPublished = true;
+            }
+            finalizationToken.ThrowIfCancellationRequested();
+        }
+
+        async Task HandleLocalTimeoutAsync()
+        {
+            var timeout = new YamlProvider.FileFailed(
+                attemptId,
+                record.LogicalPath,
+                "file_timeout",
+                "Unity YAML file exceeded its configured parsing deadline.",
+                Cancelled: true,
+                bridge.BatchCount,
+                bridge.FactCount);
+            if (IsAllowedSceneTimeout(record.LogicalPath, timeout.FailureCode))
+            {
+                await FinalizeIdentityAndMetaAsync(cancellationToken).ConfigureAwait(false);
+                PublishTimeoutFailure(timeout);
+                return;
+            }
+
+            PublishTimeoutFailure(timeout);
+            throw FatalYamlFailure(timeout.FailureCode, record.LogicalPath);
+        }
+
+        var reader = preparation.SourceSession.OpenReaderAfterPrefix();
         YamlProvider.UnityYamlProviderRunResult run;
         try
         {
             run = new YamlProvider.UnityYamlReferenceProvider().Execute(
-                providerReader,
+                reader,
                 attemptId,
                 record.LogicalPath,
                 record.Guid!,
@@ -1336,122 +1569,141 @@ internal static class IndexWorkerProcess
                 _ => diagnosticCount++,
                 fileToken);
         }
+        catch (OperationCanceledException) when (IsLocalTimeout())
+        {
+            await HandleLocalTimeoutAsync().ConfigureAwait(false);
+            return;
+        }
         catch (DecoderFallbackException exception)
         {
-            if (!bridge.IsTerminal)
-            {
-                PublishBridge(new YamlProvider.FileFailed(
-                    attemptId,
-                    record.LogicalPath,
-                    "invalid_utf8",
-                    exception.Message,
-                    Cancelled: false,
-                    bridge.BatchCount,
-                    bridge.FactCount), Evidence());
-            }
-
+            PublishBridge(new YamlProvider.FileFailed(
+                attemptId,
+                record.LogicalPath,
+                "invalid_utf8",
+                exception.Message,
+                Cancelled: false,
+                bridge.BatchCount,
+                bridge.FactCount), Evidence());
             throw FatalYamlFailure("invalid_utf8", record.LogicalPath, exception);
         }
 
         if (!run.Success)
         {
-            if (!bridge.IsTerminal)
-            {
-                throw new IndexWorkerContractException(
-                    "provider_terminal_missing",
-                    "Unity YAML Provider failed without a terminal bridge message.");
-            }
-
             var failureCode = IsLocalTimeout()
                 ? "file_timeout"
                 : run.FailureCode ?? "provider_failure";
-            if (IsAllowedSceneTimeout(record.LogicalPath, failureCode))
+            var failed = deferredTerminal as YamlProvider.FileFailed ??
+                throw new IndexWorkerContractException(
+                    "provider_terminal_missing",
+                    "Unity YAML Provider failed without a deferred failure terminal.");
+            if (!string.Equals(failed.FailureCode, failureCode, StringComparison.Ordinal))
             {
+                failed = failed with
+                {
+                    FailureCode = failureCode,
+                    FailureMessage = failureCode == "file_timeout"
+                        ? "Unity YAML file exceeded its configured parsing deadline."
+                        : failed.FailureMessage
+                };
+            }
+
+            if (IsLocalTimeout())
+            {
+                await HandleLocalTimeoutAsync().ConfigureAwait(false);
                 return;
             }
 
+            if (IsAllowedSceneTimeout(record.LogicalPath, failureCode))
+            {
+                await FinalizeIdentityAndMetaAsync(cancellationToken).ConfigureAwait(false);
+                PublishTimeoutFailure(failed);
+                return;
+            }
+
+            PublishBridge(failed, Evidence());
             throw FatalYamlFailure(failureCode, record.LogicalPath);
         }
 
-        var completion = deferredCompletion ?? throw new IndexWorkerContractException(
-            "provider_completion_missing",
-            "Unity YAML Provider succeeded without a deferred completion terminal.");
-        string? stabilityFailureCode = null;
-        string? stabilityFailureMessage = null;
+        var completion = deferredTerminal as YamlProvider.FileCompleted ??
+            throw new IndexWorkerContractException(
+                "provider_completion_missing",
+                "Unity YAML Provider succeeded without a deferred completion terminal.");
         try
         {
-            fileToken.ThrowIfCancellationRequested();
-            reader.ReadToEnd();
-            fileToken.ThrowIfCancellationRequested();
-            var sourceSha256 = hashingStream.CompleteSha256();
-            var metaRead = await stableFileReader.ReadAsync(
-                physicalPath + ".meta",
-                new StableReader.StableReadRequest(
-                    CaptureContent: false,
-                    ForceWeakIdentity: false,
-                    QuietWindowMilliseconds: 1,
-                    MaximumCapturedBytes: 0,
-                    Probe: null),
-                fileToken).ConfigureAwait(false);
-            metrics.RecordStableReaderMeta(metaRead);
-            fileToken.ThrowIfCancellationRequested();
-            ValidateFingerprint(physicalPath, record.SourceFingerprint!, "source");
-            ValidateFingerprint(physicalPath + ".meta", record.MetaFingerprint!, "meta");
-            if (hashingStream.BytesRead != record.SourceFingerprint!.Length ||
-                !string.Equals(sourceSha256, initialNode.SourceSha256, StringComparison.Ordinal) ||
-                !metaRead.Success || metaRead.Seal == null ||
-                !string.Equals(
-                    metaRead.Seal.Sha256,
-                    initialNode.MetaSha256,
-                    StringComparison.Ordinal))
+            if (syntheticYamlReadDelayMilliseconds != 0)
             {
-                stabilityFailureCode = "changed_during_read";
-                stabilityFailureMessage =
-                    "Source/meta hashes changed while the Provider was reading.";
+                await Task.Delay(
+                    syntheticYamlReadDelayMilliseconds,
+                    fileToken).ConfigureAwait(false);
             }
-        }
-        catch (DecoderFallbackException exception)
-        {
-            stabilityFailureCode = "invalid_utf8";
-            stabilityFailureMessage = exception.Message;
-        }
-        catch (IndexWorkerContractException exception)
-        {
-            stabilityFailureCode = "changed_during_read";
-            stabilityFailureMessage = exception.Message;
+
+            await FinalizeIdentityAndMetaAsync(fileToken).ConfigureAwait(false);
+            fileToken.ThrowIfCancellationRequested();
+            PublishBridge(completion, Evidence());
         }
         catch (OperationCanceledException) when (IsLocalTimeout())
         {
-            stabilityFailureCode = "file_timeout";
-            stabilityFailureMessage =
-                "Unity YAML file exceeded its configured parsing deadline.";
+            await HandleLocalTimeoutAsync().ConfigureAwait(false);
         }
-        catch (IOException exception)
+        catch (IndexWorkerContractException) when (IsLocalTimeout())
         {
-            stabilityFailureCode = "io_error";
-            stabilityFailureMessage = exception.Message;
+            await HandleLocalTimeoutAsync().ConfigureAwait(false);
+        }
+    }
+
+    private static Aggregator.AssetIdentityInput CompleteOrdinaryIdentity(
+        ManifestRecord record,
+        string physicalPath,
+        OrdinaryYamlPreparation preparation,
+        CancellationToken cancellationToken)
+    {
+        var completion = preparation.SourceSession.Complete(cancellationToken);
+        if (!completion.Success || completion.Seal == null || completion.Sha256 == null)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            throw new IndexWorkerContractException(
+                "unity_yaml_" + completion.Outcome,
+                completion.Message ??
+                    "Unity YAML source did not complete its locked single-stream read.");
         }
 
-        if (stabilityFailureCode == null)
+        try
         {
-            PublishBridge(completion, Evidence());
-            return;
+            cancellationToken.ThrowIfCancellationRequested();
+            var metaIdentity = preparation.MetaLease.Validate(cancellationToken);
+            var sourceFingerprint = record.SourceFingerprint!;
+            ValidateFingerprint(physicalPath, sourceFingerprint, "source");
+            ValidateFingerprint(physicalPath + ".meta", record.MetaFingerprint!, "meta");
+            if (!preparation.MetaSeal.Signature.EquivalentTo(metaIdentity) ||
+                completion.BytesRead != sourceFingerprint.Length ||
+                completion.Seal.Length != sourceFingerprint.Length ||
+                !string.Equals(
+                    completion.Seal.Sha256,
+                    completion.Sha256,
+                    StringComparison.Ordinal))
+            {
+                throw new IndexWorkerContractException(
+                    "changed_during_read",
+                    "Source/meta identity or length changed during the ordinary YAML attempt.");
+            }
+            cancellationToken.ThrowIfCancellationRequested();
+        }
+        catch (StableReader.StableReaderException exception)
+        {
+            throw FatalYamlFailure(exception.Code, record.LogicalPath, exception);
         }
 
-        PublishBridge(new YamlProvider.FileFailed(
-            completion.AttemptId,
-            completion.SourcePath,
-            stabilityFailureCode,
-            stabilityFailureMessage ?? "Unity YAML attempt failed during final validation.",
-            Cancelled: string.Equals(stabilityFailureCode, "file_timeout", StringComparison.Ordinal),
-            completion.BatchCount,
-            completion.FactCount), Evidence());
-        if (IsAllowedSceneTimeout(record.LogicalPath, stabilityFailureCode))
-        {
-            return;
-        }
-
-        throw FatalYamlFailure(stabilityFailureCode, record.LogicalPath);
+        return new Aggregator.AssetIdentityInput(
+            record.Guid!,
+            record.LogicalPath,
+            record.ResourceClass,
+            Aggregator.AssetNodeKind.Structured,
+            Aggregator.OutgoingCoverageKind.Structured,
+            preparation.MetaSeal.Sha256,
+            completion.Sha256,
+            Aggregator.SourceEvidenceKinds.ContentSha256V1,
+            completion.Sha256,
+            completion.BytesRead);
     }
 
     private static Task PublishDocumentRangeV4FactsAsync(
@@ -1713,179 +1965,65 @@ internal static class IndexWorkerProcess
             .ToLowerInvariant();
     }
 
-    private static void RejectNonUtf8Bom(FileStream stream)
+    private sealed class OrdinaryYamlPreparation : IDisposable
     {
-        Span<byte> prefix = stackalloc byte[4];
-        var read = stream.Read(prefix);
-        stream.Position = 0;
-        var utf16 = read >= 2 &&
-            ((prefix[0] == 0xff && prefix[1] == 0xfe) ||
-             (prefix[0] == 0xfe && prefix[1] == 0xff));
-        var utf32 = read >= 4 &&
-            ((prefix[0] == 0x00 && prefix[1] == 0x00 && prefix[2] == 0xfe && prefix[3] == 0xff) ||
-             (prefix[0] == 0xff && prefix[1] == 0xfe && prefix[2] == 0x00 && prefix[3] == 0x00));
-        if (utf16 || utf32)
-        {
-            throw new IndexWorkerContractException(
-                "invalid_utf8",
-                "Unity YAML sources must use strict UTF-8.");
-        }
-    }
+        private bool disposed;
 
-    private sealed class HashingReadStream : Stream
-    {
-        private readonly Stream inner;
-        private readonly IncrementalHash hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        private long readStopwatchTicks;
-        private bool completed;
-
-        public HashingReadStream(Stream inner)
+        public OrdinaryYamlPreparation(
+            StableReader.LockedSourceTextSession sourceSession,
+            StableReader.StrongFileIdentityLease metaLease,
+            StableReader.FileSeal metaSeal,
+            IReadOnlyList<StableReader.MetaExternalObjectEdge> externalObjectEdges,
+            ReadOnlyMemory<byte> prefix,
+            IndexWorkerV4RouteResult route)
         {
-            this.inner = inner ?? throw new ArgumentNullException(nameof(inner));
+            SourceSession = sourceSession ?? throw new ArgumentNullException(nameof(sourceSession));
+            MetaLease = metaLease ?? throw new ArgumentNullException(nameof(metaLease));
+            MetaSeal = metaSeal ?? throw new ArgumentNullException(nameof(metaSeal));
+            ExternalObjectEdges = externalObjectEdges ??
+                throw new ArgumentNullException(nameof(externalObjectEdges));
+            Prefix = prefix;
+            Route = route ?? throw new ArgumentNullException(nameof(route));
         }
 
-        public long BytesRead { get; private set; }
+        public StableReader.LockedSourceTextSession SourceSession { get; }
 
-        public long ReadMicroseconds => checked(
-            readStopwatchTicks * 1_000_000L / Stopwatch.Frequency);
+        public StableReader.StrongFileIdentityLease MetaLease { get; }
 
-        public override bool CanRead => inner.CanRead;
+        public StableReader.FileSeal MetaSeal { get; }
 
-        public override bool CanSeek => false;
+        public string MetaSha256 => MetaSeal.Sha256;
 
-        public override bool CanWrite => false;
+        public IReadOnlyList<StableReader.MetaExternalObjectEdge> ExternalObjectEdges { get; }
 
-        public override long Length => inner.Length;
+        public ReadOnlyMemory<byte> Prefix { get; }
 
-        public override long Position
+        public IndexWorkerV4RouteResult Route { get; }
+
+        public void Dispose()
         {
-            get => inner.Position;
-            set => throw new NotSupportedException();
-        }
-
-        public string CompleteSha256()
-        {
-            if (completed)
+            if (disposed)
             {
-                throw new InvalidOperationException("Provider source hash is already complete.");
+                return;
             }
 
-            completed = true;
-            return Convert.ToHexString(hash.GetHashAndReset()).ToLowerInvariant();
-        }
-
-        public override int Read(byte[] buffer, int offset, int count)
-        {
-            var started = Stopwatch.GetTimestamp();
-            int read;
-            try
-            {
-                read = inner.Read(buffer, offset, count);
-            }
-            finally
-            {
-                readStopwatchTicks = checked(
-                    readStopwatchTicks + Stopwatch.GetTimestamp() - started);
-            }
-
-            Append(buffer.AsSpan(offset, read));
-            return read;
-        }
-
-        public override int Read(Span<byte> buffer)
-        {
-            var started = Stopwatch.GetTimestamp();
-            int read;
-            try
-            {
-                read = inner.Read(buffer);
-            }
-            finally
-            {
-                readStopwatchTicks = checked(
-                    readStopwatchTicks + Stopwatch.GetTimestamp() - started);
-            }
-
-            Append(buffer[..read]);
-            return read;
-        }
-
-        public override async ValueTask<int> ReadAsync(
-            Memory<byte> buffer,
-            CancellationToken cancellationToken = default)
-        {
-            var started = Stopwatch.GetTimestamp();
-            int read;
-            try
-            {
-                read = await inner.ReadAsync(buffer, cancellationToken).ConfigureAwait(false);
-            }
-            finally
-            {
-                readStopwatchTicks = checked(
-                    readStopwatchTicks + Stopwatch.GetTimestamp() - started);
-            }
-
-            Append(buffer.Span[..read]);
-            return read;
-        }
-
-        public override void Flush()
-        {
-            throw new NotSupportedException();
-        }
-
-        public override long Seek(long offset, SeekOrigin origin)
-        {
-            throw new NotSupportedException();
-        }
-
-        public override void SetLength(long value)
-        {
-            throw new NotSupportedException();
-        }
-
-        public override void Write(byte[] buffer, int offset, int count)
-        {
-            throw new NotSupportedException();
-        }
-
-        protected override void Dispose(bool disposing)
-        {
-            if (disposing)
-            {
-                hash.Dispose();
-            }
-
-            base.Dispose(disposing);
-        }
-
-        private void Append(ReadOnlySpan<byte> bytes)
-        {
-            if (completed)
-            {
-                throw new InvalidOperationException("Cannot read after Provider source hash completion.");
-            }
-
-            if (!bytes.IsEmpty)
-            {
-                hash.AppendData(bytes);
-                BytesRead = checked(BytesRead + bytes.Length);
-            }
+            disposed = true;
+            SourceSession.Dispose();
+            MetaLease.Dispose();
         }
     }
 
     private sealed class OrdinaryProviderReadMeasurement : IDisposable
     {
-        private readonly HashingReadStream stream;
+        private readonly StableReader.LockedSourceTextSession session;
         private readonly IndexWorkerRuntimeMetrics metrics;
         private bool disposed;
 
         public OrdinaryProviderReadMeasurement(
-            HashingReadStream stream,
+            StableReader.LockedSourceTextSession session,
             IndexWorkerRuntimeMetrics metrics)
         {
-            this.stream = stream;
+            this.session = session;
             this.metrics = metrics;
         }
 
@@ -1898,20 +2036,26 @@ internal static class IndexWorkerProcess
 
             disposed = true;
             metrics.RecordOrdinaryProviderSourceRead(
-                stream.BytesRead,
-                stream.ReadMicroseconds);
+                session.BytesRead,
+                session.ReadMicroseconds);
         }
     }
 
     private sealed class OrdinaryProviderAttemptMeasurement : IDisposable
     {
         private readonly IndexWorkerRuntimeMetrics metrics;
+        private readonly long priorExecutionMicroseconds;
         private readonly long started = Stopwatch.GetTimestamp();
         private bool disposed;
 
-        public OrdinaryProviderAttemptMeasurement(IndexWorkerRuntimeMetrics metrics)
+        public OrdinaryProviderAttemptMeasurement(
+            IndexWorkerRuntimeMetrics metrics,
+            long priorExecutionMicroseconds)
         {
             this.metrics = metrics ?? throw new ArgumentNullException(nameof(metrics));
+            this.priorExecutionMicroseconds = priorExecutionMicroseconds >= 0
+                ? priorExecutionMicroseconds
+                : throw new ArgumentOutOfRangeException(nameof(priorExecutionMicroseconds));
             metrics.RecordOrdinaryProviderAttemptStarted();
         }
 
@@ -1939,66 +2083,14 @@ internal static class IndexWorkerProcess
 
             disposed = true;
             metrics.RecordOrdinaryProviderExecution(
-                ElapsedMicroseconds(Stopwatch.GetTimestamp() - started));
+                checked(
+                    priorExecutionMicroseconds +
+                    ElapsedMicroseconds(Stopwatch.GetTimestamp() - started)));
         }
 
         private static long ElapsedMicroseconds(long stopwatchTicks)
         {
             return checked(stopwatchTicks * 1_000_000L / Stopwatch.Frequency);
-        }
-    }
-
-    private sealed class SyntheticDelayedTextReader : TextReader
-    {
-        private readonly TextReader inner;
-        private readonly int delayMilliseconds;
-        private readonly CancellationToken cancellationToken;
-        private int delayApplied;
-
-        public SyntheticDelayedTextReader(
-            TextReader inner,
-            int delayMilliseconds,
-            CancellationToken cancellationToken)
-        {
-            this.inner = inner ?? throw new ArgumentNullException(nameof(inner));
-            this.delayMilliseconds = delayMilliseconds > 0
-                ? delayMilliseconds
-                : throw new ArgumentOutOfRangeException(nameof(delayMilliseconds));
-            this.cancellationToken = cancellationToken;
-        }
-
-        public override int Peek()
-        {
-            DelayOnce();
-            return inner.Peek();
-        }
-
-        public override int Read()
-        {
-            DelayOnce();
-            return inner.Read();
-        }
-
-        public override int Read(char[] buffer, int index, int count)
-        {
-            DelayOnce();
-            return inner.Read(buffer, index, count);
-        }
-
-        public override int Read(Span<char> buffer)
-        {
-            DelayOnce();
-            return inner.Read(buffer);
-        }
-
-        private void DelayOnce()
-        {
-            if (Interlocked.Exchange(ref delayApplied, 1) == 0)
-            {
-                Task.Delay(delayMilliseconds, cancellationToken)
-                    .GetAwaiter()
-                    .GetResult();
-            }
         }
     }
 

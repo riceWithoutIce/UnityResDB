@@ -203,6 +203,61 @@ internal sealed record AssetIdentityInput
     public long SourceLength { get; }
 }
 
+internal sealed record ProvisionalAssetIdentityInput
+{
+    public ProvisionalAssetIdentityInput(
+        string guid,
+        string sourcePath,
+        string resourceClass,
+        AssetNodeKind nodeKind,
+        OutgoingCoverageKind outgoingCoverage,
+        string metaSha256,
+        long sourceLength)
+    {
+        Guid = AggregatorValue.RequireGuid(guid, nameof(guid));
+        if (AggregatorValue.IsKnownBuiltInGuid(Guid))
+        {
+            throw new AggregatorContractException(
+                "builtin_asset_identity",
+                "A known Unity built-in GUID cannot become a project asset identity.");
+        }
+
+        SourcePath = AggregatorValue.RequireLogicalPath(sourcePath, nameof(sourcePath));
+        ArgumentException.ThrowIfNullOrWhiteSpace(resourceClass);
+        if (nodeKind != AssetNodeKind.Structured ||
+            outgoingCoverage != OutgoingCoverageKind.Structured)
+        {
+            throw new AggregatorContractException(
+                "provisional_identity_kind_invalid",
+                "Only structured Provider identities may be provisional.");
+        }
+
+        ResourceClass = resourceClass;
+        NodeKind = nodeKind;
+        OutgoingCoverage = outgoingCoverage;
+        MetaSha256 = AggregatorValue.RequireSha256(metaSha256, nameof(metaSha256));
+        SourceLength = sourceLength >= 0
+            ? sourceLength
+            : throw new AggregatorContractException(
+                "source_evidence_length_invalid",
+                "Source Evidence length must be non-negative.");
+    }
+
+    public string Guid { get; }
+
+    public string SourcePath { get; }
+
+    public string ResourceClass { get; }
+
+    public AssetNodeKind NodeKind { get; }
+
+    public OutgoingCoverageKind OutgoingCoverage { get; }
+
+    public string MetaSha256 { get; }
+
+    public long SourceLength { get; }
+}
+
 internal sealed record BaselineGenerationInput
 {
     public BaselineGenerationInput(string databasePath, string logicalContentSha256)
@@ -376,6 +431,12 @@ internal sealed record FactBatchInput(
 internal abstract record AggregatorMessage;
 
 internal sealed record AssetIdentityAccepted(AssetIdentityInput Identity)
+    : AggregatorMessage;
+
+internal sealed record ProvisionalAssetIdentityAccepted(ProvisionalAssetIdentityInput Identity)
+    : AggregatorMessage;
+
+internal sealed record AssetIdentityFinalized(AssetIdentityInput Identity)
     : AggregatorMessage;
 
 internal sealed record TargetCatalogBatchAccepted(TargetCatalogBatchInput Batch)

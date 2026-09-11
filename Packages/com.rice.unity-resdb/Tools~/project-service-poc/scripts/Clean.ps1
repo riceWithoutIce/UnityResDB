@@ -1,25 +1,25 @@
-[CmdletBinding(SupportsShouldProcess = $true, ConfirmImpact = 'High')]
+[CmdletBinding()]
 param(
-    [string] $ProjectRoot,
-    [switch] $IncludeReports
+    [string] $ValidationRoot,
+    [ValidatePattern('^[a-z0-9][a-z0-9-]{0,63}$')]
+    [string] $Suite = 'project-service',
+    [Parameter(Mandatory = $true)]
+    [ValidatePattern('^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$')]
+    [string] $RunId
 )
 
 . (Join-Path $PSScriptRoot 'ProjectService.Common.ps1')
-if (-not [string]::IsNullOrWhiteSpace($ProjectRoot)) {
-    Set-ProjectServiceProject -ProjectRoot $ProjectRoot
+$resolveArguments = @{ RepositoryRoot = $script:ProjectServiceRepositoryRoot }
+if ($PSBoundParameters.ContainsKey('ValidationRoot')) {
+    $resolveArguments.ValidationRoot = $ValidationRoot
 }
-
-$layout = Get-ProjectServiceLayout
-$targets = @($layout.PocRoot)
-if ($IncludeReports) {
-    $targets += $layout.ReportsRoot
-}
-
-foreach ($target in $targets) {
-    $safeTarget = Assert-ProjectServiceOwnedPath -Path $target -AllowRoot
-    if ($PSCmdlet.ShouldProcess($safeTarget, 'Remove Project Service POC data')) {
-        Remove-ProjectServiceOwnedDirectory -Path $safeTarget
-    }
-}
-
-Write-Host 'Removed only selected Project Service POC roots below project Library/ResDB.'
+$resolution = Resolve-ValidationWorkspaceRoot @resolveArguments
+$rootState = Initialize-ValidationWorkspaceRoot -Resolution $resolution
+$runPath = Join-Path (Join-Path $rootState.RunsRoot $Suite) $RunId
+Remove-ValidationWorkspaceRun `
+    -RootState $rootState `
+    -RunPath $runPath `
+    -Suite $Suite `
+    -RunId $RunId `
+    -AllowAbandoned
+Write-Host 'Owned abandoned validation run removed.'

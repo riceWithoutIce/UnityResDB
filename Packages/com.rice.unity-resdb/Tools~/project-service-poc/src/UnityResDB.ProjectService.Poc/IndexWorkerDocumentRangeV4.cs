@@ -15,6 +15,7 @@ internal static class IndexWorkerV4RoutingCodes
     public const string ModeOff = "parallel_mode_off";
     public const string ModeManualOnly = "parallel_mode_manual_only";
     public const string ParallelCompleted = "parallel_completed";
+    public const string RouteDrift = "index_worker_v4_route_drift";
     public const string AggregatorCommitFailed = "parallel_aggregator_commit_failed";
     public const string ReceiptWriteFailed = "index_worker_v4_receipt_write_failed";
 }
@@ -91,6 +92,13 @@ internal sealed record IndexWorkerV4PinnedSettings(
     }
 }
 
+internal sealed record IndexWorkerV4AdmissionHandoff(
+    StableReader.FileSignature SourceIdentity,
+    StableReader.FileSignature MetaIdentity,
+    ReadOnlyMemory<byte> Prefix,
+    YamlProvider.DocumentRangeV4AdmissionReceipt Receipt,
+    YamlProvider.DocumentRangeV4AdmissionTicket Ticket);
+
 internal sealed record IndexWorkerV4ExecutionRequest(
     string JobId,
     string LogicalPath,
@@ -105,7 +113,9 @@ internal sealed record IndexWorkerV4ExecutionRequest(
     string EngineBinaryHash,
     IndexWorkerV4PinnedSettings Settings,
     YamlProvider.IDocumentRangeV4CapacityResourceProbe? ResourceProbe = null,
-    YamlProvider.DocumentRangeV4CapacityFaultInjection? CapacityFault = null);
+    YamlProvider.DocumentRangeV4CapacityFaultInjection? CapacityFault = null,
+    IndexWorkerV4AdmissionHandoff? AdmissionHandoff = null,
+    ReadOnlyMemory<byte> AdmissionPrefix = default);
 
 internal sealed record IndexWorkerV4RouteResult(
     bool OrdinaryRouteSelected,
@@ -119,7 +129,8 @@ internal sealed record IndexWorkerV4RouteResult(
     long V4LogicalSourceReadBytes,
     YamlProvider.DocumentRangeV4AdmissionReceipt? Admission,
     YamlProvider.DocumentRangeV4PlanningReceipt? Planning,
-    YamlProvider.DocumentRangeV4IntegrityReductionResult? Execution)
+    YamlProvider.DocumentRangeV4IntegrityReductionResult? Execution,
+    IndexWorkerV4AdmissionHandoff? AdmissionHandoff = null)
 {
     public int ParserFallbackCount => 0;
 }
@@ -131,6 +142,65 @@ internal sealed class IndexWorkerDocumentRangeV4Executor
     public IndexWorkerDocumentRangeV4Executor(SemaphoreSlim sessionGate)
     {
         this.sessionGate = sessionGate ?? throw new ArgumentNullException(nameof(sessionGate));
+    }
+
+    public IndexWorkerV4RouteResult SelectRoute(
+        string logicalPath,
+        StableReader.FileSignature sourceIdentity,
+        StableReader.FileSignature metaIdentity,
+        IndexWorkerV4PinnedSettings settings,
+        ReadOnlyMemory<byte> prefix)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(logicalPath);
+        ArgumentNullException.ThrowIfNull(sourceIdentity);
+        ArgumentNullException.ThrowIfNull(metaIdentity);
+        ArgumentNullException.ThrowIfNull(settings);
+        settings.Validate();
+        if (settings.Mode == IndexWorkerAttemptSettingsHandoff.OffMode)
+        {
+            return Ordinary(IndexWorkerV4RoutingCodes.ModeOff);
+        }
+        if (settings.Mode == IndexWorkerAttemptSettingsHandoff.ManualOnlyMode)
+        {
+            return Ordinary(IndexWorkerV4RoutingCodes.ModeManualOnly);
+        }
+
+        var identityAdmission = new YamlProvider.DocumentRangeV4SourceMetaIdentityAdmission(
+            sourceIdentity.Strength == StableReader.FileIdentityStrength.Strong &&
+                !sourceIdentity.DeletePending,
+            metaIdentity.Strength == StableReader.FileIdentityStrength.Strong &&
+                !metaIdentity.DeletePending,
+            sourceIdentity.Strength == StableReader.FileIdentityStrength.Strong &&
+                metaIdentity.Strength == StableReader.FileIdentityStrength.Strong &&
+                !sourceIdentity.DeletePending && !metaIdentity.DeletePending,
+            sourceIdentity.Length);
+        var admission = YamlProvider.DocumentRangeV4AdmissionFilter.Evaluate(
+            logicalPath,
+            settings.ActiveProfile,
+            identityAdmission,
+            prefix);
+        var handoff = admission.Ticket == null
+            ? null
+            : new IndexWorkerV4AdmissionHandoff(
+                sourceIdentity,
+                metaIdentity,
+                prefix.ToArray(),
+                admission.Receipt,
+                admission.Ticket);
+        return new IndexWorkerV4RouteResult(
+            OrdinaryRouteSelected: !admission.Receipt.ParallelAttemptAdmitted,
+            admission.Receipt.ParallelAttemptAdmitted,
+            Success: false,
+            Cancelled: false,
+            admission.Receipt.ReasonCode,
+            FailureCode: null,
+            FailureMessage: null,
+            ElapsedMilliseconds: 0,
+            V4LogicalSourceReadBytes: admission.Receipt.PrefixBytesExamined,
+            admission.Receipt,
+            Planning: null,
+            Execution: null,
+            handoff);
     }
 
     public async Task<IndexWorkerV4RouteResult> ExecuteAsync(
@@ -160,36 +230,66 @@ internal sealed class IndexWorkerDocumentRangeV4Executor
         var handleIdentity = TryCaptureHandle(sourceHandle);
         var sourcePathIdentity = TryCapturePath(request.PhysicalPath);
         var metaPathIdentity = TryCapturePath(request.PhysicalPath + ".meta");
+        var handoff = request.AdmissionHandoff;
         var sourceIdentitySucceeded = handleIdentity != null &&
             sourcePathIdentity != null &&
             handleIdentity.Strength == StableReader.FileIdentityStrength.Strong &&
             handleIdentity.EquivalentTo(sourcePathIdentity) &&
             handleIdentity.EquivalentTo(request.LockedSourceIdentity) &&
+            (handoff == null ||
+                handleIdentity.EquivalentTo(handoff.SourceIdentity)) &&
             !handleIdentity.DeletePending;
         var metaIdentitySucceeded = metaPathIdentity != null &&
             metaPathIdentity.Strength == StableReader.FileIdentityStrength.Strong &&
             metaPathIdentity.EquivalentTo(request.LockedMetaIdentity) &&
+            (handoff == null ||
+                metaPathIdentity.EquivalentTo(handoff.MetaIdentity)) &&
             !metaPathIdentity.DeletePending;
         var identityAdmission = new YamlProvider.DocumentRangeV4SourceMetaIdentityAdmission(
             sourceIdentitySucceeded,
             metaIdentitySucceeded,
             sourceIdentitySucceeded && metaIdentitySucceeded,
             request.LockedSourceIdentity.Length);
-        var admission = YamlProvider.DocumentRangeV4AdmissionFilter.Evaluate(
-            request.LogicalPath,
-            request.Settings.ActiveProfile,
-            identityAdmission,
-            ReadOnlyMemory<byte>.Empty);
-        if (admission.Receipt.ReasonCode ==
-                YamlProvider.DocumentRangeV4AdmissionReasons.ClassificationRejected &&
-            admission.Receipt.PrefixClassificationReasonCode ==
-                YamlProvider.DocumentRangeV4PrefixReasons.Empty)
+        YamlProvider.DocumentRangeV4AdmissionResult admission;
+        if (handoff != null)
+        {
+            if (!sourceIdentitySucceeded || !metaIdentitySucceeded)
+            {
+                return Failed(
+                    stopwatch,
+                    handoff.Receipt,
+                    planning: null,
+                    execution: null,
+                    IndexWorkerV4RoutingCodes.RouteDrift,
+                    "The source or meta identity changed after v4 admission.",
+                    cancelled: false,
+                    handoff.Receipt.PrefixBytesExamined);
+            }
+
+            admission = new YamlProvider.DocumentRangeV4AdmissionResult(
+                handoff.Receipt,
+                handoff.Ticket);
+        }
+        else
         {
             admission = YamlProvider.DocumentRangeV4AdmissionFilter.Evaluate(
                 request.LogicalPath,
                 request.Settings.ActiveProfile,
                 identityAdmission,
-                ReadPrefix(sourceHandle, request.LockedSourceIdentity.Length));
+                ReadOnlyMemory<byte>.Empty);
+            if (admission.Receipt.ReasonCode ==
+                    YamlProvider.DocumentRangeV4AdmissionReasons.ClassificationRejected &&
+                admission.Receipt.PrefixClassificationReasonCode ==
+                    YamlProvider.DocumentRangeV4PrefixReasons.Empty)
+            {
+                admission = YamlProvider.DocumentRangeV4AdmissionFilter.Evaluate(
+                    request.LogicalPath,
+                    request.Settings.ActiveProfile,
+                    identityAdmission,
+                    request.AdmissionPrefix.IsEmpty
+                        ? ReadPrefix(sourceHandle, request.LockedSourceIdentity.Length)
+                        : request.AdmissionPrefix);
+            }
         }
 
         if (!admission.Receipt.ParallelAttemptAdmitted || admission.Ticket == null)
@@ -455,6 +555,28 @@ internal sealed class IndexWorkerDocumentRangeV4Executor
             throw new IndexWorkerContractException(
                 "index_worker_v4_request_invalid",
                 "The automatic document-range execution request is invalid.");
+        }
+
+        var handoff = request.AdmissionHandoff;
+        if (handoff != null &&
+            (handoff.SourceIdentity.Strength != StableReader.FileIdentityStrength.Strong ||
+             handoff.MetaIdentity.Strength != StableReader.FileIdentityStrength.Strong ||
+             handoff.SourceIdentity.DeletePending || handoff.MetaIdentity.DeletePending ||
+             !handoff.Receipt.ParallelAttemptAdmitted ||
+             handoff.Receipt.OrdinaryRouteSelected ||
+             !string.Equals(
+                 handoff.Ticket.ConfigurationHash,
+                 request.Settings.ActiveProfile.ConfigurationHash,
+                 StringComparison.Ordinal) ||
+             handoff.Ticket.ProfileEpoch != request.Settings.ActiveProfile.ProfileEpoch ||
+             handoff.Ticket.StableSourceLength != handoff.SourceIdentity.Length ||
+             handoff.Prefix.Length < handoff.Receipt.PrefixBytesExamined ||
+             handoff.Prefix.Length >
+                 YamlProvider.DocumentRangeV4UnityYamlPrefixClassifier.MaximumPrefixProbeBytes))
+        {
+            throw new IndexWorkerContractException(
+                "index_worker_v4_request_invalid",
+                "The source-bound v4 admission handoff is invalid.");
         }
     }
 }

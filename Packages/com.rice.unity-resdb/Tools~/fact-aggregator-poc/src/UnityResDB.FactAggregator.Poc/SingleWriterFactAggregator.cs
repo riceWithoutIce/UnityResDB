@@ -77,6 +77,7 @@ internal sealed class SingleWriterFactAggregator : IAsyncDisposable
     private readonly Action<int>? batchMessageProcessed;
     private readonly Action<int>? transactionBatchCommitted;
     private readonly Dictionary<string, AttemptState> attempts = new(StringComparer.Ordinal);
+    private readonly HashSet<string> provisionalIdentities = new(StringComparer.Ordinal);
     private readonly Process process = Process.GetCurrentProcess();
     private readonly ResourceSnapshot resourceBefore;
     private readonly Stopwatch stopwatch = Stopwatch.StartNew();
@@ -375,6 +376,35 @@ internal sealed class SingleWriterFactAggregator : IAsyncDisposable
                         "AssetIdentityAccepted requires an identity.")));
                 Interlocked.Increment(ref identityCount);
                 return;
+            case ProvisionalAssetIdentityAccepted provisional:
+                RequireCandidateCatalogOpen();
+                var pending = provisional.Identity ?? throw new AggregatorContractException(
+                    "missing_identity",
+                    "ProvisionalAssetIdentityAccepted requires an identity.");
+                if (provisionalIdentities.Contains(pending.Guid))
+                {
+                    throw new AggregatorContractException(
+                        "duplicate_provisional_identity",
+                        "A provisional Asset Identity may only be accepted once.");
+                }
+                InWriterOperation(() => database.AcceptProvisionalIdentity(pending));
+                provisionalIdentities.Add(pending.Guid);
+                Interlocked.Increment(ref identityCount);
+                return;
+            case AssetIdentityFinalized finalized:
+                RequireCandidateCatalogOpen();
+                var identity = finalized.Identity ?? throw new AggregatorContractException(
+                    "missing_identity",
+                    "AssetIdentityFinalized requires an identity.");
+                if (!provisionalIdentities.Contains(identity.Guid))
+                {
+                    throw new AggregatorContractException(
+                        "provisional_identity_missing",
+                        "Only an accepted provisional Asset Identity may be finalized.");
+                }
+                InWriterOperation(() => database.FinalizeIdentity(identity));
+                provisionalIdentities.Remove(identity.Guid);
+                return;
             case TargetCatalogBatchAccepted catalog:
                 AcceptTargetCatalogBatch(catalog);
                 return;
@@ -425,6 +455,13 @@ internal sealed class SingleWriterFactAggregator : IAsyncDisposable
     private void CompleteCandidateCatalog(CandidateCatalogCompleted message)
     {
         RequireCandidateCatalogOpen();
+        if (provisionalIdentities.Count != 0)
+        {
+            throw new AggregatorContractException(
+                "provisional_identity_incomplete",
+                "Every provisional Asset Identity must be finalized before catalog completion.");
+        }
+
         if (message.IdentityCount < 0 || message.TargetCatalogBatchCount < 0 ||
             message.TargetCatalogEntryCount < 0 || message.SerializedTargetCatalogBytes < 0)
         {

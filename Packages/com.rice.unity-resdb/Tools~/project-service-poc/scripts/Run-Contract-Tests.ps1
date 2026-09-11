@@ -1,130 +1,236 @@
 [CmdletBinding()]
 param(
     [string] $ProjectRoot,
+    [string] $ValidationRoot,
     [string] $RunId,
+    [ValidateSet('all', 'focused-validation-storage-lifecycle')]
+    [string] $Selector = 'all',
     [ValidateRange(30, 1800)]
     [int] $HardTimeoutSeconds = 300
 )
 
 . (Join-Path $PSScriptRoot 'ProjectService.Common.ps1')
 if (-not [string]::IsNullOrWhiteSpace($ProjectRoot)) {
-    Set-ProjectServiceProject -ProjectRoot $ProjectRoot
+    throw 'External ProjectRoot is not accepted by the bounded validation runner.'
 }
-
 if ([string]::IsNullOrWhiteSpace($RunId)) {
     $RunId = [DateTime]::UtcNow.ToString(
         'yyyyMMddTHHmmssfffZ',
-        [System.Globalization.CultureInfo]::InvariantCulture)
+        [Globalization.CultureInfo]::InvariantCulture)
 }
-if ($RunId -notmatch '^[0-9]{8}T[0-9]{9}Z$') {
-    throw 'RunId must use yyyyMMddTHHmmssfffZ.'
-}
-
-& (Join-Path $PSScriptRoot 'Restore.ps1') -ProjectRoot $script:ProjectServiceProjectRoot
-if ($LASTEXITCODE -ne 0) {
-    throw "Restore.ps1 failed with exit code $LASTEXITCODE."
+if ($RunId -notmatch '^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$') {
+    throw 'RunId contains unsupported characters.'
 }
 
-$state = Initialize-ProjectServiceToolchain
-Remove-ProjectServiceOwnedDirectory -Path $state.Layout.RuntimeRoot
-New-Item -ItemType Directory -Force -Path $state.Layout.RuntimeRoot | Out-Null
-Invoke-ProjectServiceDotNet -Arguments @(
-    'publish',
-    $script:ProjectServiceProject,
-    '--configuration', 'Release',
-    '--runtime', 'win-x64',
-    '--self-contained', 'false',
-    '--no-restore',
-    '--output', $state.Layout.RuntimeRoot,
-    '-p:ResDBProductionRuntime=true',
-    '-p:ResDBProductionHostExecutable=true',
-    '-p:ResDBValidationHarness=true',
-    "-p:ProjectServiceArtifactsRoot=$($state.Layout.ArtifactsRoot)"
-) -ToolchainState $state
-
-$assembly = Join-Path $state.Layout.RuntimeRoot 'UnityResDB.ProjectService.Poc.dll'
-if (-not (Test-Path -LiteralPath $assembly -PathType Leaf)) {
-    throw "Project Service assembly is missing: $assembly"
+$stateArguments = @{ RunId = $RunId }
+if ($PSBoundParameters.ContainsKey('ValidationRoot')) {
+    $stateArguments.ValidationRoot = $ValidationRoot
 }
+$sourceDigest = Get-ProjectServiceValidationSourceDigest
+$lockDigests = Get-ProjectServiceValidationLockDigests
+$state = New-ProjectServiceValidationToolchain @stateArguments
+$stopwatch = [Diagnostics.Stopwatch]::StartNew()
+$status = 'success'
+$originalError = $null
+$pendingError = $null
+$completion = $null
+$logTail = 'none'
+$process = $null
+$preserveRun = $false
 
-$arguments = @(
-    ('"' + $assembly + '"'),
-    '--project-root', ('"' + $script:ProjectServiceProjectRoot + '"'),
-    '--run-id', $RunId
-)
-$stdoutPath = Assert-ProjectServiceOwnedPath -Path (
-    (Join-Path $state.Layout.LogsRoot "$RunId.stdout.log"))
-$stderrPath = Assert-ProjectServiceOwnedPath -Path (
-    (Join-Path $state.Layout.LogsRoot "$RunId.stderr.log"))
-$baseCommit = (& git -C $script:ProjectServiceRepositoryRoot rev-parse HEAD).Trim()
-if ($LASTEXITCODE -ne 0) {
-    $baseCommit = 'unknown'
-}
-$sourceStatus = @(& git -C $script:ProjectServiceRepositoryRoot status --porcelain -- (
-    'Packages/com.rice.unity-resdb/Tools~/project-service-poc'))
-$sourceState = if ($LASTEXITCODE -eq 0 -and $sourceStatus.Count -eq 0) {
-    'clean'
-} else {
-    'dirty'
-}
-
-$previousCommit = $env:PROJECT_SERVICE_RESDB_COMMIT
-$previousSourceState = $env:PROJECT_SERVICE_SOURCE_STATE
-$previousEnvironment = @{}
 try {
-    foreach ($name in $state.Environment.Keys) {
-        $previousEnvironment[$name] = [System.Environment]::GetEnvironmentVariable(
-            $name,
-            [System.EnvironmentVariableTarget]::Process)
-        [System.Environment]::SetEnvironmentVariable(
-            $name,
-            [string]$state.Environment[$name],
-            [System.EnvironmentVariableTarget]::Process)
+    Invoke-ProjectServiceLockedRestore `
+        -ToolchainState $state `
+        -ExpectedLockDigests $lockDigests
+    Assert-ProjectServiceValidationDigestsEqual `
+        -Expected $lockDigests `
+        -Actual (Get-ProjectServiceValidationLockDigests) `
+        -FailureCode 'validation_workspace_lock_drift'
+    if ((Get-ProjectServiceValidationSourceDigest) -cne $sourceDigest) {
+        throw 'validation_workspace_source_drift'
     }
-    $env:PROJECT_SERVICE_RESDB_COMMIT = $baseCommit
-    $env:PROJECT_SERVICE_SOURCE_STATE = $sourceState
-    $process = Start-Process `
-        -FilePath 'dotnet' `
-        -ArgumentList $arguments `
-        -RedirectStandardOutput $stdoutPath `
-        -RedirectStandardError $stderrPath `
-        -WindowStyle Hidden `
-        -PassThru
-    $null = $process.Handle
-} finally {
-    $env:PROJECT_SERVICE_RESDB_COMMIT = $previousCommit
-    $env:PROJECT_SERVICE_SOURCE_STATE = $previousSourceState
-    foreach ($name in $previousEnvironment.Keys) {
-        [System.Environment]::SetEnvironmentVariable(
-            $name,
-            $previousEnvironment[$name],
-            [System.EnvironmentVariableTarget]::Process)
-    }
-}
 
-$exited = $process.WaitForExit($HardTimeoutSeconds * 1000)
-if (-not $exited) {
-    $process.Kill()
+    Invoke-ProjectServiceDotNet -Arguments @(
+        'build',
+        $script:ProjectServiceProject,
+        '--configuration', 'Release',
+        '--runtime', 'win-x64',
+        '--no-restore',
+        '--no-incremental',
+        '--disable-build-servers',
+        '-maxcpucount:1',
+        '-p:BuildInParallel=false',
+        '-p:UseSharedCompilation=false',
+        '-p:ResDBValidationHarness=true',
+        "-p:ProjectServiceArtifactsRoot=$($state.Layout.ArtifactsRoot)"
+    ) -ToolchainState $state
+    Assert-ProjectServiceValidationDigestsEqual `
+        -Expected $lockDigests `
+        -Actual (Get-ProjectServiceValidationLockDigests) `
+        -FailureCode 'validation_workspace_lock_drift'
+    if ((Get-ProjectServiceValidationSourceDigest) -cne $sourceDigest) {
+        throw 'validation_workspace_source_drift'
+    }
+
+    $assembly = Join-Path $state.Layout.ArtifactsRoot (
+        'bin\UnityResDB.ProjectService.Poc\Release\net10.0\win-x64\' +
+        'UnityResDB.ProjectService.Poc.dll')
+    if (-not (Test-Path -LiteralPath $assembly -PathType Leaf)) {
+        throw 'Project Service validation assembly is missing.'
+    }
+    if ($Selector -ceq 'focused-validation-storage-lifecycle') {
+        $focusedRoot = Join-Path $state.Context.WorkRoot 'focused-validation-root'
+        $currentProcess = Get-ValidationCurrentProcessIdentity
+        $filePath = 'pwsh'
+        $arguments = @(
+            '-NoLogo',
+            '-NoProfile',
+            '-NonInteractive',
+            '-File', ('"' + (Join-Path $script:ProjectServiceToolRoot (
+                '..\common\Test-ValidationWorkspace.ps1')) + '"'),
+            '-ValidationRoot', ('"' + $focusedRoot + '"'),
+            '-RepositoryRoot', ('"' + $script:ProjectServiceRepositoryRoot + '"'),
+            '-LiveProcessId', $currentProcess.ProcessId,
+            '-LiveProcessStartUtcTicks', $currentProcess.ProcessStartUtcTicks
+        )
+    } else {
+        $syntheticProject = Join-Path $state.Context.WorkRoot 'synthetic-project'
+        $null = New-Item -ItemType Directory -Force -Path $syntheticProject
+        foreach ($directoryName in @('Assets', 'Packages', 'ProjectSettings')) {
+            $null = New-Item -ItemType Directory -Force -Path (
+                Join-Path $syntheticProject $directoryName)
+        }
+        $script:ProjectServiceProjectRoot = $syntheticProject
+        $filePath = 'dotnet'
+        $arguments = @(
+            ('"' + $assembly + '"'),
+            '--project-root', ('"' + $syntheticProject + '"'),
+            '--run-id', $RunId
+        )
+    }
+
+    $stdoutPath = Join-Path $state.Layout.LogsRoot "$RunId.stdout.log"
+    $stderrPath = Join-Path $state.Layout.LogsRoot "$RunId.stderr.log"
+    $previousEnvironment = @{}
+    try {
+        foreach ($name in $state.Environment.Keys) {
+            $previousEnvironment[$name] = [Environment]::GetEnvironmentVariable(
+                $name,
+                [EnvironmentVariableTarget]::Process)
+            [Environment]::SetEnvironmentVariable(
+                $name,
+                [string]$state.Environment[$name],
+                [EnvironmentVariableTarget]::Process)
+        }
+        $process = Start-Process `
+            -FilePath $filePath `
+            -ArgumentList $arguments `
+            -RedirectStandardOutput $stdoutPath `
+            -RedirectStandardError $stderrPath `
+            -WindowStyle Hidden `
+            -PassThru
+        $null = $process.Handle
+    } finally {
+        foreach ($name in $previousEnvironment.Keys) {
+            [Environment]::SetEnvironmentVariable(
+                $name,
+                $previousEnvironment[$name],
+                [EnvironmentVariableTarget]::Process)
+        }
+    }
+
+    $exited = $process.WaitForExit($HardTimeoutSeconds * 1000)
+    if (-not $exited) {
+        $status = 'timeout'
+        $process.Kill($true)
+        $process.WaitForExit()
+        throw "Project Service validation exceeded the $HardTimeoutSeconds-second limit."
+    }
     $process.WaitForExit()
-    throw "Project Service tests exceeded the $HardTimeoutSeconds-second liveness limit."
-}
-$process.WaitForExit()
-$process.Refresh()
-$exitCode = $process.ExitCode
-if ($null -eq $exitCode) {
-    throw 'Project Service tests exited, but the exit code was unavailable.'
-}
-
-if (Test-Path -LiteralPath $stdoutPath) {
-    Get-Content -LiteralPath $stdoutPath -Encoding UTF8 | Write-Host
-}
-if ($exitCode -ne 0) {
-    if (Test-Path -LiteralPath $stderrPath) {
-        Get-Content -LiteralPath $stderrPath -Encoding UTF8 | Write-Error
+    $process.Refresh()
+    if (Test-Path -LiteralPath $stdoutPath -PathType Leaf) {
+        Get-Content -LiteralPath $stdoutPath -Encoding UTF8 | Write-Host
     }
-    throw "Project Service tests failed with exit code $exitCode."
+    $logParts = @()
+    foreach ($path in @($stdoutPath, $stderrPath)) {
+        if (Test-Path -LiteralPath $path -PathType Leaf) {
+            $logParts += Get-Content -LiteralPath $path -Encoding UTF8 -Tail 80
+        }
+    }
+    $logTail = $logParts -join [Environment]::NewLine
+    if ($process.ExitCode -ne 0) {
+        if (Test-Path -LiteralPath $stderrPath -PathType Leaf) {
+            Get-Content -LiteralPath $stderrPath -Encoding UTF8 | Write-Error
+        }
+        throw "Project Service validation failed with exit code $($process.ExitCode)."
+    }
+    Assert-ProjectServiceValidationDigestsEqual `
+        -Expected $lockDigests `
+        -Actual (Get-ProjectServiceValidationLockDigests) `
+        -FailureCode 'validation_workspace_lock_drift'
+    if ((Get-ProjectServiceValidationSourceDigest) -cne $sourceDigest) {
+        throw 'validation_workspace_source_drift'
+    }
+} catch [System.Management.Automation.PipelineStoppedException] {
+    $status = 'cancelled'
+    $originalError = $_.Exception.Message
+    $pendingError = $_
+} catch [System.OperationCanceledException] {
+    $status = 'cancelled'
+    $originalError = $_.Exception.Message
+    $pendingError = $_
+} catch {
+    if ($status -ceq 'success') {
+        $status = 'failure'
+    }
+    $originalError = $_.Exception.Message
+    $pendingError = $_
+} finally {
+    if ($null -ne $process) {
+        try {
+            $process.Refresh()
+            if (-not $process.HasExited) {
+                $process.Kill($true)
+                if (-not $process.WaitForExit(5000)) {
+                    $preserveRun = $true
+                }
+            }
+        } catch {
+            $preserveRun = $true
+            if ([string]::IsNullOrWhiteSpace($originalError)) {
+                $status = 'failure'
+                $originalError = $_.Exception.Message
+                $pendingError = $_
+            }
+        }
+    }
+    if ($preserveRun -and [string]::IsNullOrWhiteSpace($originalError)) {
+        $status = 'failure'
+        $originalError = 'validation_workspace_child_process_still_live'
+    }
+    $stopwatch.Stop()
+    $completion = Complete-ValidationWorkspaceRun `
+        -Context $state.Context `
+        -Status $status `
+        -CommandIdentity ('project-service-' + $Selector) `
+        -SourceSnapshotDigest $sourceDigest `
+        -ElapsedMilliseconds $stopwatch.ElapsedMilliseconds `
+        -OriginalError $originalError `
+        -RetainedLogTail $logTail `
+        -PreserveRun:$preserveRun
 }
 
-$reportRoot = Assert-ProjectServiceOwnedPath -Path (
-    (Join-Path $state.Layout.ReportsRoot "runs\$RunId"))
-Write-Host "Project Service contract tests complete: $reportRoot"
+if ($null -ne $pendingError) {
+    if ($completion.CleanupOutcome -cne 'removed' -or
+        -not [string]::IsNullOrWhiteSpace($completion.EvidenceError)) {
+        Write-Warning 'Validation cleanup or evidence publication also failed; the original error remains authoritative.'
+    }
+    throw $pendingError
+}
+if ($completion.CleanupOutcome -cne 'removed') {
+    throw "Validation workspace cleanup failed: $($completion.CleanupError)"
+}
+if (-not [string]::IsNullOrWhiteSpace($completion.EvidenceError)) {
+    throw "Validation evidence publication failed: $($completion.EvidenceError)"
+}
+Write-Host "Project Service validation complete: $Selector"

@@ -1031,7 +1031,7 @@ internal static partial class IndexWorkerContractTests
             result.AggregatorWriterConnectionCount == 1 &&
             result.AggregatorQueueHighWater <= 2 &&
             result.HeartbeatSequence >= 4 &&
-            result.Performance.StableReaderSourceReadBytes > 0 &&
+            result.Performance.StableReaderSourceReadBytes == 0 &&
             result.Performance.StableReaderMetaReadBytes > 0 &&
             result.Performance.OrdinaryProviderSourceReadBytes > 0 &&
             result.Performance.OrdinaryProviderAttemptCount > 0 &&
@@ -1141,7 +1141,7 @@ internal static partial class IndexWorkerContractTests
             cancelled.AggregatorWriterLoopCount == 1 &&
             cancelled.AggregatorWriterConnectionCount == 1 &&
             cancelled.AggregatorQueueHighWater > 0 &&
-            cancelled.Performance.StableReaderSourceReadBytes > 0 &&
+            cancelled.Performance.StableReaderSourceReadBytes == 0 &&
             cancelled.Performance.StableReaderMetaReadBytes > 0 &&
             cancelled.Performance.OrdinaryProviderAttemptCount > 0 &&
             cancelled.Performance.OrdinaryProviderAttemptCount <= cancelled.ProviderAttemptCount &&
@@ -1376,7 +1376,8 @@ internal static partial class IndexWorkerContractTests
             attempt.State == "cancelled" &&
             attempt.FailureCode == "file_timeout" &&
             attempt.ElapsedMilliseconds > 0 &&
-            attempt.SourceBytesRead == 0 &&
+            attempt.SourceBytesRead == new FileInfo(
+                context.GetAssetPhysicalPath(logicalPath)).Length &&
             attempt.DiagnosticCount == 0 &&
             attempt.CommittedFactCount == 0 &&
             result.Performance.OrdinaryProviderAttemptCount == 1 &&
@@ -1508,7 +1509,8 @@ internal static partial class IndexWorkerContractTests
 
     private static IndexWorkerRequest EnableSyntheticYamlTimeout(
         IndexWorkerRequest request,
-        int delayMilliseconds)
+        int delayMilliseconds,
+        bool allowDegraded = true)
     {
         return request with
         {
@@ -1518,7 +1520,9 @@ internal static partial class IndexWorkerContractTests
                     SyntheticYamlReadDelayMilliseconds = delayMilliseconds
                 })
                 .ToArray(),
-            RequireCompleteCandidate = false
+            RequireCompleteCandidate = allowDegraded
+                ? false
+                : request.RequireCompleteCandidate
         };
     }
 
@@ -1621,7 +1625,7 @@ internal static partial class IndexWorkerContractTests
             result.AggregatorWriterLoopCount == 1 &&
             result.AggregatorWriterConnectionCount == 1 &&
             result.AggregatorQueueHighWater > 0 &&
-            result.Performance.StableReaderSourceReadBytes > 0 &&
+            result.Performance.StableReaderSourceReadBytes == 0 &&
             result.Performance.StableReaderMetaReadBytes > 0 &&
             result.Performance.OrdinaryProviderSourceReadBytes > 0 &&
             result.Performance.OrdinaryProviderAttemptCount == result.ProviderAttemptCount &&

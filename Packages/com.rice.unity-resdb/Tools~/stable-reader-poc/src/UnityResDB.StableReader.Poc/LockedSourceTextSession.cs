@@ -15,6 +15,8 @@ internal sealed class LockedSourceTextSession : IDisposable
     private readonly FileSignature handleBefore;
     private readonly FileSignature pathBefore;
     private readonly Stopwatch stopwatch = Stopwatch.StartNew();
+    private StreamReader? replayReader;
+    private byte[]? capturedPrefix;
     private LockedSourceTextCompletion? completion;
     private bool disposed;
 
@@ -36,6 +38,80 @@ internal sealed class LockedSourceTextSession : IDisposable
 
     public TextReader Reader { get; }
 
+    public FileSignature InitialIdentity => handleBefore;
+
+    public long BytesRead => hashingStream.BytesRead;
+
+    public long ReadMicroseconds => hashingStream.ReadMicroseconds;
+
+    public ReadOnlyMemory<byte> ReadPrefix(int maximumBytes)
+    {
+        ObjectDisposedException.ThrowIf(disposed, this);
+        if (completion != null)
+        {
+            throw new InvalidOperationException(
+                "The locked text session was already completed.");
+        }
+
+        if (maximumBytes < 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(maximumBytes));
+        }
+        if (capturedPrefix != null)
+        {
+            throw new InvalidOperationException(
+                "The locked source prefix was already captured.");
+        }
+
+        var length = checked((int)Math.Min(maximumBytes, request.ExpectedLength));
+        var prefix = new byte[length];
+        var filled = 0;
+        while (filled < prefix.Length)
+        {
+            var count = hashingStream.Read(prefix, filled, prefix.Length - filled);
+            if (count == 0)
+            {
+                break;
+            }
+
+            filled += count;
+        }
+
+        capturedPrefix = filled == prefix.Length ? prefix : prefix[..filled];
+        return capturedPrefix;
+    }
+
+    public TextReader OpenReaderAfterPrefix()
+    {
+        ObjectDisposedException.ThrowIf(disposed, this);
+        if (completion != null)
+        {
+            throw new InvalidOperationException(
+                "The locked text session was already completed.");
+        }
+
+        if (capturedPrefix == null)
+        {
+            throw new InvalidOperationException(
+                "A source prefix must be captured before opening its replay reader.");
+        }
+
+        if (replayReader != null)
+        {
+            throw new InvalidOperationException(
+                "The locked text replay reader was already opened.");
+        }
+
+        Reader.Dispose();
+        replayReader = new StreamReader(
+            new PrefixReplayStream(capturedPrefix, hashingStream),
+            StrictUtf8,
+            detectEncodingFromByteOrderMarks: true,
+            bufferSize: StableFileReader.BufferSize,
+            leaveOpen: true);
+        return replayReader;
+    }
+
     public static LockedSourceTextSession Open(
         LockedSourceTextRequest request,
         CancellationToken cancellationToken)
@@ -46,7 +122,10 @@ internal sealed class LockedSourceTextSession : IDisposable
             throw new ArgumentOutOfRangeException(nameof(request));
         }
 
-        ValidateSha256(request.ExpectedSha256);
+        if (request.ExpectedSha256 != null)
+        {
+            ValidateSha256(request.ExpectedSha256);
+        }
         if (request.ForceWeakIdentity)
         {
             throw new StableReaderException(
@@ -127,7 +206,8 @@ internal sealed class LockedSourceTextSession : IDisposable
         }
     }
 
-    public LockedSourceTextCompletion Complete()
+    public LockedSourceTextCompletion Complete(
+        CancellationToken cancellationToken = default)
     {
         ObjectDisposedException.ThrowIf(disposed, this);
         if (completion != null)
@@ -137,10 +217,23 @@ internal sealed class LockedSourceTextSession : IDisposable
 
         try
         {
-            var buffer = new char[StableFileReader.BufferSize];
-            while (Reader.Read(buffer, 0, buffer.Length) != 0)
+            if (capturedPrefix != null && replayReader == null)
             {
+                throw new InvalidOperationException(
+                    "The captured source prefix must be replayed before completion.");
             }
+
+            var reader = replayReader ?? Reader;
+            var buffer = new char[StableFileReader.BufferSize];
+            while (true)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (reader.Read(buffer, 0, buffer.Length) == 0)
+                {
+                    break;
+                }
+            }
+            cancellationToken.ThrowIfCancellationRequested();
 
             var sha256 = hashingStream.CompleteHash();
             var handleAfter = TryCaptureHandle(stream.SafeFileHandle);
@@ -169,7 +262,10 @@ internal sealed class LockedSourceTextSession : IDisposable
                     handleAfter,
                     pathAfter);
             }
-            if (!string.Equals(sha256, request.ExpectedSha256, StringComparison.OrdinalIgnoreCase))
+            if (request.ExpectedSha256 != null && !string.Equals(
+                    sha256,
+                    request.ExpectedSha256,
+                    StringComparison.OrdinalIgnoreCase))
             {
                 return CacheFailure(
                     "locked_hash_mismatch",
@@ -196,7 +292,7 @@ internal sealed class LockedSourceTextSession : IDisposable
         }
         catch (OperationCanceledException exception)
         {
-            return CacheException("cancelled", exception);
+            return ObserveCancellation(exception);
         }
         catch (DecoderFallbackException exception)
         {
@@ -220,9 +316,28 @@ internal sealed class LockedSourceTextSession : IDisposable
         }
 
         disposed = true;
+        replayReader?.Dispose();
         Reader.Dispose();
         hashingStream.Dispose();
         stream.Dispose();
+    }
+
+    private LockedSourceTextCompletion ObserveCancellation(
+        OperationCanceledException exception)
+    {
+        return new LockedSourceTextCompletion(
+            false,
+            "cancelled",
+            exception.Message,
+            null,
+            hashingStream.BytesRead,
+            null,
+            handleBefore,
+            TryCaptureHandle(stream.SafeFileHandle),
+            pathBefore,
+            TryCapturePath(request.Path),
+            ToMicroseconds(stopwatch.ElapsedTicks),
+            hashingStream.PeakWorkingSetBytes);
     }
 
     private LockedSourceTextCompletion CacheException(string outcome, Exception exception)
@@ -308,6 +423,92 @@ internal sealed class LockedSourceTextSession : IDisposable
         return checked(elapsedTicks * 1_000_000L / Stopwatch.Frequency);
     }
 
+    private sealed class PrefixReplayStream : Stream
+    {
+        private readonly byte[] prefix;
+        private readonly Stream inner;
+        private int offset;
+
+        public PrefixReplayStream(byte[] prefix, Stream inner)
+        {
+            this.prefix = prefix;
+            this.inner = inner;
+        }
+
+        public override bool CanRead => true;
+
+        public override bool CanSeek => false;
+
+        public override bool CanWrite => false;
+
+        public override long Length => throw new NotSupportedException();
+
+        public override long Position
+        {
+            get => throw new NotSupportedException();
+            set => throw new NotSupportedException();
+        }
+
+        public override int Read(byte[] buffer, int offset, int count)
+        {
+            return Read(buffer.AsSpan(offset, count));
+        }
+
+        public override int Read(Span<byte> buffer)
+        {
+            var copied = CopyPrefix(buffer);
+            return copied == 0 ? inner.Read(buffer) : copied;
+        }
+
+        public override async ValueTask<int> ReadAsync(
+            Memory<byte> buffer,
+            CancellationToken cancellationToken = default)
+        {
+            var copied = CopyPrefix(buffer.Span);
+            return copied == 0
+                ? await inner.ReadAsync(buffer, cancellationToken).ConfigureAwait(false)
+                : copied;
+        }
+
+        public override void Flush()
+        {
+        }
+
+        public override long Seek(long offset, SeekOrigin origin)
+        {
+            throw new NotSupportedException();
+        }
+
+        public override void SetLength(long value)
+        {
+            throw new NotSupportedException();
+        }
+
+        public override void Write(byte[] buffer, int offset, int count)
+        {
+            throw new NotSupportedException();
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            base.Dispose(disposing);
+        }
+
+        private int CopyPrefix(Span<byte> destination)
+        {
+            var remaining = prefix.Length - offset;
+            if (remaining == 0 || destination.Length == 0)
+            {
+                return 0;
+            }
+
+            var count = Math.Min(remaining, destination.Length);
+            prefix.AsSpan(offset, count).CopyTo(destination);
+            offset += count;
+            return count;
+        }
+    }
+
     private sealed class HashingReadStream : Stream
     {
         private readonly FileStream inner;
@@ -318,6 +519,7 @@ internal sealed class LockedSourceTextSession : IDisposable
         private readonly byte[] prefix = new byte[4];
         private int prefixLength;
         private int reads;
+        private long readStopwatchTicks;
         private bool hashCompleted;
 
         public HashingReadStream(
@@ -336,6 +538,9 @@ internal sealed class LockedSourceTextSession : IDisposable
         public long BytesRead { get; private set; }
 
         public long PeakWorkingSetBytes { get; private set; }
+
+        public long ReadMicroseconds => checked(
+            readStopwatchTicks * 1_000_000L / Stopwatch.Frequency);
 
         public override bool CanRead => true;
 
@@ -360,7 +565,17 @@ internal sealed class LockedSourceTextSession : IDisposable
         {
             EnsureReadable();
             cancellationToken.ThrowIfCancellationRequested();
-            var count = inner.Read(buffer[..Math.Min(buffer.Length, StableFileReader.BufferSize)]);
+            var started = Stopwatch.GetTimestamp();
+            int count;
+            try
+            {
+                count = inner.Read(buffer[..Math.Min(buffer.Length, StableFileReader.BufferSize)]);
+            }
+            finally
+            {
+                readStopwatchTicks = checked(
+                    readStopwatchTicks + Stopwatch.GetTimestamp() - started);
+            }
             Observe(buffer[..count]);
             return count;
         }
@@ -372,9 +587,19 @@ internal sealed class LockedSourceTextSession : IDisposable
             EnsureReadable();
             this.cancellationToken.ThrowIfCancellationRequested();
             cancellationToken.ThrowIfCancellationRequested();
-            var count = await inner.ReadAsync(
-                buffer[..Math.Min(buffer.Length, StableFileReader.BufferSize)],
-                cancellationToken).ConfigureAwait(false);
+            var started = Stopwatch.GetTimestamp();
+            int count;
+            try
+            {
+                count = await inner.ReadAsync(
+                    buffer[..Math.Min(buffer.Length, StableFileReader.BufferSize)],
+                    cancellationToken).ConfigureAwait(false);
+            }
+            finally
+            {
+                readStopwatchTicks = checked(
+                    readStopwatchTicks + Stopwatch.GetTimestamp() - started);
+            }
             Observe(buffer.Span[..count]);
             return count;
         }

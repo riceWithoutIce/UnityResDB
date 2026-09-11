@@ -458,7 +458,10 @@ internal static partial class IndexWorkerContractTests
         using var row = command.ExecuteReader();
         Require(
             result.Published && result.MaximumParserConcurrency == 1 &&
-            result.Performance.StableReaderSourceReadBytes > 0 && row.Read() &&
+            result.Performance.StableReaderSourceReadBytes == 0 &&
+            result.Performance.OrdinaryProviderSourceReadBytes ==
+                new FileInfo(yamlContext.GetAssetPhysicalPath("Assets/Adjacent.asset")).Length &&
+            row.Read() &&
             row.GetString(0) == "content_sha256_v1" &&
             row.GetString(1) == row.GetString(2),
             "The adjacent YAML route changed its Parser, read, or content Evidence behavior.");
