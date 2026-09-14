@@ -739,7 +739,7 @@ internal static class ProductionSourceRootResolver
     }
 }
 
-internal static class ProductionManifestScanner
+internal static partial class ProductionManifestScanner
 {
     public static IEnumerable<ManifestRecord> Enumerate(
         IReadOnlyList<ProductionSourceRoot> roots,

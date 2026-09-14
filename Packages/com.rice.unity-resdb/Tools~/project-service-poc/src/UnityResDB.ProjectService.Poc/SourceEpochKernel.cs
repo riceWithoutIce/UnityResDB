@@ -222,7 +222,7 @@ internal sealed class SourceEpochKernelException : Exception
 internal sealed class SourceEpochKernel
 {
     private const int MaximumRounds = 3;
-    private const string ProofSchema = "source-epoch-convergence-proof-v1";
+    internal const string ProofSchema = "source-epoch-convergence-proof-v1";
 
     private readonly ISourceEpochBindingProbe bindingProbe;
     private readonly ISourceEpochInventory inventory;
@@ -439,7 +439,7 @@ internal sealed class SourceEpochKernel
     {
         try
         {
-            return FreezeBinding(bindingProbe.Capture());
+            return FreezeBindingForIntegration(bindingProbe.Capture());
         }
         catch (SourceEpochKernelException)
         {
@@ -1124,7 +1124,7 @@ internal sealed class SourceEpochKernel
     {
         try
         {
-            var actual = FreezeBinding(bindingProbe.Capture());
+            var actual = FreezeBindingForIntegration(bindingProbe.Capture());
             if (!string.Equals(expected.Identity, actual.Identity, StringComparison.Ordinal))
             {
                 throw Failure(
@@ -1145,7 +1145,8 @@ internal sealed class SourceEpochKernel
         }
     }
 
-    private static SourceEpochFrozenBinding FreezeBinding(SourceEpochBindingInput input)
+    internal static SourceEpochFrozenBinding FreezeBindingForIntegration(
+        SourceEpochBindingInput input)
     {
         if (input == null || input.LogicalRoots == null || input.Excludes == null ||
             input.LogicalRoots.Count == 0 ||
@@ -1219,6 +1220,23 @@ internal sealed class SourceEpochKernel
             input.ClassificationPolicyIdentity,
             input.ExecutionProfileIdentity,
             input.ConfigurationHash);
+    }
+
+    internal static void ValidateProofForIntegration(
+        SourceEpochFrozenBinding binding,
+        SourceEpochConvergenceProof proof)
+    {
+        ArgumentNullException.ThrowIfNull(binding);
+        ArgumentNullException.ThrowIfNull(proof);
+        var expected = CreateProof(binding, proof.FinalInventoryIdentity, proof.RoundCount);
+        if (proof.Schema != ProofSchema || proof.RoundCount is < 1 or > MaximumRounds ||
+            !string.Equals(proof.BindingIdentity, binding.Identity, StringComparison.Ordinal) ||
+            !string.Equals(proof.ProofSha256, expected.ProofSha256, StringComparison.Ordinal))
+        {
+            throw Failure(
+                SourceEpochReason.IdentityFailure,
+                "Source Epoch convergence proof does not match its frozen binding.");
+        }
     }
 
     private static string ComputeStrongIdentity(StableReader.FileSignature signature)

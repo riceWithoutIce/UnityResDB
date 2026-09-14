@@ -439,6 +439,15 @@ internal sealed record ProvisionalAssetIdentityAccepted(ProvisionalAssetIdentity
 internal sealed record AssetIdentityFinalized(AssetIdentityInput Identity)
     : AggregatorMessage;
 
+internal sealed record AssetIdentityReplaced(AssetIdentityInput Identity)
+    : AggregatorMessage;
+
+internal sealed record ProvisionalAssetIdentityReplaced(ProvisionalAssetIdentityInput Identity)
+    : AggregatorMessage;
+
+internal sealed record AssetContributionRemoved(string SourcePath)
+    : AggregatorMessage;
+
 internal sealed record TargetCatalogBatchAccepted(TargetCatalogBatchInput Batch)
     : AggregatorMessage;
 

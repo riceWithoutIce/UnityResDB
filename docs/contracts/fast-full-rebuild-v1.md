@@ -204,6 +204,45 @@ generation preserved; or blocked when cleanup, evidence, or termination cannot
 be proven. A converged epoch without a valid candidate is not a successful
 Fast result.
 
+### Internal Worker gate
+
+The internal Fast Worker boundary uses the strict canonical
+`resdb-index-worker-fast-handoff-v1` handoff. It is independent from
+`resdb-index-worker-request-v3`; the existing v3 schema and its Service-built
+Manifest semantics remain unchanged. The Fast handoff binds the job, Worker
+launch, generation, project, scope, configuration, roots, excludes,
+classification policy, attempt settings, execution profile, and Source Epoch
+binding. It MUST NOT contain a prebuilt Manifest or Manifest receipt.
+
+After convergence and candidate validation, the Worker durably writes the
+canonical `resdb-source-epoch-worker-receipt-v1` receipt. The receipt binds the
+exact Fast handoff digest, convergence proof, final zero-content Inventory,
+candidate identity, and bounded aggregate counters. Publication MUST reread
+the handoff and receipt, revalidate the frozen binding and cancellation state,
+and reject missing, malformed, noncanonical, replaced, or mismatched evidence
+before changing the active generation. A post-commit recovery is successful
+only when the same handoff, receipt, proof, candidate, and active generation
+close exactly.
+
+This internal boundary does not activate a Window, CLI, MCP, external-control,
+or automatic-maintenance Fast command. Activation and the final user-facing
+Fast result remain a separate integration decision.
+
+The production-shaped internal session starts one job-local Watcher before the
+initial zero-content Inventory. It then builds its Manifest and candidate by
+dispatching identity-only, ordinary YAML, and large YAML/v4 records through the
+same route owners used by the existing Index Worker and through one bounded
+Aggregator Writer. Focused validation supplies generated source inputs only;
+it MUST NOT manufacture Facts, route results, or final identities.
+
+Candidate completion alone does not grant publication authority. The session
+MUST close its Watcher, route resources, and Writer, and the Worker MUST verify
+the owned candidate marker and reparse-free staging boundary before writing the
+receipt or publishing. A termination or ownership uncertainty on an otherwise
+successful path produces `blocked`. Cleanup and disposal failures on an already
+failed or cancelled path remain bounded cleanup evidence and MUST NOT replace
+the initiating terminal outcome or reason.
+
 ## 6. Global capacity and routing
 
 One Worker-process Global Capacity Governor MUST own admission for:

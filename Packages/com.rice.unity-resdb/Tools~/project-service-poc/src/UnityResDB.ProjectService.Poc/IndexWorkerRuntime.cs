@@ -503,12 +503,12 @@ internal sealed class IndexWorkerRuntimeMetrics
     }
 }
 
-internal static class IndexWorkerProcess
+internal static partial class IndexWorkerProcess
 {
     private const string StagingMarkerName = ".resdb-index-worker-staging-v1";
     private const string StagingMarkerContent = "resdb-index-worker-staging-v1\n";
 
-    private static readonly ManifestStoreOptions ManifestOptions = new(
+    internal static readonly ManifestStoreOptions ManifestOptions = new(
         new ExternalSortOptions(
             MaximumChunkRecords: 512,
             MaximumMergeFanIn: 8,
@@ -806,154 +806,24 @@ internal static class IndexWorkerProcess
                                 token).ConfigureAwait(false);
                         }
 
-                        if (record.State == ManifestRecordState.Indexed)
-                        {
-                            var resolved = resolver.Resolve(record);
-                            if (IsIdentityOnlyResourceClass(record.ResourceClass))
-                            {
-                                guard.AdmitInput(
-                                    sourceBytes: 0,
-                                    metaBytes: record.MetaFingerprint!.Length);
-                                var outcome = await ReadIdentityOnlyPairAsync(
-                                    identityOnlyReader,
-                                    record,
-                                    resolved.SourcePath,
-                                    metrics,
-                                    token).ConfigureAwait(false);
-                                var identity = CreateIdentity(record, outcome.Node!);
-                                await aggregator.PublishAsync(
-                                    new Aggregator.AssetIdentityAccepted(identity),
-                                    token).ConfigureAwait(false);
-                                metrics.RecordIdentity();
-
-                                if (outcome.Node!.ExternalObjectEdges.Count != 0)
-                                {
-                                    metrics.RecordProviderAttempt();
-                                    await PublishMetaFactsAsync(
-                                        aggregator,
-                                        limits.FactBatchLimits,
-                                        request.JobId,
-                                        record,
-                                        outcome.Node.ExternalObjectEdges,
-                                        token).ConfigureAwait(false);
-                                }
-
-                            }
-                            else
-                            {
-                                guard.AdmitInput(
-                                    record.SourceFingerprint!.Length,
-                                    record.MetaFingerprint!.Length);
-                                using var preparation = await PrepareYamlRouteAsync(
-                                    stableFileReader,
-                                    metaAdapter,
-                                    record,
-                                    resolved.SourcePath,
-                                    v4Executor,
-                                    v4Receipts.Settings,
-                                    metrics,
-                                    token).ConfigureAwait(false);
-                                if (preparation.Route.ParallelAttemptAdmitted)
-                                {
-                                    preparation.Dispose();
-                                    metrics.ParserStarted();
-                                    try
-                                    {
-                                        var outcome = await ReadStablePairAsync(
-                                            stableCoordinator,
-                                            record,
-                                            resolved.SourcePath,
-                                            metrics,
-                                            token).ConfigureAwait(false);
-                                        var identity = CreateIdentity(record, outcome.Node!);
-                                        await aggregator.PublishAsync(
-                                            new Aggregator.AssetIdentityAccepted(identity),
-                                            token).ConfigureAwait(false);
-                                        metrics.RecordIdentity();
-
-                                        if (outcome.Node!.ExternalObjectEdges.Count != 0)
-                                        {
-                                            metrics.RecordProviderAttempt();
-                                            await PublishMetaFactsAsync(
-                                                aggregator,
-                                                limits.FactBatchLimits,
-                                                request.JobId,
-                                                record,
-                                                outcome.Node.ExternalObjectEdges,
-                                                token).ConfigureAwait(false);
-                                        }
-
-                                        metrics.RecordProviderAttempt();
-                                        await PublishUnityYamlFactsAsync(
-                                            aggregator,
-                                            limits.FactBatchLimits,
-                                            request,
-                                            record,
-                                            resolved.SourcePath,
-                                            projectPaths.ProjectRoot,
-                                            outcome.Node,
-                                            preparation.Route.AdmissionHandoff ??
-                                                throw new IndexWorkerContractException(
-                                                    "index_worker_v4_admission_handoff_missing",
-                                                    "A pre-admitted v4 route has no source-bound admission handoff."),
-                                            outcome.SourceSeal!,
-                                            outcome.MetaSeal!,
-                                            outcome.Telemetry.BytesRead,
-                                            guard,
-                                            v4Executor,
-                                            v4Receipts,
-                                            v4EngineBinaryHash,
-                                            token)
-                                            .ConfigureAwait(false);
-                                    }
-                                    finally
-                                    {
-                                        metrics.ParserStopped();
-                                    }
-                                }
-                                else
-                                {
-                                    using var readMeasurement = new OrdinaryProviderReadMeasurement(
-                                        preparation.SourceSession,
-                                        metrics);
-                                    var provisional = new Aggregator.ProvisionalAssetIdentityInput(
-                                        record.Guid!,
-                                        record.LogicalPath,
-                                        record.ResourceClass,
-                                        Aggregator.AssetNodeKind.Structured,
-                                        Aggregator.OutgoingCoverageKind.Structured,
-                                        preparation.MetaSha256,
-                                        record.SourceFingerprint.Length);
-                                    await aggregator.PublishAsync(
-                                        new Aggregator.ProvisionalAssetIdentityAccepted(provisional),
-                                        token).ConfigureAwait(false);
-                                    metrics.RecordIdentity();
-                                    v4Receipts.RecordDecision(
-                                        record.LogicalPath,
-                                        record.Guid!,
-                                        preparation.Route);
-                                    metrics.RecordProviderAttempt();
-                                    metrics.ParserStarted();
-                                    try
-                                    {
-                                        await PublishOrdinaryYamlFactsAsync(
-                                            aggregator,
-                                            limits.FactBatchLimits,
-                                            request,
-                                            record,
-                                            resolved.SourcePath,
-                                            resolved.SyntheticYamlReadDelayMilliseconds,
-                                            preparation,
-                                            metrics,
-                                            token).ConfigureAwait(false);
-                                    }
-                                    finally
-                                    {
-                                        metrics.ParserStopped();
-                                    }
-                                }
-                            }
-                        }
+                        await ExecuteProductionRouteAsync(
+                            projectPaths,
+                            request,
+                            resolver,
+                            aggregator,
+                            limits,
+                            stableFileReader,
+                            metaAdapter,
+                            stableCoordinator,
+                            identityOnlyReader,
+                            guard,
+                            v4Executor,
+                            v4Receipts,
+                            v4EngineBinaryHash,
+                            metrics,
+                            record,
+                            replaceExisting: false,
+                            token).ConfigureAwait(false);
 
                         var processed = metrics.RecordProcessed();
                         heartbeat.Update(
@@ -1952,7 +1822,7 @@ internal static class IndexWorkerProcess
             inner);
     }
 
-    private static string ComputeV4EngineBinaryHash()
+    internal static string ComputeV4EngineBinaryHash()
     {
         var path = typeof(YamlProvider.DocumentRangeV4AutomaticPlanner).Assembly.Location;
         if (!string.IsNullOrWhiteSpace(path) && File.Exists(path))
@@ -2448,7 +2318,7 @@ internal sealed class IndexWorkerSourceResolver
                     "Worker root binding identity differs from the Manifest scope.");
             }
 
-            ValidatePhysicalRoot(binding);
+            ValidatePhysicalRootForIntegration(projectPaths, binding);
         }
     }
 
@@ -2476,8 +2346,12 @@ internal sealed class IndexWorkerSourceResolver
             root.SyntheticYamlReadDelayMilliseconds);
     }
 
-    private void ValidatePhysicalRoot(IndexWorkerSourceRoot root)
+    internal static void ValidatePhysicalRootForIntegration(
+        ProjectServicePaths projectPaths,
+        IndexWorkerSourceRoot root)
     {
+        ArgumentNullException.ThrowIfNull(projectPaths);
+        ArgumentNullException.ThrowIfNull(root);
         var physical = Path.GetFullPath(root.PhysicalRoot).TrimEnd('\\', '/');
         var project = projectPaths.ProjectRoot.TrimEnd('\\', '/');
         if (!physical.StartsWith(
@@ -2518,10 +2392,17 @@ internal sealed class IndexWorkerSourceResolver
                 "Physical source binding does not match its declared Unity root kind.");
         }
 
-        RequireNoReparsePoints(physical);
+        RequireNoReparsePoints(projectPaths, physical);
     }
 
     private void RequireNoReparsePoints(string path)
+    {
+        RequireNoReparsePoints(projectPaths, path);
+    }
+
+    private static void RequireNoReparsePoints(
+        ProjectServicePaths projectPaths,
+        string path)
     {
         var full = Path.GetFullPath(path);
         var relative = Path.GetRelativePath(projectPaths.ProjectRoot, full);

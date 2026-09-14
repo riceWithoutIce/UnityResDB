@@ -98,6 +98,10 @@ internal sealed record PublishedDatabaseQuerySnapshot(
     long EvidenceCount,
     long EdgeCount);
 
+internal sealed record AssetContributionMutation(
+    IReadOnlyList<string> RemovedGuids,
+    bool Inserted);
+
 internal static class SqliteRuntime
 {
     private static readonly object Sync = new();
@@ -384,9 +388,17 @@ internal sealed class AggregatorDatabase : IDisposable
 
     public void AcceptIdentity(AssetIdentityInput identity)
     {
+        AcceptIdentity(identity, transaction: null);
+    }
+
+    private void AcceptIdentity(
+        AssetIdentityInput identity,
+        SqliteTransaction? transaction)
+    {
         EnsureWritable();
         ArgumentNullException.ThrowIfNull(identity);
         using var command = connection.CreateCommand();
+        command.Transaction = transaction;
         command.CommandText = """
             INSERT INTO assets(
               guid, source_path, resource_class, node_kind, outgoing_coverage,
@@ -416,14 +428,29 @@ internal sealed class AggregatorDatabase : IDisposable
         command.Parameters.AddWithValue(
             "$completeness",
             identityFactsComplete ? "complete" : "pending");
-        ExecuteConstrainedInCurrentBoundary(command, "insert asset identity");
+        if (transaction == null)
+        {
+            ExecuteConstrainedInCurrentBoundary(command, "insert asset identity");
+        }
+        else
+        {
+            ExecuteConstrained(command, "insert asset identity");
+        }
     }
 
     public void AcceptProvisionalIdentity(ProvisionalAssetIdentityInput identity)
     {
+        AcceptProvisionalIdentity(identity, transaction: null);
+    }
+
+    private void AcceptProvisionalIdentity(
+        ProvisionalAssetIdentityInput identity,
+        SqliteTransaction? transaction)
+    {
         EnsureWritable();
         ArgumentNullException.ThrowIfNull(identity);
         using var command = connection.CreateCommand();
+        command.Transaction = transaction;
         command.CommandText = """
             INSERT INTO assets(
               guid, source_path, resource_class, node_kind, outgoing_coverage,
@@ -446,7 +473,14 @@ internal sealed class AggregatorDatabase : IDisposable
         command.Parameters.AddWithValue("$meta", identity.MetaSha256);
         command.Parameters.AddWithValue("$pending", new string('0', 64));
         command.Parameters.AddWithValue("$source_length", identity.SourceLength);
-        ExecuteConstrainedInCurrentBoundary(command, "insert provisional asset identity");
+        if (transaction == null)
+        {
+            ExecuteConstrainedInCurrentBoundary(command, "insert provisional asset identity");
+        }
+        else
+        {
+            ExecuteConstrained(command, "insert provisional asset identity");
+        }
     }
 
     public void FinalizeIdentity(AssetIdentityInput identity)
@@ -477,6 +511,50 @@ internal sealed class AggregatorDatabase : IDisposable
         command.Parameters.AddWithValue("$evidence_digest", identity.SourceEvidenceDigest);
         command.Parameters.AddWithValue("$source_length", identity.SourceLength);
         ExecuteConstrainedInCurrentBoundary(command, "finalize asset identity");
+    }
+
+    public AssetContributionMutation ReplaceIdentity(AssetIdentityInput identity)
+    {
+        EnsureWritable();
+        ArgumentNullException.ThrowIfNull(identity);
+        using var scope = BeginOperationTransaction();
+        var removed = RemoveConflictingAssetContributions(
+            scope.Transaction,
+            identity.SourcePath,
+            identity.Guid);
+        AcceptIdentity(identity, scope.Transaction);
+        scope.Commit();
+        return new AssetContributionMutation(removed, Inserted: true);
+    }
+
+    public AssetContributionMutation ReplaceProvisionalIdentity(
+        ProvisionalAssetIdentityInput identity)
+    {
+        EnsureWritable();
+        ArgumentNullException.ThrowIfNull(identity);
+        using var scope = BeginOperationTransaction();
+        var removed = RemoveConflictingAssetContributions(
+            scope.Transaction,
+            identity.SourcePath,
+            identity.Guid);
+        AcceptProvisionalIdentity(identity, scope.Transaction);
+        scope.Commit();
+        return new AssetContributionMutation(removed, Inserted: true);
+    }
+
+    public AssetContributionMutation RemoveAssetContribution(string sourcePath)
+    {
+        EnsureWritable();
+        AggregatorValue.RequireLogicalPath(sourcePath, nameof(sourcePath));
+        using var scope = BeginOperationTransaction();
+        var removed = SelectAssetGuids(
+            scope.Transaction,
+            "source_path = $path",
+            sourcePath,
+            guid: null);
+        DeleteAssets(scope.Transaction, removed);
+        scope.Commit();
+        return new AssetContributionMutation(removed, Inserted: false);
     }
 
     public void AcceptTargetCatalogBatch(TargetCatalogBatchInput batch)
@@ -1911,6 +1989,66 @@ internal sealed class AggregatorDatabase : IDisposable
         }
 
         return new DatabaseSchemaDescriptor(schemaIdentity, schemaVersion);
+    }
+
+    private IReadOnlyList<string> RemoveConflictingAssetContributions(
+        SqliteTransaction transaction,
+        string sourcePath,
+        string guid)
+    {
+        var removed = SelectAssetGuids(
+            transaction,
+            "source_path = $path OR guid = $guid",
+            sourcePath,
+            guid);
+        if (removed.Count > 1)
+        {
+            throw new AggregatorContractException(
+                "path_replacement_ambiguous",
+                "A path replacement cannot merge distinct provisional asset identities.");
+        }
+
+        DeleteAssets(transaction, removed);
+        return removed;
+    }
+
+    private IReadOnlyList<string> SelectAssetGuids(
+        SqliteTransaction transaction,
+        string predicate,
+        string sourcePath,
+        string? guid)
+    {
+        using var select = connection.CreateCommand();
+        select.Transaction = transaction;
+        select.CommandText = "SELECT guid FROM assets WHERE " + predicate + " ORDER BY guid;";
+        select.Parameters.AddWithValue("$path", sourcePath);
+        if (guid != null)
+        {
+            select.Parameters.AddWithValue("$guid", guid);
+        }
+
+        var removed = new List<string>();
+        using var reader = select.ExecuteReader();
+        while (reader.Read())
+        {
+            removed.Add(reader.GetString(0));
+        }
+
+        return removed;
+    }
+
+    private void DeleteAssets(
+        SqliteTransaction transaction,
+        IReadOnlyList<string> removedGuids)
+    {
+        foreach (var guid in removedGuids)
+        {
+            using var delete = connection.CreateCommand();
+            delete.Transaction = transaction;
+            delete.CommandText = "DELETE FROM assets WHERE guid = $guid;";
+            delete.Parameters.AddWithValue("$guid", guid);
+            RequireOne(delete.ExecuteNonQuery(), "remove provisional asset contribution");
+        }
     }
 
     private static string ComputeLogicalContentSha256(SqliteConnection connection)

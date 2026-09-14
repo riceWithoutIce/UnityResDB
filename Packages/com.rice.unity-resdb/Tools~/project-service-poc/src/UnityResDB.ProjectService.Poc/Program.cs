@@ -207,6 +207,52 @@ internal static class Program
 
             if (args.Length != 0 && string.Equals(
                     args[0],
+                    "focused-source-epoch-worker-gate",
+                    StringComparison.Ordinal))
+            {
+                var focusedOptions = PocOptions.Parse(args[1..]);
+                var focusedPaths = new ProjectServicePaths(
+                    focusedOptions.ProjectRoot,
+                    focusedOptions.RunId);
+                focusedPaths.AssertOwned(focusedPaths.RunRoot);
+                Directory.CreateDirectory(focusedPaths.RunRoot);
+                var fixtures = SourceEpochWorkerGateContractTests.RunFocused(focusedPaths);
+                Console.WriteLine(
+                    $"Focused Source Epoch Worker gate fixtures: " +
+                    $"{fixtures.Count(value => value.Passed)}/{fixtures.Count}");
+                foreach (var fixture in fixtures.Where(value => !value.Passed))
+                {
+                    Console.Error.WriteLine($"{fixture.Name}: {fixture.Difference}");
+                }
+
+                return fixtures.All(value => value.Passed) ? 0 : 1;
+            }
+
+            if (args.Length != 0 && string.Equals(
+                    args[0],
+                    "focused-fast-route-integration",
+                    StringComparison.Ordinal))
+            {
+                var focusedOptions = PocOptions.Parse(args[1..]);
+                var focusedPaths = new ProjectServicePaths(
+                    focusedOptions.ProjectRoot,
+                    focusedOptions.RunId);
+                focusedPaths.AssertOwned(focusedPaths.RunRoot);
+                Directory.CreateDirectory(focusedPaths.RunRoot);
+                var fixtures = FastRouteIntegrationContractTests.RunFocused(focusedPaths);
+                Console.WriteLine(
+                    $"Focused Fast route integration fixtures: " +
+                    $"{fixtures.Count(value => value.Passed)}/{fixtures.Count}");
+                foreach (var fixture in fixtures.Where(value => !value.Passed))
+                {
+                    Console.Error.WriteLine($"{fixture.Name}: {fixture.Difference}");
+                }
+
+                return fixtures.All(value => value.Passed) ? 0 : 1;
+            }
+
+            if (args.Length != 0 && string.Equals(
+                    args[0],
                     "focused-representative-observability",
                     StringComparison.Ordinal))
             {

@@ -3,7 +3,11 @@ param(
     [string] $ProjectRoot,
     [string] $ValidationRoot,
     [string] $RunId,
-    [ValidateSet('all', 'focused-validation-storage-lifecycle')]
+    [ValidateSet(
+        'all',
+        'focused-validation-storage-lifecycle',
+        'focused-source-epoch-worker-gate',
+        'focused-fast-route-integration')]
     [string] $Selector = 'all',
     [ValidateRange(30, 1800)]
     [int] $HardTimeoutSeconds = 300
@@ -102,11 +106,13 @@ try {
         }
         $script:ProjectServiceProjectRoot = $syntheticProject
         $filePath = 'dotnet'
-        $arguments = @(
-            ('"' + $assembly + '"'),
+        $arguments = @(('"' + $assembly + '"'))
+        if ($Selector -cne 'all') {
+            $arguments += $Selector
+        }
+        $arguments += @(
             '--project-root', ('"' + $syntheticProject + '"'),
-            '--run-id', $RunId
-        )
+            '--run-id', $RunId)
     }
 
     $stdoutPath = Join-Path $state.Layout.LogsRoot "$RunId.stdout.log"

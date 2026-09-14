@@ -884,7 +884,7 @@ internal sealed class IndexWorkerV4ReceiptStore
 
     private readonly object sync = new();
     private readonly ProjectServicePaths projectPaths;
-    private readonly IndexWorkerPaths paths;
+    private readonly string receiptRoot;
     private readonly string jobId;
     private readonly IndexWorkerV4PinnedSettings settings;
     private readonly IndexWorkerV4MultisetDigest decisionDigest =
@@ -905,27 +905,29 @@ internal sealed class IndexWorkerV4ReceiptStore
     public IndexWorkerV4ReceiptStore(
         ProjectServicePaths projectPaths,
         IndexWorkerPaths paths,
-        IndexWorkerV4PinnedSettings settings)
+        IndexWorkerV4PinnedSettings settings,
+        string? receiptRoot = null)
     {
         this.projectPaths = projectPaths ?? throw new ArgumentNullException(nameof(projectPaths));
-        this.paths = paths ?? throw new ArgumentNullException(nameof(paths));
+        ArgumentNullException.ThrowIfNull(paths);
         this.settings = settings ?? throw new ArgumentNullException(nameof(settings));
         settings.Validate();
         jobId = Path.GetFileName(paths.RequestPath)[..^".request.json".Length];
-        projectPaths.AssertOwned(paths.V4AttemptReceiptRoot);
+        this.receiptRoot = Path.GetFullPath(receiptRoot ?? paths.V4AttemptReceiptRoot);
+        projectPaths.AssertOwned(this.receiptRoot);
     }
 
     public IndexWorkerV4PinnedSettings Settings => settings;
 
     public void PrepareForRun()
     {
-        if (!Directory.Exists(paths.V4AttemptReceiptRoot))
+        if (!Directory.Exists(receiptRoot))
         {
             return;
         }
 
-        projectPaths.AssertOwned(paths.V4AttemptReceiptRoot);
-        var marker = Path.Combine(paths.V4AttemptReceiptRoot, MarkerName);
+        projectPaths.AssertOwned(receiptRoot);
+        var marker = Path.Combine(receiptRoot, MarkerName);
         projectPaths.AssertOwned(marker);
         if (!File.Exists(marker) || !string.Equals(
                 File.ReadAllText(marker, Encoding.ASCII),
@@ -939,7 +941,7 @@ internal sealed class IndexWorkerV4ReceiptStore
 
         var entries = 0;
         foreach (var entry in Directory.EnumerateFileSystemEntries(
-            paths.V4AttemptReceiptRoot,
+            receiptRoot,
             "*",
             SearchOption.AllDirectories))
         {
@@ -952,7 +954,7 @@ internal sealed class IndexWorkerV4ReceiptStore
                     "The previous v4 receipt directory is unsafe or exceeds recovery bounds.");
             }
         }
-        Directory.Delete(paths.V4AttemptReceiptRoot, recursive: true);
+        Directory.Delete(receiptRoot, recursive: true);
     }
 
     public void RecordDecision(
@@ -1015,7 +1017,7 @@ internal sealed class IndexWorkerV4ReceiptStore
 
         var fileName = HashToken(receipt.LogicalPath + "\0" + receipt.SourceGuid) +
             ".receipt.json";
-        var path = Path.Combine(paths.V4AttemptReceiptRoot, fileName);
+        var path = Path.Combine(receiptRoot, fileName);
         var temporaryPath = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         projectPaths.AssertOwned(path);
         projectPaths.AssertOwned(temporaryPath);
@@ -1090,7 +1092,7 @@ internal sealed class IndexWorkerV4ReceiptStore
                 receiptWriteFailureCount,
                 decisionDigest.Snapshot(),
                 receiptDigest.Snapshot(),
-                detailedReceiptCount == 0 ? null : Path.GetFileName(paths.V4AttemptReceiptRoot),
+                detailedReceiptCount == 0 ? null : Path.GetFileName(receiptRoot),
                 decisionCounts
                     .OrderBy(value => value.Key, StringComparer.Ordinal)
                     .Select(value => new IndexWorkerV4DecisionCount(value.Key, value.Value))
@@ -1119,12 +1121,12 @@ internal sealed class IndexWorkerV4ReceiptStore
             {
                 return;
             }
-            if (Directory.Exists(paths.V4AttemptReceiptRoot))
+            if (Directory.Exists(receiptRoot))
             {
                 throw ReceiptFailure("The v4 attempt receipt directory already exists.");
             }
-            Directory.CreateDirectory(paths.V4AttemptReceiptRoot);
-            var marker = Path.Combine(paths.V4AttemptReceiptRoot, MarkerName);
+            Directory.CreateDirectory(receiptRoot);
+            var marker = Path.Combine(receiptRoot, MarkerName);
             projectPaths.AssertOwned(marker);
             File.WriteAllText(marker, MarkerContent, Encoding.ASCII);
             receiptRootCreated = true;

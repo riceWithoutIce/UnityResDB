@@ -405,6 +405,18 @@ internal sealed class SingleWriterFactAggregator : IAsyncDisposable
                 InWriterOperation(() => database.FinalizeIdentity(identity));
                 provisionalIdentities.Remove(identity.Guid);
                 return;
+            case AssetIdentityReplaced replacement:
+                RequireCandidateCatalogOpen();
+                ReplaceIdentity(replacement.Identity);
+                return;
+            case ProvisionalAssetIdentityReplaced provisionalReplacement:
+                RequireCandidateCatalogOpen();
+                ReplaceProvisionalIdentity(provisionalReplacement.Identity);
+                return;
+            case AssetContributionRemoved removed:
+                RequireCandidateCatalogOpen();
+                RemoveContribution(removed.SourcePath);
+                return;
             case TargetCatalogBatchAccepted catalog:
                 AcceptTargetCatalogBatch(catalog);
                 return;
@@ -664,6 +676,61 @@ internal sealed class SingleWriterFactAggregator : IAsyncDisposable
             Interlocked.Add(
                 ref writerOperationStopwatchTicks,
                 Stopwatch.GetTimestamp() - started);
+        }
+    }
+
+    private void ReplaceIdentity(AssetIdentityInput identity)
+    {
+        ArgumentNullException.ThrowIfNull(identity);
+        RequireNoOpenAttempt(identity.SourcePath, identity.Guid);
+        var mutation = InWriterOperation(() => database.ReplaceIdentity(identity));
+        ApplyRemovedIdentities(mutation.RemovedGuids);
+        Interlocked.Increment(ref identityCount);
+    }
+
+    private void ReplaceProvisionalIdentity(ProvisionalAssetIdentityInput identity)
+    {
+        ArgumentNullException.ThrowIfNull(identity);
+        RequireNoOpenAttempt(identity.SourcePath, identity.Guid);
+        var mutation = InWriterOperation(() => database.ReplaceProvisionalIdentity(identity));
+        ApplyRemovedIdentities(mutation.RemovedGuids);
+        provisionalIdentities.Add(identity.Guid);
+        Interlocked.Increment(ref identityCount);
+    }
+
+    private void RemoveContribution(string sourcePath)
+    {
+        AggregatorValue.RequireLogicalPath(sourcePath, nameof(sourcePath));
+        RequireNoOpenAttempt(sourcePath, guid: null);
+        var mutation = InWriterOperation(() => database.RemoveAssetContribution(sourcePath));
+        ApplyRemovedIdentities(mutation.RemovedGuids);
+    }
+
+    private void ApplyRemovedIdentities(IReadOnlyList<string> removedGuids)
+    {
+        foreach (var removedGuid in removedGuids)
+        {
+            provisionalIdentities.Remove(removedGuid);
+        }
+
+        if (removedGuids.Count != 0)
+        {
+            Interlocked.Add(ref identityCount, -removedGuids.Count);
+        }
+    }
+
+    private void RequireNoOpenAttempt(string sourcePath, string? guid)
+    {
+        if (attempts.Values.Any(attempt =>
+                string.Equals(attempt.Started.SourcePath, sourcePath, StringComparison.Ordinal) ||
+                guid != null && string.Equals(
+                    attempt.Started.SourceGuid,
+                    guid,
+                    StringComparison.Ordinal)))
+        {
+            throw new AggregatorContractException(
+                "path_replacement_attempt_open",
+                "A provisional path contribution cannot change while its Provider attempt is open.");
         }
     }
 

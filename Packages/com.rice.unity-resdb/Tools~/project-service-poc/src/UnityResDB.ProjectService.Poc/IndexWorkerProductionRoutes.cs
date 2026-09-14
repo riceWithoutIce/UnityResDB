@@ -1,0 +1,203 @@
+using Aggregator = Rice.UnityResDB.FactAggregator;
+using StableReader = Rice.UnityResDB.StableReader;
+
+namespace Rice.UnityResDB.ProjectService;
+
+internal static class IndexWorkerProductionRouteOwners
+{
+    public const string IdentityOnly = "index_worker/identity_only";
+    public const string OrdinaryYaml = "index_worker/ordinary_yaml";
+    public const string LargeYamlV4 = "index_worker/large_yaml_v4";
+}
+
+internal sealed record IndexWorkerProductionRouteResult(
+    string Owner,
+    string ResourceClass);
+
+internal static partial class IndexWorkerProcess
+{
+    internal static async ValueTask<IndexWorkerProductionRouteResult?>
+        ExecuteProductionRouteAsync(
+            ProjectServicePaths projectPaths,
+            IndexWorkerRequest request,
+            IndexWorkerSourceResolver resolver,
+            Aggregator.SingleWriterFactAggregator aggregator,
+            Aggregator.AggregatorLimits limits,
+            StableReader.StableFileReader stableFileReader,
+            StableReader.MetaYamlAdapter metaAdapter,
+            StableReader.MetaFirstCoordinator stableCoordinator,
+            StableReader.IdentityOnlyAssetReader identityOnlyReader,
+            IndexWorkerResourceGuard guard,
+            IndexWorkerDocumentRangeV4Executor v4Executor,
+            IndexWorkerV4ReceiptStore v4Receipts,
+            string v4EngineBinaryHash,
+            IndexWorkerRuntimeMetrics metrics,
+            ManifestRecord record,
+            bool replaceExisting,
+            CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(record);
+        if (record.State != ManifestRecordState.Indexed)
+        {
+            return null;
+        }
+
+        var resolved = resolver.Resolve(record);
+        if (IsIdentityOnlyResourceClass(record.ResourceClass))
+        {
+            guard.AdmitInput(
+                sourceBytes: 0,
+                metaBytes: record.MetaFingerprint!.Length);
+            var outcome = await ReadIdentityOnlyPairAsync(
+                identityOnlyReader,
+                record,
+                resolved.SourcePath,
+                metrics,
+                cancellationToken).ConfigureAwait(false);
+            var identity = CreateIdentity(record, outcome.Node!);
+            Aggregator.AggregatorMessage identityMessage = replaceExisting
+                ? new Aggregator.AssetIdentityReplaced(identity)
+                : new Aggregator.AssetIdentityAccepted(identity);
+            await aggregator.PublishAsync(identityMessage, cancellationToken)
+                .ConfigureAwait(false);
+            metrics.RecordIdentity();
+
+            if (outcome.Node!.ExternalObjectEdges.Count != 0)
+            {
+                metrics.RecordProviderAttempt();
+                await PublishMetaFactsAsync(
+                    aggregator,
+                    limits.FactBatchLimits,
+                    request.JobId,
+                    record,
+                    outcome.Node.ExternalObjectEdges,
+                    cancellationToken).ConfigureAwait(false);
+            }
+
+            return new IndexWorkerProductionRouteResult(
+                IndexWorkerProductionRouteOwners.IdentityOnly,
+                record.ResourceClass);
+        }
+
+        guard.AdmitInput(
+            record.SourceFingerprint!.Length,
+            record.MetaFingerprint!.Length);
+        using var preparation = await PrepareYamlRouteAsync(
+            stableFileReader,
+            metaAdapter,
+            record,
+            resolved.SourcePath,
+            v4Executor,
+            v4Receipts.Settings,
+            metrics,
+            cancellationToken).ConfigureAwait(false);
+        if (preparation.Route.ParallelAttemptAdmitted)
+        {
+            preparation.Dispose();
+            metrics.ParserStarted();
+            try
+            {
+                var outcome = await ReadStablePairAsync(
+                    stableCoordinator,
+                    record,
+                    resolved.SourcePath,
+                    metrics,
+                    cancellationToken).ConfigureAwait(false);
+                var identity = CreateIdentity(record, outcome.Node!);
+                Aggregator.AggregatorMessage identityMessage = replaceExisting
+                    ? new Aggregator.AssetIdentityReplaced(identity)
+                    : new Aggregator.AssetIdentityAccepted(identity);
+                await aggregator.PublishAsync(identityMessage, cancellationToken)
+                    .ConfigureAwait(false);
+                metrics.RecordIdentity();
+
+                if (outcome.Node!.ExternalObjectEdges.Count != 0)
+                {
+                    metrics.RecordProviderAttempt();
+                    await PublishMetaFactsAsync(
+                        aggregator,
+                        limits.FactBatchLimits,
+                        request.JobId,
+                        record,
+                        outcome.Node.ExternalObjectEdges,
+                        cancellationToken).ConfigureAwait(false);
+                }
+
+                metrics.RecordProviderAttempt();
+                await PublishUnityYamlFactsAsync(
+                    aggregator,
+                    limits.FactBatchLimits,
+                    request,
+                    record,
+                    resolved.SourcePath,
+                    projectPaths.ProjectRoot,
+                    outcome.Node,
+                    preparation.Route.AdmissionHandoff ??
+                        throw new IndexWorkerContractException(
+                            "index_worker_v4_admission_handoff_missing",
+                            "A pre-admitted v4 route has no source-bound admission handoff."),
+                    outcome.SourceSeal!,
+                    outcome.MetaSeal!,
+                    outcome.Telemetry.BytesRead,
+                    guard,
+                    v4Executor,
+                    v4Receipts,
+                    v4EngineBinaryHash,
+                    cancellationToken).ConfigureAwait(false);
+            }
+            finally
+            {
+                metrics.ParserStopped();
+            }
+
+            return new IndexWorkerProductionRouteResult(
+                IndexWorkerProductionRouteOwners.LargeYamlV4,
+                record.ResourceClass);
+        }
+
+        using var readMeasurement = new OrdinaryProviderReadMeasurement(
+            preparation.SourceSession,
+            metrics);
+        var provisional = new Aggregator.ProvisionalAssetIdentityInput(
+            record.Guid!,
+            record.LogicalPath,
+            record.ResourceClass,
+            Aggregator.AssetNodeKind.Structured,
+            Aggregator.OutgoingCoverageKind.Structured,
+            preparation.MetaSha256,
+            record.SourceFingerprint.Length);
+        Aggregator.AggregatorMessage provisionalMessage = replaceExisting
+            ? new Aggregator.ProvisionalAssetIdentityReplaced(provisional)
+            : new Aggregator.ProvisionalAssetIdentityAccepted(provisional);
+        await aggregator.PublishAsync(provisionalMessage, cancellationToken)
+            .ConfigureAwait(false);
+        metrics.RecordIdentity();
+        v4Receipts.RecordDecision(
+            record.LogicalPath,
+            record.Guid!,
+            preparation.Route);
+        metrics.RecordProviderAttempt();
+        metrics.ParserStarted();
+        try
+        {
+            await PublishOrdinaryYamlFactsAsync(
+                aggregator,
+                limits.FactBatchLimits,
+                request,
+                record,
+                resolved.SourcePath,
+                resolved.SyntheticYamlReadDelayMilliseconds,
+                preparation,
+                metrics,
+                cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            metrics.ParserStopped();
+        }
+
+        return new IndexWorkerProductionRouteResult(
+            IndexWorkerProductionRouteOwners.OrdinaryYaml,
+            record.ResourceClass);
+    }
+}
