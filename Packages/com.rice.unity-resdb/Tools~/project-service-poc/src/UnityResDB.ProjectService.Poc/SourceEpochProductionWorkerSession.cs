@@ -38,16 +38,52 @@ internal sealed class SourceEpochProductionWorkerSessionFactory :
     ISourceEpochWorkerSessionFactory
 {
     private readonly ISourceEpochProductionObserver observer;
+    private readonly object sync = new();
+    private GlobalCapacityGovernor? capacityGovernor;
+    private int createCount;
+    private SourceEpochProductionWorkerSession? lastSession;
 
     public SourceEpochProductionWorkerSessionFactory(
-        ISourceEpochProductionObserver? observer = null)
+        ISourceEpochProductionObserver? observer = null,
+        GlobalCapacityGovernor? capacityGovernor = null)
     {
         this.observer = observer ?? NullSourceEpochProductionObserver.Instance;
+        this.capacityGovernor = capacityGovernor;
     }
 
-    public int CreateCount { get; private set; }
+    public int CreateCount
+    {
+        get
+        {
+            lock (sync)
+            {
+                return createCount;
+            }
+        }
+    }
 
-    internal SourceEpochProductionWorkerSession? LastSession { get; private set; }
+    internal SourceEpochProductionWorkerSession? LastSession
+    {
+        get
+        {
+            lock (sync)
+            {
+                return lastSession;
+            }
+        }
+    }
+
+    internal GlobalCapacityGovernor CapacityGovernor
+    {
+        get
+        {
+            lock (sync)
+            {
+                return capacityGovernor ?? throw new InvalidOperationException(
+                    "The production capacity Governor has not been initialized.");
+            }
+        }
+    }
 
     public ValueTask<ISourceEpochWorkerSession> CreateAsync(
         ProjectServicePaths paths,
@@ -59,15 +95,34 @@ internal sealed class SourceEpochProductionWorkerSessionFactory :
         _ = handoffSha256;
         cancellationToken.ThrowIfCancellationRequested();
         handoff.Validate(paths);
-        CreateCount++;
-        var session = new SourceEpochProductionWorkerSession(
-            paths,
-            workerPaths,
-            handoff,
-            observer,
-            cancellationToken);
-        LastSession = session;
-        return ValueTask.FromResult<ISourceEpochWorkerSession>(session);
+        lock (sync)
+        {
+            if (capacityGovernor == null)
+            {
+                capacityGovernor = GlobalCapacityGovernor.ForWorker(
+                    handoff.ExecutionProfile.Limits);
+            }
+            else if (!capacityGovernor.Limits.Equals(
+                    GlobalCapacityLimits.From(handoff.ExecutionProfile.Limits)))
+            {
+                throw new ProjectServiceContractException(
+                    "global_capacity_profile_drift",
+                    "The production capacity profile changed within one Worker process.");
+            }
+
+            var governor = capacityGovernor ?? throw new InvalidOperationException(
+                "The production capacity Governor could not be initialized.");
+            createCount++;
+            var session = new SourceEpochProductionWorkerSession(
+                paths,
+                workerPaths,
+                handoff,
+                observer,
+                governor,
+                cancellationToken);
+            lastSession = session;
+            return ValueTask.FromResult<ISourceEpochWorkerSession>(session);
+        }
     }
 }
 
@@ -77,6 +132,7 @@ internal sealed class SourceEpochProductionWorkerSession : ISourceEpochWorkerSes
     private readonly SourceEpochWorkerPaths workerPaths;
     private readonly SourceEpochWorkerFastHandoff handoff;
     private readonly ISourceEpochProductionObserver observer;
+    private readonly GlobalCapacityGovernor capacityGovernor;
     private readonly IReadOnlyList<ProductionSourceRoot> sourceRoots;
     private readonly ProductionExcludeMatcher excludes;
     private readonly SourceEpochProductionBindingProbe binding;
@@ -110,12 +166,15 @@ internal sealed class SourceEpochProductionWorkerSession : ISourceEpochWorkerSes
         SourceEpochWorkerPaths workerPaths,
         SourceEpochWorkerFastHandoff handoff,
         ISourceEpochProductionObserver observer,
+        GlobalCapacityGovernor capacityGovernor,
         CancellationToken cancellationToken)
     {
         this.paths = paths ?? throw new ArgumentNullException(nameof(paths));
         this.workerPaths = workerPaths ?? throw new ArgumentNullException(nameof(workerPaths));
         this.handoff = handoff ?? throw new ArgumentNullException(nameof(handoff));
         this.observer = observer ?? throw new ArgumentNullException(nameof(observer));
+        this.capacityGovernor = capacityGovernor ??
+            throw new ArgumentNullException(nameof(capacityGovernor));
         sourceRoots = handoff.SourceRoots.Select(value => new ProductionSourceRoot(
             new ManifestRootStamp(value.LogicalRoot, value.Kind, value.ResolutionToken),
             value)).ToArray();
@@ -189,6 +248,9 @@ internal sealed class SourceEpochProductionWorkerSession : ISourceEpochWorkerSes
     internal IndexWorkerV4AttemptSummary V4Summary => v4Receipts.Snapshot();
 
     internal IndexWorkerRuntimeMetricsSnapshot Metrics => metrics.Capture();
+
+    internal GlobalCapacityTelemetrySnapshot CapacityTelemetry =>
+        capacityGovernor.CaptureTelemetry();
 
     internal Aggregator.AggregatorRunResult? Candidate => candidate;
 
@@ -427,24 +489,44 @@ internal sealed class SourceEpochProductionWorkerSession : ISourceEpochWorkerSes
         observer.Observe(new SourceEpochProductionObservation(
             SourceEpochProductionPhases.RouteStarting,
             record.LogicalPath));
+        var ownerHint = PredictOwner(record, record.ResourceClass);
+        var acquisition = await capacityGovernor.AcquireAsync(
+            GlobalCapacityRequest.ForRouteOwner(ownerHint),
+            cancellationToken).ConfigureAwait(false);
+        if (!acquisition.IsGranted)
+        {
+            if (acquisition.Outcome == GlobalCapacityAcquireOutcome.Cancelled &&
+                cancellationToken.IsCancellationRequested)
+            {
+                throw new OperationCanceledException(cancellationToken);
+            }
+
+            throw new ProjectServiceContractException(
+                acquisition.Reason,
+                "The production route could not obtain its bounded global capacity.");
+        }
+
+        using var lease = acquisition.Lease ?? throw new ProjectServiceContractException(
+            "capacity_lease_missing",
+            "A granted global capacity reservation did not carry its owned lease.");
         var route = await IndexWorkerProcess.ExecuteProductionRouteAsync(
-            paths,
-            RequireRouteRequest(),
-            RequireResolver(),
-            RequireAggregator(),
-            aggregatorLimits,
-            stableFileReader,
-            metaAdapter,
-            stableCoordinator,
-            identityOnlyReader,
-            guard,
-            v4Executor,
-            v4Receipts,
-            v4EngineBinaryHash,
-            metrics,
-            record,
-            replaceExisting,
-            cancellationToken).ConfigureAwait(false) ??
+                paths,
+                RequireRouteRequest(),
+                RequireResolver(),
+                RequireAggregator(),
+                aggregatorLimits,
+                stableFileReader,
+                metaAdapter,
+                stableCoordinator,
+                identityOnlyReader,
+                guard,
+                v4Executor,
+                v4Receipts,
+                v4EngineBinaryHash,
+                metrics,
+                record,
+                replaceExisting,
+                cancellationToken).ConfigureAwait(false) ??
             throw new ProjectServiceContractException(
                 "source_epoch_route_record_invalid",
                 "A production route was invoked for a non-indexed record.");

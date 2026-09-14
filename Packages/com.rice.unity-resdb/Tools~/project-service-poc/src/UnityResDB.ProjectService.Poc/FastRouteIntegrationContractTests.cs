@@ -488,7 +488,7 @@ internal static class FastRouteIntegrationContractTests
         }
     }
 
-    private sealed class ProductionFixture : IDisposable
+    internal sealed class ProductionFixture : IDisposable
     {
         private readonly ProjectServicePaths paths;
         private readonly string caseRoot;
@@ -499,7 +499,8 @@ internal static class FastRouteIntegrationContractTests
             ProjectServicePaths paths,
             string name,
             ISourceEpochProductionObserver observer,
-            ISourceEpochWorkerCandidateStorage? storage = null)
+            ISourceEpochWorkerCandidateStorage? storage = null,
+            GlobalCapacityGovernor? capacityGovernor = null)
         {
             this.paths = paths;
             this.storage = storage ?? new SourceEpochWorkerCandidateStorage();
@@ -533,7 +534,9 @@ internal static class FastRouteIntegrationContractTests
             WorkerPaths = new SourceEpochWorkerPaths(paths, Handoff.JobId);
             Directory.CreateDirectory(Path.GetDirectoryName(WorkerPaths.HandoffPath)!);
             IndexWorkerProtocol.WriteFastHandoff(paths, WorkerPaths.HandoffPath, Handoff);
-            Factory = new SourceEpochProductionWorkerSessionFactory(observer);
+            Factory = new SourceEpochProductionWorkerSessionFactory(
+                observer,
+                capacityGovernor);
             Publisher = new Aggregator.ImmutableGenerationPublisher(
                 paths.RunRoot,
                 paths.PublicationRoot);

@@ -7,7 +7,8 @@ param(
         'all',
         'focused-validation-storage-lifecycle',
         'focused-source-epoch-worker-gate',
-        'focused-fast-route-integration')]
+        'focused-fast-route-integration',
+        'focused-global-capacity-governor')]
     [string] $Selector = 'all',
     [ValidateRange(30, 1800)]
     [int] $HardTimeoutSeconds = 300
