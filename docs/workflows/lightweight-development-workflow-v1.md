@@ -9,7 +9,8 @@ Use a small Markdown task as the shared contract between Planner, Coder, and Ver
 - Every development task is written to `docs/tasks/TASK-###-short-name.md`.
 - Planner and the user align the objective, scope, constraints, and acceptance criteria before the task is written.
 - A written task must be ready for Coder to execute without a second planning or challenge round.
-- Every task declares its Coder and Verifier profiles according to [Session Profile Routing v1](../contracts/session-profile-routing-v1.md).
+- Every task declares `Execution mode: subagent | session` and its Coder and Verifier profiles according to [Session Profile Routing v1](../contracts/session-profile-routing-v1.md).
+- New tasks default to `subagent`. Already dispatched tasks retain their existing mode and latest explicit authorization; do not migrate them or rewrite historical attempts automatically.
 - Task status is stored inside the file. Do not move files between status directories.
 - Use `docs/tasks/TASK-TEMPLATE.md` as the task structure.
 
@@ -23,13 +24,18 @@ Use a small Markdown task as the shared contract between Planner, Coder, and Ver
 - Divide one task internally with stable labels such as `S1`, `S2`, `P1-1`, or `P1-2`. A slice that needs independent ownership, status, dispatch, or acceptance receives a new task number and records `Parent task: TASK-###` in its Status metadata.
 - A material objective change creates a new task number; changing the slug must not be used to rewrite task history.
 
-## Session routing
+## Execution routing
 
-- Planner selects `standard` or `deep` for each participating role before dispatch.
-- Planner resolves the declared Profile once and routes only to its exact pre-created session.
-- If the required session is missing, ambiguous, mismatched, or unavailable, notify the user using the routing contract format. Do not create a session or choose a fallback automatically.
-- A busy Profile remains pending. Both Coder profiles share one exclusive writer boundary for this checkout.
-- Session IDs and other runtime binding state are not written to the repository.
+- Use `subagent` for ordinary bounded tasks. Use `session` when cross-day work, repeated manual-operation waits, or sustained independent observation makes a dedicated conversation useful.
+- Task importance selects reasoning strength, not execution mode. A critical but bounded task may use a `deep` subagent.
+- Planner selects `standard` or `deep` for each participating role once. The same Profile registry applies to both modes; `standard` uses `high` and `deep` uses `max` reasoning.
+- In `subagent` mode, the parent Planner starts only the participating roles with the frozen task, minimal context, and the exact registered model/reasoning settings. No pre-created session, session-pool lookup, or separate Relay/Controller is required.
+- A single User/Planner authorization for a task covers its Coder stage and the subsequent declared Verifier stage in `subagent` mode. This authorization includes the subagent starts; it does not authorize scope expansion, a new attempt, commit/push, Unity or external operations. When both roles participate, a stable Coder result satisfying the listed review-admission checks triggers a read-only Verifier automatically without another dispatch confirmation. A Verifier-only task uses its declared stable snapshot/evidence directly, without inserting a Coder stage.
+- In `session` mode, Planner resolves the declared Profile once and routes only to its exact pre-created session. A missing session requires user creation and binding.
+- Both modes share one exclusive writer boundary for this checkout. Do not start Verifier against changing Coder sources; Planner does not review or append instructions while Coder is executing.
+- Use completion notifications or the provided wait mechanism instead of repeated progress scans or cross-session polling.
+- Unavailable tools, model/reasoning settings, or session bindings require a user notification. Do not silently change mode, reduce reasoning, create a fallback session, or duplicate a running writer.
+- Runtime agent/session IDs and occupancy remain local. Task cards, Results, Verdicts, and evidence are the durable history; a separate conversation is not a substitute for them. Do not assume automatic recovery after a crash or across days.
 
 ## Bounded inspection
 
@@ -52,8 +58,26 @@ Use a small Markdown task as the shared contract between Planner, Coder, and Ver
 - Planner defines a development-ready task and intervenes only when scope, direction, acceptance, or a blocking decision must change.
 - Coder trusts the written task, implements only its scope, runs the listed focused verification, and reports changed files, results, and remaining risks.
 - Verifier trusts the task and Coder result as the starting point. Verification is limited to the acceptance criteria and adjacent regression risk.
+- The parent Planner transports subagent results and persists the read-only Verifier's report and task metadata; it does not repeat Coder verification or perform a second code review.
+- Verifier returns findings once to User/Planner, without dispatching or interrupting Coder. User decides repair, deferral, or risk acceptance. A repair recheck covers the original finding and immediate regression only.
+- Execution-mode approval does not authorize Unity, private or large-resource reads, destructive operations, expanded verification, commit, or push.
 - Do not repeat checks already supported by adequate evidence unless the result is stale, contradictory, or relevant to a newly discovered risk.
 - Stop for user input only when requirements are materially ambiguous, protected state would be affected, a destructive action is needed, or an external prerequisite is missing.
+
+## Gate classification
+
+- Task admission gates determine whether an authorized task can start: the scope and acceptance contract are frozen, the declared roles are available, writer ownership is unambiguous, and any Unity, private-resource, large-resource, or destructive prerequisite has explicit authorization. A missing admission prerequisite is `PENDING` or `BLOCKED_EXTERNAL_PREREQUISITE`; it is not a product implementation failure.
+- Functional hard gates cover product correctness and state integrity: incorrect results, data or publication drift, violated fail-closed behavior, task-scoped test failures, or unauthorized changes within the declared protected boundary. These produce `Functional verdict: FAIL` or `BLOCKED`.
+- Evidence and operational conditions are not universal product gates. Unknown recommended dependency versions, an unavailable version-control tool, a first-failure stop, an elapsed-time budget stop, omitted full regression, or a non-critical receipt gap produce `Evidence status: WARNING`, `PARTIAL`, `INCONCLUSIVE`, or `DEFERRED` unless the task explicitly declares the condition as a release criterion.
+- External dependencies block only the scoped operation. For example, an unavailable Unity MCP blocks a Unity/MCP acceptance, but does not block unrelated ResDB source or contract work.
+- Every completed result records both dimensions when applicable:
+
+```text
+Functional verdict: PASS | FAIL | BLOCKED | INCONCLUSIVE
+Evidence status: COMPLETE | WARNING | PARTIAL | DEFERRED
+```
+
+- A recommended tool or package version is advisory by default. Treat it as a hard gate only when the task explicitly targets compatibility or an observed incompatibility prevents a required user path.
 
 ## Verification budget
 
@@ -61,8 +85,9 @@ Use a small Markdown task as the shared contract between Planner, Coder, and Ver
 - Verifier checks the acceptance criteria and may add at most one adjacent regression suite by default.
 - Full-repository tests, all Unity Test Runner suites, complete index rebuilds, performance matrices, large-source reads, and external-project scans are excluded by default.
 - The task `Verification` section must name the exact command, test suite, or menu entry. `Run relevant tests` is not sufficient.
+- Keep a coherent development slice rather than creating a new task or dispatch for every routine compile correction. Any preauthorized in-scope fix/recheck stays within the task's explicit attempt/run budget. A first-failure-stop rule still stops that attempt; never retry indefinitely, expand scope, or rewrite failed evidence automatically.
 - Notify the user before expanding verification across unrelated modules or starting a verification step expected to exceed 10 minutes.
-- If a running check unexpectedly exceeds 10 minutes, notify the user and do not start further checks until directed. Do not terminate an external process unless instructed.
+- If a running check unexpectedly exceeds 10 minutes, notify the user and do not start further checks until directed. Record the attempt as `PARTIAL` unless the task explicitly defines the elapsed-time target as a release gate. Do not terminate an external process unless instructed.
 - A fix recheck covers the original failure and its adjacent regression only; it does not restart a full review.
 - Full regression is allowed only for a release task or when the user explicitly authorizes it.
 
@@ -73,12 +98,13 @@ Use a small Markdown task as the shared contract between Planner, Coder, and Ver
 - If Unity MCP is unavailable, disconnected, or cannot identify the required project, stop Unity-related work and notify the user.
 - Do not start, restart, reconnect, reconfigure, or probe alternative Unity MCP endpoints. Do not fall back to a locally launched Unity validation process.
 
-## Git boundary
+## Change-control boundary
 
-- Task creation and status updates are not mandatory commit points.
-- Coder does not commit automatically. Coder may recommend a commit, but the user decides whether to perform it.
-- When staging is authorized, add only explicit task paths. Do not use broad staging commands that can include unrelated local state.
-- Do not push unless the user explicitly requests it.
+- The workflow is version-control neutral. Git, SVN, or another repository tool is optional and is never a universal task admission or functional acceptance gate.
+- Task creation and status updates are not mandatory publication points.
+- Coder does not perform repository publication automatically. Coder may recommend a commit, check-in, push, or equivalent operation, but the user decides whether to perform it.
+- Do not invoke version-control commands merely to prove a task result. Use task-scoped changed-file disclosure, protected-path checks, or content digests only when the task requires that evidence.
+- Any add, stage, commit, check-in, push, branch publication, or equivalent repository mutation requires explicit user authorization and must name the exact tool and path scope when applicable.
 
 ## Handoff
 
@@ -90,4 +116,8 @@ Next actor: <Planner | Coder | Verifier | User>
 Next action: <one concrete action>
 ```
 
-The normal path is Planner to Coder, Coder to Verifier, and Verifier to Planner. Coder and Verifier may work directly through a focused fix/recheck cycle when the frozen task scope does not change.
+The normal logical path is Planner to Coder, Coder to Verifier, and Verifier to User/Planner. In subagent mode, the parent relays these handoffs automatically; an intermediate transport handoff is not another planning or acceptance round.
+
+Coder appends its Result to the task card. A strictly read-only Verifier returns its report for Planner to append; in session mode, Verifier may append only if the task explicitly permits it. Preserve earlier attempt reports and original errors. Every handoff identifies the next role, one action, and any remaining authorization gate.
+
+Coder and Verifier may complete a focused fix/recheck cycle only after the relevant repair is authorized and within its frozen scope and budget. A partial Coder result or Verifier finding returns to User/Planner when a new decision is required; it does not trigger an automatic new attempt. Stop review when the original blocking findings are closed, agreed checks pass, and follow-ups are recorded.
