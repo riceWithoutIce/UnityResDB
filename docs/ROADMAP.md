@@ -782,9 +782,10 @@ TASK-020 的一次脱敏代表性 capture 共耗时 `3295.344s`，其中 `stable
    但因没有脱敏 Dataset 输入，最终 disposition 仍为 `INCONCLUSIVE`。`TASK-033-dataset-projection-input`
    的 Stage A 已完成；Stage B 受 `TASK-054-projection-route-settings-evidence` 阻塞。现有 Dataset
    缺少采集时的 YAML prefix-admission evidence，不能仅靠当前前缀、时间戳或文件身份补齐生产 route 证明。
-   下一步执行 `TASK-055-integrated-dataset-route-evidence-capture`：在同一次稳定 source/meta 读取中生成完整内容锁和脱敏
-   route-admission receipt，再重新采集一次新的 Dataset；旧 Dataset 不覆盖、不删除。只有新证据通过验收后，
-   才恢复 TASK-033 Stage B；禁止为当前旧 Dataset 放宽 600s 门槛或直接启动 materialize。
+   `TASK-055-integrated-dataset-route-evidence-capture` 已达到 `PASS_WITH_FOLLOW_UP`，其 P2 不阻塞主线。
+   当前进入 `TASK-056-representative-dataset-capture`：对已审阅代表性工程执行一次新的 Dataset capture，
+   在同一次稳定 source/meta 读取中生成完整内容锁和脱敏 route-admission receipt；旧 Dataset 不覆盖、不删除。
+   新 Dataset 仍需独立只读核验后，才恢复 TASK-033 Stage B；禁止直接启动 materialize 或 Full Rebuild。
 5. **Representative Full Rebuild**：`CONDITIONAL`。TASK-051 的 legacy-path 运行在约 32.7 分钟后由 User
    取消，处理 `54,552 / 135,788` records，约 `29.7 records/s`，不能作为 Fast 路径验收。仅当 TASK-052
    生产激活闭环通过、正确性门通过且新投影 `<=600s` 时，才由 User 单独授权下一次真实运行；
@@ -800,7 +801,8 @@ TASK-020 的一次脱敏代表性 capture 共耗时 `3295.344s`，其中 `stable
 deadline 配置化、外部 SQLite 诊断工具兼容性、Stage A admission 耗时、独立的大型 YAML v4 后续优化，
 以及 extension policy/高级 UI。只有它们成为当前阶段的实际阻断，或由 User 明确提升优先级时，才创建任务卡并分配 TASK 编号。
 
-当前任务同步：`TASK-054` 保持 `BLOCKED`，已完成一次 source-free plan 和方案 1 可行性检查；
+当前任务同步：`TASK-054` 保持 `BLOCKED`，`TASK-055` 已 PASS_WITH_FOLLOW_UP，`TASK-056` 负责一次新的
+代表性 Dataset capture。TASK-054 的旧 Dataset 已完成 source-free plan 和方案 1 可行性检查；
 15.40 GB 的候选 source 完整锁定读取预计超过现有 600s 硬停止线，因此未执行 materialize、Unity/MCP、
 Index 或 Full Rebuild。下一张任务卡应覆盖“集成 route evidence 的新 Dataset capture”这一完整开发闭环，
 不再把实现、验证和运行拆成互相依赖的碎片任务。
