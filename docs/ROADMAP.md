@@ -782,7 +782,7 @@ TASK-020 的一次脱敏代表性 capture 共耗时 `3295.344s`，其中 `stable
    但因没有脱敏 Dataset 输入，最终 disposition 仍为 `INCONCLUSIVE`。`TASK-033-dataset-projection-input`
    的 Stage A 已完成；Stage B 受 `TASK-054-projection-route-settings-evidence` 阻塞。现有 Dataset
    缺少采集时的 YAML prefix-admission evidence，不能仅靠当前前缀、时间戳或文件身份补齐生产 route 证明。
-   下一步先创建一个连贯的 Dataset capture 能力任务：在同一次稳定 source/meta 读取中生成完整内容锁和脱敏
+   下一步执行 `TASK-055-integrated-dataset-route-evidence-capture`：在同一次稳定 source/meta 读取中生成完整内容锁和脱敏
    route-admission receipt，再重新采集一次新的 Dataset；旧 Dataset 不覆盖、不删除。只有新证据通过验收后，
    才恢复 TASK-033 Stage B；禁止为当前旧 Dataset 放宽 600s 门槛或直接启动 materialize。
 5. **Representative Full Rebuild**：`CONDITIONAL`。TASK-051 的 legacy-path 运行在约 32.7 分钟后由 User
