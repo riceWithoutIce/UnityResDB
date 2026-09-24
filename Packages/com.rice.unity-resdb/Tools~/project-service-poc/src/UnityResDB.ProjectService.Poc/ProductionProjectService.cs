@@ -10,6 +10,12 @@ namespace Rice.UnityResDB.ProjectService;
 
 public static class ProjectServiceRuntime
 {
+    public static int RunProjectionRouteEvidencePlan(string[] args)
+    {
+        ArgumentNullException.ThrowIfNull(args);
+        return ProjectionRouteEvidencePlanningCommand.Run(args);
+    }
+
     public static Task<int> RunHostAsync(
         string projectRoot,
         CancellationToken cancellationToken = default)
@@ -29,6 +35,20 @@ public static class ProjectServiceRuntime
                 projectRoot,
                 runId ?? throw new ArgumentNullException(nameof(runId)));
         return IndexWorkerProcess.RunAsync(paths, Path.GetFullPath(requestPath));
+    }
+
+    public static Task<int> RunFastWorkerAsync(
+        string projectRoot,
+        string handoffPath,
+        bool production,
+        string? runId = null)
+    {
+        var paths = production
+            ? ProjectServicePaths.Production(projectRoot)
+            : new ProjectServicePaths(
+                projectRoot,
+                runId ?? throw new ArgumentNullException(nameof(runId)));
+        return FastFullRebuildWorkerProcess.RunAsync(paths, Path.GetFullPath(handoffPath));
     }
 }
 
@@ -94,6 +114,7 @@ internal static class ProductionProjectServiceHost
         using var watchers = new ProjectRootWatcherSet(registrations, watcherAccumulator);
 
         Task<IndexWorkerResult>? indexTask = null;
+        Task<FastFullRebuildWorkerResult>? fastIndexTask = null;
         CancellationTokenSource? indexCancellation = null;
         ManifestReconcilePlan? activePlan = null;
         var pendingReasons = new HashSet<ManifestReconcileReason>
@@ -107,7 +128,7 @@ internal static class ProductionProjectServiceHost
         {
             while (!cancellationToken.IsCancellationRequested)
             {
-                if (indexTask == null)
+                if (indexTask == null && fastIndexTask == null)
                 {
                     try
                     {
@@ -120,7 +141,21 @@ internal static class ProductionProjectServiceHost
                             var workerPaths = new IndexWorkerPaths(
                                 paths,
                                 "job-" + Guid.Parse(claimedIndex.CommandId).ToString("N"));
-                            if (File.Exists(workerPaths.ResultPath))
+                            if (claimedIndex.Command ==
+                                    SourceEpochWorkerFastHandoff.ExpectedCommandIdentity)
+                            {
+                                var fastPaths = new SourceEpochWorkerPaths(paths,
+                                    "job-" + Guid.Parse(claimedIndex.CommandId).ToString("N"));
+                                if (File.Exists(fastPaths.ResultPath))
+                                {
+                                    adapter.TryRecoverTerminalFastIndex(
+                                        ProductionFastFullRebuildJob.ReadRecoveredResult(
+                                            paths,
+                                            configuration,
+                                            claimedIndex.CommandId));
+                                }
+                            }
+                            else if (File.Exists(workerPaths.ResultPath))
                             {
                                 var recovered = ProductionIndexJob.ReadRecoveredResult(
                                     paths,
@@ -156,7 +191,7 @@ internal static class ProductionProjectServiceHost
                     }
                 }
 
-                if (indexTask == null && pendingReasons.Count != 0 &&
+                if (indexTask == null && fastIndexTask == null && pendingReasons.Count != 0 &&
                     snapshot.Service.Phase == ServicePhase.Idle && !snapshot.Service.Paused)
                 {
                     var started = pendingTail
@@ -171,27 +206,44 @@ internal static class ProductionProjectServiceHost
                     }
                 }
 
-                if (indexTask == null &&
+                if (indexTask == null && fastIndexTask == null &&
                     snapshot.Service.ActiveWorkers == 1 &&
                     snapshot.ActiveIndexCommandId != null &&
                     snapshot.Service.ActiveJobKind != null)
                 {
                     indexCancellation = CancellationTokenSource.CreateLinkedTokenSource(
                         cancellationToken);
-                    indexTask = ProductionIndexJob.RunAsync(
-                        paths,
-                        configuration,
-                        snapshot.ActiveIndexCommandId,
-                        snapshot.Service.ActiveJobKind.Value,
-                        typeof(ProjectServiceRuntime).Assembly.Location,
-                        indexCancellation.Token,
-                        activePlan,
-                        observation => adapter.RecordWorkerLaunched(
-                            snapshot.ActiveIndexCommandId!,
-                            observation),
-                        () => adapter.RecordDuplicateWorkerLaunchRejected(
-                            snapshot.ActiveIndexCommandId!),
-                        adapter.GetActiveJobTiming(snapshot.ActiveIndexCommandId));
+                    if (snapshot.ActiveIndexCommand ==
+                        SourceEpochWorkerFastHandoff.ExpectedCommandIdentity)
+                    {
+                        fastIndexTask = ProductionFastFullRebuildJob.RunAsync(
+                            paths,
+                            configuration,
+                            snapshot.ActiveIndexCommandId,
+                            typeof(ProjectServiceRuntime).Assembly.Location,
+                            indexCancellation.Token,
+                            observation => adapter.RecordWorkerLaunched(
+                                snapshot.ActiveIndexCommandId!, observation),
+                            () => adapter.RecordDuplicateWorkerLaunchRejected(
+                                snapshot.ActiveIndexCommandId!),
+                            adapter.GetActiveJobTiming(snapshot.ActiveIndexCommandId));
+                    }
+                    else
+                    {
+                        indexTask = ProductionIndexJob.RunAsync(
+                            paths,
+                            configuration,
+                            snapshot.ActiveIndexCommandId,
+                            snapshot.Service.ActiveJobKind.Value,
+                            typeof(ProjectServiceRuntime).Assembly.Location,
+                            indexCancellation.Token,
+                            activePlan,
+                            observation => adapter.RecordWorkerLaunched(
+                                snapshot.ActiveIndexCommandId!, observation),
+                            () => adapter.RecordDuplicateWorkerLaunchRejected(
+                                snapshot.ActiveIndexCommandId!),
+                            adapter.GetActiveJobTiming(snapshot.ActiveIndexCommandId));
+                    }
                 }
 
                 if (snapshot.Service.CancellationRequested)
@@ -214,6 +266,29 @@ internal static class ProductionProjectServiceHost
                     freshness.Set(ObserveFreshness(snapshot, active));
                 }
 
+                if (fastIndexTask is { IsCompleted: true })
+                {
+                    try
+                    {
+                        adapter.CompleteActiveFastIndex(await fastIndexTask.ConfigureAwait(false));
+                    }
+                    catch (Exception exception) when (
+                        !File.Exists(new SourceEpochWorkerPaths(
+                            paths,
+                            "job-" + Guid.Parse(snapshot.ActiveIndexCommandId!).ToString("N"))
+                            .HandoffPath))
+                    {
+                        adapter.CompleteFailedFastStart(exception);
+                    }
+                    indexCancellation?.Dispose();
+                    indexCancellation = null;
+                    fastIndexTask = null;
+                    activePlan = null;
+                    snapshot = adapter.Snapshot();
+                    active = publisher.ObserveActiveControl();
+                    freshness.Set(ObserveFreshness(snapshot, active));
+                }
+
                 var now = DateTimeOffset.UtcNow;
                 if (now >= nextHeartbeat)
                 {
@@ -221,7 +296,8 @@ internal static class ProductionProjectServiceHost
                     nextHeartbeat = now + HeartbeatInterval;
                 }
 
-                if (snapshot.Service.Phase == ServicePhase.Stopped && indexTask == null)
+                if (snapshot.Service.Phase == ServicePhase.Stopped &&
+                    indexTask == null && fastIndexTask == null)
                 {
                     return 0;
                 }
@@ -236,6 +312,22 @@ internal static class ProductionProjectServiceHost
                     adapter,
                     publisher,
                     await ObserveResultAsync(indexTask).ConfigureAwait(false));
+            }
+
+            if (fastIndexTask != null)
+            {
+                try
+                {
+                    adapter.CompleteActiveFastIndex(await fastIndexTask.ConfigureAwait(false));
+                }
+                catch (Exception exception) when (
+                    !File.Exists(new SourceEpochWorkerPaths(
+                        paths,
+                        "job-" + Guid.Parse(adapter.Snapshot().ActiveIndexCommandId!)
+                            .ToString("N")).HandoffPath))
+                {
+                    adapter.CompleteFailedFastStart(exception);
+                }
             }
 
             return 0;
@@ -544,6 +636,7 @@ internal static class ProductionIndexJob
                     "index_worker_recovery_publication_mismatch",
                     "Recovered published result does not match the active immutable generation.");
             }
+
         }
         else if (active?.Generation != result.ActiveGenerationAfter)
         {

@@ -518,6 +518,7 @@ namespace RiceWithoutIce.UnityResDB.Editor
 
     internal enum UnityResDBExternalCommandKind
     {
+        FastFullRebuild,
         FullIndex,
         IncrementalIndex,
         Pause,
@@ -652,6 +653,7 @@ namespace RiceWithoutIce.UnityResDB.Editor
             switch (kind)
             {
                 case UnityResDBExternalCommandKind.FullIndex:
+                case UnityResDBExternalCommandKind.FastFullRebuild:
                 case UnityResDBExternalCommandKind.IncrementalIndex:
                     return UnityResDBExternalCommandSlot.Index;
                 case UnityResDBExternalCommandKind.Pause:
@@ -668,6 +670,7 @@ namespace RiceWithoutIce.UnityResDB.Editor
         {
             switch (kind)
             {
+                case UnityResDBExternalCommandKind.FastFullRebuild: return "fast_full_rebuild_v1";
                 case UnityResDBExternalCommandKind.FullIndex: return "full_index";
                 case UnityResDBExternalCommandKind.IncrementalIndex: return "incremental_index";
                 case UnityResDBExternalCommandKind.Pause: return "pause";
@@ -681,6 +684,7 @@ namespace RiceWithoutIce.UnityResDB.Editor
         {
             switch (value)
             {
+                case "fast_full_rebuild_v1": return UnityResDBExternalCommandKind.FastFullRebuild;
                 case "full_index": return UnityResDBExternalCommandKind.FullIndex;
                 case "incremental_index": return UnityResDBExternalCommandKind.IncrementalIndex;
                 case "pause": return UnityResDBExternalCommandKind.Pause;

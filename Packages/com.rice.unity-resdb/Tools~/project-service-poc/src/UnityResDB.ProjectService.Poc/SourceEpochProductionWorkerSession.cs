@@ -9,15 +9,21 @@ internal static class SourceEpochProductionPhases
 {
     public const string InventoryCapture = "inventory_capture";
     public const string ManifestScan = "manifest_scan";
+    public const string ManifestReady = "manifest_ready";
     public const string RouteStarting = "route_starting";
     public const string RouteCompleted = "route_completed";
+    public const string Progress = "progress";
+    public const string AggregatorStarted = "aggregator_started";
+    public const string AggregatorCompleted = "aggregator_completed";
     public const string SessionDisposed = "session_disposed";
 }
 
 internal sealed record SourceEpochProductionObservation(
     string Phase,
     string? LogicalPath = null,
-    string? RouteOwner = null);
+    string? RouteOwner = null,
+    long ProcessedRecords = 0,
+    long TotalRecords = 0);
 
 internal interface ISourceEpochProductionObserver
 {
@@ -81,6 +87,17 @@ internal sealed class SourceEpochProductionWorkerSessionFactory :
             {
                 return capacityGovernor ?? throw new InvalidOperationException(
                     "The production capacity Governor has not been initialized.");
+            }
+        }
+    }
+
+    internal GlobalCapacityGovernor? CapacityGovernorOrNull
+    {
+        get
+        {
+            lock (sync)
+            {
+                return capacityGovernor;
             }
         }
     }
@@ -151,8 +168,10 @@ internal sealed class SourceEpochProductionWorkerSession : ISourceEpochWorkerSes
     private readonly IndexWorkerDocumentRangeV4Executor v4Executor;
     private readonly IndexWorkerV4ReceiptStore v4Receipts;
     private readonly string v4EngineBinaryHash;
-    private readonly Dictionary<string, ManifestRecord> currentRecords;
-    private readonly Dictionary<string, string> routeOwners;
+    // Keep only the compact route facts needed by watcher reconciliation. The
+    // complete ManifestRecord payload remains in the bounded on-disk snapshot.
+    private readonly Dictionary<string, CurrentRoute> currentRoutes;
+    private long indexedRecordCount;
     private Aggregator.SingleWriterFactAggregator? aggregator;
     private ReconcileManifestSnapshot? manifest;
     private IndexWorkerSourceResolver? resolver;
@@ -160,6 +179,9 @@ internal sealed class SourceEpochProductionWorkerSession : ISourceEpochWorkerSes
     private Aggregator.AggregatorRunResult? candidate;
     private bool publicationCommitted;
     private bool disposed;
+    private bool writerDisposeCompleted;
+    private bool guardDisposeCompleted;
+    private bool v4SessionGateDisposeCompleted;
 
     public SourceEpochProductionWorkerSession(
         ProjectServicePaths paths,
@@ -226,8 +248,7 @@ internal sealed class SourceEpochProductionWorkerSession : ISourceEpochWorkerSes
                 workerPaths.CandidateRoot,
                 handoff.JobId + ".v4-attempts"));
         v4EngineBinaryHash = IndexWorkerProcess.ComputeV4EngineBinaryHash();
-        currentRecords = new Dictionary<string, ManifestRecord>(PathComparer(handoff));
-        routeOwners = new Dictionary<string, string>(PathComparer(handoff));
+        currentRoutes = new Dictionary<string, CurrentRoute>(PathComparer(handoff));
     }
 
     ISourceEpochBindingProbe ISourceEpochWorkerSession.BindingProbe => binding;
@@ -258,6 +279,18 @@ internal sealed class SourceEpochProductionWorkerSession : ISourceEpochWorkerSes
 
     internal bool WatcherDisposed => watcher.IsDisposed;
 
+    internal bool WriterClosed => aggregator == null || writerDisposeCompleted;
+
+    internal bool RuntimeResourcesClosed =>
+        WatcherDisposed && WriterClosed && guardDisposeCompleted &&
+        v4SessionGateDisposeCompleted;
+
+    internal bool WatcherStarted => watcher.IsStarted;
+
+    internal int CurrentRouteCount => currentRoutes.Count;
+
+    internal long IndexedRecordCount => indexedRecordCount;
+
     public async ValueTask<Aggregator.AggregatorRunResult> CompleteCandidateAsync(
         SourceEpochConvergenceProof proof,
         CancellationToken cancellationToken)
@@ -267,8 +300,7 @@ internal sealed class SourceEpochProductionWorkerSession : ISourceEpochWorkerSes
             handoff.ValidateBindingOnly(),
             proof);
         var writer = RequireAggregator();
-        var identityCount = currentRecords.Values.LongCount(value =>
-            value.State == ManifestRecordState.Indexed);
+        var identityCount = indexedRecordCount;
         await writer.PublishAsync(
             new Aggregator.CandidateCatalogCompleted(
                 identityCount,
@@ -277,6 +309,8 @@ internal sealed class SourceEpochProductionWorkerSession : ISourceEpochWorkerSes
                 SerializedTargetCatalogBytes: 0),
             cancellationToken).ConfigureAwait(false);
         candidate = await writer.CompleteAsync().ConfigureAwait(false);
+        observer.Observe(new SourceEpochProductionObservation(
+            SourceEpochProductionPhases.AggregatorCompleted));
         CandidateState = SourceEpochWorkerCandidateState.Completed;
         return candidate;
     }
@@ -322,6 +356,7 @@ internal sealed class SourceEpochProductionWorkerSession : ISourceEpochWorkerSes
             try
             {
                 await aggregator.DisposeAsync().ConfigureAwait(false);
+                writerDisposeCompleted = true;
             }
             catch (Exception exception)
             {
@@ -332,6 +367,7 @@ internal sealed class SourceEpochProductionWorkerSession : ISourceEpochWorkerSes
         try
         {
             guard.Dispose();
+            guardDisposeCompleted = true;
         }
         catch (Exception exception)
         {
@@ -341,6 +377,7 @@ internal sealed class SourceEpochProductionWorkerSession : ISourceEpochWorkerSes
         try
         {
             v4SessionGate.Dispose();
+            v4SessionGateDisposeCompleted = true;
         }
         catch (Exception exception)
         {
@@ -375,11 +412,9 @@ internal sealed class SourceEpochProductionWorkerSession : ISourceEpochWorkerSes
         observer.Observe(new SourceEpochProductionObservation(
             SourceEpochProductionPhases.ManifestScan));
         var records = ProductionManifestScanner.Enumerate(
-                sourceRoots,
-                excludes,
-                cancellationToken)
-            .OrderBy(value => value.LogicalPath, StringComparer.Ordinal)
-            .ToArray();
+            sourceRoots,
+            excludes,
+            cancellationToken);
         manifest = ReconcileManifestStore.Publish(
             paths,
             workerPaths.ManifestRoot,
@@ -388,6 +423,9 @@ internal sealed class SourceEpochProductionWorkerSession : ISourceEpochWorkerSes
                 sourceRoots.Select(value => value.Scope).ToArray()),
             records,
             IndexWorkerProcess.ManifestOptions);
+        observer.Observe(new SourceEpochProductionObservation(
+            SourceEpochProductionPhases.ManifestReady,
+            TotalRecords: manifest.Descriptor.RecordCount));
         resolver = new IndexWorkerSourceResolver(paths, manifest, handoff.SourceRoots);
         routeRequest = CreateRouteRequest(manifest);
         routeRequest.Validate(paths);
@@ -397,19 +435,32 @@ internal sealed class SourceEpochProductionWorkerSession : ISourceEpochWorkerSes
             aggregatorLimits,
             cancellationToken: guard.CancellationToken);
         metrics.AttachAggregator(aggregator);
-        foreach (var record in records)
+        observer.Observe(new SourceEpochProductionObservation(
+            SourceEpochProductionPhases.AggregatorStarted));
+        // ReconcileManifestStore has already validated and canonically sorted
+        // the snapshot. Stream that bounded representation instead of retaining
+        // the full scan result in memory during candidate construction.
+        foreach (var record in ReconcileManifestStore.ReadRecords(
+                     manifest,
+                     IndexWorkerProcess.ManifestOptions))
         {
-            currentRecords[record.LogicalPath] = record;
             if (record.State == ManifestRecordState.Indexed)
             {
                 var route = await ExecuteRouteAsync(
                     record,
                     replaceExisting: false,
                     cancellationToken).ConfigureAwait(false);
-                routeOwners[record.LogicalPath] = route.Owner;
+                currentRoutes[record.LogicalPath] = new CurrentRoute(
+                    record.ResourceClass,
+                    route.Owner);
+                indexedRecordCount++;
             }
 
-            metrics.RecordProcessed();
+            var processedRecords = metrics.RecordProcessed();
+            observer.Observe(new SourceEpochProductionObservation(
+                SourceEpochProductionPhases.Progress,
+                ProcessedRecords: processedRecords,
+                TotalRecords: manifest.Descriptor.RecordCount));
         }
     }
 
@@ -417,17 +468,16 @@ internal sealed class SourceEpochProductionWorkerSession : ISourceEpochWorkerSes
         string logicalPath,
         string? knownClassificationKey)
     {
-        if (routeOwners.TryGetValue(logicalPath, out var existingOwner) &&
+        if (currentRoutes.TryGetValue(logicalPath, out var existingRoute) &&
             (knownClassificationKey == null ||
-             currentRecords.TryGetValue(logicalPath, out var existing) &&
              string.Equals(
-                 existing.ResourceClass,
+                 existingRoute.ResourceClass,
                  knownClassificationKey,
                  StringComparison.Ordinal)))
         {
             return new SourceEpochRouteSelection(
-                knownClassificationKey ?? currentRecords[logicalPath].ResourceClass,
-                existingOwner,
+                knownClassificationKey ?? existingRoute.ResourceClass,
+                existingRoute.Owner,
                 SourceEpochWorkerFastHandoff.ExpectedClassificationPolicyIdentity);
         }
 
@@ -461,8 +511,10 @@ internal sealed class SourceEpochProductionWorkerSession : ISourceEpochWorkerSes
             await RequireAggregator().PublishAsync(
                 new Aggregator.AssetContributionRemoved(dispatch.LogicalPath),
                 cancellationToken).ConfigureAwait(false);
-            currentRecords.Remove(dispatch.LogicalPath);
-            routeOwners.Remove(dispatch.LogicalPath);
+            if (currentRoutes.Remove(dispatch.LogicalPath))
+            {
+                indexedRecordCount--;
+            }
             return;
         }
 
@@ -477,8 +529,14 @@ internal sealed class SourceEpochProductionWorkerSession : ISourceEpochWorkerSes
                 "A dirty path changed route owner during production execution.");
         }
 
-        currentRecords[record.LogicalPath] = record;
-        routeOwners[record.LogicalPath] = route.Owner;
+        if (!currentRoutes.ContainsKey(record.LogicalPath))
+        {
+            indexedRecordCount++;
+        }
+
+        currentRoutes[record.LogicalPath] = new CurrentRoute(
+            record.ResourceClass,
+            route.Owner);
     }
 
     private async ValueTask<IndexWorkerProductionRouteResult> ExecuteRouteAsync(
@@ -486,10 +544,11 @@ internal sealed class SourceEpochProductionWorkerSession : ISourceEpochWorkerSes
         bool replaceExisting,
         CancellationToken cancellationToken)
     {
+        var ownerHint = PredictOwner(record, record.ResourceClass);
         observer.Observe(new SourceEpochProductionObservation(
             SourceEpochProductionPhases.RouteStarting,
-            record.LogicalPath));
-        var ownerHint = PredictOwner(record, record.ResourceClass);
+            record.LogicalPath,
+            ownerHint));
         var acquisition = await capacityGovernor.AcquireAsync(
             GlobalCapacityRequest.ForRouteOwner(ownerHint),
             cancellationToken).ConfigureAwait(false);
@@ -614,6 +673,8 @@ internal sealed class SourceEpochProductionWorkerSession : ISourceEpochWorkerSes
             ? StringComparer.Ordinal
             : StringComparer.OrdinalIgnoreCase;
     }
+
+    private readonly record struct CurrentRoute(string ResourceClass, string Owner);
 
     private sealed class SourceEpochProductionRoutes : ISourceEpochRouteExecutor
     {
@@ -825,6 +886,17 @@ internal sealed class SourceEpochProductionWatcher :
             lock (sync)
             {
                 return disposed;
+            }
+        }
+    }
+
+    internal bool IsStarted
+    {
+        get
+        {
+            lock (sync)
+            {
+                return started;
             }
         }
     }

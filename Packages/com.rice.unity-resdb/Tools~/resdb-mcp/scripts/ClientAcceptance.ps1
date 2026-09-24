@@ -122,12 +122,15 @@ if ($LASTEXITCODE -ne 0) {
 
 $activePath = Join-Path $runtimeBase 'active-runtime.json'
 $active = Get-Content -LiteralPath $activePath -Raw -Encoding UTF8 | ConvertFrom-Json
-$expectedRuntimeDirectory = if ($Offline) {
-    'sidecar-c4/offline-validation/win-x64'
+$expectedFlavorSuffix = if ($Offline) {
+    '/offline-validation/win-x64'
 } else {
-    'sidecar-c4/win-x64'
+    '/win-x64'
 }
-if ([string]$active.runtime_directory -cne $expectedRuntimeDirectory) {
+$activeRuntimeDirectory = [string]$active.runtime_directory
+if ($activeRuntimeDirectory -notmatch '^releases/[A-Za-z0-9][A-Za-z0-9-]*/' -or
+    -not $activeRuntimeDirectory.EndsWith($expectedFlavorSuffix, [System.StringComparison]::Ordinal) -or
+    (-not $Offline -and $activeRuntimeDirectory.Contains('/offline-validation/', [System.StringComparison]::Ordinal))) {
     throw "Active runtime does not match the requested $flavor acceptance flavor."
 }
 $activeRuntimeRoot = Join-Path $runtimeBase (

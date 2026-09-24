@@ -1,7 +1,8 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory = $true)]
-    [string] $ProjectRoot
+    [string] $ProjectRoot,
+    [switch] $ValidateOnly
 )
 
 Set-StrictMode -Version Latest
@@ -205,6 +206,10 @@ try {
     }
 
     $executable = Join-Path $distributionRoot 'UnityResDB.Sidecar.exe'
+    if ($ValidateOnly) {
+        Write-Output $executable
+        exit 0
+    }
     & $executable 'mcp-bridge' '--project-root' $projectRoot
     exit $LASTEXITCODE
 } catch {

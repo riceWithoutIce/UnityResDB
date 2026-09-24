@@ -73,6 +73,34 @@ function ConvertTo-ResDBRuntimeRelativePath {
     return $Path.Substring($prefix.Length).Replace('\', '/')
 }
 
+function Assert-ResDBNoReparsePoint {
+    param(
+        [Parameter(Mandatory = $true)][string] $Path,
+        [Parameter(Mandatory = $true)][string] $Label
+    )
+
+    $item = Get-Item -LiteralPath $Path -Force -ErrorAction Stop
+    if (($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
+        throw "$Label must not be a reparse point."
+    }
+}
+
+function Write-ResDBRuntimeOwnershipMarker {
+    param(
+        [Parameter(Mandatory = $true)][string] $Path,
+        [Parameter(Mandatory = $true)][string] $RuntimeDirectory
+    )
+
+    $marker = [ordered]@{
+        ownership_schema_version = 1
+        runtime_directory = $RuntimeDirectory
+        owner = 'unity-resdb-publisher'
+    }
+    $bytes = [System.Text.UTF8Encoding]::new($false).GetBytes(
+        (ConvertTo-Json $marker -Depth 3) + "`n")
+    Write-ResDBAtomicFile -Path $Path -Bytes $bytes
+}
+
 $RuntimeRoot = Assert-ResDBGeneratedPath -Path $RuntimeRoot
 $runtimeBase = Assert-ResDBGeneratedPath -Path (
     (Join-Path $script:ResDBGeneratedRoot 'runtime'))
@@ -85,6 +113,15 @@ if (-not $RuntimeRoot.StartsWith(
 if (-not (Test-Path -LiteralPath $RuntimeRoot -PathType Container)) {
     throw "Runtime distribution is missing: $RuntimeRoot"
 }
+
+$runtimeDirectory = $RuntimeRoot.Substring($runtimePrefix.Length).Replace('\', '/')
+if ($runtimeDirectory -notmatch '^releases/[A-Za-z0-9][A-Za-z0-9-]*/') {
+    throw "Runtime distribution must use an immutable release directory: $runtimeDirectory"
+}
+Assert-ResDBNoReparsePoint -Path $RuntimeRoot -Label 'Runtime distribution'
+Write-ResDBRuntimeOwnershipMarker `
+    -Path (Join-Path $RuntimeRoot '.runtime-ownership.json') `
+    -RuntimeDirectory $runtimeDirectory
 
 $manifestName = 'runtime-manifest.json'
 $serverVersion = '0.3.0-preview.1'
@@ -138,7 +175,11 @@ $launcherPath = Join-Path $runtimeBase 'Start-UnityResDBMcp.ps1'
 Write-ResDBAtomicFile -Path $launcherPath -Bytes ([System.IO.File]::ReadAllBytes($launcherSource))
 
 if ($Activate) {
-    $runtimeDirectory = $RuntimeRoot.Substring($runtimePrefix.Length).Replace('\', '/')
+    & (Join-Path $PSScriptRoot 'Verify-Distribution.ps1') `
+        -RuntimeRoot $RuntimeRoot -ProjectRoot $ProjectRoot
+    if ($LASTEXITCODE -ne 0) {
+        throw "Verify-Distribution.ps1 failed with exit code $LASTEXITCODE."
+    }
     $active = [ordered]@{
         active_runtime_schema_version = 1
         server_version = $serverVersion

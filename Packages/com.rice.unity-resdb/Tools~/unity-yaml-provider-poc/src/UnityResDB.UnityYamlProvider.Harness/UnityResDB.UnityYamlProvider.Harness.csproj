@@ -7,6 +7,7 @@
     <InvariantGlobalization>true</InvariantGlobalization>
   </PropertyGroup>
   <ItemGroup>
+    <ProjectReference Include="..\..\..\stable-reader-poc\src\UnityResDB.StableReader.Poc\UnityResDB.StableReader.Poc.csproj" />
     <ProjectReference Include="..\UnityResDB.UnityYamlProvider.Poc\UnityResDB.UnityYamlProvider.Poc.csproj" />
   </ItemGroup>
   <ItemGroup>

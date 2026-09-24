@@ -13,7 +13,8 @@ internal enum IndexWorkerTerminalState
 {
     Published,
     Failed,
-    Cancelled
+    Cancelled,
+    Blocked
 }
 
 internal sealed record IndexWorkerSourceRoot(

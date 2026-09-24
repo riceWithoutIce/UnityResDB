@@ -155,6 +155,7 @@ internal static class FastRouteIntegrationContractTests
                 }) &&
             candidate.Database.CandidateStatus == "valid_complete" &&
             candidate.Metrics.FactCount >= 3 && session.Metrics.ProcessedRecordCount == 3 &&
+            session.CurrentRouteCount == 3 && session.IndexedRecordCount == 3 &&
             candidate.Metrics.WriterConnectionCount == 1 &&
             candidate.Metrics.MaximumConcurrentWriterOperations == 1 &&
             session.Metrics.Aggregator.WriterConnectionCount == 1 &&
@@ -618,6 +619,35 @@ internal static class FastRouteIntegrationContractTests
                     candidateStorage: storage)
                 .RunAsync(WorkerPaths.HandoffPath, cancellationToken)
                 .GetAwaiter().GetResult();
+        }
+
+        public FastFullRebuildRunResult RunFullRebuild(
+            ISourceEpochProductionObserver? productionObserver = null,
+            ISourceEpochWorkerPublicationObserver? publicationObserver = null,
+            GlobalCapacityGovernor? capacityGovernor = null,
+            CancellationToken cancellationToken = default)
+        {
+            LastCoordinator = new FastFullRebuildCoordinator(
+                paths,
+                Publisher,
+                productionObserver,
+                publicationObserver,
+                storage,
+                capacityGovernor);
+            return LastCoordinator.RunAsync(WorkerPaths.HandoffPath, cancellationToken)
+                .GetAwaiter().GetResult();
+        }
+
+        public FastFullRebuildCoordinator? LastCoordinator { get; private set; }
+
+        public void RewriteIdentityOnly(string logicalPath, int revision)
+        {
+            File.WriteAllText(
+                PhysicalPath(logicalPath),
+                "// generated validation revision " +
+                revision.ToString(System.Globalization.CultureInfo.InvariantCulture) + " " +
+                new string('x', Math.Max(1, revision)) + "\n",
+                new UTF8Encoding(false, true));
         }
 
         public void ReleaseOwnedCandidate()

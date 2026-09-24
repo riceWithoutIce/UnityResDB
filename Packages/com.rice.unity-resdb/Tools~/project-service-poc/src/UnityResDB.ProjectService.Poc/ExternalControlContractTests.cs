@@ -84,6 +84,461 @@ internal static class ExternalControlContractTests
         };
     }
 
+    public static IReadOnlyList<ContractFixtureResult> RunWorkerTerminalConvergenceFocused(
+        ProjectServicePaths paths)
+    {
+        var context = new ExternalControlContractContext(paths);
+        var fixtures = new (string Name, Action<ExternalControlContractContext> Run)[]
+        {
+            ("worker_live_wait_preserves_active_claim", WorkerLiveWaitPreservesActiveClaim),
+            ("worker_exit_missing_result_fails_closed", WorkerExitMissingResultFailsClosed),
+            ("worker_late_valid_result_converges_once", WorkerLateValidResultConvergesOnce),
+            ("worker_restart_recovery_no_duplicate_launch", WorkerRestartRecoveryNoDuplicateLaunch),
+            ("worker_mismatched_evidence_fails_closed", WorkerMismatchedEvidenceFailsClosed),
+            ("worker_stale_evidence_fails_closed", WorkerStaleEvidenceFailsClosed)
+        };
+        return fixtures.Select(value => RunOne(context, value.Name, value.Run)).ToArray();
+    }
+
+    public static IReadOnlyList<ContractFixtureResult> RunWorkerLiveWaitRepairFocused(
+        ProjectServicePaths paths)
+    {
+        var context = new ExternalControlContractContext(paths);
+        return new[]
+        {
+            RunOne(
+                context,
+                "worker_live_wait_preserves_active_claim",
+                WorkerLiveWaitPreservesActiveClaim)
+        };
+    }
+
+    public static IReadOnlyList<ContractFixtureResult> RunFastTerminalRepairFocused(
+        ProjectServicePaths paths)
+    {
+        var context = new ExternalControlContractContext(paths);
+        var fixtures = new List<ContractFixtureResult>();
+        var cases = new (string Name, Action<ExternalControlContractContext> Run)[]
+        {
+            ("fast_persisted_handoff_without_result_blocks_once",
+                FastPersistedHandoffWithoutResultBlocksOnce),
+            ("fast_prelaunch_failure_closes_claim",
+                FastPrelaunchFailureClosesClaim),
+            ("fast_recovery_rejects_launch_and_publication_mismatch",
+                FastRecoveryRejectsLaunchAndPublicationMismatch),
+            ("fast_terminal_states_and_legacy_remain_distinct",
+                FastTerminalStatesAndLegacyRemainDistinct)
+        };
+        foreach (var fixture in cases)
+        {
+            var result = RunOne(context, fixture.Name, fixture.Run);
+            fixtures.Add(result);
+            if (!result.Passed)
+            {
+                break;
+            }
+        }
+        return fixtures;
+    }
+
+    private static void FastPersistedHandoffWithoutResultBlocksOnce(
+        ExternalControlContractContext context)
+    {
+        var harness = context.CreateHarness("fast-interrupted-handoff");
+        const string id = "d8d94014-0ed5-4fdc-8ddd-5d62ab001001";
+        harness.WriteCommand(ExternalCommandSlot.Index, "fast_full_rebuild_v1", id);
+        var adapter = harness.CreateAdapter();
+        Require(adapter.ProcessOnce(), "Fast command was not claimed.");
+        var handoff = WriteFastHandoff(harness, id);
+        var result = ProductionFastFullRebuildJob.RunAsync(
+            harness.Paths, harness.Configuration, id, typeof(ProjectServiceRuntime).Assembly.Location,
+            CancellationToken.None, null, null, null).GetAwaiter().GetResult();
+        Require(result.Outcome == SourceEpochOutcome.Blocked && !result.Published &&
+            File.Exists(new SourceEpochWorkerPaths(harness.Paths, handoff.JobId).ResultPath),
+            "Interrupted handoff did not create a durable blocked result.");
+        adapter.CompleteActiveFastIndex(result);
+        var ack = harness.Store.ReadAck(ExternalCommandSlot.Index, harness.Configuration);
+        var lifecycle = new IndexLifecycleReceiptStore(harness.Paths, handoff.JobId)
+            .Read(harness.Configuration);
+        var status = harness.Store.ReadStatus(harness.Configuration);
+        var timing = new IndexJobTimingStore(harness.Paths, handoff.JobId).ReadService();
+        Require(ack?.Disposition == "blocked" && lifecycle?.TerminalState == "blocked" &&
+            status?.WorkerPhase == "blocked" && timing?.TerminalOutcome == "blocked" &&
+            lifecycle.ResultSchema == FastFullRebuildWorkerResult.ExpectedSchema &&
+            !File.Exists(harness.Store.Paths.GetClaimPath(ExternalCommandSlot.Index)),
+            "Interrupted handoff did not converge as distinct blocked evidence.");
+    }
+
+    private static void FastPrelaunchFailureClosesClaim(
+        ExternalControlContractContext context)
+    {
+        var harness = context.CreateHarness("fast-prelaunch-failure");
+        const string id = "d8d94014-0ed5-4fdc-8ddd-5d62ab001002";
+        const string priorGeneration = "d8d94014-0ed5-4fdc-8ddd-5d62ab004002";
+        harness.WriteCommand(ExternalCommandSlot.Index, "fast_full_rebuild_v1", id);
+        var adapter = harness.CreateAdapter(priorGeneration);
+        Require(adapter.ProcessOnce(), "Fast command was not claimed.");
+        adapter.CompleteFailedFastStart(new InvalidDataException("Synthetic pre-handoff failure."));
+        var ack = harness.Store.ReadAck(ExternalCommandSlot.Index, harness.Configuration);
+        var jobId = "job-" + Guid.Parse(id).ToString("N");
+        var lifecycle = new IndexLifecycleReceiptStore(harness.Paths, jobId)
+            .Read(harness.Configuration);
+        var status = harness.Store.ReadStatus(harness.Configuration);
+        var timing = new IndexJobTimingStore(harness.Paths, jobId).ReadService();
+        if (ack is not { } durableAck)
+        {
+            throw new InvalidOperationException(
+                "Pre-handoff failure did not publish a durable ack.");
+        }
+        Require(durableAck.Disposition == "failed",
+            "Pre-handoff failure ack has the wrong disposition.");
+        if (lifecycle is not { } terminalLifecycle)
+        {
+            throw new InvalidOperationException(
+                "Pre-handoff failure did not publish lifecycle evidence.");
+        }
+        Require(terminalLifecycle.TerminalState == "failed",
+            "Pre-handoff lifecycle has the wrong terminal state.");
+        Require(terminalLifecycle.ResultSchema == IndexLifecycleServiceTerminal.ExpectedSchema,
+            "Pre-handoff lifecycle did not use service-terminal result evidence.");
+        Require(terminalLifecycle.SuccessfulLaunchCount == 0 &&
+            terminalLifecycle.WorkerLaunchId.Length == 0,
+            "Pre-handoff lifecycle fabricated Worker launch evidence.");
+        Require(!File.Exists(harness.Store.Paths.GetClaimPath(ExternalCommandSlot.Index)),
+            "Pre-handoff failure left the active claim unretired.");
+        Require(status?.ActiveGeneration == priorGeneration,
+            "Pre-handoff failure did not preserve the prior active generation.");
+        Require(timing?.TerminalOutcome == "failed" &&
+            timing.ResultSchema == IndexLifecycleServiceTerminal.ExpectedSchema,
+            "Pre-handoff failure did not preserve terminal timing identity.");
+    }
+
+    private static void FastRecoveryRejectsLaunchAndPublicationMismatch(
+        ExternalControlContractContext context)
+    {
+        foreach (var mismatch in new[] { "launch", "publication" })
+        {
+            var harness = context.CreateHarness("fast-recovery-" + mismatch);
+            var id = mismatch == "launch"
+                ? "d8d94014-0ed5-4fdc-8ddd-5d62ab001003"
+                : "d8d94014-0ed5-4fdc-8ddd-5d62ab001004";
+            harness.WriteCommand(ExternalCommandSlot.Index, "fast_full_rebuild_v1", id);
+            var first = harness.CreateAdapter();
+            Require(first.ProcessOnce(), "Fast recovery command was not claimed.");
+            if (mismatch == "launch")
+            {
+                first.RecordWorkerLaunched(id, new IndexWorkerLaunchObservation(
+                    "d8d94014-0ed5-4fdc-8ddd-5d62ab002003",
+                    harness.WorkerProbe.ProcessId,
+                    harness.WorkerProbe.ProcessStartUtcTicks));
+            }
+            var handoff = WriteFastHandoff(harness, id);
+            var after = mismatch == "publication"
+                ? "d8d94014-0ed5-4fdc-8ddd-5d62ab003004"
+                : "";
+            var result = WriteFastTerminal(harness, handoff, SourceEpochOutcome.Blocked, after);
+            var restarted = harness.CreateAdapter();
+            try
+            {
+                restarted.TryRecoverTerminalFastIndex(result);
+                throw new InvalidOperationException("Mismatched Fast recovery was accepted.");
+            }
+            catch (ProjectServiceContractException exception)
+            {
+                Require(exception.Code == (mismatch == "launch"
+                        ? "index_worker_launch_identity_mismatch"
+                        : "index_worker_recovery_active_mismatch"),
+                    "Fast recovery rejected the wrong identity.");
+            }
+            Require(harness.Store.ReadAck(ExternalCommandSlot.Index, harness.Configuration) == null &&
+                File.Exists(harness.Store.Paths.GetClaimPath(ExternalCommandSlot.Index)),
+                "Mismatched Fast recovery retired its claim or published an ack.");
+        }
+    }
+
+    private static void FastTerminalStatesAndLegacyRemainDistinct(
+        ExternalControlContractContext context)
+    {
+        foreach (var (name, outcome, disposition) in new[]
+        {
+            ("failed", SourceEpochOutcome.Failed, "failed"),
+            ("cancelled", SourceEpochOutcome.Cancelled, "cancelled"),
+            ("blocked", SourceEpochOutcome.Blocked, "blocked")
+        })
+        {
+            var harness = context.CreateHarness("fast-terminal-" + name);
+            var id = Guid.NewGuid().ToString("D");
+            harness.WriteCommand(ExternalCommandSlot.Index, "fast_full_rebuild_v1", id);
+            var adapter = harness.CreateAdapter();
+            Require(adapter.ProcessOnce(), "Fast terminal command was not claimed.");
+            var handoff = WriteFastHandoff(harness, id);
+            var result = WriteFastTerminal(harness, handoff, outcome, "");
+            adapter.CompleteActiveFastIndex(result);
+            var ack = harness.Store.ReadAck(ExternalCommandSlot.Index, harness.Configuration);
+            var lifecycle = new IndexLifecycleReceiptStore(harness.Paths, handoff.JobId)
+                .Read(harness.Configuration);
+            var status = harness.Store.ReadStatus(harness.Configuration);
+            var timing = new IndexJobTimingStore(harness.Paths, handoff.JobId).ReadService();
+            Require(ack?.Disposition == disposition &&
+                lifecycle?.TerminalState == disposition &&
+                status?.WorkerPhase == disposition &&
+                timing?.TerminalOutcome == disposition,
+                "Fast terminal disposition was normalized.");
+        }
+        WorkerLiveWaitPreservesActiveClaim(context);
+    }
+
+    private static SourceEpochWorkerFastHandoff WriteFastHandoff(
+        ExternalControlHarness harness,
+        string commandId)
+    {
+        var source = harness.Paths.CreateCaseRoot("fast-handoff-source-" + commandId);
+        var handoff = SourceEpochWorkerFastHandoff.Create(
+            harness.Paths,
+            "job-" + Guid.Parse(commandId).ToString("N"),
+            Guid.NewGuid().ToString("D"),
+            Guid.NewGuid().ToString("D"),
+            harness.Configuration.ProjectId,
+            harness.Configuration.ConfigurationHash,
+            new[] { new IndexWorkerSourceRoot(
+                "Assets", source, ManifestRootKind.Assets,
+                ExternalControlProtocol.ComputeSha256(System.Text.Encoding.UTF8.GetBytes(source)),
+                SyntheticFixture: true) },
+            Array.Empty<string>(),
+            SourceEpochPathComparison.OrdinalIgnoreCase,
+            IndexWorkerPreviewProfileComposer.Compose(
+                IndexWorkerParallelSettingsDocument.CreateDefault(harness.Configuration.ProjectId)),
+            ProductionIndexJob.ObserveExecutionProfile(harness.Paths),
+            10,
+            120_000);
+        var fastPaths = new SourceEpochWorkerPaths(harness.Paths, handoff.JobId);
+        Directory.CreateDirectory(Path.GetDirectoryName(fastPaths.HandoffPath)!);
+        IndexWorkerProtocol.WriteFastHandoff(harness.Paths, fastPaths.HandoffPath, handoff);
+        return handoff;
+    }
+
+    private static FastFullRebuildWorkerResult WriteFastTerminal(
+        ExternalControlHarness harness,
+        SourceEpochWorkerFastHandoff handoff,
+        string outcome,
+        string active)
+    {
+        var paths = new SourceEpochWorkerPaths(harness.Paths, handoff.JobId);
+        var result = new FastFullRebuildWorkerResult(
+            FastFullRebuildWorkerResult.ExpectedSchema,
+            handoff.CommandIdentity, handoff.ProfileIdentity, handoff.ResultIdentity,
+            handoff.JobId, handoff.WorkerLaunchId, handoff.Generation,
+            outcome, outcome == SourceEpochOutcome.Cancelled
+                ? SourceEpochReason.Cancelled : "synthetic_terminal",
+            false, false, active, active, "",
+            IndexWorkerProtocol.ComputeSha256(paths.HandoffPath), "",
+            0, 0, 0, 0, 0, 0, 0);
+        IndexWorkerProtocol.WriteFastResult(harness.Paths, paths.ResultPath, result, handoff);
+        return result;
+    }
+
+    private static void WorkerLiveWaitPreservesActiveClaim(
+        ExternalControlContractContext context)
+    {
+        var harness = context.CreateHarness("worker-live-wait");
+        const string commandId = "b5e7bcf4-6dc5-4e6e-b6b1-cf48f8f1f5a1";
+        const string launchId = "c6f8cd05-7ef6-4f7f-b7c2-df59f9f2f6b2";
+        harness.WriteCommand(ExternalCommandSlot.Index, "full_index", commandId);
+        var adapter = harness.CreateAdapter();
+        Require(adapter.ProcessOnce(), "Live Worker fixture failed to admit the Index claim.");
+        adapter.RecordWorkerLaunched(
+            commandId,
+            new IndexWorkerLaunchObservation(
+                launchId,
+                harness.WorkerProbe.ProcessId,
+                harness.WorkerProbe.ProcessStartUtcTicks));
+        harness.WriteWorkerStatus(
+            commandId,
+            launchId,
+            harness.WorkerProbe.ProcessId,
+            harness.WorkerProbe.ProcessStartUtcTicks);
+
+        Require(adapter.ProcessOnce(), "A live Worker with fresh status was treated as failed.");
+        var status = harness.Store.ReadStatus(harness.Configuration)
+            ?? throw new InvalidOperationException("Live Worker fixture did not publish status.");
+        Require(
+            status.ServiceState == "running" && status.WorkerPhase == "reconciling" &&
+            File.Exists(harness.Store.Paths.GetClaimPath(ExternalCommandSlot.Index)) &&
+            harness.Store.ReadAck(ExternalCommandSlot.Index, harness.Configuration) == null,
+            "Live Worker wait did not preserve active service state and claim ownership.");
+    }
+
+    private static void WorkerExitMissingResultFailsClosed(
+        ExternalControlContractContext context)
+    {
+        var harness = context.CreateHarness("worker-exit-missing-result");
+        const string commandId = "c6f8cd05-7ef6-4f7f-b7c2-df59f9f2f6b2";
+        const string launchId = "d709de16-8f07-4070-a8d3-ea60f0a3e7c3";
+        harness.WriteCommand(ExternalCommandSlot.Index, "full_index", commandId);
+        var adapter = harness.CreateAdapter();
+        Require(adapter.ProcessOnce(), "Exited Worker fixture failed to admit the Index claim.");
+        adapter.RecordWorkerLaunched(
+            commandId,
+            new IndexWorkerLaunchObservation(
+                launchId,
+                harness.WorkerProbe.ProcessId,
+                harness.WorkerProbe.ProcessStartUtcTicks));
+        harness.WriteWorkerStatus(
+            commandId,
+            launchId,
+            harness.WorkerProbe.ProcessId,
+            harness.WorkerProbe.ProcessStartUtcTicks);
+        harness.WorkerProbe.Alive = false;
+
+        Require(!adapter.ProcessOnce(), "Exited Worker without a result was not failed closed.");
+        var status = harness.Store.ReadStatus(harness.Configuration)
+            ?? throw new InvalidOperationException("Exited Worker fixture did not publish status.");
+        Require(
+            status.ServiceState == "failed" &&
+            status.LastError.Contains("index_worker_result_missing_after_launch", StringComparison.Ordinal) &&
+            File.Exists(harness.Store.Paths.GetClaimPath(ExternalCommandSlot.Index)) &&
+            harness.Store.ReadAck(ExternalCommandSlot.Index, harness.Configuration) == null,
+            "Exited Worker failure did not preserve the recoverable claim without publication.");
+    }
+
+    private static void WorkerLateValidResultConvergesOnce(
+        ExternalControlContractContext context)
+    {
+        var harness = context.CreateHarness("worker-late-valid-result");
+        const string commandId = "d709de16-8f07-4070-a8d3-ea60f0a3e7c3";
+        harness.WriteCommand(ExternalCommandSlot.Index, "full_index", commandId);
+        var adapter = harness.CreateAdapter();
+        Require(adapter.ProcessOnce(), "Late-result fixture failed to admit the Index claim.");
+        var process = Process.GetCurrentProcess();
+        var processStart = process.StartTime.ToUniversalTime().Ticks;
+        harness.WorkerProbe.ProcessId = process.Id;
+        harness.WorkerProbe.ProcessStartUtcTicks = processStart;
+        adapter.RecordWorkerLaunched(
+            commandId,
+            new IndexWorkerLaunchObservation(commandId, process.Id, processStart));
+        var generation = "e81aef27-9018-4181-a9e4-f071a1b4a8d4";
+        var recovered = harness.CreateRecoveredResult(
+            commandId,
+            generation,
+            IndexWorkerTerminalState.Failed);
+        var result = recovered.Result with
+        {
+            Performance = recovered.Result.Performance with
+            {
+                HeartbeatUpdateCount = 1,
+                HeartbeatDurableWriteCount = 1
+            }
+        };
+        var jobId = "job-" + Guid.Parse(commandId).ToString("N");
+        var workerPaths = new IndexWorkerPaths(harness.Paths, jobId);
+        IndexWorkerProtocol.WriteResult(harness.Paths, workerPaths.ResultPath, result);
+
+        var converged = adapter.TryRecoverTerminalIndex(recovered with { Result = result });
+        var convergedAgain = adapter.TryRecoverTerminalIndex(recovered with { Result = result });
+        var receipt = new IndexLifecycleReceiptStore(harness.Paths, jobId)
+            .Read(harness.Configuration)
+            ?? throw new InvalidOperationException("Late-result fixture lost its lifecycle receipt.");
+        Require(
+            converged && !convergedAgain && receipt.Stage == "terminal" &&
+            receipt.TerminalState == "failed" &&
+            harness.Store.ReadAck(ExternalCommandSlot.Index, harness.Configuration)?.Disposition == "failed" &&
+            !File.Exists(harness.Store.Paths.GetClaimPath(ExternalCommandSlot.Index)),
+            "A valid late Worker result did not converge exactly once through the terminal path.");
+    }
+
+    private static void WorkerRestartRecoveryNoDuplicateLaunch(
+        ExternalControlContractContext context)
+    {
+        var harness = context.CreateHarness("worker-restart-recovery");
+        const string commandId = "e81aef27-9018-4181-a9e4-f071a1b4a8d4";
+        const string launchId = "f92bf038-a129-4292-aaf5-b182c2c5a9e5";
+        harness.WriteCommand(ExternalCommandSlot.Index, "full_index", commandId);
+        var first = harness.CreateAdapter();
+        Require(first.ProcessOnce(), "Restart fixture failed to admit the Index claim.");
+        first.RecordWorkerLaunched(
+            commandId,
+            new IndexWorkerLaunchObservation(
+                launchId,
+                harness.WorkerProbe.ProcessId,
+                harness.WorkerProbe.ProcessStartUtcTicks));
+        harness.WriteWorkerStatus(
+            commandId,
+            launchId,
+            harness.WorkerProbe.ProcessId,
+            harness.WorkerProbe.ProcessStartUtcTicks);
+
+        var restarted = harness.CreateAdapter();
+        Require(restarted.ProcessOnce(), "Restart did not recover a live Worker wait.");
+        var receipt = new IndexLifecycleReceiptStore(
+                harness.Paths,
+                "job-" + Guid.Parse(commandId).ToString("N"))
+            .Read(harness.Configuration)
+            ?? throw new InvalidOperationException("Restart fixture lost its lifecycle receipt.");
+        Require(
+            restarted.Snapshot().ActiveIndexCommandId == commandId &&
+            restarted.Snapshot().Service.ActiveWorkers == 1 &&
+            receipt.SuccessfulLaunchCount == 1 && !receipt.DuplicateLaunchRejected &&
+            File.Exists(harness.Store.Paths.GetClaimPath(ExternalCommandSlot.Index)) &&
+            harness.Store.ReadAck(ExternalCommandSlot.Index, harness.Configuration) == null,
+            "Restart recovery admitted a duplicate Worker or retired the original claim.");
+    }
+
+    private static void WorkerMismatchedEvidenceFailsClosed(
+        ExternalControlContractContext context)
+    {
+        var harness = context.CreateHarness("worker-mismatched-evidence");
+        const string commandId = "f92bf038-a129-4292-aaf5-b182c2c5a9e5";
+        const string launchId = "a03cf149-b23a-43a3-ab06-c293d3d6d0f6";
+        const string wrongLaunchId = "b14df250-c34b-44b4-ac17-d304e4e7e1f7";
+        harness.WriteCommand(ExternalCommandSlot.Index, "full_index", commandId);
+        var adapter = harness.CreateAdapter();
+        Require(adapter.ProcessOnce(), "Mismatched-evidence fixture failed to admit the claim.");
+        adapter.RecordWorkerLaunched(
+            commandId,
+            new IndexWorkerLaunchObservation(
+                launchId,
+                harness.WorkerProbe.ProcessId,
+                harness.WorkerProbe.ProcessStartUtcTicks));
+        harness.WriteWorkerStatus(
+            commandId,
+            wrongLaunchId,
+            harness.WorkerProbe.ProcessId,
+            harness.WorkerProbe.ProcessStartUtcTicks);
+        Require(!adapter.ProcessOnce(), "Mismatched Worker status was accepted as in progress.");
+        Require(
+            File.Exists(harness.Store.Paths.GetClaimPath(ExternalCommandSlot.Index)) &&
+            harness.Store.ReadAck(ExternalCommandSlot.Index, harness.Configuration) == null,
+            "Mismatched Worker status changed claim ownership or published an ack.");
+    }
+
+    private static void WorkerStaleEvidenceFailsClosed(
+        ExternalControlContractContext context)
+    {
+        var harness = context.CreateHarness("worker-stale-evidence");
+        const string commandId = "a03cf149-b23a-43a3-ab06-c293d3d6d0f6";
+        const string launchId = "c25ef361-d45c-45c5-bd28-d415e5f8e2d8";
+        harness.WriteCommand(ExternalCommandSlot.Index, "full_index", commandId);
+        var adapter = harness.CreateAdapter();
+        Require(adapter.ProcessOnce(), "Stale-evidence fixture failed to admit the claim.");
+        adapter.RecordWorkerLaunched(
+            commandId,
+            new IndexWorkerLaunchObservation(
+                launchId,
+                harness.WorkerProbe.ProcessId,
+                harness.WorkerProbe.ProcessStartUtcTicks));
+        harness.WriteWorkerStatus(
+            commandId,
+            launchId,
+            harness.WorkerProbe.ProcessId,
+            harness.WorkerProbe.ProcessStartUtcTicks,
+            heartbeatUtc: harness.Clock.UtcNow.AddMinutes(-1));
+        Require(!adapter.ProcessOnce(), "Stale Worker status was accepted as in progress.");
+        Require(
+            File.Exists(harness.Store.Paths.GetClaimPath(ExternalCommandSlot.Index)) &&
+            harness.Store.ReadAck(ExternalCommandSlot.Index, harness.Configuration) == null,
+            "Stale Worker status changed claim ownership or published an ack.");
+    }
+
     private static void UnityCanonicalCompatibility(ExternalControlContractContext context)
     {
         var harness = context.CreateHarness("external-unity-canonical");
@@ -1023,6 +1478,7 @@ internal static class ExternalControlContractTests
             Clock = new FixedExternalControlClock(
                 new DateTimeOffset(2026, 7, 27, 10, 0, 0, TimeSpan.Zero));
             ProcessProbe = new FixedExternalEditorProcessProbe();
+            WorkerProbe = new FixedExternalWorkerProcessProbe();
             var instanceId = ExternalControlProtocol.ComputeInstanceId(paths.ProjectRoot, ProjectId);
             var bytes = CanonicalObject(
                 ("config_schema", JsonString(ExternalControlProtocol.ConfigurationSchema)),
@@ -1044,6 +1500,7 @@ internal static class ExternalControlContractTests
         public ExternalProjectConfiguration Configuration { get; }
         public FixedExternalControlClock Clock { get; }
         public FixedExternalEditorProcessProbe ProcessProbe { get; }
+        public FixedExternalWorkerProcessProbe WorkerProbe { get; }
         public string? ActiveGeneration { get; set; }
 
         public ExternalProjectServiceAdapter CreateAdapter(string? activeGeneration = null)
@@ -1052,7 +1509,8 @@ internal static class ExternalControlContractTests
                 Store,
                 activeGeneration,
                 Clock,
-                ProcessProbe);
+                ProcessProbe,
+                WorkerProbe);
         }
 
         public void WriteCommand(
@@ -1103,6 +1561,33 @@ internal static class ExternalControlContractTests
                 ("state", JsonString(state)),
                 ("updated_utc", JsonString("2026-07-27T10:00:00Z")));
             WriteBytes(Store.Paths.EditorSessionPath, bytes);
+        }
+
+        public void WriteWorkerStatus(
+            string commandId,
+            string launchId,
+            long processId,
+            long processStartUtcTicks,
+            string phase = "building_candidate",
+            DateTimeOffset? heartbeatUtc = null)
+        {
+            var jobId = "job-" + Guid.Parse(commandId).ToString("N");
+            var workerPaths = new IndexWorkerPaths(Paths, jobId);
+            IndexWorkerProtocol.WriteStatus(
+                Paths,
+                workerPaths.StatusPath,
+                new IndexWorkerStatus(
+                    IndexWorkerStatus.ExpectedSchema,
+                    jobId,
+                    launchId,
+                    checked((int)processId),
+                    processStartUtcTicks,
+                    phase,
+                    1,
+                    heartbeatUtc ?? Clock.UtcNow,
+                    0,
+                    10,
+                    false));
         }
 
         public RecoveredIndexWorkerResult CreateRecoveredResult(
@@ -1277,6 +1762,21 @@ internal static class ExternalControlContractTests
         public void WaitBeforeRetry(int attempt)
         {
             WaitCalls++;
+        }
+    }
+
+    private sealed class FixedExternalWorkerProcessProbe : IExternalWorkerProcessProbe
+    {
+        public bool Alive { get; set; } = true;
+
+        public long ProcessId { get; set; } = 7331;
+
+        public long ProcessStartUtcTicks { get; set; } = 638577000000000000;
+
+        public bool Matches(long processId, long processStartUtcTicks)
+        {
+            return Alive && processId == ProcessId &&
+                processStartUtcTicks == ProcessStartUtcTicks;
         }
     }
 }

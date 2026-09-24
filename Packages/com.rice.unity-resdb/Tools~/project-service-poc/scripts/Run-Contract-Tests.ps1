@@ -8,7 +8,16 @@ param(
         'focused-validation-storage-lifecycle',
         'focused-source-epoch-worker-gate',
         'focused-fast-route-integration',
-        'focused-global-capacity-governor')]
+        'focused-fast-full-rebuild-integration',
+        'focused-fast-production-activation',
+        'focused-fast-production-progress-repair',
+        'focused-fast-terminal-repair',
+        'focused-rebuild-projection-input',
+        'focused-rebuild-projection-gate',
+        'focused-rebuild-projection-execution',
+        'focused-projection-route-evidence',
+        'focused-global-capacity-governor',
+        'focused-worker-terminal-convergence')]
     [string] $Selector = 'all',
     [ValidateRange(30, 1800)]
     [int] $HardTimeoutSeconds = 300
@@ -34,6 +43,7 @@ if ($PSBoundParameters.ContainsKey('ValidationRoot')) {
 $sourceDigest = Get-ProjectServiceValidationSourceDigest
 $lockDigests = Get-ProjectServiceValidationLockDigests
 $state = New-ProjectServiceValidationToolchain @stateArguments
+$state.Environment['PROJECT_SERVICE_VALIDATION_SOURCE_SHA256'] = $sourceDigest
 $stopwatch = [Diagnostics.Stopwatch]::StartNew()
 $status = 'success'
 $originalError = $null

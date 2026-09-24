@@ -593,7 +593,7 @@ namespace RiceWithoutIce.UnityResDB.Editor
                     var label = firstFullComplete ? "Full Rebuild" : "First Full Index";
                     if (GUILayout.Button(label, GUILayout.Height(30f)))
                     {
-                        Enqueue(UnityResDBExternalCommandKind.FullIndex);
+                        Enqueue(UnityResDBExternalCommandKind.FastFullRebuild);
                     }
                 }
 
@@ -686,11 +686,14 @@ namespace RiceWithoutIce.UnityResDB.Editor
                 : Mathf.Clamp01(
                     (float)((double)serviceStatus.ProcessedRecords / serviceStatus.TotalRecords));
             var progressRect = EditorGUILayout.GetControlRect(false, 20f);
+            var progressLabel = serviceStatus.TotalRecords == 0
+                ? "Discovering bounded work..."
+                : serviceStatus.ProcessedRecords.ToString(CultureInfo.InvariantCulture) + " / " +
+                    serviceStatus.TotalRecords.ToString(CultureInfo.InvariantCulture);
             EditorGUI.ProgressBar(
                 progressRect,
                 progress,
-                serviceStatus.ProcessedRecords.ToString(CultureInfo.InvariantCulture) + " / " +
-                serviceStatus.TotalRecords.ToString(CultureInfo.InvariantCulture));
+                progressLabel);
             EditorGUILayout.Space(4f);
 
             DrawValue("Assets", serviceStatus.AssetCount.ToString(CultureInfo.InvariantCulture));

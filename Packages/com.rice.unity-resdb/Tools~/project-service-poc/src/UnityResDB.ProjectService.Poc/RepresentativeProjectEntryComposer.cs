@@ -240,6 +240,10 @@ internal sealed class RepresentativeEntryCompositionPaths
     }
 }
 
+internal sealed record RebuildProjectionDatasetStreamObservation(
+    RebuildProjectionDatasetEvidence ProjectionEvidence,
+    long RecordsBytes);
+
 internal static class RepresentativeProjectEntryComposer
 {
     public const string RequestContractId =
@@ -378,9 +382,132 @@ internal static class RepresentativeProjectEntryComposer
         long estimatedCandidateDatabaseBytes,
         IndexWorkerAttemptSettingsHandoff settings)
     {
+        var datasetPaths = new RepresentativeDatasetPaths(
+            paths.ProjectRoot,
+            paths.DatasetDirectory);
+        return ReadDatasetCore(
+            datasetPaths,
+            expectedManifestSha256,
+            estimatedCandidateDatabaseBytes,
+            settings,
+            routeEvidence: null,
+            routeFactory: null,
+            recordObserver: null,
+            requireRepresentativeMinimum: true,
+            cancellationToken: CancellationToken.None).EntryProjection;
+    }
+
+    internal static RebuildProjectionDatasetEvidence ReadProjectionDatasetEvidence(
+        RepresentativeDatasetPaths paths,
+        string expectedManifestSha256,
+        IndexWorkerAttemptSettingsHandoff settings,
+        RebuildProjectionRouteEvidence routeEvidence,
+        bool requireRepresentativeMinimum,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(paths);
+        ArgumentNullException.ThrowIfNull(settings);
+        return ReadDatasetCore(
+            paths,
+            expectedManifestSha256,
+            estimatedCandidateDatabaseBytes: 0,
+            settings,
+            routeEvidence,
+            routeFactory: null,
+            recordObserver: null,
+            requireRepresentativeMinimum: requireRepresentativeMinimum,
+            cancellationToken: cancellationToken).ProjectionEvidence;
+    }
+
+    internal static RebuildProjectionDatasetEvidence
+        ReadProjectionDatasetEvidenceWithRouteFactory(
+            RepresentativeDatasetPaths paths,
+            string expectedManifestSha256,
+            IndexWorkerAttemptSettingsHandoff settings,
+            Func<RepresentativeDatasetRecord, RebuildProjectionRecordRouteEvidence>
+                routeFactory,
+            bool requireRepresentativeMinimum,
+            CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(paths);
+        ArgumentNullException.ThrowIfNull(settings);
+        ArgumentNullException.ThrowIfNull(routeFactory);
+        return ReadDatasetCore(
+            paths,
+            expectedManifestSha256,
+            estimatedCandidateDatabaseBytes: 0,
+            settings,
+            routeEvidence: null,
+            routeFactory,
+            recordObserver: null,
+            requireRepresentativeMinimum: requireRepresentativeMinimum,
+            cancellationToken: cancellationToken).ProjectionEvidence;
+    }
+
+    internal static RebuildProjectionDatasetStreamObservation
+        ReadProjectionDatasetEvidenceWithRecordObserver(
+            RepresentativeDatasetPaths paths,
+            string expectedManifestSha256,
+            IndexWorkerAttemptSettingsHandoff settings,
+            Action<RepresentativeDatasetRecord> recordObserver,
+            bool requireRepresentativeMinimum,
+            CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(paths);
+        ArgumentNullException.ThrowIfNull(settings);
+        ArgumentNullException.ThrowIfNull(recordObserver);
+        var result = ReadDatasetCore(
+            paths,
+            expectedManifestSha256,
+            estimatedCandidateDatabaseBytes: 0,
+            settings,
+            routeEvidence: null,
+            routeFactory: null,
+            recordObserver: recordObserver,
+            requireRepresentativeMinimum: requireRepresentativeMinimum,
+            cancellationToken: cancellationToken);
+        return new RebuildProjectionDatasetStreamObservation(
+            result.ProjectionEvidence,
+            result.RecordsBytes);
+    }
+
+    private static DatasetReadResult ReadDatasetCore(
+        RepresentativeDatasetPaths paths,
+        string expectedManifestSha256,
+        long estimatedCandidateDatabaseBytes,
+        IndexWorkerAttemptSettingsHandoff settings,
+        RebuildProjectionRouteEvidence? routeEvidence,
+        Func<RepresentativeDatasetRecord, RebuildProjectionRecordRouteEvidence>?
+            routeFactory,
+        Action<RepresentativeDatasetRecord>? recordObserver,
+        bool requireRepresentativeMinimum,
+        CancellationToken cancellationToken)
+    {
         try
         {
-            var manifestBytes = ReadBoundedFile(paths.ManifestPath, MaximumManifestBytes);
+            cancellationToken.ThrowIfCancellationRequested();
+            var entries = Directory.EnumerateFileSystemEntries(paths.OutputDirectory)
+                .Select(Path.GetFileName)
+                .OrderBy(value => value, StringComparer.Ordinal)
+                .ToArray();
+            var expectedEntries = new[]
+            {
+                RepresentativeDatasetPreparer.ManifestFileName,
+                RepresentativeDatasetPreparer.RecordsFileName
+            }.OrderBy(value => value, StringComparer.Ordinal).ToArray();
+            if (!entries.SequenceEqual(expectedEntries, StringComparer.Ordinal))
+            {
+                throw DatasetInvalid(
+                    "The locked dataset must contain exactly its manifest and JSONL records.");
+            }
+
+            var manifestPath = Path.Combine(
+                paths.OutputDirectory,
+                RepresentativeDatasetPreparer.ManifestFileName);
+            var recordsPath = Path.Combine(
+                paths.OutputDirectory,
+                RepresentativeDatasetPreparer.RecordsFileName);
+            var manifestBytes = ReadBoundedFile(manifestPath, MaximumManifestBytes);
             var manifestSha256 = LowerHex(SHA256.HashData(manifestBytes));
             if (!string.Equals(
                     manifestSha256,
@@ -397,9 +524,14 @@ internal static class RepresentativeProjectEntryComposer
                 manifestBytes,
                 StrictJsonOptions) ?? throw new JsonException("Dataset manifest was null.");
             ValidateManifest(manifest, manifestBytes);
-            var receipt = new RepresentativeCaptureEvidenceStore(
-                    new RepresentativeDatasetPaths(paths.ProjectRoot, paths.DatasetDirectory))
-                .ReadResult();
+            var receiptStore = new RepresentativeCaptureEvidenceStore(paths);
+            var receiptBytesBefore = ReadBoundedFile(
+                receiptStore.ResultPath,
+                ExternalControlProtocol.MaximumControlBytes);
+            var receipt = receiptStore.ReadResult();
+            var receiptBytesAfter = ReadBoundedFile(
+                receiptStore.ResultPath,
+                ExternalControlProtocol.MaximumControlBytes);
             if (receipt.Outcome is not (
                     RepresentativeCaptureContract.TechnicalPass or
                     RepresentativeCaptureContract.PerformanceTargetMissed) ||
@@ -407,19 +539,44 @@ internal static class RepresentativeProjectEntryComposer
                 receipt.Dataset.ManifestSchema != manifest.Schema ||
                 receipt.Dataset.DatasetId != manifest.DatasetId ||
                 receipt.Dataset.ManifestSha256 != manifestSha256 ||
-                receipt.ScopeSha256 != manifest.Scope.ScopeSha256)
+                receipt.ScopeSha256 != manifest.Scope.ScopeSha256 ||
+                !receiptBytesBefore.AsSpan().SequenceEqual(receiptBytesAfter))
             {
                 throw new ProjectServiceContractException(
                     "representative_entry_capture_receipt_mismatch",
                     "The terminal capture receipt does not authorize this Dataset Manifest.");
             }
 
-            var builder = new DatasetProjectionBuilder(manifest, settings);
-            using (var reader = new CanonicalDatasetRecordReader(paths.RecordsPath))
+            var generatedRouteRecords = routeFactory == null
+                ? null
+                : new List<RebuildProjectionRecordRouteEvidence>();
+            var effectiveRouteEvidence = routeEvidence;
+            if (routeFactory != null)
+            {
+                effectiveRouteEvidence = new RebuildProjectionRouteEvidence(
+                    RebuildProjectionRouteEvidence.ExpectedSchema,
+                    manifest.Integrity.RecordsSha256,
+                    settings.SettingsConfigurationHash,
+                    settings.EffectiveProfileConfigurationHash,
+                    settings.Mode,
+                    generatedRouteRecords!);
+            }
+
+            if (effectiveRouteEvidence != null && routeFactory == null)
+            {
+                effectiveRouteEvidence.Validate(manifest.Integrity.RecordsSha256, settings);
+            }
+            var builder = new DatasetProjectionBuilder(
+                manifest,
+                settings,
+                effectiveRouteEvidence);
+            using (var reader = new CanonicalDatasetRecordReader(recordsPath))
             {
                 while (reader.TryRead(out var record))
                 {
-                    builder.Add(record!);
+                    cancellationToken.ThrowIfCancellationRequested();
+                    builder.Add(record!, routeFactory, generatedRouteRecords);
+                    recordObserver?.Invoke(record!);
                 }
 
                 if (reader.TotalBytes != manifest.Integrity.RecordsBytes ||
@@ -434,10 +591,27 @@ internal static class RepresentativeProjectEntryComposer
                 }
             }
 
-            return builder.Build(
+            cancellationToken.ThrowIfCancellationRequested();
+            effectiveRouteEvidence?.Validate(manifest.Integrity.RecordsSha256, settings);
+            var projection = builder.Build(
                 manifestSha256,
                 estimatedCandidateDatabaseBytes,
-                settings);
+                settings,
+                requireRepresentativeMinimum);
+            var evidence = new RebuildProjectionDatasetEvidence(
+                LowerHex(SHA256.HashData(receiptBytesAfter)),
+                manifestSha256,
+                manifest.Integrity.RecordsSha256,
+                manifest.Scope.ScopeSha256,
+                manifest.Scope.ProviderMapping,
+                projection.Coverage,
+                projection.ProviderAggregates,
+                projection.Buckets,
+                projection.RouteEvidence);
+            return new DatasetReadResult(
+                projection.EntryProjection,
+                evidence,
+                manifest.Integrity.RecordsBytes);
         }
         catch (ProjectServiceContractException)
         {
@@ -987,13 +1161,29 @@ internal static class RepresentativeProjectEntryComposer
             message);
     }
 
+    private sealed record DatasetReadResult(
+        RepresentativeEntryDatasetProjection EntryProjection,
+        RebuildProjectionDatasetEvidence ProjectionEvidence,
+        long RecordsBytes);
+
+    private sealed record DatasetProjectionBuildResult(
+        RepresentativeEntryDatasetProjection EntryProjection,
+        RebuildProjectionCoverage Coverage,
+        IReadOnlyList<RebuildProjectionProviderAggregate> ProviderAggregates,
+        IReadOnlyList<RebuildProjectionInputBucket> Buckets,
+        RebuildProjectionRouteEvidenceBinding? RouteEvidence);
+
     private sealed class DatasetProjectionBuilder
     {
         private readonly RepresentativeDatasetManifest manifest;
         private readonly IndexWorkerAttemptSettingsHandoff settings;
+        private readonly RebuildProjectionRouteEvidence? routeEvidence;
+        private readonly ProductionExcludeMatcher excludes;
         private readonly Dictionary<string, MutableProviderBucket> providerBuckets =
             new(StringComparer.Ordinal);
         private readonly Dictionary<int, MutableLaneBucket> laneBuckets = new();
+        private readonly Dictionary<string, long> projectionBuckets =
+            new(StringComparer.Ordinal);
         private string? previousLogicalPath;
         private long recordCount;
         private long resourceCount;
@@ -1007,19 +1197,33 @@ internal static class RepresentativeProjectEntryComposer
         private long automaticCandidateCount;
         private long capacityExceededFileCount;
         private int maximumLaneCount;
+        private int routeEvidenceIndex;
+        private long admittedV4RecordCount;
 
         public DatasetProjectionBuilder(
             RepresentativeDatasetManifest manifest,
-            IndexWorkerAttemptSettingsHandoff settings)
+            IndexWorkerAttemptSettingsHandoff settings,
+            RebuildProjectionRouteEvidence? routeEvidence = null)
         {
             this.manifest = manifest;
             this.settings = settings;
+            this.routeEvidence = routeEvidence;
+            excludes = new ProductionExcludeMatcher(manifest.Scope.Excludes);
         }
 
-        public void Add(RepresentativeDatasetRecord record)
+        public void Add(
+            RepresentativeDatasetRecord record,
+            Func<RepresentativeDatasetRecord, RebuildProjectionRecordRouteEvidence>?
+                routeFactory = null,
+            List<RebuildProjectionRecordRouteEvidence>? generatedRouteRecords = null)
         {
             ArgumentNullException.ThrowIfNull(record);
             ValidateRecord(record, manifest.Scope.LogicalRoots);
+            if (excludes.IsExcluded(record.LogicalPath))
+            {
+                throw DatasetInvalid(
+                    "A dataset record is inside an excluded logical path.");
+            }
             if (previousLogicalPath != null &&
                 ManifestInvariant.CompareLogicalPath(previousLogicalPath, record.LogicalPath) >= 0)
             {
@@ -1032,6 +1236,10 @@ internal static class RepresentativeProjectEntryComposer
             switch (record.State)
             {
                 case ManifestRecordState.Indexed:
+                    if (routeFactory != null)
+                    {
+                        generatedRouteRecords?.Add(routeFactory(record));
+                    }
                     AddIndexed(record);
                     break;
                 case ManifestRecordState.MissingMeta:
@@ -1048,10 +1256,11 @@ internal static class RepresentativeProjectEntryComposer
             }
         }
 
-        public RepresentativeEntryDatasetProjection Build(
+        public DatasetProjectionBuildResult Build(
             string manifestSha256,
             long estimatedCandidateDatabaseBytes,
-            IndexWorkerAttemptSettingsHandoff observedSettings)
+            IndexWorkerAttemptSettingsHandoff observedSettings,
+            bool requireRepresentativeMinimum)
         {
             var aggregate = manifest.Aggregate;
             if (recordCount != aggregate.RecordCount ||
@@ -1064,6 +1273,11 @@ internal static class RepresentativeProjectEntryComposer
             {
                 throw DatasetInvalid("Dataset records do not match manifest aggregate totals.");
             }
+            if (routeEvidence != null && routeEvidenceIndex != routeEvidence.Records.Count)
+            {
+                throw RebuildProjectionRouteEvidence.Invalid(
+                    "Projection route evidence does not cover every indexed Dataset record.");
+            }
 
             var observedBuckets = providerBuckets.Values
                 .OrderBy(value => value.ProviderKind, StringComparer.Ordinal)
@@ -1075,7 +1289,8 @@ internal static class RepresentativeProjectEntryComposer
                 throw DatasetInvalid("Dataset records do not match manifest Provider buckets.");
             }
 
-            if (resourceCount < RepresentativeProjectEntryHarness.MinimumResourceCount)
+            if (requireRepresentativeMinimum &&
+                resourceCount < RepresentativeProjectEntryHarness.MinimumResourceCount)
             {
                 throw new ProjectServiceContractException(
                     "representative_entry_composition_dataset_below_minimum",
@@ -1090,6 +1305,29 @@ internal static class RepresentativeProjectEntryComposer
                     value.SourceBytes,
                     value.MetaBytes,
                     value.LargestSourceBytes)).ToArray();
+            var projectionProviders = observedBuckets.Select(value =>
+                new RebuildProjectionProviderAggregate(
+                    value.ProviderKind,
+                    value.ResourceClass,
+                    value.FileCount,
+                    value.SourceBytes,
+                    value.MetaBytes,
+                    value.LargestSourceBytes)).ToArray();
+            var buckets = projectionBuckets
+                .Select(value =>
+                {
+                    var separator = value.Key.IndexOf('\0');
+                    return new RebuildProjectionInputBucket(
+                        value.Key[..separator],
+                        value.Key[(separator + 1)..],
+                        value.Value);
+                })
+                .OrderBy(
+                    value => RebuildProjectionInput.BucketSortKey(
+                        value.RouteClass,
+                        value.SizeBucket),
+                    StringComparer.Ordinal)
+                .ToArray();
             var lanes = laneBuckets.Values
                 .OrderBy(value => value.EstimatedLaneCount)
                 .Select(value => value.Freeze())
@@ -1118,7 +1356,32 @@ internal static class RepresentativeProjectEntryComposer
                 largestSourceBytes,
                 estimatedCandidateDatabaseBytes,
                 entryBuckets);
-            return new RepresentativeEntryDatasetProjection(dataset, routing);
+            var coverage = new RebuildProjectionCoverage(
+                recordCount,
+                resourceCount,
+                checked(missingMetaCount + orphanMetaCount + invalidMetaCount),
+                missingMetaCount,
+                orphanMetaCount,
+                invalidMetaCount,
+                sourceBytes,
+                metaBytes,
+                largestSourceBytes);
+            return new DatasetProjectionBuildResult(
+                new RepresentativeEntryDatasetProjection(dataset, routing),
+                coverage,
+                projectionProviders,
+                buckets,
+                routeEvidence == null
+                    ? null
+                    : new RebuildProjectionRouteEvidenceBinding(
+                        routeEvidence.Schema,
+                        routeEvidence.ComputeSha256(),
+                        routeEvidence.DatasetRecordsSha256,
+                        routeEvidence.SettingsConfigurationSha256,
+                        routeEvidence.EffectiveProfileConfigurationSha256,
+                        routeEvidence.EffectiveV4Mode,
+                        resourceCount,
+                        admittedV4RecordCount));
         }
 
         private void AddIndexed(RepresentativeDatasetRecord record)
@@ -1139,11 +1402,20 @@ internal static class RepresentativeProjectEntryComposer
             }
 
             provider.Add(source.Bytes, meta.Bytes);
-            var route = YamlProvider.UnityYamlExtensionRegistry.Select(record.LogicalPath);
-            var capability = YamlProvider.DocumentRangeV4ProviderCapabilityRegistry.Resolve(route);
+            var providerRoute = YamlProvider.UnityYamlExtensionRegistry.Select(record.LogicalPath);
+            var capability = YamlProvider.DocumentRangeV4ProviderCapabilityRegistry.Resolve(
+                providerRoute);
             var providerCapable = capability.MayAdmit &&
                 record.ProviderKind == "unity_yaml_v1" &&
                 record.ResourceClass == "yaml_candidate";
+            var routeOwner = ResolveProductionRoute(
+                record,
+                source.Bytes,
+                providerCapable);
+            var sizeBucket = RebuildProjectionDatasetAdapter.ClassifySize(source.Bytes);
+            var projectionKey = routeOwner + "\0" + sizeBucket;
+            projectionBuckets.TryGetValue(projectionKey, out var projectionCount);
+            projectionBuckets[projectionKey] = checked(projectionCount + 1);
             if (!providerCapable)
             {
                 return;
@@ -1179,6 +1451,73 @@ internal static class RepresentativeProjectEntryComposer
             }
 
             lane.Add(source.Bytes);
+        }
+
+        private string ResolveProductionRoute(
+            RepresentativeDatasetRecord record,
+            long sourceBytes,
+            bool providerCapable)
+        {
+            if (routeEvidence == null)
+            {
+                return record.ProviderKind == "opaque_identity_v1"
+                    ? IndexWorkerProductionRouteOwners.IdentityOnly
+                    : providerCapable &&
+                        sourceBytes >= settings.ParallelActivationThresholdBytes
+                        ? IndexWorkerProductionRouteOwners.LargeYamlV4
+                        : IndexWorkerProductionRouteOwners.OrdinaryYaml;
+            }
+            if (!string.Equals(routeEvidence.EffectiveV4Mode,
+                    IndexWorkerAttemptSettingsHandoff.AutomaticMode,
+                    StringComparison.Ordinal) ||
+                routeEvidenceIndex >= routeEvidence.Records.Count)
+            {
+                throw RebuildProjectionRouteEvidence.Invalid(
+                    "Projection route evidence is incomplete or does not use automatic mode.");
+            }
+
+            var decision = routeEvidence.Records[routeEvidenceIndex++];
+            if (!string.Equals(
+                    decision.RecordBindingSha256,
+                    RebuildProjectionRouteEvidence.ComputeRecordBindingSha256(record),
+                    StringComparison.Ordinal))
+            {
+                throw RebuildProjectionRouteEvidence.Invalid(
+                    "Projection route evidence is stale or bound to another Dataset record.");
+            }
+
+            if (record.ProviderKind == "opaque_identity_v1")
+            {
+                if (decision.RouteOwner != IndexWorkerProductionRouteOwners.IdentityOnly ||
+                    decision.YamlPrefixAdmission != RebuildProjectionPrefixAdmission.NotApplicable)
+                {
+                    throw RebuildProjectionRouteEvidence.Invalid(
+                        "Identity-only production route evidence is inconsistent.");
+                }
+                return decision.RouteOwner;
+            }
+
+            var v4Candidate = providerCapable &&
+                sourceBytes >= settings.ParallelActivationThresholdBytes;
+            if (!v4Candidate)
+            {
+                if (decision.RouteOwner != IndexWorkerProductionRouteOwners.OrdinaryYaml ||
+                    decision.YamlPrefixAdmission != RebuildProjectionPrefixAdmission.NotApplicable)
+                {
+                    throw RebuildProjectionRouteEvidence.Invalid(
+                        "Ordinary YAML production route evidence is inconsistent.");
+                }
+                return decision.RouteOwner;
+            }
+
+            if (decision.RouteOwner != IndexWorkerProductionRouteOwners.LargeYamlV4 ||
+                decision.YamlPrefixAdmission != RebuildProjectionPrefixAdmission.Admitted)
+            {
+                throw RebuildProjectionRouteEvidence.Invalid(
+                    "A v4 candidate lacks admitted source-bound YAML prefix evidence.");
+            }
+            admittedV4RecordCount = checked(admittedV4RecordCount + 1);
+            return decision.RouteOwner;
         }
 
         private static void ValidateRecord(

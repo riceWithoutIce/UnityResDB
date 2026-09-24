@@ -339,7 +339,8 @@ internal static partial class ExternalControlProtocol
     {
         return command switch
         {
-            "full_index" or "incremental_index" => ExternalCommandSlot.Index,
+            "fast_full_rebuild_v1" or "full_index" or "incremental_index" =>
+                ExternalCommandSlot.Index,
             "pause" or "resume" => ExternalCommandSlot.RunControl,
             "cancel" => ExternalCommandSlot.Cancel,
             _ => throw new ProjectServiceContractException(
@@ -663,10 +664,10 @@ internal sealed record ExternalServiceStatus(
             allowEmpty: true);
         if (StatusSchema != ExternalControlProtocol.StatusSchema ||
             PackageVersion != ExternalControlProtocol.PackageVersion ||
-            ServiceState is not ("stopped" or "idle" or "running" or "draining" or "failed") ||
+            ServiceState is not ("stopped" or "idle" or "running" or "draining" or "failed" or "blocked") ||
             WorkerPhase is not ("none" or "recovering" or "reconciling" or
                 "validating_manifest" or "building_candidate" or "publishing" or
-                "complete" or "cancelled" or "failed") ||
+                "complete" or "cancelled" or "failed" or "blocked") ||
             FirstFullComplete != (ActiveGeneration.Length != 0))
         {
             throw new ProjectServiceContractException(
@@ -742,8 +743,10 @@ internal sealed record ExternalCommandAck(
         if (AckSchema != ExternalControlProtocol.AckSchema ||
             PackageVersion != ExternalControlProtocol.PackageVersion ||
             Disposition is not ("published" or "completed" or "cancelled" or
-                "failed" or "rejected") ||
-            ((Disposition is "failed" or "rejected") != (ErrorCode.Length != 0)) ||
+                "failed" or "rejected" or "blocked") ||
+            ((Disposition is "failed" or "rejected" or "blocked") != (ErrorCode.Length != 0)) ||
+            (Disposition == "blocked" && Command !=
+                SourceEpochWorkerFastHandoff.ExpectedCommandIdentity) ||
             (ErrorCode.Length == 0) != (ErrorMessage.Length == 0))
         {
             throw new ProjectServiceContractException(

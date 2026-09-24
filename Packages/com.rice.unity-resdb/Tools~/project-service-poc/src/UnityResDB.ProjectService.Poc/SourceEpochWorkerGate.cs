@@ -72,11 +72,10 @@ internal sealed record SourceEpochWorkerFastHandoff(
             ExpectedClassificationPolicyIdentity,
             executionIdentity);
         var binding = SourceEpochKernel.FreezeBindingForIntegration(
-            new SourceEpochBindingInput(
-                roots.Select(value => value.LogicalRoot).ToArray(),
+            CreateBindingInput(
+                roots,
                 frozenExcludes,
                 pathComparison,
-                ExpectedClassificationPolicyIdentity,
                 executionIdentity,
                 scopeIdentity));
         var handoff = new SourceEpochWorkerFastHandoff(
@@ -230,13 +229,41 @@ internal sealed record SourceEpochWorkerFastHandoff(
 
     public SourceEpochBindingInput CreateBindingInput()
     {
-        return new SourceEpochBindingInput(
-            SourceRoots.Select(value => value.LogicalRoot).ToArray(),
+        return CreateBindingInput(
+            SourceRoots,
             Excludes,
             PathComparison,
-            ClassificationPolicyIdentity,
             ExecutionProfileIdentity,
             ScopeSha256);
+    }
+
+    private static SourceEpochBindingInput CreateBindingInput(
+        IReadOnlyList<IndexWorkerSourceRoot> sourceRoots,
+        IReadOnlyList<string> configuredExcludes,
+        SourceEpochPathComparison pathComparison,
+        string executionProfileIdentity,
+        string scopeSha256)
+    {
+        var logicalRoots = sourceRoots.Select(value => value.LogicalRoot).ToArray();
+        var comparison = pathComparison == SourceEpochPathComparison.Ordinal
+            ? StringComparison.Ordinal
+            : StringComparison.OrdinalIgnoreCase;
+        // Glob rules stay in the handoff for the production matcher; the kernel
+        // accepts only concrete, root-scoped prefixes in its path binding.
+        var prefixExcludes = configuredExcludes
+            .Where(value => value.IndexOfAny(new[] { '*', '?' }) < 0)
+            .Select(LogicalPath.NormalizeRelative)
+            .Where(exclude => logicalRoots.Any(root =>
+                string.Equals(exclude, root, comparison) ||
+                exclude.StartsWith(root + "/", comparison)))
+            .ToArray();
+        return new SourceEpochBindingInput(
+            logicalRoots,
+            prefixExcludes,
+            pathComparison,
+            ExpectedClassificationPolicyIdentity,
+            executionProfileIdentity,
+            scopeSha256);
     }
 
     private static string ComputeExecutionProfileIdentity(
@@ -463,6 +490,7 @@ internal sealed class SourceEpochWorkerPaths
         var controlRoot = Path.Combine(paths.RunRoot, "worker", "fast-control");
         HandoffPath = Path.Combine(controlRoot, jobId + ".fast-handoff.json");
         ReceiptPath = Path.Combine(controlRoot, jobId + ".source-epoch-receipt.json");
+        ResultPath = Path.Combine(controlRoot, jobId + ".fast-result.json");
         CandidateRoot = Path.Combine(paths.RunRoot, "worker", "fast-staging", jobId);
         CandidateMarkerPath = Path.Combine(CandidateRoot, CandidateMarkerName);
         ManifestRoot = Path.Combine(CandidateRoot, "manifest");
@@ -472,6 +500,7 @@ internal sealed class SourceEpochWorkerPaths
             controlRoot,
             HandoffPath,
             ReceiptPath,
+            ResultPath,
             CandidateRoot,
             CandidateMarkerPath,
             ManifestRoot,
@@ -485,6 +514,8 @@ internal sealed class SourceEpochWorkerPaths
     public string HandoffPath { get; }
 
     public string ReceiptPath { get; }
+
+    public string ResultPath { get; }
 
     public string CandidateRoot { get; }
 
@@ -807,7 +838,34 @@ internal sealed class SourceEpochWorkerGate
         string handoffPath,
         CancellationToken cancellationToken = default)
     {
+        return await RunBoundAsync(
+            handoffPath,
+            expectedHandoffSha256: null,
+            cancellationToken).ConfigureAwait(false);
+    }
+
+    internal async Task<SourceEpochWorkerGateResult> RunBoundAsync(
+        string handoffPath,
+        string? expectedHandoffSha256,
+        CancellationToken cancellationToken = default)
+    {
         var handoffEvidence = IndexWorkerProtocol.ReadFastHandoff(paths, handoffPath);
+        if (expectedHandoffSha256 != null)
+        {
+            ExternalControlProtocol.RequireSha256(
+                expectedHandoffSha256,
+                "fast_handoff.expected_sha256");
+            if (!string.Equals(
+                    handoffEvidence.Sha256,
+                    expectedHandoffSha256,
+                    StringComparison.Ordinal))
+            {
+                throw new ProjectServiceContractException(
+                    "source_epoch_fast_handoff_changed",
+                    "Fast Worker handoff changed after coordinator admission.");
+            }
+        }
+
         var handoff = handoffEvidence.Handoff;
         var workerPaths = new SourceEpochWorkerPaths(paths, handoff.JobId);
         if (!string.Equals(

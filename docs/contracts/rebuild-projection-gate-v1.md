@@ -1,0 +1,195 @@
+# Rebuild Projection Gate v1 Contract
+
+## Purpose
+
+The Rebuild Projection Gate estimates a bounded full-index duration from
+source-free Dataset aggregates and generated calibration evidence. A projection
+disposition is evidence for a later user decision; it never starts or
+authorizes a rebuild by itself.
+
+## Dataset input boundary
+
+`resdb-rebuild-projection-input-v2` has two explicit source kinds:
+
+- `sanitized_aggregate` is eligible for a real projection only after the
+  strict adapter validates one immutable Representative Dataset.
+- `synthetic_calibration` is diagnostic input and always produces
+  `INCONCLUSIVE` for real-run eligibility.
+
+The strict adapter reads only the capture result, Dataset Manifest, and locked
+JSONL record stream. It does not reopen project sources. It verifies canonical
+JSON, the capture-result-to-Manifest binding, Manifest and record byte digests,
+record order and uniqueness, record states, Provider classification and
+aggregates, and exact coverage before atomically publishing a new canonical
+input. Production adaptation also retains the Representative Project Entry
+minimum resource-count gate; only the focused generated-fixture entry point may
+exercise smaller bounded datasets.
+
+The sanitized input contains no logical or physical path, record GUID,
+per-record source or meta digest, raw record, process identity, user identity,
+or machine identity. It binds the capture-result, Manifest, records, and scope
+digests; projection source snapshot; settings and effective-profile digests;
+Provider mapping; route and size policy identities; coverage counters;
+Provider aggregates; nonzero route/size buckets; and a canonical digest binding
+the records, settings, effective profile, effective v4 mode, and per-indexed-
+record production route/admission decisions.
+
+Every indexed record contributes to exactly one route/size bucket. Missing
+meta, orphan meta, and invalid meta records remain explicit excluded coverage
+and never enter a production route.
+
+## Dataset-snapshot and prefix-bound evidence preparation
+
+The capture-level settings and route artifacts are created only by the bounded
+materializer after separate authorization. It streams and validates the locked
+Dataset records once under pinned automatic settings. Identity-only records and
+YAML records whose production route is deterministic from Provider capability
+and the effective activation threshold emit their canonical route binding from
+the accepted Dataset snapshot without resolving or opening a physical source or
+meta file. That binding does not claim that the live project still has equal
+content; current-project freshness remains a separate admission concern.
+
+Only provider-capable YAML records at or above the effective threshold are
+prefix-dependent. For each such record, the materializer resolves the contained
+source, revalidates complete source and meta length and SHA-256, strong Windows
+identities and meta GUID, reads at most the existing 4096-byte prefix from the
+same locked source session, delegates admission to the production document-
+range/v4 owner, and performs terminal source, meta, and settings checks. Prefix
+bytes are part of the complete source stream and are not added again to the
+logical read budget. Raw prefixes, paths, GUIDs, digests, and file identities
+are not persisted in telemetry or planning output.
+
+Publication is a create-new three-file protocol. The canonical settings and
+route artifacts are written first from a unique owned staging directory, and
+`projection-evidence.commit.json` is atomically renamed into place last, after
+the temporary marker is durable and staging cleanup succeeds. The commit marker
+binds both artifact byte lengths and SHA-256 digests plus the Dataset records,
+settings, profile, and effective-mode bindings. Consumers accept the pair only
+when the marker and both artifacts validate together. Missing or partial files,
+digest drift, ownership conflicts, cancellation, source/settings drift, and
+cleanup fail closed; unrelated evidence is never adopted or replaced.
+
+The internal `projection-route-evidence-materialize` command performs only this
+preparation step and requires every argument exactly once:
+
+```text
+--project-root <Unity project root>
+--dataset <published dataset directory>
+--expected-manifest-sha256 <locked manifest digest>
+```
+
+It does not run projection, an external index, or Full Rebuild. A successful
+pair remains input to a separately authorized projection admission.
+
+The internal `projection-route-evidence-plan` command accepts the same three
+arguments and performs only source-free preparation planning. It validates the
+accepted Manifest, capture receipt, canonical JSONL stream, pinned settings,
+record ordering, coverage, and terminal settings binding without resolving a
+physical resource path or publishing route evidence. Its sanitized JSON output
+contains indexed and deterministic-route counts, the exact prefix-dependent
+count and locked source/meta bytes, JSONL bytes, the prefix-probe bytes already
+included in the source stream, and conservative duration inputs only.
+
+The conservative estimate uses the larger of byte scaling and record scaling
+against the frozen TASK-020 baseline (`77,477,311,846` read bytes, `135,588`
+records, and `3,295,327` milliseconds), then applies a `5/4` contingency. Byte
+scaling includes the one JSONL pass plus candidate source and meta bytes; it
+does not double-count prefix bytes. The reported comparison to the existing
+`600,000` millisecond materialization bound is planning evidence, not execution
+authorization.
+
+## Route and size policy
+
+Route ownership uses `production-route-admission-v2`. The adapter never derives
+v4 ownership from extension, Provider, and length alone. Each indexed record
+must have sanitized route evidence in the same canonical order as the locked
+records. Identity and deterministic ordinary-YAML decisions bind the immutable
+Dataset record plus pinned production capability and threshold inputs; they are
+not live content-equality claims. Every `large_yaml_v4` decision additionally
+requires complete live candidate source/meta binding, effective `automatic`
+mode, and admitted same-session YAML-prefix evidence. Missing, stale,
+inconsistent, `off`, `manual_only`, or non-admitted evidence fails closed and
+cannot publish an eligible input.
+
+With that strict evidence:
+
+- opaque and code records use `identity_only`;
+- supported YAML below the effective v4 activation threshold and YAML without
+  v4 admission capability use `ordinary_yaml`;
+- supported YAML at or above the effective v4 activation threshold uses
+  `large_yaml_v4` only when its source-bound prefix admission was successful.
+
+`source-bytes-64mib-256mib-v1` classifies the locked source byte length:
+
+- `small`: less than 64 MiB;
+- `medium`: at least 64 MiB and less than 256 MiB;
+- `large`: at least 256 MiB.
+
+The input records the effective activation threshold independently of the size
+policy. A settings change can therefore move a record between ordinary and v4
+route ownership without changing its size bucket.
+
+## Projection and fail-closed rules
+
+Calibration cells bind their production route, size bucket, record count,
+total and largest generated source bytes, configuration digest, timing,
+capacity, publication, and cleanup evidence. Projection uses a conservative
+per-record cost only for an exact route/size match. If any input bucket lacks
+applicable calibration, the disposition is `INCONCLUSIVE`.
+
+The report embeds the validated input and its canonical digest, the projection
+source snapshot, required assumptions, all calibration cells, configuration
+digest, formula outputs, uncertainty, publication observation, and cleanup
+outcome. A sanitized input bound to another source snapshot is rejected before
+any calibration cell executes. Cancellation is observed after the final mixed
+cell returns and before projection calculation, report creation, or persistence;
+terminal cancellation publishes no report.
+
+Missing, malformed, noncanonical, stale, mismatched, incomplete, cancelled, or
+unowned evidence fails closed and cannot publish a qualifying input or eligible
+projection. The existing 600-second and 750-second decision bands remain
+unchanged.
+
+## Internal execution entry
+
+The internal `rebuild-projection-execute` command closes the production-shaped
+execution seam without opening project resources. It requires every argument
+exactly once:
+
+```text
+--project-root <Unity project root>
+--run-id <bounded execution identity>
+--dataset <published dataset directory>
+--expected-manifest-sha256 <locked manifest digest>
+--route-evidence <capture/projection-route-evidence.json>
+--settings <capture/projection-settings.json>
+--source-snapshot-sha256 <code and configuration digest>
+--output-root <the run's owned Project Service report root>
+```
+
+The settings artifact is the canonical effective
+`IndexWorkerAttemptSettingsHandoff`. The route artifact is canonical
+`resdb-rebuild-projection-route-evidence-v1`; both are direct children of the
+published Dataset capture and use their fixed names. A canonical
+`projection-evidence.commit.json` marker must bind the complete pair before the
+execution coordinator will read either artifact. The output root must equal
+the report root derived from `project-root` plus `run-id`. Missing, duplicate,
+unknown, ambiguously owned, or pre-existing output inputs are rejected.
+
+The coordinator reads the strict artifacts, runs the existing Dataset adapter,
+removes and verifies removal of its transient `projection-input.json`, then
+invokes the existing projection runner with the same production calibration
+executor used by the focused gate tests. The executor uses the production
+Manifest scanner, readers, route owners, Governor, aggregator, and v4 executor;
+it does not synthesize route or timing results.
+
+Exactly one `rebuild-projection-execution.json` disposition is created for an
+admitted output path. A completed disposition embeds the existing projection
+report, including Dataset/input/route/settings/profile digests, coverage,
+route-size buckets, calibration cells, inclusive and exclusive timing,
+projection band, reason, publication and cleanup evidence. Preflight evidence,
+terminal cancellation, or cleanup failure produces a source-free `BLOCKED`
+disposition with no embedded projection report and cannot be eligible. An exact
+route-size calibration gap embeds the completed report but remains
+`INCONCLUSIVE`. Output ownership is recorded as `project_service_report_root`;
+no physical or logical resource path is persisted.

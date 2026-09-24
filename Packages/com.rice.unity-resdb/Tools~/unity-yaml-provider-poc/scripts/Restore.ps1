@@ -11,16 +11,23 @@ if (-not [string]::IsNullOrWhiteSpace($ProjectRoot)) {
 
 $state = Initialize-ProviderToolchain
 $lockArguments = if ($Initial) {
-    @('--force-evaluate', '-p:RestoreLockedMode=false')
+    @('--runtime', 'win-x64', '--force-evaluate', '-p:RestoreLockedMode=false')
 } else {
     @('--locked-mode')
+}
+$providerRidLockArguments = if ($Initial) {
+    @(
+        "-p:FACT_AGGREGATOR_PROVIDER_LOCK_FILE=$(Join-Path $state.Layout.ArtifactsRoot 'UnityResDB.UnityYamlProvider.Poc.win-x64.packages.lock.json')"
+    )
+} else {
+    @()
 }
 
 Invoke-ProviderDotNet -Arguments (@(
     'restore',
     $script:ProviderProject,
     '--configfile', $script:ProviderNuGetConfig
-) + $lockArguments + @(
+) + $lockArguments + $providerRidLockArguments + @(
     '-p:RestoreFallbackFolders=',
     '-p:RestoreAdditionalProjectFallbackFolders=',
     "-p:ProviderArtifactsRoot=$($state.Layout.ArtifactsRoot)"

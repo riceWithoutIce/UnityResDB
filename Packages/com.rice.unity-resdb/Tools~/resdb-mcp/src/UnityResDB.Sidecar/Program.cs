@@ -43,6 +43,11 @@ internal static class Program
                 case "worker":
                     return await RunIndexWorkerAsync(ParseOptions(args, 1))
                         .ConfigureAwait(false);
+                case "fast-worker":
+                    return await RunFastWorkerAsync(ParseOptions(args, 1))
+                        .ConfigureAwait(false);
+                case "projection-route-evidence-plan":
+                    return ProjectServiceRuntime.RunProjectionRouteEvidencePlan(args[1..]);
                 case "native-info":
                     RunNativeInfo(ParseOptions(args, 1));
                     return 0;
@@ -125,6 +130,26 @@ internal static class Program
         return ProjectServiceRuntime.RunWorkerAsync(
             projectRoot,
             requestPath,
+            mode == "production",
+            runId);
+    }
+
+    private static Task<int> RunFastWorkerAsync(
+        IReadOnlyDictionary<string, string> options)
+    {
+        var projectRoot = RequireOption(options, "--project-root");
+        var handoffPath = RequireOption(options, "--handoff");
+        var mode = RequireOption(options, "--mode");
+        options.TryGetValue("--run-id", out var runId);
+        RequireOnly(options, "--project-root", "--handoff", "--mode", "--run-id");
+        if (mode is not ("production" or "poc") || (mode == "poc" && runId == null))
+        {
+            throw new ArgumentException("Fast Worker mode or run identity is invalid.");
+        }
+
+        return ProjectServiceRuntime.RunFastWorkerAsync(
+            projectRoot,
+            handoffPath,
             mode == "production",
             runId);
     }
@@ -302,6 +327,10 @@ internal static class Program
         Console.WriteLine(
             "  worker --project-root <Unity project root> --mode <production|poc> " +
             "[--run-id <id>] --request <path>");
+        Console.WriteLine(
+            "  projection-route-evidence-plan --project-root <Unity project root> " +
+            "--dataset <project-local dataset directory> " +
+            "--expected-manifest-sha256 <sha256>");
         Console.WriteLine(
             "  representative-prepare-manifest --project-root <Unity project root> " +
             "--output <project-local dataset directory> --root <logical root> " +

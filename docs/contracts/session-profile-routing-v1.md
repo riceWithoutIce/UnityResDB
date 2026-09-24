@@ -2,40 +2,55 @@
 
 ## Purpose
 
-This contract defines the stable Coder and Verifier profiles used to route a task to a pre-created Codex session. Repository rules are versioned here; transient session identities and occupancy remain local runtime state.
+This contract defines stable Coder and Verifier profiles for both subagent and independent-session dispatch. Repository rules are versioned here; transient agent/session identities and occupancy remain local runtime state.
 
 ## Profile registry
 
-| Profile | Role | Model | Reasoning | Required sessions | Fallback |
-| --- | --- | --- | --- | ---: | --- |
-| `resdb.coder.standard` | Coder | `gpt-5.6-sol` | `high` | 1 | none |
-| `resdb.coder.deep` | Coder | `gpt-5.6-sol` | `max` | 1 | none |
-| `resdb.verifier.standard` | Verifier | `gpt-5.6-sol` | `high` | 1 | none |
-| `resdb.verifier.deep` | Verifier | `gpt-5.6-sol` | `max` | 1 | none |
+| Profile | Role | Model | Reasoning | Fallback |
+| --- | --- | --- | --- | --- |
+| `resdb.coder.standard` | Coder | `gpt-5.6-sol` | `high` | none |
+| `resdb.coder.deep` | Coder | `gpt-5.6-sol` | `max` | none |
+| `resdb.verifier.standard` | Verifier | `gpt-5.6-sol` | `high` | none |
+| `resdb.verifier.deep` | Verifier | `gpt-5.6-sol` | `max` | none |
 
-All four sessions are expected to be created before they are needed. A created session remains idle until a task is routed to it; creation does not authorize Unity, MCP, test, process, or repository activity.
+Subagent dispatch does not require these four sessions to exist. Independent-session dispatch requires only the participating Profiles to be pre-created and bound. An idle session has no authorization for Unity, MCP, tests, processes, or repository activity.
 
 Profile IDs are stable names and do not contain a product version. This document version defines the registry revision.
 
+New dispatches must use the exact model and reasoning above. Earlier pilots that used `high` while labelled `deep` remain historical exceptions with their actual settings intact; they do not redefine `deep` or authorize silent downgrades.
+
 ## Task declaration
 
-Each task declares both routing choices once:
+Each task declares its execution mode and both routing choices once:
 
 ```markdown
 ## Execution Profiles
 
+- Execution mode: subagent
 - Coder: resdb.coder.standard
 - Verifier: resdb.verifier.standard
 - Selection reason: bounded single-module change and focused verification
 ```
 
-Use `none` when a role does not participate. The task does not record model, reasoning, thread ID, host ID, endpoint, lease, or session state; those values are derived from this contract or local runtime binding.
+Use `none` when a role does not participate. `subagent` is the default for new tasks; select `session` for sustained independent history/observation, cross-day work, or repeated manual-operation waits. Complexity selects the Profile, not the mode. Existing dispatched cards without a mode retain their latest explicit handoff; do not automatically reinterpret or migrate them.
+
+The task does not record runtime model/reasoning bindings, thread ID, host ID, endpoint, lease, or session state; those values are derived from this contract or local runtime binding. Historical attempt reports retain their actual execution disclosures.
 
 `standard` is the default. Planner selects `deep` when architecture, concurrency, persistence, recovery, cross-module behavior, release safety, conflicting evidence, or repeated failure requires materially deeper reasoning. Coder and Verifier may recommend an escalation but must not silently change profiles or create sessions.
 
-## Runtime binding
+## Subagent dispatch
 
-The repository must not store `thread_id`, `host_id`, endpoint, occupancy, lease, or `active_task`. A local Planner or Relay/Controller maintains the transient mapping:
+- A single User/Planner authorization for a task covers its Coder stage and the subsequent declared Verifier stage in `subagent` mode. It does not authorize scope expansion, a new attempt, commit/push, Unity, or other external operations. The parent Planner starts only the roles and stages authorized by the frozen task; routine starts within that authorization do not need another user confirmation.
+- Set model and reasoning explicitly from the selected Profile. Use the task card, applicable repository rules, and minimal bounded context; do not accidentally inherit a different parent configuration through a full-history fork.
+- When both roles participate, start one Coder as the sole writer, then a separate read-only Verifier only after a stable Result satisfies the task's review-admission checks. A Verifier-only task uses its declared stable snapshot/evidence without inserting a Coder. The parent relays results and appends the returned Verifier report without duplicating review.
+- Verifier must not modify implementation, configuration, task cards, or existing evidence, and must not dispatch Coder. Findings return once to User/Planner for repair, deferral, or risk acceptance.
+- Keep the profile-to-agent handle in the parent's runtime state. No session-title lookup, pre-created pool, persistent Controller, or new repository registry is required.
+- Use completion notifications or the provided wait mechanism. Do not interrupt an executing Coder, continuously inspect its work, or start another writer if its completion or ownership is uncertain.
+- On agent loss or restart, preserve task/evidence history and establish the last stable result and writer state before an authorized resume. Automatic crash or cross-day recovery is not assumed.
+
+## Independent-session binding
+
+For `session` mode, the repository must not store `thread_id`, `host_id`, endpoint, occupancy, lease, or `active_task`. A local Planner or Relay/Controller maintains the transient mapping:
 
 ```text
 profile -> thread_id / host_id / cwd / state / active_task
@@ -55,23 +70,27 @@ Do not continuously poll or repeat repository preflight after a successful resol
 
 ## Routing behavior
 
-- Route only to the exact Profile declared by the task.
-- Do not silently fall back, change reasoning, select a similarly named session, or create a missing session.
-- A busy single-slot Profile stays pending; do not create a duplicate worker.
-- When a session finishes or blocks, release its task lease before routing another task.
-- A profile change creates a new execution attempt and preserves the earlier result.
+- Route only using the task's declared execution mode and exact Profile.
+- Do not silently fall back, change mode or reasoning, select a similarly named session, or create a missing independent session. Notify the user if the chosen capability is unavailable.
+- A busy session or unavailable subagent capacity stays pending; do not create a duplicate worker. The exclusive checkout writer rule applies across both modes.
+- When a role finishes or blocks, release its runtime occupancy only after it is confirmed stopped. No further repository inspection is required merely to release a finished role.
+- An authorized mode or Profile change for already executed work uses a new attempt and preserves the earlier result. Creating the initial task/mode declaration is not a commit point or separate approval round.
 - Missing or invalid routing does not trigger a full repository, Unity, MCP, or AIServer inspection.
 
 ## Route failure reasons
 
 | Reason | Meaning | Task disposition | Required response |
 | --- | --- | --- | --- |
-| `profile_session_missing` | No session is bound to the Profile | Keep `TODO` | Notify the user to create and bind the exact session |
-| `profile_session_ambiguous` | More than one session matches | Keep `TODO` | Notify the user to resolve the duplicate binding |
-| `profile_session_mismatch` | Role, project, checkout, model, or reasoning does not match | Keep `TODO` | Notify the user to correct or replace the binding |
-| `profile_session_busy` | The single session is executing another task | Keep `TODO` | Leave pending until that lease is released |
-| `profile_session_lost` | A dispatched session became unavailable | Set `BLOCKED` | Preserve current work and notify the user to restore or replace the binding |
-| `profile_unavailable` | The registered model or reasoning is unavailable | Keep `TODO` | Notify the user; do not substitute another Profile |
+| `subagent_unavailable` | Subagent tools or capacity are unavailable | Preserve status; leave dispatch pending | Notify the user; do not switch mode automatically |
+| `subagent_lost` | A dispatched subagent became unavailable | Set `BLOCKED` | Preserve current work and notify the user; do not start a replacement writer blindly |
+| `profile_session_missing` | In session mode, no session is bound to the Profile | Preserve status | Notify the user to create and bind the exact session |
+| `profile_session_ambiguous` | In session mode, more than one session matches | Preserve status | Notify the user to resolve the duplicate binding |
+| `profile_session_mismatch` | In session mode, role, project, checkout, model, or reasoning does not match | Preserve status | Notify the user to correct or replace the binding |
+| `profile_session_busy` | The independent session is executing another task | Preserve status; leave dispatch pending | Wait until its runtime occupancy is released |
+| `profile_session_lost` | A dispatched independent session became unavailable | Set `BLOCKED` | Preserve current work and notify the user to restore or replace the binding |
+| `profile_unavailable` | The registered model or reasoning is unavailable in either mode | Preserve status | Notify the user; do not substitute another Profile |
+
+Routing failure before dispatch never resets an existing task or erases its prior results. A lost executing role is blocked until writer ownership and a safe resume are established.
 
 ## User notification
 
@@ -80,11 +99,12 @@ Use this exact compact shape when user action is required:
 ```text
 Profile route unavailable
 Task: <TASK-ID>
+Execution mode: <subagent | session>
 Required profile: <profile-id>
 Reason: <stable reason code>
-Task status: <TODO | BLOCKED>
+Task status: <current task status>
 Required action: <one concrete user action>
 Fallback: none
 ```
 
-Do not include runtime thread IDs unless the user explicitly requests routing diagnostics.
+Do not include runtime agent or thread IDs unless the user explicitly requests routing diagnostics. Missing independent sessions require user creation only in `session` mode; they do not block `subagent` mode.

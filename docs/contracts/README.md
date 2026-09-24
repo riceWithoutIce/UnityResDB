@@ -49,6 +49,7 @@ These contracts freeze protocol and query behavior before later storage and MCP 
 - [Representative Capture Observability v1 contract](representative-capture-observability-v1.md)
 - [Representative Capture Status v1 JSON Schema](representative-capture-status-v1.schema.json)
 - [Representative Capture Result v1 JSON Schema](representative-capture-result-v1.schema.json)
+- [Rebuild Projection Gate v1 contract](rebuild-projection-gate-v1.md)
 - [User-facing Safety and Tools v1 contract](user-facing-safety-and-tools-v1.md)
 
 The 2026-07-25 decision replaces the AssetDatabase producer as the primary v1

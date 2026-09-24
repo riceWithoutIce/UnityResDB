@@ -63,6 +63,7 @@
       "unityresdb.unityyamlprovider.harness": {
         "type": "Project",
         "dependencies": {
+          "UnityResDB.StableReader.Poc": "[1.0.0, )",
           "UnityResDB.UnityYamlProvider.Poc": "[1.0.0, )"
         }
       },

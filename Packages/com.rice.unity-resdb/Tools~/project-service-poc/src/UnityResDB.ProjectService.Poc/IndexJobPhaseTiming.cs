@@ -414,9 +414,13 @@ internal sealed record IndexJobTimingReceipt(
             !IndexWorkerProtocol.IsJobId(JobId) ||
             !Enum.TryParse<IndexJobKind>(JobKind, ignoreCase: false, out var parsedKind) ||
             !Enum.IsDefined(parsedKind) || Origin is not ("external" or "internal") ||
-            TerminalOutcome is not ("published" or "failed" or "cancelled") ||
-            ResultSchema is not (IndexWorkerResult.ExpectedSchema or
+            TerminalOutcome is not ("published" or "failed" or "cancelled" or "blocked") ||
+            ResultSchema is not (FastFullRebuildWorkerResult.ExpectedSchema or
+                IndexWorkerResult.ExpectedSchema or
                 IndexLifecycleServiceTerminal.ExpectedSchema) ||
+            (TerminalOutcome == "blocked" &&
+                (Command != SourceEpochWorkerFastHandoff.ExpectedCommandIdentity ||
+                 ResultSchema != FastFullRebuildWorkerResult.ExpectedSchema)) ||
             LifecycleSchema != IndexLifecycleReceipt.ExpectedSchema)
         {
             throw Invalid("Service timing identity is invalid.");
@@ -440,7 +444,7 @@ internal sealed record IndexJobTimingReceipt(
         if (Origin == "external")
         {
             ExternalControlProtocol.RequireUuidV4(CommandId, "job_timing.command_id");
-            if (Command is not ("full_index" or "incremental_index") ||
+            if (Command is not ("fast_full_rebuild_v1" or "full_index" or "incremental_index") ||
                 Authority != ExternalControlProtocol.CommandAuthority)
             {
                 throw Invalid("External Service timing command identity is invalid.");
