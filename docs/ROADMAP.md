@@ -75,6 +75,10 @@ AI client
 - 数据库、staging、runtime、lock、log、report 和控制状态全部位于该 checkout 的
   `Library/ResDB`。
 - 不在用户目录保存项目数据库，不运行全局 daemon，不监听网络端口。
+- ResDB MCP 的默认传输保持项目绑定的 stdio，不因 Full Rebuild 性能或 Unity MCP
+  版本引入 HTTP；本机 loopback HTTP 仅作为后续 Relay/Controller 的独立候选，
+  需要单独验证项目路由、断线重连、端口生命周期、隔离和清理，不能成为 ResDB
+  功能或性能验收的硬门槛。
 - 项目级 MCP 配置只能由显式 Unity Window 动作管理；安装、查询和后台维护不能改写
   用户级配置。
 - 不同 checkout 不能隐式发现、复用或清理彼此的数据。
@@ -769,13 +773,22 @@ TASK-020 的一次脱敏代表性 capture 共耗时 `3295.344s`，其中 `stable
    Inventory、按路径事件合并、最多三轮有界收敛与 quiet window，并对 overflow、漂移、取消和不收敛 fail closed。
 2. **Global Capacity Governor**：`PLANNED`。统一 `metadata_io`、`content_stream`、`parser` 与 `memory`
    admission；不单独暴露 Worker/Parser 数量，普通 source-heavy lane 与大型 YAML session 第一版互斥。
-3. **Fast Full Rebuild Integration Closure**：`PLANNED`。把全部 source lane、Source Epoch、Governor、
-   新旧 Evidence schema 迁移、candidate validation、单 Writer 和原子 generation publication 接入同一条可执行 Fast 路径，
-   先以小型 mixed synthetic workload 证明端到端正确性。
-4. **Rebuild Projection Gate**：`PLANNED`。执行 identity-only `1/2/4/8`、ordinary YAML `1/2/4`、
-   现有四 Parser 大型 YAML 回归和 mixed synthetic matrix；只使用已有 Dataset JSONL 的脱敏后缀/大小桶，禁止为投影重新打开 source。
-5. **Representative Full Rebuild**：`CONDITIONAL`。仅当所有正确性门通过且投影 `<=600s` 时，才由 User
-   单独授权唯一一次真实运行；`>600s` 且 `<=750s` 返回最大卡点做 focused 优化，`>750s` 返回架构调整。
+3. **Fast Full Rebuild Production Activation**：`NEXT`。TASK-031 已完成内部 generated integration，
+   但 TASK-051 证明 Project Control 的用户 Full Rebuild 仍启动 legacy `worker` / `IndexWorkerProcess`，
+   未进入 `FastFullRebuildCoordinator`。TASK-052 负责一次闭合 Unity producer、external control、Fast handoff、
+   production process entry、terminal convergence、progress projection、Runtime contents 与小型 Fixture 验收；
+   禁止静默回退 legacy Worker。
+4. **Rebuild Projection Gate**：`NEXT`。`TASK-032` 已完成 source-free synthetic matrix、报告与失败门禁，
+   但因没有脱敏 Dataset 输入，最终 disposition 仍为 `INCONCLUSIVE`。`TASK-033-dataset-projection-input`
+   的 Stage A 已完成；Stage B 受 `TASK-054-projection-route-settings-evidence` 阻塞。现有 Dataset
+   缺少采集时的 YAML prefix-admission evidence，不能仅靠当前前缀、时间戳或文件身份补齐生产 route 证明。
+   下一步先创建一个连贯的 Dataset capture 能力任务：在同一次稳定 source/meta 读取中生成完整内容锁和脱敏
+   route-admission receipt，再重新采集一次新的 Dataset；旧 Dataset 不覆盖、不删除。只有新证据通过验收后，
+   才恢复 TASK-033 Stage B；禁止为当前旧 Dataset 放宽 600s 门槛或直接启动 materialize。
+5. **Representative Full Rebuild**：`CONDITIONAL`。TASK-051 的 legacy-path 运行在约 32.7 分钟后由 User
+   取消，处理 `54,552 / 135,788` records，约 `29.7 records/s`，不能作为 Fast 路径验收。仅当 TASK-052
+   生产激活闭环通过、正确性门通过且新投影 `<=600s` 时，才由 User 单独授权下一次真实运行；
+   `>600s` 且 `<=750s` 返回最大卡点做 focused 优化，`>750s` 返回架构调整。
 6. **Productization And Release**：`PLANNED`。在代表性验收通过后收敛 Unity UI、高级配置、文档、
    package 验证、一次完整回归和发布候选验收；约 `300s` 继续作为后续优化目标，不阻断首个 `<=600s` 版本。
 
@@ -786,3 +799,8 @@ TASK-020 的一次脱敏代表性 capture 共耗时 `3295.344s`，其中 `stable
 以下内容保留为非阻断 `DEFERRED` 队列，不抢占当前产品主线：validation run 的 colliding-RunId 分配竞态、
 deadline 配置化、外部 SQLite 诊断工具兼容性、Stage A admission 耗时、独立的大型 YAML v4 后续优化，
 以及 extension policy/高级 UI。只有它们成为当前阶段的实际阻断，或由 User 明确提升优先级时，才创建任务卡并分配 TASK 编号。
+
+当前任务同步：`TASK-054` 保持 `BLOCKED`，已完成一次 source-free plan 和方案 1 可行性检查；
+15.40 GB 的候选 source 完整锁定读取预计超过现有 600s 硬停止线，因此未执行 materialize、Unity/MCP、
+Index 或 Full Rebuild。下一张任务卡应覆盖“集成 route evidence 的新 Dataset capture”这一完整开发闭环，
+不再把实现、验证和运行拆成互相依赖的碎片任务。
