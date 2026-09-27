@@ -114,7 +114,8 @@ internal sealed class SingleWriterFactAggregator : IAsyncDisposable
         AggregatorTransactionBatchPolicy? transactionBatchPolicy = null,
         Task? writerStartGate = null,
         Action<int>? batchMessageProcessed = null,
-        Action<int>? transactionBatchCommitted = null)
+        Action<int>? transactionBatchCommitted = null,
+        string coverageSchema = AggregatorDatabase.CoverageSchema)
     {
         this.limits = (limits ?? throw new ArgumentNullException(nameof(limits))).Validate();
         this.cancellationToken = cancellationToken;
@@ -125,7 +126,7 @@ internal sealed class SingleWriterFactAggregator : IAsyncDisposable
         this.transactionBatchCommitted = transactionBatchCommitted;
         resourceBefore = ResourceSnapshot.Capture(process);
         queue = new BoundedAggregatorQueue(this.limits.ChannelCapacity);
-        database = new AggregatorDatabase(databasePath, baseline);
+        database = new AggregatorDatabase(databasePath, baseline, coverageSchema);
         worker = Task.Run(RunWorkerAsync);
     }
 

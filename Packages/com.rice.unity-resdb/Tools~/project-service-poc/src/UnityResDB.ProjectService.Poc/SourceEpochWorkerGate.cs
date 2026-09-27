@@ -29,12 +29,20 @@ internal sealed record SourceEpochWorkerFastHandoff(
     [property: JsonRequired] ProductionExecutionProfileSnapshot ExecutionProfile,
     [property: JsonRequired] int QuietWindowMilliseconds,
     [property: JsonRequired] int RoundDeadlineMilliseconds,
-    [property: JsonRequired] bool RequireCompleteCandidate)
+    [property: JsonRequired] bool RequireCompleteCandidate,
+    bool DeferLargeYaml = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    string? CoveragePolicyIdentity = null)
 {
     public const string ExpectedSchema = "resdb-index-worker-fast-handoff-v1";
+    public const string ScopedSchema = "resdb-index-worker-fast-handoff-v2";
     public const string ExpectedCommandIdentity = "fast_full_rebuild_v1";
     public const string ExpectedProfileIdentity = "fast_full_rebuild_profile_v1";
     public const string ExpectedResultIdentity = "fast_full_rebuild_result_v1";
+    public const string ScopedResultIdentity = "full_rebuild_result_v1";
+    public const string ScopedCoveragePolicyIdentity = "full_rebuild_coverage_v1";
+    public const string CanonicalCommandIdentity = "full_rebuild_v1";
+    public const string DeferredLargeYamlReason = "large_yaml_policy_disabled";
     public const string ExpectedClassificationPolicyIdentity =
         "stable-resource-class-policy-v1";
 
@@ -52,7 +60,9 @@ internal sealed record SourceEpochWorkerFastHandoff(
         ProductionExecutionProfileSnapshot executionProfile,
         int quietWindowMilliseconds,
         int roundDeadlineMilliseconds,
-        bool requireCompleteCandidate = true)
+        bool requireCompleteCandidate = true,
+        bool deferLargeYaml = false,
+        string? commandIdentity = null)
     {
         ArgumentNullException.ThrowIfNull(paths);
         ArgumentNullException.ThrowIfNull(sourceRoots);
@@ -70,7 +80,8 @@ internal sealed record SourceEpochWorkerFastHandoff(
             frozenExcludes,
             pathComparison,
             ExpectedClassificationPolicyIdentity,
-            executionIdentity);
+            executionIdentity,
+            deferLargeYaml ? ScopedCoveragePolicyIdentity : null);
         var binding = SourceEpochKernel.FreezeBindingForIntegration(
             CreateBindingInput(
                 roots,
@@ -79,10 +90,10 @@ internal sealed record SourceEpochWorkerFastHandoff(
                 executionIdentity,
                 scopeIdentity));
         var handoff = new SourceEpochWorkerFastHandoff(
-            ExpectedSchema,
-            ExpectedCommandIdentity,
+            deferLargeYaml ? ScopedSchema : ExpectedSchema,
+            commandIdentity ?? ExpectedCommandIdentity,
             ExpectedProfileIdentity,
-            ExpectedResultIdentity,
+            deferLargeYaml ? ScopedResultIdentity : ExpectedResultIdentity,
             jobId,
             workerLaunchId,
             generation,
@@ -100,7 +111,9 @@ internal sealed record SourceEpochWorkerFastHandoff(
             executionProfile,
             quietWindowMilliseconds,
             roundDeadlineMilliseconds,
-            requireCompleteCandidate);
+            requireCompleteCandidate,
+            deferLargeYaml,
+            deferLargeYaml ? ScopedCoveragePolicyIdentity : null);
         handoff.Validate(paths);
         return handoff;
     }
@@ -108,8 +121,16 @@ internal sealed record SourceEpochWorkerFastHandoff(
     public SourceEpochFrozenBinding Validate(ProjectServicePaths paths)
     {
         ArgumentNullException.ThrowIfNull(paths);
-        if (Schema != ExpectedSchema || CommandIdentity != ExpectedCommandIdentity ||
-            ProfileIdentity != ExpectedProfileIdentity || ResultIdentity != ExpectedResultIdentity ||
+        var scoped = Schema == ScopedSchema && DeferLargeYaml && RequireCompleteCandidate &&
+            ResultIdentity == ScopedResultIdentity &&
+            CoveragePolicyIdentity == ScopedCoveragePolicyIdentity;
+        var legacy = Schema == ExpectedSchema && !DeferLargeYaml &&
+            ResultIdentity == ExpectedResultIdentity && CoveragePolicyIdentity == null;
+        if ((!scoped && !legacy) ||
+            (scoped
+                ? CommandIdentity is not (ExpectedCommandIdentity or CanonicalCommandIdentity)
+                : CommandIdentity != ExpectedCommandIdentity) ||
+            ProfileIdentity != ExpectedProfileIdentity ||
             !IndexWorkerProtocol.IsJobId(JobId))
         {
             throw Invalid("Fast Worker handoff identity is unsupported.");
@@ -203,7 +224,8 @@ internal sealed record SourceEpochWorkerFastHandoff(
             Excludes,
             PathComparison,
             ClassificationPolicyIdentity,
-            ExecutionProfileIdentity);
+            ExecutionProfileIdentity,
+            CoveragePolicyIdentity);
         if (!string.Equals(ScopeSha256, expectedScope, StringComparison.Ordinal))
         {
             throw Invalid("Fast Worker scope digest does not match its frozen inputs.");
@@ -288,7 +310,8 @@ internal sealed record SourceEpochWorkerFastHandoff(
         IReadOnlyList<string> excludes,
         SourceEpochPathComparison pathComparison,
         string classificationPolicyIdentity,
-        string executionProfileIdentity)
+        string executionProfileIdentity,
+        string? coveragePolicyIdentity)
     {
         var lines = new List<string>
         {
@@ -299,6 +322,10 @@ internal sealed record SourceEpochWorkerFastHandoff(
             classificationPolicyIdentity,
             executionProfileIdentity
         };
+        if (coveragePolicyIdentity != null)
+        {
+            lines.Add(coveragePolicyIdentity);
+        }
         foreach (var root in sourceRoots)
         {
             var physical = Path.GetFullPath(root.PhysicalRoot).TrimEnd('\\', '/');
@@ -362,9 +389,12 @@ internal sealed record SourceEpochWorkerReceipt(
     [property: JsonRequired] string CandidateStatus,
     [property: JsonRequired] string CandidateLogicalContentSha256,
     [property: JsonRequired] string CandidateDatabaseSha256,
-    [property: JsonRequired] long CandidateDatabaseBytes)
+    [property: JsonRequired] long CandidateDatabaseBytes,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    string? CoveragePolicyIdentity = null)
 {
     public const string ExpectedSchema = "resdb-source-epoch-worker-receipt-v1";
+    public const string ScopedSchema = "resdb-source-epoch-worker-receipt-v2";
 
     public static SourceEpochWorkerReceipt Create(
         SourceEpochWorkerFastHandoff handoff,
@@ -377,7 +407,7 @@ internal sealed record SourceEpochWorkerReceipt(
         var proof = epoch.Proof ?? throw Invalid(
             "A Source Epoch Worker receipt requires a convergence proof.");
         var receipt = new SourceEpochWorkerReceipt(
-            ExpectedSchema,
+            handoff.CoveragePolicyIdentity == null ? ExpectedSchema : ScopedSchema,
             handoffSha256,
             handoff.JobId,
             handoff.WorkerLaunchId,
@@ -400,7 +430,8 @@ internal sealed record SourceEpochWorkerReceipt(
             candidate.Database.CandidateStatus,
             candidate.Database.LogicalContentSha256,
             IndexWorkerProtocol.ComputeSha256(candidate.DatabasePath),
-            new FileInfo(candidate.DatabasePath).Length);
+            new FileInfo(candidate.DatabasePath).Length,
+            handoff.CoveragePolicyIdentity);
         receipt.Validate(handoff, handoffSha256);
         return receipt;
     }
@@ -421,7 +452,9 @@ internal sealed record SourceEpochWorkerReceipt(
         ExternalControlProtocol.RequireSha256(
             CandidateDatabaseSha256,
             "epoch_receipt.candidate_database_sha256");
-        if (Schema != ExpectedSchema || HandoffSha256 != expectedHandoffSha256 ||
+        if (Schema != (handoff.CoveragePolicyIdentity == null ? ExpectedSchema : ScopedSchema) ||
+            CoveragePolicyIdentity != handoff.CoveragePolicyIdentity ||
+            HandoffSha256 != expectedHandoffSha256 ||
             JobId != handoff.JobId || WorkerLaunchId != handoff.WorkerLaunchId ||
             Generation != handoff.Generation || BindingIdentity != handoff.BindingIdentity ||
             ProofSchema != SourceEpochKernel.ProofSchema ||
@@ -747,6 +780,12 @@ internal sealed class SourceEpochWorkerPublicationGate
                 admission.Receipt.CandidateDatabaseSha256,
                 IndexWorkerProtocol.ComputeSha256(admission.Candidate.DatabasePath),
                 StringComparison.Ordinal) ||
+            admission.Receipt.CoveragePolicyIdentity !=
+                admission.Handoff.CoveragePolicyIdentity ||
+            admission.Candidate.Database.CoverageSchema !=
+                (admission.Handoff.CoveragePolicyIdentity == null
+                    ? Aggregator.AggregatorDatabase.CoverageSchema
+                    : Aggregator.AggregatorDatabase.ScopedCoverageSchema) ||
             admission.Receipt.CandidateDatabaseBytes !=
                 new FileInfo(admission.Candidate.DatabasePath).Length)
         {
@@ -785,6 +824,9 @@ internal sealed class SourceEpochWorkerPublicationGate
             handoffSha256);
         var active = publisher.ReadActive();
         if (active == null || active.Generation != handoff.Generation ||
+            active.CoverageSchema != (handoff.CoveragePolicyIdentity == null
+                ? Aggregator.AggregatorDatabase.CoverageSchema
+                : Aggregator.AggregatorDatabase.ScopedCoverageSchema) ||
             active.CandidateStatus != evidence.Receipt.CandidateStatus ||
             active.LogicalContentSha256 != evidence.Receipt.CandidateLogicalContentSha256 ||
             active.DatabaseSha256 != evidence.Receipt.CandidateDatabaseSha256 ||

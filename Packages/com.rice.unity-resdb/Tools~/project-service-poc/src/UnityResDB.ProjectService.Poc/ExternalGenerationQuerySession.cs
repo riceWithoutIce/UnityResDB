@@ -108,7 +108,9 @@ internal sealed record ExternalQueryContext(
     bool AnalysisComplete,
     long AssetCount,
     long EvidenceCount,
-    long EdgeCount);
+    long EdgeCount,
+    string CoveragePolicyIdentity = Aggregator.AggregatorDatabase.CoverageSchema,
+    long DeferredAssetCount = 0);
 
 internal sealed record ExternalQueryAsset(
     string Guid,
@@ -203,10 +205,13 @@ internal sealed class ExternalGenerationQuerySession : IDisposable
             using var metadata = connection.CreateCommand();
             metadata.CommandTimeout = 10;
             metadata.CommandText = """
-                SELECT candidate_status,
+                SELECT candidate_status, coverage_schema,
                        (SELECT count(*) FROM assets),
                        (SELECT count(*) FROM reference_evidence),
-                       (SELECT count(*) FROM reference_edges)
+                       (SELECT count(*) FROM reference_edges),
+                       (SELECT count(*) FROM assets
+                        WHERE completeness = 'unknown' AND
+                          last_failure_code = 'large_yaml_policy_disabled')
                 FROM staging_metadata
                 WHERE singleton = 1 AND state = 'validated';
                 """;
@@ -218,11 +223,14 @@ internal sealed class ExternalGenerationQuerySession : IDisposable
             }
 
             var candidateStatus = reader.GetString(0);
-            var assetCount = reader.GetInt64(1);
-            var evidenceCount = reader.GetInt64(2);
-            var edgeCount = reader.GetInt64(3);
+            var coverageSchema = reader.GetString(1);
+            var assetCount = reader.GetInt64(2);
+            var evidenceCount = reader.GetInt64(3);
+            var edgeCount = reader.GetInt64(4);
+            var deferredCount = reader.GetInt64(5);
             if (reader.Read() || candidateStatus != generation.CandidateStatus ||
-                assetCount < 0 || evidenceCount < 0 || edgeCount < 0)
+                coverageSchema != generation.CoverageSchema ||
+                assetCount < 0 || evidenceCount < 0 || edgeCount < 0 || deferredCount < 0)
             {
                 throw new InvalidDataException("External query generation metadata is invalid.");
             }
@@ -230,16 +238,20 @@ internal sealed class ExternalGenerationQuerySession : IDisposable
             return new ExternalGenerationQuerySession(
                 connection,
                 new ExternalQueryContext(
-                    1,
+                    coverageSchema == Aggregator.AggregatorDatabase.ScopedCoverageSchema ? 2 : 1,
                     identity.ProjectId,
                     identity.InstanceId,
                     identity.ConfigHash,
                     generation.Generation,
                     generation.CandidateStatus,
-                    generation.CandidateStatus == "valid_complete",
+                    generation.CandidateStatus == "valid_complete" &&
+                        (coverageSchema == Aggregator.AggregatorDatabase.CoverageSchema ||
+                         deferredCount == 0),
                     assetCount,
                     evidenceCount,
-                    edgeCount),
+                    edgeCount,
+                    coverageSchema,
+                    deferredCount),
                 new ExternalQueryRevision(
                     generation.Generation,
                     generation.CandidateStatus,
@@ -388,6 +400,47 @@ internal sealed class ExternalGenerationQuerySession : IDisposable
             limit,
             cursor,
             cancellationToken);
+    }
+
+    public bool IsGraphAnalysisComplete(string operation, string guid, int maxDepth)
+    {
+        if (Context.QuerySchemaVersion == 1)
+        {
+            return Context.AnalysisComplete;
+        }
+
+        if (operation == ExternalQueryOperations.References)
+        {
+            return Context.DeferredAssetCount == 0;
+        }
+
+        guid = RequireGuid(guid);
+        ValidateDepth(maxDepth);
+        lock (sync)
+        {
+            RequireNotDisposed();
+            using var command = connection.CreateCommand();
+            Prepare(command);
+            command.CommandText = """
+                WITH RECURSIVE reachable(guid, depth) AS (
+                  SELECT $guid, 0
+                  UNION
+                  SELECT edges.target_guid, reachable.depth + 1
+                  FROM reachable
+                  JOIN reference_edges edges ON edges.source_guid = reachable.guid
+                  WHERE reachable.depth < $max_depth - 1
+                )
+                SELECT 1 FROM reachable
+                JOIN assets ON assets.guid = reachable.guid
+                WHERE reachable.depth < $max_depth AND
+                  assets.completeness = 'unknown' AND
+                  assets.last_failure_code = 'large_yaml_policy_disabled'
+                LIMIT 1;
+                """;
+            command.Parameters.AddWithValue("$guid", guid);
+            command.Parameters.AddWithValue("$max_depth", maxDepth);
+            return command.ExecuteScalar() == null;
+        }
     }
 
     public void Dispose()

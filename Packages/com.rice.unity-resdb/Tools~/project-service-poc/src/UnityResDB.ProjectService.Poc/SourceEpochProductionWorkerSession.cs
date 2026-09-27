@@ -433,7 +433,11 @@ internal sealed class SourceEpochProductionWorkerSession : ISourceEpochWorkerSes
         aggregator = new Aggregator.SingleWriterFactAggregator(
             workerPaths.CandidateDatabasePath,
             aggregatorLimits,
-            cancellationToken: guard.CancellationToken);
+            cancellationToken: guard.CancellationToken,
+            coverageSchema: handoff.CoveragePolicyIdentity ==
+                SourceEpochWorkerFastHandoff.ScopedCoveragePolicyIdentity
+                    ? Aggregator.AggregatorDatabase.ScopedCoverageSchema
+                    : Aggregator.AggregatorDatabase.CoverageSchema);
         metrics.AttachAggregator(aggregator);
         observer.Observe(new SourceEpochProductionObservation(
             SourceEpochProductionPhases.AggregatorStarted));
@@ -444,6 +448,7 @@ internal sealed class SourceEpochProductionWorkerSession : ISourceEpochWorkerSes
                      manifest,
                      IndexWorkerProcess.ManifestOptions))
         {
+            RequireCompleteSourcePair(record);
             if (record.State == ManifestRecordState.Indexed)
             {
                 var route = await ExecuteRouteAsync(
@@ -506,6 +511,10 @@ internal sealed class SourceEpochProductionWorkerSession : ISourceEpochWorkerSes
             excludes,
             dispatch.LogicalPath,
             cancellationToken);
+        if (record != null)
+        {
+            RequireCompleteSourcePair(record);
+        }
         if (record == null || record.State != ManifestRecordState.Indexed)
         {
             await RequireAggregator().PublishAsync(
@@ -537,6 +546,18 @@ internal sealed class SourceEpochProductionWorkerSession : ISourceEpochWorkerSes
         currentRoutes[record.LogicalPath] = new CurrentRoute(
             record.ResourceClass,
             route.Owner);
+    }
+
+    private void RequireCompleteSourcePair(ManifestRecord record)
+    {
+        if (handoff.CoveragePolicyIdentity ==
+                SourceEpochWorkerFastHandoff.ScopedCoveragePolicyIdentity &&
+            record.State == ManifestRecordState.MissingMeta)
+        {
+            throw new ProjectServiceContractException(
+                "source_epoch_required_meta_missing",
+                "An in-scope source has no required meta identity.");
+        }
     }
 
     private async ValueTask<IndexWorkerProductionRouteResult> ExecuteRouteAsync(
@@ -585,7 +606,8 @@ internal sealed class SourceEpochProductionWorkerSession : ISourceEpochWorkerSes
                 metrics,
                 record,
                 replaceExisting,
-                cancellationToken).ConfigureAwait(false) ??
+                cancellationToken,
+                handoff.DeferLargeYaml).ConfigureAwait(false) ??
             throw new ProjectServiceContractException(
                 "source_epoch_route_record_invalid",
                 "A production route was invoked for a non-indexed record.");
@@ -611,7 +633,9 @@ internal sealed class SourceEpochProductionWorkerSession : ISourceEpochWorkerSes
             (string.Equals(extension, ".unity", StringComparison.OrdinalIgnoreCase) ||
              string.Equals(extension, ".prefab", StringComparison.OrdinalIgnoreCase)))
         {
-            return IndexWorkerProductionRouteOwners.LargeYamlV4;
+            return handoff.DeferLargeYaml
+                ? IndexWorkerProductionRouteOwners.DeferredLargeYaml
+                : IndexWorkerProductionRouteOwners.LargeYamlV4;
         }
 
         return IndexWorkerProductionRouteOwners.OrdinaryYaml;

@@ -469,6 +469,19 @@ internal sealed class RepresentativeCapturePhaseTimer
         return BuildSnapshot(boundary, terminal: true);
     }
 
+    public void AbortSuccessPreparation()
+    {
+        if (!sealedTimer || current != RepresentativeCaptureContract.PhaseNames.Length - 1)
+        {
+            throw new InvalidOperationException(
+                "A successful capture was not prepared for rollback.");
+        }
+
+        sealedTimer = false;
+        completed[current] = false;
+        phaseStart = ReadTimestamp();
+    }
+
     public RepresentativeCaptureTimingSnapshot SealCleanup(bool completedNormally = true)
     {
         EnsureActive();
@@ -832,6 +845,7 @@ internal sealed record RepresentativeCaptureDependencies(
     Action<string>? BeforePhaseTransition = null,
     Action<string>? BeforeContentStream = null,
     Action? BeforePublish = null,
+    Action? AfterDatasetPublish = null,
     Action? BeforeCleanup = null)
 {
     public static RepresentativeCaptureDependencies Production { get; } = new(
@@ -1055,7 +1069,8 @@ internal sealed class RepresentativeCaptureSession : IDisposable
         throw new OperationCanceledException(cancellationToken);
     }
 
-    public RepresentativeCaptureResult CompleteSuccess()
+    public RepresentativeCaptureResult CompleteSuccess(
+        Action<RepresentativeCaptureResult>? beforeResultPublish = null)
     {
         lock (gate)
         {
@@ -1073,7 +1088,8 @@ internal sealed class RepresentativeCaptureSession : IDisposable
                 outcome == RepresentativeCaptureContract.TechnicalPass
                     ? "completed"
                     : "capture_target_missed",
-                "none");
+                "none",
+                beforeResultPublish);
         }
     }
 
@@ -1110,37 +1126,22 @@ internal sealed class RepresentativeCaptureSession : IDisposable
         RepresentativeCaptureTimingSnapshot timing,
         string outcome,
         string reason,
-        string detail)
+        string detail,
+        Action<RepresentativeCaptureResult>? beforeResultPublish = null)
     {
-        terminal = true;
+        var deferTerminal = beforeResultPublish != null;
+        if (!deferTerminal)
+        {
+            terminal = true;
+        }
         var counters = SnapshotCounters();
         var nextSequence = checked(heartbeatSequence + 1);
-        var status = new RepresentativeCaptureStatus(
-            RepresentativeCaptureContract.StatusSchema,
-            nextSequence,
-            scopeSha256,
-            timing.ClockFrequencyHz,
-            timing.CaptureWallTicks,
-            string.Empty,
-            timing.Phases,
-            counters,
-            cancellationSource,
-            cancellationRequestTick,
-            dataset,
-            outcome,
-            reason,
-            detail);
-        status.Validate();
-        sink.PublishStatus(status);
-        heartbeatSequence = nextSequence;
-        lastPublicationTick = timing.CaptureWallTicks;
-
         var target = RepresentativeCaptureContract.TicksForSeconds(
             timing.ClockFrequencyHz,
             RepresentativeCaptureContract.CaptureTargetSeconds);
         var result = new RepresentativeCaptureResult(
             RepresentativeCaptureContract.ResultSchema,
-            heartbeatSequence,
+            nextSequence,
             scopeSha256,
             outcome,
             reason,
@@ -1157,15 +1158,60 @@ internal sealed class RepresentativeCaptureSession : IDisposable
         result.Validate();
         try
         {
-            sink.PublishResult(result);
+            beforeResultPublish?.Invoke(result);
+            var status = new RepresentativeCaptureStatus(
+                RepresentativeCaptureContract.StatusSchema,
+                nextSequence,
+                scopeSha256,
+                timing.ClockFrequencyHz,
+                timing.CaptureWallTicks,
+                string.Empty,
+                timing.Phases,
+                counters,
+                cancellationSource,
+                cancellationRequestTick,
+                dataset,
+                outcome,
+                reason,
+                detail);
+            status.Validate();
+            sink.PublishStatus(status);
+            heartbeatSequence = nextSequence;
+            lastPublicationTick = timing.CaptureWallTicks;
+            try
+            {
+                sink.PublishResult(result);
+            }
+            catch (Exception exception)
+            {
+                throw new ProjectServiceContractException(
+                    "representative_capture_result_write_failed",
+                    "The terminal capture receipt could not be published.",
+                    exception);
+            }
+            if (deferTerminal)
+            {
+                terminal = true;
+            }
         }
         catch (Exception exception)
         {
-            TryPublishReceiptFailureStatusLocked(timing, counters);
-            throw new ProjectServiceContractException(
-                "representative_capture_result_write_failed",
-                "The terminal capture receipt could not be published.",
-                exception);
+            if (deferTerminal)
+            {
+                timer.AbortSuccessPreparation();
+            }
+            if (exception is ProjectServiceContractException contract &&
+                contract.Code == "representative_capture_result_write_failed")
+            {
+                TryPublishReceiptFailureStatusLocked(timing, counters);
+            }
+            if (exception is not ProjectServiceContractException ||
+                ((ProjectServiceContractException)exception).Code !=
+                    "representative_capture_result_write_failed")
+            {
+                throw;
+            }
+            throw;
         }
 
         return result;

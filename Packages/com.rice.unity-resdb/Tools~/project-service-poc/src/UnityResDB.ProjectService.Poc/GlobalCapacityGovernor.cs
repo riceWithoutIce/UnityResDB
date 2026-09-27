@@ -91,6 +91,7 @@ internal sealed record GlobalCapacityRequest(
         IndexWorkerProductionRouteOwners.IdentityOnly => IdentityOnly(),
         IndexWorkerProductionRouteOwners.OrdinaryYaml => OrdinaryYaml(),
         IndexWorkerProductionRouteOwners.LargeYamlV4 => LargeYamlV4(),
+        IndexWorkerProductionRouteOwners.DeferredLargeYaml => IdentityOnly(),
         _ => throw new ArgumentException(
             "The production route owner is not a supported capacity lane.",
             nameof(owner))

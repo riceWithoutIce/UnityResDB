@@ -339,7 +339,7 @@ internal static partial class ExternalControlProtocol
     {
         return command switch
         {
-            "fast_full_rebuild_v1" or "full_index" or "incremental_index" =>
+            "fast_full_rebuild_v1" or "full_rebuild_v1" or "full_index" or "incremental_index" =>
                 ExternalCommandSlot.Index,
             "pause" or "resume" => ExternalCommandSlot.RunControl,
             "cancel" => ExternalCommandSlot.Cancel,
@@ -745,8 +745,9 @@ internal sealed record ExternalCommandAck(
             Disposition is not ("published" or "completed" or "cancelled" or
                 "failed" or "rejected" or "blocked") ||
             ((Disposition is "failed" or "rejected" or "blocked") != (ErrorCode.Length != 0)) ||
-            (Disposition == "blocked" && Command !=
-                SourceEpochWorkerFastHandoff.ExpectedCommandIdentity) ||
+            (Disposition == "blocked" && Command is not
+                (SourceEpochWorkerFastHandoff.ExpectedCommandIdentity or
+                 SourceEpochWorkerFastHandoff.CanonicalCommandIdentity)) ||
             (ErrorCode.Length == 0) != (ErrorMessage.Length == 0))
         {
             throw new ProjectServiceContractException(

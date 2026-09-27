@@ -190,6 +190,10 @@ internal sealed class RepresentativeDatasetPreparer
     private readonly Func<Guid> datasetIdFactory;
     private readonly Action<RepresentativeDatasetHashObservation>? afterStableHash;
     private readonly RepresentativeCaptureDependencies captureDependencies;
+    private readonly Func<string, IndexWorkerAttemptSettingsHandoff>? routeSettingsProvider;
+    private readonly StableReader.MetaYamlAdapter metaAdapter = new();
+    private readonly IndexWorkerDocumentRangeV4Executor v4Executor =
+        new(new SemaphoreSlim(1, 1));
 
     public RepresentativeDatasetPreparer()
         : this(
@@ -197,7 +201,8 @@ internal sealed class RepresentativeDatasetPreparer
             () => DateTimeOffset.UtcNow,
             Guid.NewGuid,
             afterStableHash: null,
-            captureDependencies: null)
+            captureDependencies: null,
+            routeSettingsProvider: LoadProductionRouteSettings)
     {
     }
 
@@ -206,7 +211,8 @@ internal sealed class RepresentativeDatasetPreparer
         Func<DateTimeOffset> clock,
         Func<Guid> datasetIdFactory,
         Action<RepresentativeDatasetHashObservation>? afterStableHash,
-        RepresentativeCaptureDependencies? captureDependencies = null)
+        RepresentativeCaptureDependencies? captureDependencies = null,
+        Func<string, IndexWorkerAttemptSettingsHandoff>? routeSettingsProvider = null)
     {
         this.stableReader = stableReader ?? throw new ArgumentNullException(nameof(stableReader));
         this.clock = clock ?? throw new ArgumentNullException(nameof(clock));
@@ -215,6 +221,16 @@ internal sealed class RepresentativeDatasetPreparer
         this.afterStableHash = afterStableHash;
         this.captureDependencies = captureDependencies ??
             RepresentativeCaptureDependencies.Production;
+        this.routeSettingsProvider = routeSettingsProvider;
+    }
+
+    private static IndexWorkerAttemptSettingsHandoff LoadProductionRouteSettings(
+        string projectRoot)
+    {
+        var servicePaths = ProjectServicePaths.Production(projectRoot);
+        var configuration = new ExternalControlStore(servicePaths).ReadConfiguration();
+        return new IndexWorkerAttemptSettingsStore(servicePaths)
+            .LoadOrDefault(configuration.ProjectId);
     }
 
     public Task<RepresentativeDatasetPrepareResult> PrepareAsync(
@@ -246,10 +262,15 @@ internal sealed class RepresentativeDatasetPreparer
         var scope = CreateScope(normalizedRoots, normalizedExcludes);
         var datasetId = FormatDatasetId(datasetIdFactory());
         RepresentativeCaptureSession? capture = null;
+        IndexWorkerAttemptSettingsHandoff? routeSettings = null;
 
         try
         {
             paths.ValidateStart();
+            if (routeSettingsProvider != null)
+            {
+                IntegratedDatasetRouteEvidence.AssertVacant(paths);
+            }
             capture = new RepresentativeCaptureSession(
                 scope.ScopeSha256,
                 captureDependencies.EvidenceSinkFactory(paths),
@@ -257,6 +278,18 @@ internal sealed class RepresentativeDatasetPreparer
                 phaseTimer);
             capture.ThrowIfCancellationRequested(cancellationToken, cancellation);
             paths.Begin();
+            routeSettings = routeSettingsProvider?.Invoke(paths.ProjectRoot);
+            routeSettings?.Validate();
+            if (routeSettings != null)
+            {
+                ProjectionRouteEvidenceSettingsBinding.RequireAutomatic(routeSettings);
+            }
+            var pinnedRouteSettings = routeSettings == null
+                ? null
+                : IndexWorkerV4PinnedSettings.FromHandoff(routeSettings);
+            var routeRecords = routeSettings == null
+                ? null
+                : new List<RebuildProjectionRecordRouteEvidence>();
             var telemetry = new TelemetryBuilder(capture);
             var matcher = new ProductionExcludeMatcher(normalizedExcludes);
             var preInventoryPath = Path.Combine(paths.WorkDirectory, "pre-inventory.jsonl");
@@ -302,9 +335,14 @@ internal sealed class RepresentativeDatasetPreparer
                         telemetry,
                         capture,
                         cancellation,
-                        cancellationToken).ConfigureAwait(false);
+                        cancellationToken,
+                        pinnedRouteSettings).ConfigureAwait(false);
                     recordsWriter.Write(captured.Record);
                     journalWriter.Write(captured.Identity);
+                    if (captured.RouteDecision != null)
+                    {
+                        routeRecords!.Add(captured.RouteDecision);
+                    }
                     aggregate.Add(captured.Record);
                     capture.AddProcessedRecord();
                 }
@@ -372,6 +410,22 @@ internal sealed class RepresentativeDatasetPreparer
             var manifestPath = Path.Combine(paths.StagingDirectory, ManifestFileName);
             WriteManifest(manifestPath, manifest);
             var manifestSha256 = BoundedExternalJsonlSorter.ComputeSha256(manifestPath);
+            RebuildProjectionRouteEvidence? routeEvidence = null;
+            if (routeSettings != null)
+            {
+                routeEvidence = new RebuildProjectionRouteEvidence(
+                    RebuildProjectionRouteEvidence.ExpectedSchema,
+                    manifest.Integrity.RecordsSha256,
+                    routeSettings.SettingsConfigurationHash,
+                    routeSettings.EffectiveProfileConfigurationHash,
+                    routeSettings.Mode,
+                    routeRecords!);
+                routeEvidence.Validate(manifest.Integrity.RecordsSha256, routeSettings);
+                var finalSettings = routeSettingsProvider!(paths.ProjectRoot);
+                finalSettings.Validate();
+                ProjectionRouteEvidenceSettingsBinding.RequireUnchanged(
+                    routeSettings, finalSettings);
+            }
             capture.ThrowIfCancellationRequested(cancellationToken, cancellation);
             captureDependencies.BeforePhaseTransition?.Invoke("atomic_publish");
             capture.ThrowIfCancellationRequested(cancellationToken, cancellation);
@@ -379,10 +433,29 @@ internal sealed class RepresentativeDatasetPreparer
             capture.ThrowIfCancellationRequested(cancellationToken, cancellation);
             captureDependencies.BeforePublish?.Invoke();
             capture.ThrowIfCancellationRequested(cancellationToken, cancellation);
+            if (routeEvidence != null)
+            {
+                IntegratedDatasetRouteEvidence.AssertVacant(paths);
+            }
             paths.Publish();
+            captureDependencies.AfterDatasetPublish?.Invoke();
             capture.MarkDatasetPublished(datasetId, manifestSha256);
-            capture.ThrowIfCancellationRequested(cancellationToken, cancellation);
-            _ = capture.CompleteSuccess();
+            if (routeEvidence != null)
+            {
+                _ = capture.CompleteSuccess(result =>
+                    IntegratedDatasetRouteEvidence.Publish(
+                        paths,
+                        routeSettings!,
+                        routeEvidence,
+                        manifestSha256,
+                        result,
+                        cancellationToken));
+            }
+            else
+            {
+                capture.ThrowIfCancellationRequested(cancellationToken, cancellation);
+                _ = capture.CompleteSuccess();
+            }
             return new RepresentativeDatasetPrepareResult(manifest, manifestSha256);
         }
         catch (Exception exception)
@@ -413,6 +486,11 @@ internal sealed class RepresentativeDatasetPreparer
                 }
 
                 captureDependencies.BeforeCleanup?.Invoke();
+                if (routeSettings != null)
+                {
+                    IntegratedDatasetRouteEvidence.RemovePublished(paths);
+                    paths.RollbackPublished();
+                }
                 paths.Cleanup();
             }
             catch (Exception cleanupException)
@@ -485,14 +563,43 @@ internal sealed class RepresentativeDatasetPreparer
         TelemetryBuilder telemetry,
         RepresentativeCaptureSession capture,
         RepresentativeCaptureCancellationState cancellation,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        IndexWorkerV4PinnedSettings? pinnedRouteSettings)
     {
         StableReader.FileSeal? source = null;
         StableReader.FileSeal? meta = null;
+        StableReader.StableReadResult? sourceRead = null;
+        StableReader.StableReadResult? metaRead = null;
+        if (pinnedRouteSettings != null && record.State == ManifestRecordState.Indexed &&
+            (record.SourceFingerprint == null || record.MetaFingerprint == null ||
+             record.Guid == null))
+        {
+            throw RebuildProjectionRouteEvidence.Invalid(
+                "An indexed record is missing its source or meta identity.");
+        }
+        var routeClass = pinnedRouteSettings == null ||
+            record.State != ManifestRecordState.Indexed
+            ? (ProjectionRouteEvidenceRecordClass?)null
+            : ProjectionRouteEvidenceCandidatePredicate.Classify(
+                new RepresentativeDatasetRecord(
+                    record.LogicalPath,
+                    record.ScopeRoot,
+                    record.State,
+                    record.ResourceClass == "yaml_candidate"
+                        ? "unity_yaml_v1" : "opaque_identity_v1",
+                    record.ResourceClass,
+                    record.Guid,
+                    new RepresentativeDatasetContentLock(
+                        record.SourceFingerprint!.Length, new string('0', 64)),
+                    new RepresentativeDatasetContentLock(
+                        record.MetaFingerprint!.Length, new string('0', 64))),
+                pinnedRouteSettings);
+        var prefixDependent = routeClass ==
+            ProjectionRouteEvidenceRecordClass.PrefixDependentYaml;
         if (record.MetaFingerprint != null)
         {
             var metaPath = ResolvePhysicalPath(record, roots, ".meta");
-            meta = await ReadStableAsync(
+            metaRead = await ReadStableAsync(
                 record,
                 metaPath,
                 "meta",
@@ -500,13 +607,15 @@ internal sealed class RepresentativeDatasetPreparer
                 telemetry,
                 capture,
                 cancellation,
-                cancellationToken).ConfigureAwait(false);
+                cancellationToken,
+                captureContent: prefixDependent).ConfigureAwait(false);
+            meta = metaRead.Seal;
         }
 
         if (record.SourceFingerprint != null)
         {
             var sourcePath = ResolvePhysicalPath(record, roots);
-            source = await ReadStableAsync(
+            sourceRead = await ReadStableAsync(
                 record,
                 sourcePath,
                 "source",
@@ -514,7 +623,11 @@ internal sealed class RepresentativeDatasetPreparer
                 telemetry,
                 capture,
                 cancellation,
-                cancellationToken).ConfigureAwait(false);
+                cancellationToken,
+                maximumPrefixBytes: prefixDependent
+                    ? ProjectionRouteEvidenceCandidatePredicate.MaximumPrefixBytes
+                    : 0).ConfigureAwait(false);
+            source = sourceRead.Seal;
         }
 
         if (record.SourceFingerprint != null && record.MetaFingerprint != null)
@@ -535,25 +648,71 @@ internal sealed class RepresentativeDatasetPreparer
         var providerKind = record.ResourceClass == "yaml_candidate"
             ? "unity_yaml_v1"
             : "opaque_identity_v1";
+        var capturedRecord = new RepresentativeDatasetRecord(
+            record.LogicalPath,
+            record.ScopeRoot,
+            record.State,
+            providerKind,
+            record.ResourceClass,
+            record.Guid,
+            ToContentLock(source),
+            ToContentLock(meta),
+            record.FailureCode);
+        RebuildProjectionRecordRouteEvidence? routeDecision = null;
+        if (routeClass != null)
+        {
+            var routeOwner = routeClass == ProjectionRouteEvidenceRecordClass.IdentityOnly
+                ? IndexWorkerProductionRouteOwners.IdentityOnly
+                : IndexWorkerProductionRouteOwners.OrdinaryYaml;
+            var prefixAdmission = RebuildProjectionPrefixAdmission.NotApplicable;
+            if (prefixDependent)
+            {
+                if (metaRead?.Content == null || sourceRead == null ||
+                    source == null || meta == null || record.Guid == null)
+                {
+                    throw RebuildProjectionRouteEvidence.Invalid(
+                        "A prefix-dependent capture is missing stable source or meta evidence.");
+                }
+                var parsed = metaAdapter.Parse(metaRead.Content);
+                if (!parsed.Success || parsed.Identity == null ||
+                    !string.Equals(parsed.Identity.Guid, record.Guid,
+                        StringComparison.Ordinal))
+                {
+                    throw new ProjectServiceContractException(
+                        "projection_route_evidence_guid_mismatch",
+                        "The stable meta GUID differs from the Dataset record.");
+                }
+                var route = v4Executor.SelectRoute(
+                    record.LogicalPath,
+                    source.Signature,
+                    meta.Signature,
+                    pinnedRouteSettings!,
+                    sourceRead.Prefix);
+                if (!route.ParallelAttemptAdmitted)
+                {
+                    throw new ProjectServiceContractException(
+                        "projection_route_evidence_v4_not_admitted",
+                        "A prefix-dependent YAML candidate was not admitted by the production route.");
+                }
+                routeOwner = IndexWorkerProductionRouteOwners.LargeYamlV4;
+                prefixAdmission = RebuildProjectionPrefixAdmission.Admitted;
+            }
+            routeDecision = new RebuildProjectionRecordRouteEvidence(
+                RebuildProjectionRouteEvidence.ComputeRecordBindingSha256(capturedRecord),
+                routeOwner,
+                prefixAdmission);
+        }
         return new CapturedRecord(
-            new RepresentativeDatasetRecord(
-                record.LogicalPath,
-                record.ScopeRoot,
-                record.State,
-                providerKind,
-                record.ResourceClass,
-                record.Guid,
-                ToContentLock(source),
-                ToContentLock(meta),
-                record.FailureCode),
+            capturedRecord,
             new RepresentativeDatasetIdentityJournalRecord(
                 record.LogicalPath,
                 record.ScopeRoot,
                 source?.Signature,
-                meta?.Signature));
+                meta?.Signature),
+            routeDecision);
     }
 
-    private async Task<StableReader.FileSeal> ReadStableAsync(
+    private async Task<StableReader.StableReadResult> ReadStableAsync(
         ManifestRecord record,
         string path,
         string contentKind,
@@ -561,13 +720,20 @@ internal sealed class RepresentativeDatasetPreparer
         TelemetryBuilder telemetry,
         RepresentativeCaptureSession capture,
         RepresentativeCaptureCancellationState cancellation,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool captureContent = false,
+        int maximumPrefixBytes = 0)
     {
         captureDependencies.BeforeContentStream?.Invoke(contentKind);
         capture.ThrowIfCancellationRequested(cancellationToken, cancellation);
         var result = await stableReader.ReadAsync(
             path,
-            StableHashRequest,
+            StableHashRequest with
+            {
+                CaptureContent = captureContent,
+                MaximumCapturedBytes = captureContent ? 4 * 1024 * 1024 : 0,
+                MaximumPrefixBytes = maximumPrefixBytes
+            },
             cancellationToken).ConfigureAwait(false);
         var seal = result.Seal;
         if (!result.Success || seal == null)
@@ -601,7 +767,7 @@ internal sealed class RepresentativeDatasetPreparer
         afterStableHash?.Invoke(
             new RepresentativeDatasetHashObservation(record.LogicalPath, contentKind));
         cancellationToken.ThrowIfCancellationRequested();
-        return seal;
+        return result;
     }
 
     private static void ValidateFinalIdentities(
@@ -1046,7 +1212,8 @@ internal sealed class RepresentativeDatasetPreparer
 
     private sealed record CapturedRecord(
         RepresentativeDatasetRecord Record,
-        RepresentativeDatasetIdentityJournalRecord Identity);
+        RepresentativeDatasetIdentityJournalRecord Identity,
+        RebuildProjectionRecordRouteEvidence? RouteDecision);
 
     private sealed class AggregateBuilder
     {
@@ -1423,6 +1590,21 @@ internal sealed class RepresentativeDatasetPaths
             entryPaths.AssertTemporaryPath(CaptureDirectory);
             Directory.Delete(CaptureDirectory);
         }
+    }
+
+    public void RollbackPublished()
+    {
+        if (!published)
+        {
+            return;
+        }
+
+        entryPaths.AssertTemporaryPath(OutputDirectory);
+        if (Directory.Exists(OutputDirectory))
+        {
+            DeleteOwnedTree(OutputDirectory);
+        }
+        published = false;
     }
 
     private void DeleteOwnedTree(string path)

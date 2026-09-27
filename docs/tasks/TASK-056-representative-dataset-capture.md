@@ -2,7 +2,7 @@
 
 ## Status
 
-BLOCKED
+PARTIAL
 
 - Parent: `TASK-055`, `TASK-033 Stage B`
 - Roadmap capability: new representative Stage 4A Dataset input
@@ -160,3 +160,81 @@ private digests or resource content in the task card or console output.
   is immutable; no capture was consumed. Next action is a fresh bounded Stage A
   admission against the newly activated Runtime, followed by the one capture
   only if that admission passes and the exact operation is still authorized.
+
+## Planner Authorization - Fresh Attempt after TASK-057 - 2026-09-24
+
+- User authorized a fresh bounded TASK-056 attempt against the newly activated
+  Runtime. The earlier blocked Stage A result remains immutable and is not
+  retried against the old Runtime.
+- Stage A must run first. Only if Stage A passes may Verifier consume the one
+  `representative-prepare-manifest` invocation with `Assets` and
+  `**/AIWork/**`; otherwise stop without source reads or output creation.
+- Preserve the 10-minute target, 60-minute cooperative hard stop, no retry,
+  no alternate output, old Dataset retention and all forbidden-operation
+  boundaries in this card.
+- Next actor: `resdb.verifier.deep`; dispatch status=`authorized`.
+
+## Verifier Operational Result - Fresh Attempt after TASK-057 - 2026-09-24
+
+- Verdict: `PARTIAL`; the single authorized capture was consumed and ended in
+  cooperative `deadline` cancellation. No Dataset or integrated evidence pair
+  was published. This is not a Stage B input or a technical/performance PASS.
+- Runtime identity: the active pointer matched its contained manifest, the
+  manifest declared `245` files, and the installed production Project Service
+  assembly matched its manifest entry and contained the TASK-055 integrated
+  route-evidence type and binding schema. The earlier Runtime was not selected
+  or modified.
+- Bounded Stage A: Project Control retained exactly root `Assets` and exclude
+  `**/AIWork/**`; parallel settings used the reviewed automatic default. The
+  selected Project Service was stopped, its persisted owner was non-live, the
+  Service/Worker-launch/Worker leases were exclusively available, and Worker
+  staging and control requests/claims were empty. No target Unity, ResDB
+  Sidecar, or Unity MCP bridge process was present. The new owned capture
+  destination did not exist, resolved below the private report root, and its
+  existing ancestor chain had no reparse point. Admission observations were
+  approximately `5.60 GiB` available physical memory and `117.28 GiB` free
+  output-volume space. Separate project-bound CodeDB MCP/CodeModel processes
+  were active and left untouched; their complete source-handle/passivity state
+  was not proved, so full project-wide quiescence remains an admission caveat.
+- Operation: the installed production Sidecar was invoked exactly once with
+  `representative-prepare-manifest`, root `Assets`, exclude `**/AIWork/**`,
+  and one new owned output. Exit code `1`; exact console error:
+  `Representative dataset capture failed: cancelled.` No retry, alternate
+  output, changed scope, or external force-stop occurred.
+- Timing: Stage A local inspection took approximately five minutes, separate
+  from capture and without User wait. Sidecar command wall time was
+  `3,600.125 s`; its terminal receipt recorded capture wall time
+  `3,600.014 s`, above the 600-second target. The built-in 3,600-second
+  deadline requested cooperative cancellation. Phase telemetry: pre-inventory
+  `143.901 s` complete; stable capture `3,456.106 s` interrupted; owned
+  cleanup `0.007 s` complete. Post-inventory, identity revalidation,
+  manifest finalize and atomic publication were not entered.
+- Terminal evidence: canonical LF, BOM-free capture status and result both
+  report outcome `cancelled`, reason `cancellation_observed`, cancellation
+  source `deadline`, and Dataset `published=false`. Partial processed count
+  was `92,909`; source/meta content read totals were approximately
+  `45.93/0.33 GiB`. These are interrupted-run telemetry, not complete lock
+  counts, a Dataset inventory, or validated route buckets.
+- Publication and cleanup: the new private capture directory retained only
+  its two terminal control documents. No `dataset/`, manifest, records JSONL,
+  route/settings/binding pair, owned Dataset staging, or matching capture
+  process remained. Worker staging stayed empty and the three older capture
+  directories remained present. No unrelated cleanup was performed.
+- Original error and stop reason: the exact Sidecar error above; stable machine
+  reason `cancellation_observed` with source `deadline`. No earlier drift,
+  ownership, I/O or cleanup error was reported by the terminal receipt.
+- `NOT RUN`: post-inventory equality, final source/meta identity checks,
+  complete lock-count and route-bucket reconciliation, manifest/records and
+  integrated binding verification, TASK-033 Stage B, projection, Index, Full
+  Rebuild, Runtime deployment/cleanup, Unity/MCP lifecycle, full regression,
+  AIServer Memory/Wiki, or Git stage/commit/push.
+- Remaining risk: the 60-minute bound was insufficient to finish this scope;
+  no complete Dataset exists. The active non-ResDB CodeDB processes leave a
+  project-wide quiescence uncertainty for any future admission. The previous
+  Dataset remains the only pre-existing published Dataset and was not adopted
+  as a fallback.
+- `next_handoff`: owner=`User/Planner`; action=`review the immutable deadline
+  result and the quiescence caveat, then decide separately whether any new
+  capture task, time budget, or process admission is warranted`; gate=`no
+  retry or TASK-033 Stage B from this result`; dispatch_status=
+  `awaiting_user_planner_decision`.

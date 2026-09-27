@@ -5,6 +5,7 @@ param(
 )
 
 . (Join-Path $PSScriptRoot 'Toolchain.Common.ps1')
+Assert-ResDBCompatibleHost
 if (-not [string]::IsNullOrWhiteSpace($ProjectRoot)) {
     Set-ResDBUnityProject -ProjectRoot $ProjectRoot
 }
@@ -143,8 +144,30 @@ if (-not [string]::Equals(
         [System.StringComparison]::Ordinal)) {
     throw "Unity YAML Provider production assembly identity changed: $providerRuntimeName"
 }
-$providerRuntimeTypes = @(
-    $providerRuntimeAssembly.GetTypes() | ForEach-Object Name)
+try {
+    $providerRuntimeTypes = @(
+        $providerRuntimeAssembly.GetTypes() | ForEach-Object Name)
+} catch [System.Reflection.ReflectionTypeLoadException] {
+    $loaderDetails = @($_.Exception.LoaderExceptions | ForEach-Object {
+        if ($null -eq $_) {
+            return
+        }
+
+        $typeName = $_.GetType().FullName
+        $message = ([string]$_.Message).Trim()
+        if ($message.Length -gt 512) {
+            $message = $message.Substring(0, 512)
+        }
+        "$typeName`: $message"
+    })
+    if ($loaderDetails.Count -eq 0) {
+        $loaderDetails = @('none')
+    }
+
+    throw (
+        'ReflectionTypeLoadException while inspecting Unity YAML Provider production assembly. ' +
+        'LoaderExceptions: ' + [string]::Join(' | ', $loaderDetails))
+}
 foreach ($forbiddenType in @(
         'AssemblyBoundaryContract',
         'Program',

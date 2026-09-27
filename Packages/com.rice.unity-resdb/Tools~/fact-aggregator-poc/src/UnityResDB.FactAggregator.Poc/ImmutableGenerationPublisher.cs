@@ -66,6 +66,8 @@ internal sealed record GenerationControlDocument(
 {
     public const string ActiveSchema = "unity-resdb-external-active-v1";
     public const string ManifestSchema = "unity-resdb-external-generation-v1";
+    public const string ScopedActiveSchema = "unity-resdb-external-active-v2";
+    public const string ScopedManifestSchema = "unity-resdb-external-generation-v2";
     public const string ExpectedDatabaseFile = "resdb.sqlite";
 
     private static readonly string[] ExactMembers =
@@ -90,8 +92,13 @@ internal sealed record GenerationControlDocument(
 
     public GenerationControlDocument Validate(string expectedSchema)
     {
-        if (Schema != expectedSchema ||
-            expectedSchema is not (ActiveSchema or ManifestSchema))
+        var validKind = expectedSchema switch
+        {
+            ActiveSchema or ScopedActiveSchema => Schema is ActiveSchema or ScopedActiveSchema,
+            ManifestSchema or ScopedManifestSchema => Schema is ManifestSchema or ScopedManifestSchema,
+            _ => false
+        };
+        if (!validKind)
         {
             throw new PublicationContractException(
                 "publication_schema_mismatch",
@@ -99,11 +106,17 @@ internal sealed record GenerationControlDocument(
         }
 
         RequireGeneration(Generation);
+        var legacyCoverage = (Schema is ActiveSchema or ManifestSchema) &&
+            (StagingSchema is AggregatorDatabase.SchemaIdentity or
+                AggregatorDatabase.LegacySchemaIdentity) &&
+            CoverageSchema == AggregatorDatabase.CoverageSchema;
+        var scopedCoverage = (Schema is ScopedActiveSchema or ScopedManifestSchema) &&
+            StagingSchema == AggregatorDatabase.ScopedSchemaIdentity &&
+            CoverageSchema == AggregatorDatabase.ScopedCoverageSchema &&
+            CandidateStatus == "valid_complete";
         if (DatabaseFile != ExpectedDatabaseFile ||
-            StagingSchema != AggregatorDatabase.SchemaIdentity &&
-                StagingSchema != AggregatorDatabase.LegacySchemaIdentity ||
+            (!legacyCoverage && !scopedCoverage) ||
             FactSchema != AggregatorDatabase.FactSchema ||
-            CoverageSchema != AggregatorDatabase.CoverageSchema ||
             CandidateStatus is not ("valid_complete" or "valid_degraded") ||
             DatabaseBytes < 1)
         {
@@ -119,7 +132,16 @@ internal sealed record GenerationControlDocument(
 
     public GenerationControlDocument WithSchema(string schema)
     {
-        return this with { Schema = schema };
+        var scoped = CoverageSchema == AggregatorDatabase.ScopedCoverageSchema;
+        return this with
+        {
+            Schema = schema switch
+            {
+                ActiveSchema => scoped ? ScopedActiveSchema : ActiveSchema,
+                ManifestSchema => scoped ? ScopedManifestSchema : ManifestSchema,
+                _ => schema
+            }
+        };
     }
 
     public byte[] ToCanonicalBytes()
@@ -260,7 +282,9 @@ internal sealed record PublishedGeneration(
     string DatabasePath,
     string ManifestPath,
     string ActivePointerPath,
-    bool ReusedGeneration);
+    bool ReusedGeneration,
+    string CoverageSchema = AggregatorDatabase.CoverageSchema,
+    string ControlSchema = GenerationControlDocument.ActiveSchema);
 
 internal sealed class ImmutableGenerationPublisher
 {
@@ -325,10 +349,17 @@ internal sealed class ImmutableGenerationPublisher
             "validated Aggregator candidate");
         PublicationPath.RequireNoReparsePoints(candidatePath, ownedRoot, "Aggregator candidate");
         var inspectedCandidate = AggregatorDatabase.Inspect(candidatePath);
-        if (inspectedCandidate.SchemaIdentity != AggregatorDatabase.SchemaIdentity ||
-            inspectedCandidate.SchemaVersion != AggregatorDatabase.SchemaVersion ||
+        var legacyCandidate = inspectedCandidate.SchemaIdentity == AggregatorDatabase.SchemaIdentity &&
+            inspectedCandidate.SchemaVersion == AggregatorDatabase.SchemaVersion &&
+            inspectedCandidate.CoverageSchema == AggregatorDatabase.CoverageSchema;
+        var scopedCandidate = inspectedCandidate.SchemaIdentity == AggregatorDatabase.ScopedSchemaIdentity &&
+            inspectedCandidate.SchemaVersion == AggregatorDatabase.ScopedSchemaVersion &&
+            inspectedCandidate.CoverageSchema == AggregatorDatabase.ScopedCoverageSchema &&
+            inspectedCandidate.CandidateStatus == "valid_complete";
+        if ((!legacyCandidate && !scopedCandidate) ||
             inspectedCandidate.LogicalContentSha256 != candidate.Database.LogicalContentSha256 ||
-            inspectedCandidate.CandidateStatus != candidate.Database.CandidateStatus)
+            inspectedCandidate.CandidateStatus != candidate.Database.CandidateStatus ||
+            inspectedCandidate.CoverageSchema != candidate.Database.CoverageSchema)
         {
             throw new PublicationContractException(
                 "publication_candidate_changed",
@@ -338,12 +369,13 @@ internal sealed class ImmutableGenerationPublisher
         var sourceHash = HashFile(candidatePath, cancellationToken);
         var sourceBytes = new FileInfo(candidatePath).Length;
         var expected = new GenerationControlDocument(
-            GenerationControlDocument.ManifestSchema,
+            scopedCandidate ? GenerationControlDocument.ScopedManifestSchema :
+                GenerationControlDocument.ManifestSchema,
             generation,
             GenerationControlDocument.ExpectedDatabaseFile,
-            AggregatorDatabase.SchemaIdentity,
+            inspectedCandidate.SchemaIdentity,
             AggregatorDatabase.FactSchema,
-            AggregatorDatabase.CoverageSchema,
+            inspectedCandidate.CoverageSchema,
             inspectedCandidate.CandidateStatus,
             inspectedCandidate.LogicalContentSha256,
             sourceHash,
@@ -413,6 +445,7 @@ internal sealed class ImmutableGenerationPublisher
                 var copied = AggregatorDatabase.Inspect(stagingDatabase);
                 if (copied.LogicalContentSha256 != expected.LogicalContentSha256 ||
                     copied.CandidateStatus != expected.CandidateStatus ||
+                    copied.CoverageSchema != expected.CoverageSchema ||
                     HashFile(stagingDatabase, cancellationToken) != expected.DatabaseSha256 ||
                     new FileInfo(stagingDatabase).Length != expected.DatabaseBytes)
                 {
@@ -555,7 +588,9 @@ internal sealed class ImmutableGenerationPublisher
             Path.Combine(finalDirectory, GenerationControlDocument.ExpectedDatabaseFile),
             Path.Combine(finalDirectory, ManifestFileName),
             activePointerPath,
-            reused);
+            reused,
+            manifest.CoverageSchema,
+            manifest.WithSchema(GenerationControlDocument.ActiveSchema).Schema);
     }
 
     private GenerationControlDocument ValidateGenerationDirectory(
@@ -619,7 +654,8 @@ internal sealed class ImmutableGenerationPublisher
             databaseHash != manifest.DatabaseSha256 ||
             database.SchemaIdentity != manifest.StagingSchema ||
             database.LogicalContentSha256 != manifest.LogicalContentSha256 ||
-            database.CandidateStatus != manifest.CandidateStatus)
+            database.CandidateStatus != manifest.CandidateStatus ||
+            database.CoverageSchema != manifest.CoverageSchema)
         {
             throw new PublicationContractException(
                 "publication_generation_invalid",
@@ -695,7 +731,8 @@ internal sealed class ImmutableGenerationPublisher
             databasePath,
             cancellationToken);
         if (database.SchemaIdentity != manifest.StagingSchema ||
-            database.CandidateStatus != manifest.CandidateStatus)
+            database.CandidateStatus != manifest.CandidateStatus ||
+            database.CoverageSchema != manifest.CoverageSchema)
         {
             throw new PublicationContractException(
                 "publication_database_status",

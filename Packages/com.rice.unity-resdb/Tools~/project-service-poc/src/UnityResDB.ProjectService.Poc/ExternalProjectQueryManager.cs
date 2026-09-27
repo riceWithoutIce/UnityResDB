@@ -95,12 +95,12 @@ internal sealed class PublishedExternalGenerationQueryBackend : IExternalGenerat
         var published = publisher.ReadActiveForQuery(cancellationToken) ??
             throw new InvalidDataException("Active external generation disappeared.");
         var actual = new Aggregator.GenerationControlDocument(
-            Aggregator.GenerationControlDocument.ActiveSchema,
+            published.ControlSchema,
             published.Generation,
             Aggregator.GenerationControlDocument.ExpectedDatabaseFile,
             published.StagingSchema,
             Aggregator.AggregatorDatabase.FactSchema,
-            Aggregator.AggregatorDatabase.CoverageSchema,
+            published.CoverageSchema,
             published.CandidateStatus,
             published.LogicalContentSha256,
             published.DatabaseSha256,
@@ -714,6 +714,32 @@ internal static class ExternalQueryDispatcher
         ExternalQueryManagerMetrics metrics)
     {
         var context = session.Context;
+        if (context.QuerySchemaVersion == 2)
+        {
+            return ExternalQueryWireProtocol.SerializeToElement(new
+            {
+                query_schema_version = context.QuerySchemaVersion,
+                project_id = context.ProjectId,
+                instance_id = context.InstanceId,
+                config_hash = context.ConfigHash,
+                available = true,
+                generation = context.Generation,
+                candidate_status = context.CandidateStatus,
+                coverage_policy = context.CoveragePolicyIdentity,
+                analysis_complete = context.AnalysisComplete,
+                incomplete_reasons = context.AnalysisComplete
+                    ? Array.Empty<string>()
+                    : new[] { SourceEpochWorkerFastHandoff.DeferredLargeYamlReason },
+                freshness = freshness.Value,
+                freshness_reasons = freshness.Reasons,
+                unavailable_reason = (string?)null,
+                asset_count = context.AssetCount,
+                evidence_count = context.EvidenceCount,
+                edge_count = context.EdgeCount,
+                query_manager = metrics
+            });
+        }
+
         return ExternalQueryWireProtocol.SerializeToElement(new
         {
             query_schema_version = context.QuerySchemaVersion,
@@ -775,7 +801,8 @@ internal static class ExternalQueryDispatcher
                 member.Limit,
                 member.Cursor,
                 cancellationToken);
-            results[index] = Success(index, page.Items, page.NextCursor);
+            results[index] = Success(index, page.Items, page.NextCursor,
+                session.Context.QuerySchemaVersion == 2 ? true : null);
         }
 
         return Envelope(session.Context, freshness, results);
@@ -803,7 +830,8 @@ internal static class ExternalQueryDispatcher
                 assets[index] == null
                     ? Array.Empty<ExternalQueryAsset>()
                     : new[] { assets[index]! },
-                nextCursor: null);
+                nextCursor: null,
+                analysisComplete: session.Context.QuerySchemaVersion == 2 ? true : null);
         }
 
         return Envelope(session.Context, freshness, results);
@@ -863,22 +891,48 @@ internal static class ExternalQueryDispatcher
                         member.Limit,
                         member.Cursor,
                         cancellationToken);
-                results[index] = Success(index, page.Items, page.NextCursor);
+                results[index] = Success(
+                    index,
+                    page.Items,
+                    page.NextCursor,
+                    session.Context.QuerySchemaVersion == 2
+                        ? session.IsGraphAnalysisComplete(operation, member.Guid, member.MaxDepth)
+                        : null);
             }
             catch (KeyNotFoundException)
             {
-                results[index] = new
+                if (session.Context.QuerySchemaVersion == 2)
                 {
-                    request_index = index,
-                    items = Array.Empty<object>(),
-                    next_cursor = (string?)null,
-                    truncated = false,
-                    error = new
+                    results[index] = new
                     {
-                        code = ExternalQueryErrorCodes.AssetNotFound,
-                        message = "The graph root is not present in the selected generation."
-                    }
-                };
+                        request_index = index,
+                        items = Array.Empty<object>(),
+                        next_cursor = (string?)null,
+                        truncated = false,
+                        analysis_complete = true,
+                        incomplete_reasons = Array.Empty<string>(),
+                        error = new
+                        {
+                            code = ExternalQueryErrorCodes.AssetNotFound,
+                            message = "The graph root is not present in the selected generation."
+                        }
+                    };
+                }
+                else
+                {
+                    results[index] = new
+                    {
+                        request_index = index,
+                        items = Array.Empty<object>(),
+                        next_cursor = (string?)null,
+                        truncated = false,
+                        error = new
+                        {
+                            code = ExternalQueryErrorCodes.AssetNotFound,
+                            message = "The graph root is not present in the selected generation."
+                        }
+                    };
+                }
             }
         }
 
@@ -890,6 +944,24 @@ internal static class ExternalQueryDispatcher
         ExternalQueryFreshness freshness,
         IReadOnlyList<object> results)
     {
+        if (context.QuerySchemaVersion == 2)
+        {
+            return ExternalQueryWireProtocol.SerializeToElement(new
+            {
+                query_schema_version = context.QuerySchemaVersion,
+                project_id = context.ProjectId,
+                instance_id = context.InstanceId,
+                config_hash = context.ConfigHash,
+                generation = context.Generation,
+                candidate_status = context.CandidateStatus,
+                coverage_policy = context.CoveragePolicyIdentity,
+                analysis_complete = context.AnalysisComplete,
+                freshness = freshness.Value,
+                freshness_reasons = freshness.Reasons,
+                results
+            });
+        }
+
         return ExternalQueryWireProtocol.SerializeToElement(new
         {
             query_schema_version = context.QuerySchemaVersion,
@@ -908,8 +980,25 @@ internal static class ExternalQueryDispatcher
     private static object Success<T>(
         int requestIndex,
         IReadOnlyList<T> items,
-        string? nextCursor)
+        string? nextCursor,
+        bool? analysisComplete = null)
     {
+        if (analysisComplete.HasValue)
+        {
+            return new
+            {
+                request_index = requestIndex,
+                items,
+                next_cursor = nextCursor,
+                truncated = nextCursor != null,
+                analysis_complete = analysisComplete.Value,
+                incomplete_reasons = analysisComplete.Value
+                    ? Array.Empty<string>()
+                    : new[] { SourceEpochWorkerFastHandoff.DeferredLargeYamlReason },
+                error = (object?)null
+            };
+        }
+
         return new
         {
             request_index = requestIndex,

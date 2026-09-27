@@ -8,6 +8,7 @@ internal static class IndexWorkerProductionRouteOwners
     public const string IdentityOnly = "index_worker/identity_only";
     public const string OrdinaryYaml = "index_worker/ordinary_yaml";
     public const string LargeYamlV4 = "index_worker/large_yaml_v4";
+    public const string DeferredLargeYaml = "index_worker/deferred_large_yaml";
 }
 
 internal sealed record IndexWorkerProductionRouteResult(
@@ -34,7 +35,8 @@ internal static partial class IndexWorkerProcess
             IndexWorkerRuntimeMetrics metrics,
             ManifestRecord record,
             bool replaceExisting,
-            CancellationToken cancellationToken)
+            CancellationToken cancellationToken,
+            bool deferLargeYaml = false)
     {
         ArgumentNullException.ThrowIfNull(record);
         if (record.State != ManifestRecordState.Indexed)
@@ -76,6 +78,72 @@ internal static partial class IndexWorkerProcess
 
             return new IndexWorkerProductionRouteResult(
                 IndexWorkerProductionRouteOwners.IdentityOnly,
+                record.ResourceClass);
+        }
+
+        var ownerHint = deferLargeYaml &&
+            record.SourceFingerprint != null &&
+            record.SourceFingerprint.Length >=
+                IndexWorkerAttemptSettingsHandoff.PreviewActivationThresholdBytes &&
+            Path.GetExtension(record.LogicalPath) is string largeExtension &&
+            (string.Equals(largeExtension, ".unity", StringComparison.OrdinalIgnoreCase) ||
+             string.Equals(largeExtension, ".prefab", StringComparison.OrdinalIgnoreCase))
+            ? IndexWorkerProductionRouteOwners.DeferredLargeYaml
+            : IndexWorkerProductionRouteOwners.OrdinaryYaml;
+        if (ownerHint == IndexWorkerProductionRouteOwners.DeferredLargeYaml)
+        {
+            guard.AdmitInput(
+                sourceBytes: 0,
+                metaBytes: record.MetaFingerprint!.Length);
+            var outcome = await ReadIdentityOnlyPairAsync(
+                identityOnlyReader,
+                record,
+                resolved.SourcePath,
+                metrics,
+                cancellationToken).ConfigureAwait(false);
+            var node = outcome.Node ?? throw new IndexWorkerContractException(
+                "deferred_identity_missing",
+                "Deferred YAML identity evidence is missing.");
+            var identity = CreateDeferredIdentity(record, node);
+            Aggregator.AggregatorMessage identityMessage = replaceExisting
+                ? new Aggregator.AssetIdentityReplaced(identity)
+                : new Aggregator.AssetIdentityAccepted(identity);
+            await aggregator.PublishAsync(identityMessage, cancellationToken)
+                .ConfigureAwait(false);
+            metrics.RecordIdentity();
+
+            if (node.ExternalObjectEdges.Count != 0)
+            {
+                metrics.RecordProviderAttempt();
+                await PublishMetaFactsAsync(
+                    aggregator,
+                    limits.FactBatchLimits,
+                    request.JobId,
+                    record,
+                    node.ExternalObjectEdges,
+                    cancellationToken).ConfigureAwait(false);
+            }
+
+            var attemptId = request.JobId + "-deferred-" + record.Guid;
+            await aggregator.PublishAsync(new Aggregator.ProviderFileStarted(
+                attemptId,
+                record.LogicalPath,
+                record.Guid!,
+                "unity_yaml_deferred_v1",
+                "large_yaml_policy_v1"), cancellationToken).ConfigureAwait(false);
+            metrics.RecordProviderAttempt();
+            await aggregator.PublishAsync(new Aggregator.ProviderFileFailed(
+                attemptId,
+                record.LogicalPath,
+                SourceEpochWorkerFastHandoff.DeferredLargeYamlReason,
+                "Large Unity YAML is explicitly deferred by Full Rebuild v1 policy.",
+                Cancelled: false,
+                ProvisionalBatchCount: 0,
+                ProvisionalFactCount: 0,
+                new Aggregator.ProviderAttemptEvidence(0, 0, 0)),
+                cancellationToken).ConfigureAwait(false);
+            return new IndexWorkerProductionRouteResult(
+                IndexWorkerProductionRouteOwners.DeferredLargeYaml,
                 record.ResourceClass);
         }
 

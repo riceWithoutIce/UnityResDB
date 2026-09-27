@@ -141,8 +141,7 @@ internal static class ProductionProjectServiceHost
                             var workerPaths = new IndexWorkerPaths(
                                 paths,
                                 "job-" + Guid.Parse(claimedIndex.CommandId).ToString("N"));
-                            if (claimedIndex.Command ==
-                                    SourceEpochWorkerFastHandoff.ExpectedCommandIdentity)
+                            if (IsFullRebuildCommand(claimedIndex.Command))
                             {
                                 var fastPaths = new SourceEpochWorkerPaths(paths,
                                     "job-" + Guid.Parse(claimedIndex.CommandId).ToString("N"));
@@ -211,38 +210,43 @@ internal static class ProductionProjectServiceHost
                     snapshot.ActiveIndexCommandId != null &&
                     snapshot.Service.ActiveJobKind != null)
                 {
+                    var activeJobId = snapshot.ActiveIndexCommandId;
                     indexCancellation = CancellationTokenSource.CreateLinkedTokenSource(
                         cancellationToken);
-                    if (snapshot.ActiveIndexCommand ==
-                        SourceEpochWorkerFastHandoff.ExpectedCommandIdentity)
+                    if (IsFullRebuildCommand(snapshot.ActiveIndexCommand) ||
+                        (snapshot.ActiveIndexCommand == null &&
+                         snapshot.ActiveIndexCommandId != null))
                     {
                         fastIndexTask = ProductionFastFullRebuildJob.RunAsync(
                             paths,
                             configuration,
-                            snapshot.ActiveIndexCommandId,
+                            activeJobId,
                             typeof(ProjectServiceRuntime).Assembly.Location,
                             indexCancellation.Token,
                             observation => adapter.RecordWorkerLaunched(
-                                snapshot.ActiveIndexCommandId!, observation),
+                                activeJobId, observation),
                             () => adapter.RecordDuplicateWorkerLaunchRejected(
-                                snapshot.ActiveIndexCommandId!),
-                            adapter.GetActiveJobTiming(snapshot.ActiveIndexCommandId));
+                                activeJobId),
+                            adapter.GetActiveJobTiming(activeJobId),
+                            deferLargeYaml: true,
+                            requireCompleteCandidate: true,
+                            commandIdentity: SourceEpochWorkerFastHandoff.CanonicalCommandIdentity);
                     }
                     else
                     {
                         indexTask = ProductionIndexJob.RunAsync(
                             paths,
                             configuration,
-                            snapshot.ActiveIndexCommandId,
+                            activeJobId,
                             snapshot.Service.ActiveJobKind.Value,
                             typeof(ProjectServiceRuntime).Assembly.Location,
                             indexCancellation.Token,
                             activePlan,
                             observation => adapter.RecordWorkerLaunched(
-                                snapshot.ActiveIndexCommandId!, observation),
+                                activeJobId, observation),
                             () => adapter.RecordDuplicateWorkerLaunchRejected(
-                                snapshot.ActiveIndexCommandId!),
-                            adapter.GetActiveJobTiming(snapshot.ActiveIndexCommandId));
+                                activeJobId),
+                            adapter.GetActiveJobTiming(activeJobId));
                     }
                 }
 
@@ -446,6 +450,11 @@ internal static class ProductionProjectServiceHost
 
         var length = char.IsHighSurrogate(normalized[4095]) ? 4095 : 4096;
         return normalized[..length];
+    }
+    private static bool IsFullRebuildCommand(string? command)
+    {
+        return command is SourceEpochWorkerFastHandoff.ExpectedCommandIdentity or
+            SourceEpochWorkerFastHandoff.CanonicalCommandIdentity;
     }
 }
 

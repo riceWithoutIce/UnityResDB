@@ -685,7 +685,7 @@ internal sealed class ExternalProjectServiceAdapter
             return false;
         }
         var claim = store.PeekCommand(ExternalCommandSlot.Index, configuration);
-        if (claim == null || claim.Command != SourceEpochWorkerFastHandoff.ExpectedCommandIdentity)
+        if (claim == null || !IsFullRebuildCommand(claim.Command))
         {
             return false;
         }
@@ -771,7 +771,8 @@ internal sealed class ExternalProjectServiceAdapter
         IndexWorkerResult? result = null,
         string? terminalResultSchema = null,
         string? terminalResultSha256 = null,
-        bool allowSyntheticLaunchEvidence = true)
+        bool allowSyntheticLaunchEvidence = true,
+        bool workerTerminalConverged = false)
     {
         if (activeIndexCommand == null && activeInternalJobId == null)
         {
@@ -779,8 +780,8 @@ internal sealed class ExternalProjectServiceAdapter
         }
 
         if (disposition is not ("published" or "failed" or "cancelled" or "blocked") ||
-            disposition == "blocked" && activeIndexCommand?.Command !=
-                SourceEpochWorkerFastHandoff.ExpectedCommandIdentity)
+            disposition == "blocked" && activeInternalJobId == null &&
+            !IsFullRebuildCommand(activeIndexCommand?.Command))
         {
             throw new ArgumentOutOfRangeException(nameof(disposition));
         }
@@ -814,7 +815,7 @@ internal sealed class ExternalProjectServiceAdapter
         var lifecycleJobId = "job-" + Guid.Parse(
             completedCommand?.CommandId ?? activeInternalJobId!).ToString("N");
         activeJobTiming?.EnterTerminalConvergence(
-            completedCurrentPhase: result?.JobId == lifecycleJobId);
+            completedCurrentPhase: workerTerminalConverged || result?.JobId == lifecycleJobId);
         var lifecycle = new IndexLifecycleReceiptStore(
             store.ProjectPaths,
             lifecycleJobId,
@@ -843,7 +844,8 @@ internal sealed class ExternalProjectServiceAdapter
             var hasMatchingPersistedResult = result != null &&
                     string.Equals(result.JobId, lifecycleJobId, StringComparison.Ordinal) &&
                     File.Exists(launchedWorkerPaths.ResultPath) ||
-                terminalResultSchema == FastFullRebuildWorkerResult.ExpectedSchema &&
+                terminalResultSchema is (FastFullRebuildWorkerResult.ExpectedSchema or
+                    FastFullRebuildWorkerResult.ScopedSchema) &&
                     !string.IsNullOrWhiteSpace(terminalResultSha256);
             if (!hasMatchingPersistedResult)
             {
@@ -1014,10 +1016,14 @@ internal sealed class ExternalProjectServiceAdapter
     public void CompleteActiveFastIndex(FastFullRebuildWorkerResult result)
     {
         ArgumentNullException.ThrowIfNull(result);
-        var claim = activeIndexCommand ?? throw new ProjectServiceContractException(
+        if (activeIndexCommand == null && activeInternalJobId == null)
+        {
+            throw new ProjectServiceContractException(
             "external_index_recovery_claim_drift",
-            "A Fast result requires the matching active command.");
-        if (claim.Command != SourceEpochWorkerFastHandoff.ExpectedCommandIdentity)
+            "A Fast result requires the matching active command or automatic job.");
+        }
+        var claim = activeIndexCommand;
+        if (claim != null && !IsFullRebuildCommand(claim.Command))
         {
             throw new ProjectServiceContractException(
                 "external_index_recovery_identity_mismatch",
@@ -1048,21 +1054,27 @@ internal sealed class ExternalProjectServiceAdapter
                     ? "Fast Full Rebuild blocked without publication."
                     : "Fast Full Rebuild failed closed.",
             result: null,
-            terminalResultSchema: FastFullRebuildWorkerResult.ExpectedSchema,
+            terminalResultSchema: result.Schema,
             terminalResultSha256: resultHash,
-            allowSyntheticLaunchEvidence: false);
+            allowSyntheticLaunchEvidence: false,
+            workerTerminalConverged: true);
     }
 
     public void CompleteFailedFastStart(Exception exception)
     {
         ArgumentNullException.ThrowIfNull(exception);
-        var claim = activeIndexCommand ?? throw new InvalidOperationException(
-            "No active Fast command can fail before handoff.");
-        if (claim.Command != SourceEpochWorkerFastHandoff.ExpectedCommandIdentity)
+        var claim = activeIndexCommand;
+        if (claim == null && activeInternalJobId == null)
+        {
+            throw new InvalidOperationException(
+                "No active Fast command can fail before handoff.");
+        }
+        if (claim != null && !IsFullRebuildCommand(claim.Command))
         {
             throw new InvalidOperationException("Only a Fast command may use Fast start convergence.");
         }
-        var jobId = "job-" + Guid.Parse(claim.CommandId).ToString("N");
+        var jobId = "job-" + Guid.Parse(
+            claim?.CommandId ?? activeInternalJobId!).ToString("N");
         var paths = new SourceEpochWorkerPaths(store.ProjectPaths, jobId);
         if (File.Exists(paths.HandoffPath))
         {
@@ -1079,20 +1091,27 @@ internal sealed class ExternalProjectServiceAdapter
         CompleteActiveIndex(
             "failed", null, 0, 0, 0, 0, 0,
             code, "Fast Full Rebuild failed before Worker handoff.",
-            allowSyntheticLaunchEvidence: false);
+            allowSyntheticLaunchEvidence: false,
+            workerTerminalConverged: true);
     }
 
     private void ValidateFastTerminal(
         FastFullRebuildWorkerResult result,
-        ExternalEditorCommand claim)
+        ExternalEditorCommand? claim)
     {
-        var jobId = "job-" + Guid.Parse(claim.CommandId).ToString("N");
+        var commandId = claim?.CommandId ?? activeInternalJobId ??
+            throw new ProjectServiceContractException(
+                "external_index_recovery_claim_drift",
+                "A Fast result has no active command identity.");
+        var jobId = "job-" + Guid.Parse(commandId).ToString("N");
         var fastPaths = new SourceEpochWorkerPaths(store.ProjectPaths, jobId);
         var handoff = IndexWorkerProtocol.ReadFastHandoff(
             store.ProjectPaths, fastPaths.HandoffPath).Handoff;
         var persisted = IndexWorkerProtocol.ReadFastResult(
             store.ProjectPaths, fastPaths.ResultPath, handoff);
-        var claimHash = IndexLifecycleReceiptStore.Hash(claim.ToCanonicalBytes());
+        var claimHash = claim == null
+            ? ""
+            : IndexLifecycleReceiptStore.Hash(claim.ToCanonicalBytes());
         var lifecycle = new IndexLifecycleReceiptStore(
             store.ProjectPaths, jobId, store.AtomicReplace).Read(configuration)
             ?? throw new ProjectServiceContractException(
@@ -1101,12 +1120,20 @@ internal sealed class ExternalProjectServiceAdapter
         if (result != persisted || result.JobId != jobId ||
             handoff.ProjectId != configuration.ProjectId ||
             handoff.ConfigurationSha256 != configuration.ConfigurationHash ||
+            (claim?.Command == SourceEpochWorkerFastHandoff.CanonicalCommandIdentity ||
+                claim == null) !=
+                (handoff.CoveragePolicyIdentity ==
+                    SourceEpochWorkerFastHandoff.ScopedCoveragePolicyIdentity) ||
+            claim != null && handoff.CommandIdentity != claim.Command ||
             result.HandoffSha256 != IndexWorkerProtocol.ComputeSha256(fastPaths.HandoffPath) ||
             result.Published &&
                 (!File.Exists(fastPaths.ReceiptPath) ||
                  result.ReceiptSha256 != IndexWorkerProtocol.ComputeSha256(fastPaths.ReceiptPath)) ||
-            lifecycle.JobId != jobId || lifecycle.CommandId != claim.CommandId ||
-            lifecycle.RequestSha256 != claimHash || lifecycle.ClaimSha256 != claimHash)
+            lifecycle.JobId != jobId ||
+            (claim != null && (lifecycle.CommandId != claim.CommandId ||
+                lifecycle.RequestSha256 != claimHash || lifecycle.ClaimSha256 != claimHash)) ||
+            (claim == null && (lifecycle.CommandId.Length != 0 ||
+                lifecycle.RequestSha256.Length != 0 || lifecycle.ClaimSha256.Length != 0)))
         {
             throw new ProjectServiceContractException(
                 "external_index_recovery_identity_mismatch",
@@ -1137,6 +1164,9 @@ internal sealed class ExternalProjectServiceAdapter
         if (activeGeneration != result.ActiveGenerationAfter ||
             (result.Published &&
                 (active == null || active.CandidateStatus != result.CandidateStatus ||
+                 active.CoverageSchema != (handoff.CoveragePolicyIdentity == null
+                     ? Aggregator.AggregatorDatabase.CoverageSchema
+                     : Aggregator.AggregatorDatabase.ScopedCoverageSchema) ||
                  active.Generation != result.Generation)))
         {
             throw new ProjectServiceContractException(
@@ -1367,7 +1397,7 @@ internal sealed class ExternalProjectServiceAdapter
                 "Index request disappeared during claim.");
         var kind = observed.Command switch
         {
-            "fast_full_rebuild_v1" => snapshot.HasCompleteActiveIndex
+            "fast_full_rebuild_v1" or "full_rebuild_v1" => snapshot.HasCompleteActiveIndex
                 ? IndexJobKind.ManualFull
                 : IndexJobKind.FirstFull,
             "full_index" => snapshot.HasCompleteActiveIndex
@@ -1451,7 +1481,7 @@ internal sealed class ExternalProjectServiceAdapter
             return WorkerTerminalObservation.NotLaunched;
         }
 
-        if (command.Command == SourceEpochWorkerFastHandoff.ExpectedCommandIdentity &&
+        if (IsFullRebuildCommand(command.Command) &&
             File.Exists(fastPaths.ResultPath))
         {
             var handoff = IndexWorkerProtocol.ReadFastHandoff(
@@ -1524,7 +1554,7 @@ internal sealed class ExternalProjectServiceAdapter
                     "Worker process or heartbeat evidence is stale, malformed, or mismatched.");
             }
 
-            if (command.Command == SourceEpochWorkerFastHandoff.ExpectedCommandIdentity)
+            if (IsFullRebuildCommand(command.Command))
             {
                 workerPhase = status.Phase;
                 processedRecords = Math.Max(processedRecords, status.ProcessedRecords);
@@ -1572,6 +1602,12 @@ internal sealed class ExternalProjectServiceAdapter
                 "A launched Worker request is missing, malformed, or mismatched; the claim remains recoverable.",
                 exception);
         }
+    }
+
+    private static bool IsFullRebuildCommand(string? command)
+    {
+        return command is SourceEpochWorkerFastHandoff.ExpectedCommandIdentity or
+            SourceEpochWorkerFastHandoff.CanonicalCommandIdentity;
     }
 
     private enum WorkerTerminalObservation

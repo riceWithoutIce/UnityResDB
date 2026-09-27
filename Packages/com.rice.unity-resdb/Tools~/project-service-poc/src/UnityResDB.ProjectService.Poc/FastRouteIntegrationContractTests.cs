@@ -501,7 +501,11 @@ internal static class FastRouteIntegrationContractTests
             string name,
             ISourceEpochProductionObserver observer,
             ISourceEpochWorkerCandidateStorage? storage = null,
-            GlobalCapacityGovernor? capacityGovernor = null)
+            GlobalCapacityGovernor? capacityGovernor = null,
+            bool deferLargeYaml = false,
+            bool requireCompleteCandidate = true,
+            Aggregator.IPublicationFailureInjector? publicationFailureInjector = null,
+            string? commandIdentity = null)
         {
             this.paths = paths;
             this.storage = storage ?? new SourceEpochWorkerCandidateStorage();
@@ -531,7 +535,10 @@ internal static class FastRouteIntegrationContractTests
                 attemptSettings,
                 ProductionExecutionProfileSnapshot.CreatePoc(limits),
                 quietWindowMilliseconds: 10,
-                roundDeadlineMilliseconds: 120_000);
+                roundDeadlineMilliseconds: 120_000,
+                requireCompleteCandidate: requireCompleteCandidate,
+                deferLargeYaml: deferLargeYaml,
+                commandIdentity: commandIdentity);
             WorkerPaths = new SourceEpochWorkerPaths(paths, Handoff.JobId);
             Directory.CreateDirectory(Path.GetDirectoryName(WorkerPaths.HandoffPath)!);
             IndexWorkerProtocol.WriteFastHandoff(paths, WorkerPaths.HandoffPath, Handoff);
@@ -540,7 +547,8 @@ internal static class FastRouteIntegrationContractTests
                 capacityGovernor);
             Publisher = new Aggregator.ImmutableGenerationPublisher(
                 paths.RunRoot,
-                paths.PublicationRoot);
+                paths.PublicationRoot,
+                publicationFailureInjector);
         }
 
         public string SourceRoot { get; }
@@ -625,6 +633,7 @@ internal static class FastRouteIntegrationContractTests
             ISourceEpochProductionObserver? productionObserver = null,
             ISourceEpochWorkerPublicationObserver? publicationObserver = null,
             GlobalCapacityGovernor? capacityGovernor = null,
+            IIndexJobMonotonicClock? clock = null,
             CancellationToken cancellationToken = default)
         {
             LastCoordinator = new FastFullRebuildCoordinator(
@@ -633,7 +642,8 @@ internal static class FastRouteIntegrationContractTests
                 productionObserver,
                 publicationObserver,
                 storage,
-                capacityGovernor);
+                capacityGovernor,
+                clock: clock);
             return LastCoordinator.RunAsync(WorkerPaths.HandoffPath, cancellationToken)
                 .GetAwaiter().GetResult();
         }

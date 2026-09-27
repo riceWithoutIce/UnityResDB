@@ -1139,6 +1139,34 @@ internal static partial class IndexWorkerProcess
             node.SourceLength);
     }
 
+    private static Aggregator.AssetIdentityInput CreateDeferredIdentity(
+        ManifestRecord record,
+        StableReader.AssetIdentityNode node)
+    {
+        if (!string.Equals(node.ResourceClass, record.ResourceClass, StringComparison.Ordinal) ||
+            !string.Equals(node.Guid, record.Guid, StringComparison.Ordinal))
+        {
+            throw new IndexWorkerContractException(
+                "manifest_resource_class_drift",
+                "Deferred identity evidence did not match the Manifest.");
+        }
+
+        var coverage = node.ExternalObjectEdges.Count == 0
+            ? Aggregator.OutgoingCoverageKind.Opaque
+            : Aggregator.OutgoingCoverageKind.MetaOnly;
+        return new Aggregator.AssetIdentityInput(
+            node.Guid,
+            record.LogicalPath,
+            record.ResourceClass,
+            Aggregator.AssetNodeKind.Opaque,
+            coverage,
+            node.MetaSha256,
+            node.SourceSha256,
+            node.SourceEvidenceKind,
+            node.SourceEvidenceDigest,
+            node.SourceLength);
+    }
+
     private static async Task PublishMetaFactsAsync(
         Aggregator.SingleWriterFactAggregator aggregator,
         Aggregator.FactBatchLimits limits,

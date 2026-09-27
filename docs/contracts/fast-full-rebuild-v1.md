@@ -1,4 +1,4 @@
-# Fast Full Rebuild Contract v1
+# Full Rebuild Contract v1
 
 Status: normative design contract. This document freezes the first
 implementation boundary; it does not itself authorize a production rebuild or
@@ -6,11 +6,12 @@ change any runtime behavior.
 
 ## 1. Purpose and authority
 
-Fast Full Rebuild is the default user-facing path for creating a complete
-candidate generation. It removes avoidable full-source reads while preserving
-complete graph semantics, source immutability, fail-closed validation,
-failure-atomic publication, cancellation, cleanup, and compatibility with an
-already published generation.
+Full Rebuild v1 is the single user-facing path for creating a queryable,
+source-bound generation. Its internal implementation retains the historical
+Fast receipt/schema identities as a compatibility boundary; those identities
+are not a second user-facing mode. The route preserves source immutability,
+fail-closed validation, failure-atomic publication, cancellation, cleanup, and
+compatibility with an already published generation.
 
 Forensic Capture is a separately selected diagnostic path. It may perform
 stronger per-file content capture and review, but its command, profile, result
@@ -18,33 +19,34 @@ identity, telemetry, and performance ownership are distinct. Fast MUST NOT
 silently fall back to Forensic Capture, and Forensic Capture MUST NOT be used
 as Fast performance evidence.
 
-The first Fast product target is a technically valid completed rebuild in
+The first Full Rebuild product target is a technically valid rebuild in
 `<=600s`. Approximately five minutes is a later optimization target, not a
 first-release gate. Correctness, safety, publication, cancellation, and
 resource-ownership failures remain hard failures regardless of elapsed time.
 
-The contract is versioned as `fast-full-rebuild-v1`. Implementations MUST
+The contract is versioned as `full-rebuild-v1`. Implementations MUST
 preserve the field meanings and invariants below. Any incompatible change
 requires a new contract revision and an explicit migration boundary.
 
 ## 2. Command, profile, and result identity
 
-The implementation MUST expose separate identities for the two modes:
+The implementation exposes one Full Rebuild identity. The historical Fast
+receipt names remain an internal compatibility boundary, not a second mode:
 
-| Dimension | Fast Full Rebuild | Forensic Capture |
+| Dimension | Full Rebuild v1 | Forensic Capture |
 | --- | --- | --- |
-| command identity | `fast_full_rebuild_v1` | `forensic_capture_v1` |
-| profile identity | `fast_full_rebuild_profile_v1` | `forensic_capture_profile_v1` |
-| result identity | `fast_full_rebuild_result_v1` | `forensic_capture_result_v1` |
-| performance owner | Fast product target | diagnostic measurement only |
+| command identity | `full_rebuild_v1` | `forensic_capture_v1` |
+| profile identity | `fast_full_rebuild_profile_v1` (compatibility receipt) | `forensic_capture_profile_v1` |
+| result identity | `full_rebuild_result_v1` under `full_rebuild_coverage_v1`; `fast_full_rebuild_result_v1` remains the compatibility receipt | `forensic_capture_result_v1` |
+| performance owner | Full Rebuild product target | diagnostic measurement only |
 | source policy | class-specific minimum reads below | explicit diagnostic capture |
 
 The command MUST bind one canonical scope, configuration identity, source
 epoch, generation policy, and capacity profile before work begins. A result
 MUST state its command/profile/result identities and MUST be rejected when any
-identity is missing, malformed, or inconsistent. A Fast result MUST never be
-relabelled as Forensic, and a Forensic result MUST never satisfy the Fast
-performance gate.
+identity is missing, malformed, or inconsistent. A Full Rebuild result MUST
+never be relabelled as Forensic, and a Forensic result MUST never satisfy the
+Full Rebuild performance gate.
 
 ## 3. Resource classes and source-read matrix
 
@@ -52,14 +54,14 @@ Classification is deterministic, allowlisted, and recorded before Facts are
 promoted. Unknown extensions, ambiguous classification, invalid encoding where
 encoding is required, or an unavailable required identity MUST fail closed.
 
-| Resource class | Fast source read | Fast Evidence kind | Digest and stability owner |
+| Resource class | Full Rebuild source read | Evidence kind | Digest and stability owner |
 | --- | --- | --- | --- |
 | ordinary allowlisted Unity YAML | one source stream for strict UTF-8 validation, Parser input, content SHA-256, and stability evidence | `content_sha256_v1` | the combined source route owns the complete digest; final strong identity confirms the same file |
 | `.cs`, `.shader`, `.lua` `code_target` | no source body read | `strong_identity_v1` | strong file identity owns stability; Lua body, dynamic references, and configuration references are not parsed |
 | `.luac`, ordinary binary, and other non-parseable `opaque` | no complete source read | `strong_identity_v1` | strong file identity owns stability |
 | opaque or identity-only with unavailable complete strong identity | fail the Fast route closed; a diagnostic-only prefix probe may read at most 65,536 bytes | no valid-generation Evidence kind; diagnostic receipt `strong_identity_prefix_v1` only | the diagnostic receipt records the bounded prefix and available identity inputs but cannot validate a record or candidate |
 | `.meta` | one stream for structured parsing and complete content SHA-256 | `content_sha256_v1` | complete `.meta` digest plus final strong identity |
-| large Unity YAML | existing isolated v4 strategy | `content_sha256_v1` | the v4 contract owns the isolated read/parse route; the exact complete source bytes own the common digest |
+| large Unity YAML | no parser/v4 read in v1; strong identity and `.meta` only | `strong_identity_v1` | the deferred route owns identity stability; query completeness is `unknown` with reason `large_yaml_policy_disabled` |
 
 The source route MUST NOT perform a second complete read merely to duplicate
 hashing or stability confirmation. Strong identity checks MUST happen at the
@@ -272,8 +274,76 @@ existing bounded cancellation policy; it MUST NOT publish partial Facts.
 
 ## 7. Generation and schema transition
 
+The canonical `full_rebuild_v1` request uses coverage policy
+`full_rebuild_coverage_v1`, handoff `resdb-index-worker-fast-handoff-v2`,
+Source Epoch receipt `resdb-source-epoch-worker-receipt-v2`, terminal result
+`full_rebuild_result_v2`, SQLite staging `external-fact-staging-v6` (user
+version 6), coverage schema `full_rebuild_coverage_v1`, generation manifest
+`unity-resdb-external-generation-v2`, and active pointer
+`unity-resdb-external-active-v2`. The canonical handoff hash binds the policy
+to the source scope; the receipt, result, candidate metadata, generation
+manifest, active pointer, and read-only query opening must agree. Unknown or
+mixed identity pairs fail closed.
+
+For this policy, `valid_complete` means all enabled providers and required
+source-epoch, identity, integrity, and publication checks completed. The only
+permitted incomplete resource is positively classified large Unity YAML with
+an exact `unity_yaml_deferred_v1` failed attempt and
+`large_yaml_policy_disabled` reason, zero provisional/committed Facts, and
+`completeness=unknown`. It contributes identity and permitted `.meta` evidence,
+not fabricated outgoing edges. An ordinary-provider failure, stale identity,
+other unknown state, or unsupported policy cannot produce policy-scoped
+`valid_complete`; a scoped candidate is a fresh full candidate and never
+uses an old-policy incremental baseline.
+An in-scope source lacking required `.meta` identity is a Full Rebuild failure,
+including when detected by the initial Manifest or a later dirty-path
+observation. It cannot be skipped, counted as excluded, or treated as deferred
+large YAML. The previous active generation remains unchanged and owned
+candidate state is aborted and cleaned.
+
+The query response for this policy is version 2 and names the coverage policy.
+Global `analysis_complete` is false while deferred outgoing relations exist.
+Each Search/Get result may still be complete for identity lookup. Dependencies
+is incomplete when a deferred source must be expanded within the requested
+depth; References is incomplete for any target while deferred outgoing edges
+could be missing. The affected result carries
+`large_yaml_policy_disabled` in `incomplete_reasons`. A query unrelated to
+deferred outgoing relations may be complete when its required coverage is
+proven; the generation status alone never proves query-level completeness.
+The Editor response reader dispatches explicitly by `query_schema_version`.
+Version 1 retains its exact member sets and candidate-status completeness
+meaning. Version 2 requires `coverage_policy=full_rebuild_coverage_v1` and
+`valid_complete`, plus exact per-result `analysis_complete` and
+`incomplete_reasons` members. A complete result has no reasons; an incomplete
+graph result names exactly `large_yaml_policy_disabled`. Search/Get identity
+results are complete even when the generation-wide graph is not. Unknown or
+mixed schema/policy/member combinations are rejected before presentation.
+
+Existing `external-source-coverage-v1` SQLite v4/v5 generations, v1
+generation controls, and v1 query responses retain their original meanings
+and read-only compatibility. Their immutable receipts are not relabelled or
+upgraded in place.
+
 Old generations remain read-only compatible. A reader MUST continue to serve a
 valid old generation without pretending it contains new Evidence fields.
+
+Automatic maintenance scheduled after a scoped publication MUST reuse the
+scoped Full Rebuild handoff/session/publication path and retain
+`full_rebuild_coverage_v1`. It MUST fail closed before publication when the
+policy cannot be resolved or a scoped candidate is incomplete; it MUST NOT
+fall back to `external-source-coverage-v1` output or relabel an old
+generation. A fresh scoped candidate is allowed, but path-scoped incremental
+efficiency MUST NOT be claimed when the complete scope is rebuilt.
+
+The canonical Worker MUST publish `resdb-index-worker-phase-timing-v1` after
+its terminal result. The receipt binds the source handoff hash, Worker launch
+identity, terminal result hash, terminal outcome, and published generation.
+Phase totals are exact, use the measured monotonic frequency, and omit
+unentered phases explicitly; nested diagnostic intervals are not added to
+the phase total. Service timing marks `worker_wait` complete only after the
+validated canonical terminal result converges, including automatic scoped
+work. Missing or invalid Worker diagnostics remain diagnostic failures and do
+not replace the initiating indexing outcome.
 
 Old and new Evidence schemas MUST NOT participate in one incremental
 generation. When the first new-schema Fast Full Rebuild is requested, the

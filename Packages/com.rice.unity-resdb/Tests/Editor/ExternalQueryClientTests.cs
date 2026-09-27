@@ -362,11 +362,106 @@ namespace RiceWithoutIce.UnityResDB.Editor.Tests
                     request.RequestId));
         }
 
+        [Test]
+        public void ActualResponseReaderKeepsV1AndValidatesScopedV2Completeness()
+        {
+            foreach (var operation in new[]
+            {
+                UnityResDBExternalQueryOperation.Search,
+                UnityResDBExternalQueryOperation.Get,
+                UnityResDBExternalQueryOperation.Dependencies,
+                UnityResDBExternalQueryOperation.References
+            })
+            {
+                var graph = UnityResDBExternalQueryOperations.IsGraph(operation);
+                var input = operation == UnityResDBExternalQueryOperation.Search
+                    ? "Hero" : GuidFor(1);
+                var batch = UnityResDBExternalQueryBatch.Create(
+                    operation, input, 1, graph ? 2 : 1, false);
+                var request = UnityResDBExternalQueryWireProtocol.CreateRequest(
+                    configuration, batch);
+                var legacy = ReadEnvelope(CreateSuccessResponse(
+                    request.Bytes, configuration, batch, graph), request.RequestId, batch);
+                Assert.That(legacy.QuerySchemaVersion, Is.EqualTo(1));
+                Assert.That(legacy.CoveragePolicy, Is.Null);
+                Assert.That(legacy.AnalysisComplete, Is.True);
+                Assert.That(legacy.Results[0].AnalysisComplete, Is.Null);
+
+                var affected = graph;
+                var scopedBytes = CreateSuccessResponse(
+                    request.Bytes, configuration, batch, graph,
+                    querySchemaVersion: 2, analysisComplete: false,
+                    memberAnalysisComplete: !affected);
+                var scoped = ReadEnvelope(scopedBytes, request.RequestId, batch);
+                Assert.That(scoped.QuerySchemaVersion, Is.EqualTo(2));
+                Assert.That(scoped.CoveragePolicy, Is.EqualTo("full_rebuild_coverage_v1"));
+                Assert.That(scoped.CandidateStatus, Is.EqualTo("valid_complete"));
+                Assert.That(scoped.AnalysisComplete, Is.False);
+                Assert.That(scoped.Results[0].AnalysisComplete, Is.EqualTo(!affected));
+                if (affected)
+                {
+                    Assert.That(scoped.Results[0].IncompleteReasons,
+                        Is.EqualTo(new[] { "large_yaml_policy_disabled" }));
+                }
+                else
+                {
+                    Assert.That(scoped.Results[0].IncompleteReasons, Is.Empty);
+                }
+
+                if (graph)
+                {
+                    var unaffected = ReadEnvelope(CreateSuccessResponse(
+                        request.Bytes, configuration, batch, graph,
+                        querySchemaVersion: 2, analysisComplete: false,
+                        memberAnalysisComplete: true), request.RequestId, batch);
+                    Assert.That(unaffected.Results[0].AnalysisComplete, Is.True);
+                    Assert.That(unaffected.Results[0].IncompleteReasons, Is.Empty);
+                }
+            }
+
+            var searchBatch = UnityResDBExternalQueryBatch.Create(
+                UnityResDBExternalQueryOperation.Search, "Hero", 1, 1, false);
+            var searchRequest = UnityResDBExternalQueryWireProtocol.CreateRequest(
+                configuration, searchBatch);
+            var valid = CreateSuccessResponse(
+                searchRequest.Bytes, configuration, searchBatch, false,
+                querySchemaVersion: 2, analysisComplete: false);
+            var document = UnityResDBJson.RequireObject(UnityResDBJson.Parse(valid), "response");
+            var result = (IDictionary<string, object>)document["result"];
+            result["coverage_policy"] = "unknown_policy";
+            Assert.Throws<InvalidDataException>(() => ReadEnvelope(
+                UnityResDBJson.Serialize(document), searchRequest.RequestId, searchBatch));
+            result["coverage_policy"] = "full_rebuild_coverage_v1";
+            result["query_schema_version"] = 1;
+            Assert.Throws<InvalidDataException>(() => ReadEnvelope(
+                UnityResDBJson.Serialize(document), searchRequest.RequestId, searchBatch));
+            result["query_schema_version"] = 2;
+            var member = (IDictionary<string, object>)((IList<object>)result["results"])[0];
+            member["incomplete_reasons"] = UnityResDBJson.Array(
+                new[] { "large_yaml_policy_disabled" });
+            Assert.Throws<InvalidDataException>(() => ReadEnvelope(
+                UnityResDBJson.Serialize(document), searchRequest.RequestId, searchBatch));
+        }
+
+        private UnityResDBExternalQueryEnvelope ReadEnvelope(
+            byte[] responseBytes,
+            string requestId,
+            UnityResDBExternalQueryBatch batch)
+        {
+            var response = UnityResDBExternalQueryWireProtocol.ParseResponse(
+                responseBytes, requestId);
+            return UnityResDBExternalQueryEnvelopeParser.Parse(
+                response.Result, configuration, batch);
+        }
+
         private static byte[] CreateSuccessResponse(
             byte[] requestBytes,
             UnityResDBExternalProjectConfiguration configuration,
             UnityResDBExternalQueryBatch batch,
-            bool graph)
+            bool graph,
+            int querySchemaVersion = 1,
+            bool analysisComplete = true,
+            bool memberAnalysisComplete = true)
         {
             var request = UnityResDBJson.RequireObject(
                 UnityResDBJson.Parse(requestBytes),
@@ -380,16 +475,24 @@ namespace RiceWithoutIce.UnityResDB.Editor.Tests
                     items.Add(graph ? CreateGraphItem() : CreateAsset(GuidFor(2)));
                 }
 
-                results.Add(UnityResDBJson.Object(
+                var member = UnityResDBJson.Object(
                     UnityResDBJson.Member("error", null),
                     UnityResDBJson.Member("items", items),
                     UnityResDBJson.Member("next_cursor", null),
                     UnityResDBJson.Member("request_index", index),
-                    UnityResDBJson.Member("truncated", false)));
+                    UnityResDBJson.Member("truncated", false));
+                if (querySchemaVersion == 2)
+                {
+                    member["analysis_complete"] = memberAnalysisComplete;
+                    member["incomplete_reasons"] = memberAnalysisComplete
+                        ? UnityResDBJson.Array(new string[0])
+                        : UnityResDBJson.Array(new[] { "large_yaml_policy_disabled" });
+                }
+                results.Add(member);
             }
 
             var envelope = UnityResDBJson.Object(
-                UnityResDBJson.Member("analysis_complete", true),
+                UnityResDBJson.Member("analysis_complete", analysisComplete),
                 UnityResDBJson.Member("candidate_status", "valid_complete"),
                 UnityResDBJson.Member("config_hash", configuration.ConfigurationHash),
                 UnityResDBJson.Member("freshness", "fresh"),
@@ -397,8 +500,12 @@ namespace RiceWithoutIce.UnityResDB.Editor.Tests
                 UnityResDBJson.Member("generation", "12345678-1234-4234-9234-123456789abc"),
                 UnityResDBJson.Member("instance_id", configuration.InstanceId),
                 UnityResDBJson.Member("project_id", configuration.ProjectId),
-                UnityResDBJson.Member("query_schema_version", 1),
+                UnityResDBJson.Member("query_schema_version", querySchemaVersion),
                 UnityResDBJson.Member("results", results));
+            if (querySchemaVersion == 2)
+            {
+                envelope["coverage_policy"] = "full_rebuild_coverage_v1";
+            }
             return UnityResDBJson.Serialize(UnityResDBJson.Object(
                 UnityResDBJson.Member("error", null),
                 UnityResDBJson.Member("ok", true),

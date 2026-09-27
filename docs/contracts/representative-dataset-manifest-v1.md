@@ -189,9 +189,14 @@ representative-prepare-manifest
   [--exclude <production exclude expression> ...]
 ```
 
-Exit `0` means the final two-file capture and its bound immutable successful
-receipt were published, including any deterministic per-file `invalid_meta`
-records. Exit `1` means a structural, stability, evidence, safety, or
+Exit `0` means the final two-file capture, its bound immutable successful
+receipt, and the integrated sanitized route-evidence binding were published,
+including any deterministic per-file `invalid_meta` records. The integrated
+binding uses pinned effective automatic settings and production v4 prefix
+admission during the same stable source/meta pass that creates content locks.
+Only prefix-dependent records retain a bounded prefix in memory; that prefix is
+never written to the Dataset or route artifact. Exit `1` means a structural,
+stability, route, evidence, safety, or
 cancellation failure prevented a trustworthy final capture. A receipt-write
 failure after Dataset publication preserves that Dataset but still fails
 closed. The command never starts the canary.

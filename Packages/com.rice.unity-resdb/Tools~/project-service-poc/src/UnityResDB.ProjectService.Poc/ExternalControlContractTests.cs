@@ -84,6 +84,15 @@ internal static class ExternalControlContractTests
         };
     }
 
+    public static IReadOnlyList<ContractFixtureResult> RunFullRebuildV1Focused(ProjectServicePaths paths)
+    {
+        var context = new ExternalControlContractContext(paths);
+        return new[]
+        {
+            RunOne(context, "full_rebuild_v1_canonical_preclaim_identity", FullRebuildV1CanonicalPreclaimIdentity)
+        };
+    }
+
     public static IReadOnlyList<ContractFixtureResult> RunWorkerTerminalConvergenceFocused(
         ProjectServicePaths paths)
     {
@@ -745,6 +754,114 @@ internal static class ExternalControlContractTests
             terminal.ClaimRetirementEligible &&
             !File.Exists(harness.Store.Paths.GetClaimPath(ExternalCommandSlot.Index)),
             "Terminal lifecycle evidence did not preserve ordering or claim retirement eligibility.");
+    }
+
+    private static void FullRebuildV1CanonicalPreclaimIdentity(
+        ExternalControlContractContext context)
+    {
+        var harness = context.CreateHarness("full-rebuild-v1-canonical-preclaim");
+        var commandId = "d7427f54-d026-40b6-9a7a-63e587a06653";
+        harness.WriteCommand(ExternalCommandSlot.Index, "full_rebuild_v1", commandId);
+        var command = harness.Store.PeekCommand(ExternalCommandSlot.Index, harness.Configuration)
+            ?? throw new InvalidOperationException("Canonical Full Rebuild command was not read.");
+        var jobId = "job-" + Guid.Parse(commandId).ToString("N");
+        var requestHash = IndexLifecycleReceiptStore.Hash(command.ToCanonicalBytes());
+        Require(command.Command == "full_rebuild_v1" && command.Slot == ExternalCommandSlot.Index,
+            "Canonical Full Rebuild command did not retain its external protocol identity.");
+
+        var adapter = harness.CreateAdapter();
+        Require(adapter.ProcessOnce(), "Canonical Full Rebuild command was not admitted.");
+        var lifecycle = new IndexLifecycleReceiptStore(harness.Paths, jobId);
+        var claimed = lifecycle.Read(harness.Configuration)
+            ?? throw new InvalidOperationException("Canonical Full Rebuild claim has no lifecycle receipt.");
+        Require(claimed.Stage == "claimed" && claimed.JobKind == command.Command &&
+                claimed.Command == command.Command && claimed.CommandId == commandId &&
+                claimed.RequestSha256 == requestHash && claimed.ClaimSha256 == requestHash &&
+                claimed.SuccessfulLaunchCount == 0 &&
+                File.Exists(harness.Store.Paths.GetClaimPath(ExternalCommandSlot.Index)),
+            "Canonical Full Rebuild pre-claim identity was not durable before Worker launch.");
+
+        var resultHash = IndexLifecycleReceiptStore.Hash(
+            System.Text.Encoding.UTF8.GetBytes("blocked-full-rebuild-result"));
+        adapter.CompleteActiveIndex(
+            "blocked", null, 0, 0, 0, 0, 0,
+            "capacity_blocked", "Candidate admission was blocked.",
+            terminalResultSchema: FastFullRebuildWorkerResult.ScopedSchema,
+            terminalResultSha256: resultHash,
+            allowSyntheticLaunchEvidence: false);
+        var terminal = lifecycle.Read(harness.Configuration)
+            ?? throw new InvalidOperationException("Canonical Full Rebuild terminal receipt is missing.");
+        var ack = harness.Store.ReadAck(ExternalCommandSlot.Index, harness.Configuration)
+            ?? throw new InvalidOperationException("Canonical Full Rebuild acknowledgement is missing.");
+        var timing = new IndexJobTimingStore(harness.Paths, jobId).ReadService()
+            ?? throw new InvalidOperationException("Canonical Full Rebuild Service timing is missing.");
+        Require(terminal.Stage == "terminal" && terminal.TerminalState == "blocked" &&
+                terminal.Command == command.Command && terminal.ResultSha256 == resultHash &&
+                terminal.AckSha256 == IndexLifecycleReceiptStore.Hash(ack.ToCanonicalBytes()) &&
+                ack.Command == command.Command && ack.Disposition == "blocked" &&
+                timing.Command == command.Command && timing.JobKind == "FirstFull" &&
+                timing.TerminalOutcome == "blocked" &&
+                timing.RequestSha256 == requestHash && timing.ClaimSha256 == requestHash &&
+                timing.ResultSha256 == resultHash &&
+                !File.Exists(harness.Store.Paths.GetClaimPath(ExternalCommandSlot.Index)),
+            "Canonical Full Rebuild terminal lifecycle or timing lost its request identity.");
+
+        var invalid = terminal with { JobKind = "full_index" };
+        var error = RequireThrows<ProjectServiceContractException>(
+            () => invalid.Validate(harness.Configuration),
+            "Mismatched Full Rebuild lifecycle identity was accepted.");
+        Require(error.Code == "index_lifecycle_receipt_invalid",
+            "Mismatched Full Rebuild lifecycle identity returned the wrong failure.");
+
+        (timing with { JobKind = "ManualFull" }).Validate();
+        foreach (var compatibleCommand in new[] { "fast_full_rebuild_v1", "full_index" })
+        {
+            var compatible = timing with
+            {
+                Command = compatibleCommand,
+                TerminalOutcome = "failed",
+                ResultSchema = IndexLifecycleServiceTerminal.ExpectedSchema
+            };
+            (compatible with { JobKind = "FirstFull" }).Validate();
+            (compatible with { JobKind = "ManualFull" }).Validate();
+        }
+
+        var incremental = timing with
+        {
+            Command = "incremental_index",
+            JobKind = "Incremental",
+            TerminalOutcome = "failed",
+            ResultSchema = IndexLifecycleServiceTerminal.ExpectedSchema
+        };
+        incremental.Validate();
+
+        var mismatch = RequireThrows<ProjectServiceContractException>(
+            () => (timing with { JobKind = "Incremental" }).Validate(),
+            "Canonical Full Rebuild timing accepted an incremental execution kind.");
+        Require(mismatch.Code == "index_job_timing_receipt_invalid",
+            "Mismatched Service timing returned the wrong failure.");
+        RequireThrows<ProjectServiceContractException>(
+            () => (incremental with { JobKind = "FirstFull" }).Validate(),
+            "Incremental command timing accepted a full execution kind.");
+
+        var internalTiming = incremental with
+        {
+            Origin = "internal",
+            CommandId = "",
+            Command = "",
+            Authority = "",
+            RequestSha256 = "",
+            ClaimSha256 = "",
+            AckSha256 = ""
+        };
+        internalTiming.Validate();
+        RequireThrows<ProjectServiceContractException>(
+            () => (internalTiming with { Command = "full_rebuild_v1" }).Validate(),
+            "Internal Service timing accepted external command evidence.");
+        Require(lifecycle.Read(harness.Configuration) == terminal &&
+                harness.Store.ReadAck(ExternalCommandSlot.Index, harness.Configuration) == ack &&
+                !File.Exists(harness.Store.Paths.GetClaimPath(ExternalCommandSlot.Index)),
+            "Diagnostic timing validation changed the terminal lifecycle or claim.");
     }
 
     private static void PostLaunchMissingResultFailsClosed(

@@ -337,6 +337,52 @@ internal static class Program
 
             if (args.Length != 0 && string.Equals(
                     args[0],
+                    "focused-full-rebuild-v1",
+                    StringComparison.Ordinal))
+            {
+                var focusedOptions = PocOptions.Parse(args[1..]);
+                var focusedPaths = new ProjectServicePaths(
+                    focusedOptions.ProjectRoot,
+                    focusedOptions.RunId);
+                focusedPaths.AssertOwned(focusedPaths.RunRoot);
+                Directory.CreateDirectory(focusedPaths.RunRoot);
+                var fixtures = FullRebuildV1ContractTests.RunFocused(focusedPaths);
+                Console.WriteLine(
+                    $"Focused Full Rebuild v1 fixtures: " +
+                    $"{fixtures.Count(value => value.Passed)}/{fixtures.Count}");
+                foreach (var fixture in fixtures.Where(value => !value.Passed))
+                {
+                    Console.Error.WriteLine($"{fixture.Name}: {fixture.Difference}");
+                }
+
+                return fixtures.All(value => value.Passed) ? 0 : 1;
+            }
+
+            if (args.Length != 0 && string.Equals(
+                    args[0],
+                    "focused-coverage-timing-closure",
+                    StringComparison.Ordinal))
+            {
+                var focusedOptions = PocOptions.Parse(args[1..]);
+                var focusedPaths = new ProjectServicePaths(
+                    focusedOptions.ProjectRoot,
+                    focusedOptions.RunId);
+                focusedPaths.AssertOwned(focusedPaths.RunRoot);
+                Directory.CreateDirectory(focusedPaths.RunRoot);
+                var fixtures = CoverageTimingClosureContractTests.RunFocused(focusedPaths);
+                Console.WriteLine(
+                    $"Focused coverage/timing closure fixtures: " +
+                    $"{fixtures.Count(value => value.Passed)}/{fixtures.Count}");
+                foreach (var fixture in fixtures.Where(value => !value.Passed))
+                {
+                    Console.Error.WriteLine($"{fixture.Name}: {fixture.Difference}");
+                }
+
+                return fixtures.All(value => value.Passed) ? 0 : 1;
+            }
+
+            if (args.Length != 0 && string.Equals(
+                    args[0],
                     "focused-fast-production-activation",
                     StringComparison.Ordinal))
             {
@@ -504,6 +550,46 @@ internal static class Program
                 Console.WriteLine(
                     $"Focused rebuild projection execution fixtures: " +
                     $"{fixtures.Count(value => value.Passed)}/{fixtures.Count}");
+                foreach (var fixture in fixtures.Where(value => !value.Passed))
+                {
+                    Console.Error.WriteLine($"{fixture.Name}: {fixture.Difference}");
+                }
+
+                return fixtures.All(value => value.Passed) ? 0 : 1;
+            }
+
+            if (args.Length != 0 && string.Equals(
+                    args[0],
+                    "focused-integrated-dataset-route-capture",
+                    StringComparison.Ordinal))
+            {
+                var focusedOptions = PocOptions.Parse(args[1..]);
+                var focusedPaths = new ProjectServicePaths(
+                    focusedOptions.ProjectRoot,
+                    focusedOptions.RunId);
+                focusedPaths.AssertOwned(focusedPaths.RunRoot);
+                Directory.CreateDirectory(focusedPaths.RunRoot);
+                var integrated = IntegratedDatasetRouteEvidenceContractTests
+                    .RunFocused(focusedPaths);
+                var manifest = RepresentativeDatasetManifestContractTests
+                    .Run(focusedPaths);
+                var ordinary = IndexWorkerContractTests
+                    .RunOrdinaryYamlSingleStreamFocused(focusedPaths);
+                var sourceEpoch = SourceEpochKernelContractTests
+                    .RunFocused(focusedPaths);
+                var sourceSnapshotSha256 = Environment.GetEnvironmentVariable(
+                    "PROJECT_SERVICE_VALIDATION_SOURCE_SHA256") ?? string.Empty;
+                var projection = RebuildProjectionInputContractTests.RunFocused(
+                    focusedPaths, sourceSnapshotSha256);
+                var fixtures = integrated.Concat(manifest).Concat(ordinary)
+                    .Concat(sourceEpoch).Concat(projection).ToArray();
+                Console.WriteLine(
+                    $"Focused integrated Dataset route fixtures: " +
+                    $"{integrated.Count(value => value.Passed)}/{integrated.Count}");
+                Console.WriteLine(
+                    $"Adjacent Dataset, ordinary, Source Epoch and projection fixtures: " +
+                    $"{fixtures.Count(value => value.Passed) - integrated.Count(value => value.Passed)}/" +
+                    $"{fixtures.Length - integrated.Count}");
                 foreach (var fixture in fixtures.Where(value => !value.Passed))
                 {
                     Console.Error.WriteLine($"{fixture.Name}: {fixture.Difference}");

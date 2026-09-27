@@ -11,6 +11,132 @@ $script:ResDBTestsProject = Join-Path $script:ResDBToolRoot 'tests\UnityResDB.Si
 $script:ResDBOnlineConfig = Join-Path $script:ResDBToolRoot 'NuGet.config'
 $script:ResDBExpectedSdkVersion = '10.0.300'
 
+function Assert-ResDBCompatibleHost {
+    $framework = [System.Runtime.InteropServices.RuntimeInformation]::FrameworkDescription
+    if ($PSVersionTable.PSEdition -ne 'Core' -or
+        $framework -notmatch '^\.NET 10(?:\.|$)') {
+        throw "resdb_incompatible_host: Runtime inspection requires PowerShell Core on .NET 10; selected '$($PSVersionTable.PSEdition) $($PSVersionTable.PSVersion) / $framework'."
+    }
+}
+
+function Get-ResDBHostExecutable {
+    $path = (Get-Process -Id $PID -ErrorAction Stop).Path
+    if ([string]::IsNullOrWhiteSpace($path) -or
+        -not (Test-Path -LiteralPath $path -PathType Leaf)) {
+        throw 'resdb_host_identity_unavailable: Current PowerShell executable could not be resolved.'
+    }
+
+    return [System.IO.Path]::GetFullPath($path)
+}
+
+function Invoke-ResDBIsolatedScript {
+    param(
+        [Parameter(Mandatory = $true)][string] $ScriptPath,
+        [Parameter(Mandatory = $true)][string[]] $Arguments
+    )
+
+    Assert-ResDBCompatibleHost
+    $hostExecutable = Get-ResDBHostExecutable
+    & $hostExecutable -NoLogo -NoProfile -NonInteractive -File $ScriptPath @Arguments
+    if ($LASTEXITCODE -ne 0) {
+        throw "Isolated script failed with exit code $($LASTEXITCODE): $ScriptPath"
+    }
+}
+
+function Assert-ResDBNoReparsePoint {
+    param(
+        [Parameter(Mandatory = $true)][string] $Path,
+        [Parameter(Mandatory = $true)][string] $Label
+    )
+
+    $item = Get-Item -LiteralPath $Path -Force -ErrorAction Stop
+    if (($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
+        throw "$Label must not be a reparse point."
+    }
+}
+
+function Get-ResDBActiveRuntimeRoot {
+    param([Parameter(Mandatory = $true)][string] $RuntimeBase)
+
+    $pointerPath = Join-Path $RuntimeBase 'active-runtime.json'
+    if (-not (Test-Path -LiteralPath $pointerPath -PathType Leaf)) {
+        return $null
+    }
+
+    $pointer = Get-Content -LiteralPath $pointerPath -Raw -Encoding UTF8 | ConvertFrom-Json
+    if ($null -eq $pointer -or
+        [string]::IsNullOrWhiteSpace([string]$pointer.runtime_directory)) {
+        throw 'resdb_active_pointer_invalid: Active Runtime pointer is malformed.'
+    }
+
+    $runtimeRoot = [System.IO.Path]::GetFullPath($RuntimeBase).TrimEnd('\', '/')
+    $active = [System.IO.Path]::GetFullPath((Join-Path $runtimeRoot (
+        ([string]$pointer.runtime_directory).Replace('/', '\')))).TrimEnd('\', '/')
+    if (-not $active.StartsWith(
+            $runtimeRoot + [System.IO.Path]::DirectorySeparatorChar,
+            [System.StringComparison]::OrdinalIgnoreCase)) {
+        throw 'resdb_active_pointer_escape: Active Runtime pointer escapes the Runtime root.'
+    }
+
+    return $active
+}
+
+function Remove-ResDBOwnedReleaseAttempt {
+    param(
+        [Parameter(Mandatory = $true)][string] $RuntimeRoot,
+        [Parameter(Mandatory = $true)][string] $RuntimeBase,
+        [Parameter(Mandatory = $true)][bool] $DidCreate
+    )
+
+    if (-not $DidCreate -or -not (Test-Path -LiteralPath $RuntimeRoot)) {
+        return
+    }
+
+    $base = [System.IO.Path]::GetFullPath($RuntimeBase).TrimEnd('\', '/')
+    $candidate = [System.IO.Path]::GetFullPath($RuntimeRoot).TrimEnd('\', '/')
+    $releasePrefix = $base + [System.IO.Path]::DirectorySeparatorChar + 'releases' +
+        [System.IO.Path]::DirectorySeparatorChar
+    if (-not $candidate.StartsWith($releasePrefix, [System.StringComparison]::OrdinalIgnoreCase)) {
+        throw 'resdb_release_cleanup_unowned: Attempt release is outside the immutable releases root.'
+    }
+
+    $relative = $candidate.Substring($releasePrefix.Length)
+    $segments = $relative -split '[\\/]'
+    if ($segments.Count -lt 2 -or [string]::IsNullOrWhiteSpace($segments[0])) {
+        throw 'resdb_release_cleanup_ambiguous: Attempt release has no owned release parent.'
+    }
+    $attemptParent = [System.IO.Path]::GetFullPath((Join-Path (Join-Path $base 'releases') $segments[0])).TrimEnd('\', '/')
+
+    Assert-ResDBNoReparsePoint -Path $base -Label 'Runtime base'
+    Assert-ResDBNoReparsePoint -Path (Join-Path $base 'releases') -Label 'Runtime releases root'
+    Assert-ResDBNoReparsePoint -Path (Split-Path -Parent $candidate) -Label 'Attempt release root'
+    Assert-ResDBNoReparsePoint -Path $candidate -Label 'Attempt Runtime release'
+    Assert-ResDBNoReparsePoint -Path $attemptParent -Label 'Attempt release parent'
+    $active = Get-ResDBActiveRuntimeRoot -RuntimeBase $base
+    if ($null -ne $active -and [string]::Equals(
+            $active,
+            $candidate,
+            [System.StringComparison]::OrdinalIgnoreCase)) {
+        throw 'resdb_release_cleanup_active: Attempt release is active and cannot be removed.'
+    }
+
+    Remove-Item -LiteralPath $candidate -Recurse -Force -ErrorAction Stop
+
+    $parent = [System.IO.Path]::GetFullPath((Split-Path -Parent $candidate)).TrimEnd('\', '/')
+    while (-not [string]::Equals($parent, $attemptParent, [System.StringComparison]::OrdinalIgnoreCase)) {
+        Assert-ResDBNoReparsePoint -Path $parent -Label 'Attempt release intermediate parent'
+        if (@(Get-ChildItem -LiteralPath $parent -Force -ErrorAction Stop).Count -ne 0) { return }
+        Remove-Item -LiteralPath $parent -Force -ErrorAction Stop
+        $parent = [System.IO.Path]::GetFullPath((Split-Path -Parent $parent)).TrimEnd('\', '/')
+    }
+    if (Test-Path -LiteralPath $attemptParent -PathType Container) {
+        Assert-ResDBNoReparsePoint -Path $attemptParent -Label 'Attempt release parent'
+        if (@(Get-ChildItem -LiteralPath $attemptParent -Force -ErrorAction Stop).Count -eq 0) {
+            Remove-Item -LiteralPath $attemptParent -Force -ErrorAction Stop
+        }
+    }
+}
+
 function Set-ResDBUnityProject {
     param([Parameter(Mandatory = $true)][string] $ProjectRoot)
 

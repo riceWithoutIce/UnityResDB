@@ -328,8 +328,13 @@ internal sealed record IndexWorkerPhaseTimingReceipt(
     public void Validate()
     {
         if (Schema != IndexJobPhaseTimingContract.WorkerSchema ||
-            !IndexWorkerProtocol.IsJobId(JobId) || RequestSchema != IndexWorkerRequest.ExpectedSchema ||
-            ResultSchema != IndexWorkerResult.ExpectedSchema ||
+            !IndexWorkerProtocol.IsJobId(JobId) ||
+            RequestSchema is not (IndexWorkerRequest.ExpectedSchema or
+                SourceEpochWorkerFastHandoff.ExpectedSchema or
+                SourceEpochWorkerFastHandoff.ScopedSchema) ||
+            ResultSchema is not (IndexWorkerResult.ExpectedSchema or
+                FastFullRebuildWorkerResult.ExpectedSchema or
+                FastFullRebuildWorkerResult.ScopedSchema) ||
             TerminalOutcome is not ("published" or "failed" or "cancelled"))
         {
             throw Invalid("Worker timing identity is invalid.");
@@ -416,11 +421,14 @@ internal sealed record IndexJobTimingReceipt(
             !Enum.IsDefined(parsedKind) || Origin is not ("external" or "internal") ||
             TerminalOutcome is not ("published" or "failed" or "cancelled" or "blocked") ||
             ResultSchema is not (FastFullRebuildWorkerResult.ExpectedSchema or
+                FastFullRebuildWorkerResult.ScopedSchema or
                 IndexWorkerResult.ExpectedSchema or
                 IndexLifecycleServiceTerminal.ExpectedSchema) ||
             (TerminalOutcome == "blocked" &&
-                (Command != SourceEpochWorkerFastHandoff.ExpectedCommandIdentity ||
-                 ResultSchema != FastFullRebuildWorkerResult.ExpectedSchema)) ||
+                (Command is not ("fast_full_rebuild_v1" or "full_rebuild_v1") ||
+                 ResultSchema != (Command == "full_rebuild_v1"
+                     ? FastFullRebuildWorkerResult.ScopedSchema
+                     : FastFullRebuildWorkerResult.ExpectedSchema))) ||
             LifecycleSchema != IndexLifecycleReceipt.ExpectedSchema)
         {
             throw Invalid("Service timing identity is invalid.");
@@ -444,8 +452,14 @@ internal sealed record IndexJobTimingReceipt(
         if (Origin == "external")
         {
             ExternalControlProtocol.RequireUuidV4(CommandId, "job_timing.command_id");
-            if (Command is not ("fast_full_rebuild_v1" or "full_index" or "incremental_index") ||
-                Authority != ExternalControlProtocol.CommandAuthority)
+            var commandMatchesJobKind = Command switch
+            {
+                "full_rebuild_v1" or "fast_full_rebuild_v1" or "full_index" =>
+                    parsedKind is IndexJobKind.FirstFull or IndexJobKind.ManualFull,
+                "incremental_index" => parsedKind == IndexJobKind.Incremental,
+                _ => false
+            };
+            if (!commandMatchesJobKind || Authority != ExternalControlProtocol.CommandAuthority)
             {
                 throw Invalid("External Service timing command identity is invalid.");
             }
@@ -534,6 +548,7 @@ internal sealed class IndexJobTimingStore
         WorkerPath = paths.WorkerPhaseTimingPath;
         ServicePath = paths.JobTimingPath;
         RequestPath = paths.RequestPath;
+        FastHandoffPath = new SourceEpochWorkerPaths(projectPaths, jobId).HandoffPath;
     }
 
     public string WorkerPath { get; }
@@ -541,6 +556,8 @@ internal sealed class IndexJobTimingStore
     public string ServicePath { get; }
 
     public string RequestPath { get; }
+
+    public string FastHandoffPath { get; }
 
     public ProjectServicePaths ProjectPaths => projectPaths;
 
@@ -792,6 +809,48 @@ internal static class IndexJobPhaseTimingDiagnostics
         }
     }
 
+    public static IndexWorkerPhaseTimingReceipt? TryCreateWorkerReceipt(
+        SourceEpochWorkerFastHandoff handoff,
+        FastFullRebuildWorkerResult result,
+        IndexJobTimingSnapshot? snapshot,
+        string handoffSha256,
+        string resultSha256)
+    {
+        try
+        {
+            if (snapshot == null || handoff.JobId != result.JobId ||
+                handoff.Generation != result.Generation)
+            {
+                return null;
+            }
+
+            var receipt = new IndexWorkerPhaseTimingReceipt(
+                IndexJobPhaseTimingContract.WorkerSchema,
+                handoff.JobId,
+                handoff.Schema,
+                handoffSha256,
+                handoff.WorkerLaunchId,
+                result.Schema,
+                resultSha256,
+                result.Outcome switch
+                {
+                    SourceEpochOutcome.Converged => "published",
+                    SourceEpochOutcome.Cancelled => "cancelled",
+                    _ => "failed"
+                },
+                result.Published ? result.Generation : "",
+                snapshot.ClockFrequencyHz,
+                snapshot.TotalDurationTicks,
+                snapshot.Phases);
+            receipt.Validate();
+            return receipt;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
     public static IndexWorkerTimingObservation ObserveWorkerTiming(
         IndexJobTimingStore store,
         IndexLifecycleReceipt lifecycle,
@@ -833,10 +892,30 @@ internal static class IndexJobPhaseTimingDiagnostics
                 IndexJobPhaseTimingContract.WorkerTimingIdentityMismatch);
         }
 
-        (IndexWorkerRequest Request, string Sha256) requestEvidence;
+        (string JobId, string LaunchId, string Schema, string Sha256) requestEvidence;
         try
         {
-            requestEvidence = store.ReadWorkerRequest();
+            if (receipt.RequestSchema is SourceEpochWorkerFastHandoff.ExpectedSchema or
+                SourceEpochWorkerFastHandoff.ScopedSchema)
+            {
+                var handoffEvidence = IndexWorkerProtocol.ReadFastHandoff(
+                    store.ProjectPaths,
+                    store.FastHandoffPath);
+                requestEvidence = (
+                    handoffEvidence.Handoff.JobId,
+                    handoffEvidence.Handoff.WorkerLaunchId,
+                    handoffEvidence.Handoff.Schema,
+                    handoffEvidence.Sha256);
+            }
+            else
+            {
+                var ordinaryEvidence = store.ReadWorkerRequest();
+                requestEvidence = (
+                    ordinaryEvidence.Request.JobId,
+                    ordinaryEvidence.Request.WorkerLaunchId,
+                    ordinaryEvidence.Request.Schema,
+                    ordinaryEvidence.Sha256);
+            }
         }
         catch
         {
@@ -844,9 +923,9 @@ internal static class IndexJobPhaseTimingDiagnostics
                 IndexJobPhaseTimingContract.WorkerTimingMalformed);
         }
 
-        if (requestEvidence.Request.JobId != lifecycle.JobId ||
-            requestEvidence.Request.WorkerLaunchId != lifecycle.WorkerLaunchId ||
-            requestEvidence.Request.Schema != receipt.RequestSchema ||
+        if (requestEvidence.JobId != lifecycle.JobId ||
+            requestEvidence.LaunchId != lifecycle.WorkerLaunchId ||
+            requestEvidence.Schema != receipt.RequestSchema ||
             requestEvidence.Sha256 != receipt.RequestSha256)
         {
             return IndexWorkerTimingObservation.Invalid(

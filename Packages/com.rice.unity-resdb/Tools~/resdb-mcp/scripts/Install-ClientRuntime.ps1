@@ -7,6 +7,7 @@ param(
 )
 
 . (Join-Path $PSScriptRoot 'Toolchain.Common.ps1')
+Assert-ResDBCompatibleHost
 if (-not [string]::IsNullOrWhiteSpace($ProjectRoot)) {
     Set-ResDBUnityProject -ProjectRoot $ProjectRoot
 }
@@ -175,11 +176,9 @@ $launcherPath = Join-Path $runtimeBase 'Start-UnityResDBMcp.ps1'
 Write-ResDBAtomicFile -Path $launcherPath -Bytes ([System.IO.File]::ReadAllBytes($launcherSource))
 
 if ($Activate) {
-    & (Join-Path $PSScriptRoot 'Verify-Distribution.ps1') `
-        -RuntimeRoot $RuntimeRoot -ProjectRoot $ProjectRoot
-    if ($LASTEXITCODE -ne 0) {
-        throw "Verify-Distribution.ps1 failed with exit code $LASTEXITCODE."
-    }
+    Invoke-ResDBIsolatedScript `
+        -ScriptPath (Join-Path $PSScriptRoot 'Verify-Distribution.ps1') `
+        -Arguments @('-RuntimeRoot', $RuntimeRoot, '-ProjectRoot', $ProjectRoot)
     $active = [ordered]@{
         active_runtime_schema_version = 1
         server_version = $serverVersion

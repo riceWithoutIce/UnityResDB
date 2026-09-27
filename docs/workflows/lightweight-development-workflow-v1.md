@@ -91,6 +91,15 @@ Evidence status: COMPLETE | WARNING | PARTIAL | DEFERRED
 - A fix recheck covers the original failure and its adjacent regression only; it does not restart a full review.
 - Full regression is allowed only for a release task or when the user explicitly authorizes it.
 
+## Repeated-repair design review
+
+- Routine compile corrections, fixture maintenance, and unrelated defects may use bounded in-scope repair attempts. Attempt count alone does not prove a design defect or authorize broader work.
+- Pause new repair dispatch when the same user flow or identity/state invariant produces related findings after two focused repairs, or immediately when a finding exposes a contradictory contract, inconsistent cross-component field meaning, or an acceptance fixture that bypasses the required user entry. Do not keep adding allowlist entries or special cases without resolving the governing invariant.
+- Coder and Verifier report the observed failures, affected boundaries, and existing evidence without expanding their roles. Verifier remains read-only and does not contact or interrupt Coder. The first-failure stop and immutable attempt history still apply.
+- Planner performs a bounded, read-only design review using existing evidence: restate the user goal and end-to-end entry, identify field ownership and valid identity/state combinations, locate the first broken boundary, and distinguish a local implementation omission from a contract or architecture problem. Do not rerun tests, inspect private resources, or start Unity as part of this review.
+- Present one consolidated decision to the user: continue a specifically bounded repair under the existing contract, revise the contract and task scope, or defer/accept the risk. No option is selected automatically. A material objective or compatibility change requires an explicit version/migration boundary and a new task; preserve prior Results and Verdicts unchanged.
+- After the user decides, resume only the authorized path. A local repair recheck covers the resolved finding and immediate regression; a redesigned contract receives its own frozen acceptance criteria before Coder resumes.
+
 ## Unity boundary
 
 - Coder and Verifier do not launch Unity, create a Unity project, or start Unity, BatchMode, or other Unity validation processes in the background.

@@ -207,7 +207,7 @@ internal sealed class IdentityOnlyAssetReader
         return expected switch
         {
             "code_target" => extensionClass == "code_target",
-            "opaque" => extensionClass != "code_target",
+            "opaque" or "yaml_candidate" => extensionClass != "code_target",
             _ => false
         };
     }

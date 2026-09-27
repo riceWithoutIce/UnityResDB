@@ -88,7 +88,10 @@ internal sealed record StagingDatabaseSnapshot(
     IReadOnlyList<StoredFileAttempt> Attempts,
     IReadOnlyList<StoredEvidence> Evidence,
     IReadOnlyList<StoredEdge> Edges,
-    IReadOnlyList<string> IntegrityResults);
+    IReadOnlyList<string> IntegrityResults)
+{
+    public string CoverageSchema { get; init; } = AggregatorDatabase.CoverageSchema;
+}
 
 internal sealed record PublishedDatabaseQuerySnapshot(
     string SchemaIdentity,
@@ -96,7 +99,10 @@ internal sealed record PublishedDatabaseQuerySnapshot(
     string CandidateStatus,
     long AssetCount,
     long EvidenceCount,
-    long EdgeCount);
+    long EdgeCount)
+{
+    public string CoverageSchema { get; init; } = AggregatorDatabase.CoverageSchema;
+}
 
 internal sealed record AssetContributionMutation(
     IReadOnlyList<string> RemovedGuids,
@@ -131,6 +137,10 @@ internal sealed class AggregatorDatabase : IDisposable
     public const string LegacySchemaIdentity = "external-fact-staging-v4";
     public const string FactSchema = "normalized-reference-v2";
     public const string CoverageSchema = "external-source-coverage-v1";
+    public const int ScopedSchemaVersion = 6;
+    public const string ScopedSchemaIdentity = "external-fact-staging-v6";
+    public const string ScopedCoverageSchema = "full_rebuild_coverage_v1";
+    public const string DeferredLargeYamlReason = "large_yaml_policy_disabled";
     public const string TempStoreMode = "file";
     public const int PageCacheKiB = 8192;
     public const long MemoryMapBytes = 0;
@@ -286,7 +296,13 @@ internal sealed class AggregatorDatabase : IDisposable
           ON reference_edges(target_guid, source_guid, relation);
         """;
 
+    private static readonly string ScopedSchemaSql = SchemaSql
+        .Replace("PRAGMA user_version = 5;", "PRAGMA user_version = 6;", StringComparison.Ordinal)
+        .Replace("external-fact-staging-v5", ScopedSchemaIdentity, StringComparison.Ordinal)
+        .Replace("external-source-coverage-v1", ScopedCoverageSchema, StringComparison.Ordinal);
+
     private readonly string databasePath;
+    private readonly string coverageSchema;
     private readonly SqliteConnection connection;
     private SqliteConnection? baselineConnection;
     private SqliteTransaction? ambientWriterTransaction;
@@ -298,9 +314,19 @@ internal sealed class AggregatorDatabase : IDisposable
 
     public AggregatorDatabase(
         string databasePath,
-        BaselineGenerationInput? baseline = null)
+        BaselineGenerationInput? baseline = null,
+        string coverageSchema = CoverageSchema)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(databasePath);
+        if (coverageSchema is not (CoverageSchema or ScopedCoverageSchema) ||
+            coverageSchema == ScopedCoverageSchema && baseline != null)
+        {
+            throw new AggregatorContractException(
+                "coverage_policy_invalid",
+                "Scoped Full Rebuild coverage requires a fresh full candidate.");
+        }
+
+        this.coverageSchema = coverageSchema;
         this.databasePath = Path.GetFullPath(databasePath);
         if (File.Exists(this.databasePath))
         {
@@ -332,7 +358,7 @@ internal sealed class AggregatorDatabase : IDisposable
             throw new InvalidOperationException("SQLite bounded-memory configuration was not applied.");
         }
 
-        ExecuteNonQuery(SchemaSql);
+        ExecuteNonQuery(coverageSchema == CoverageSchema ? SchemaSql : ScopedSchemaSql);
         using var command = connection.CreateCommand();
         command.CommandText = """
             INSERT INTO staging_metadata(
@@ -343,9 +369,10 @@ internal sealed class AggregatorDatabase : IDisposable
               1, $schema, $fact, $coverage, 'building',
               'pending', NULL, 0, 0);
             """;
-        command.Parameters.AddWithValue("$schema", SchemaIdentity);
+        command.Parameters.AddWithValue("$schema", coverageSchema == CoverageSchema
+            ? SchemaIdentity : ScopedSchemaIdentity);
         command.Parameters.AddWithValue("$fact", FactSchema);
-        command.Parameters.AddWithValue("$coverage", CoverageSchema);
+        command.Parameters.AddWithValue("$coverage", coverageSchema);
         RequireOne(command.ExecuteNonQuery(), "insert staging metadata");
         if (baseline != null)
         {
@@ -607,11 +634,11 @@ internal sealed class AggregatorDatabase : IDisposable
             var baselineSchema = RequireValidatedMetadata(
                 readerConnection,
                 allowLegacyV4: true);
-            if (baselineSchema.SchemaVersion == LegacySchemaVersion)
+            if (baselineSchema.SchemaVersion is LegacySchemaVersion or ScopedSchemaVersion)
             {
                 throw new AggregatorContractException(
                     "source_evidence_full_rebuild_required",
-                    "A v4 generation cannot be used as a v5 incremental baseline.");
+                    "This generation requires a fresh full candidate before changing coverage policy.");
             }
 
             using (var begin = readerConnection.CreateCommand())
@@ -959,7 +986,48 @@ internal sealed class AggregatorDatabase : IDisposable
     private void FinalizeCandidateState()
     {
         using var command = connection.CreateCommand();
-        command.CommandText = baselineAttached
+        command.CommandText = coverageSchema == ScopedCoverageSchema
+            ? """
+                UPDATE staging_metadata
+                SET candidate_status = CASE
+                      WHEN EXISTS (
+                        SELECT 1 FROM assets a
+                        WHERE a.validity <> 'valid' OR a.freshness <> 'candidate' OR
+                          (a.completeness <> 'complete' AND NOT (
+                            a.completeness = 'unknown' AND
+                            a.last_failure_code = 'large_yaml_policy_disabled' AND
+                            a.node_kind = 'opaque' AND
+                            a.outgoing_coverage IN ('opaque', 'meta_only') AND
+                            a.resource_class = 'yaml_candidate' AND
+                            (lower(a.source_path) GLOB '*.unity' OR
+                             lower(a.source_path) GLOB '*.prefab') AND
+                            a.source_length >= 268435456 AND
+                            EXISTS (
+                              SELECT 1 FROM file_attempts f
+                              WHERE f.source_guid = a.guid AND
+                                f.provider = 'unity_yaml_deferred_v1' AND
+                                f.registry_version = 'large_yaml_policy_v1' AND
+                                f.state = 'failed' AND
+                                f.failure_code = 'large_yaml_policy_disabled' AND
+                                f.provisional_fact_count = 0 AND
+                                f.committed_fact_count = 0)
+                          ))) OR EXISTS (
+                        SELECT 1 FROM file_attempts f
+                        WHERE f.state <> 'completed' AND NOT (
+                          f.provider = 'unity_yaml_deferred_v1' AND
+                          f.registry_version = 'large_yaml_policy_v1' AND
+                          f.state = 'failed' AND
+                          f.failure_code = 'large_yaml_policy_disabled' AND
+                          EXISTS (SELECT 1 FROM assets a WHERE a.guid = f.source_guid AND
+                            a.completeness = 'unknown' AND
+                            a.last_failure_code = 'large_yaml_policy_disabled')))
+                        THEN 'valid_degraded'
+                      ELSE 'valid_complete'
+                    END,
+                    removed_baseline_asset_count = 0
+                WHERE singleton = 1 AND state = 'building';
+                """
+            : baselineAttached
             ? """
                 UPDATE staging_metadata
                 SET candidate_status = CASE
@@ -1295,7 +1363,7 @@ internal sealed class AggregatorDatabase : IDisposable
             reader.GetString(0),
             reader.GetInt64(1),
             reader.GetInt64(2),
-            reader.GetInt64(3));
+            reader.GetInt64(3)) { CoverageSchema = schema.CoverageSchema };
         if (reader.Read() ||
             snapshot.CandidateStatus is not ("valid_complete" or "valid_degraded") ||
             snapshot.AssetCount < 0 || snapshot.EvidenceCount < 0 || snapshot.EdgeCount < 0)
@@ -1338,7 +1406,7 @@ internal sealed class AggregatorDatabase : IDisposable
         var assets = new List<StoredAssetState>();
         using (var command = connection.CreateCommand())
         {
-            command.CommandText = schema.SchemaVersion == SchemaVersion
+            command.CommandText = schema.SchemaVersion != LegacySchemaVersion
                 ? """
                     SELECT guid, source_path, meta_sha256, source_sha256,
                            source_evidence_kind, source_evidence_digest, source_length,
@@ -1357,7 +1425,7 @@ internal sealed class AggregatorDatabase : IDisposable
             using var reader = command.ExecuteReader();
             while (reader.Read())
             {
-                if (schema.SchemaVersion == SchemaVersion)
+                if (schema.SchemaVersion != LegacySchemaVersion)
                 {
                     assets.Add(new StoredAssetState(
                         reader.GetString(0),
@@ -1523,7 +1591,7 @@ internal sealed class AggregatorDatabase : IDisposable
             attempts,
             evidence,
             edges,
-            integrityResults);
+            integrityResults) { CoverageSchema = schema.CoverageSchema };
     }
 
     private void InsertProvisional(
@@ -1955,8 +2023,9 @@ internal sealed class AggregatorDatabase : IDisposable
         }
 
         var schemaIdentity = reader.GetString(0);
+        var coverageSchema = reader.GetString(2);
+        var candidateStatus = reader.GetString(4);
         if (!string.Equals(reader.GetString(1), FactSchema, StringComparison.Ordinal) ||
-            !string.Equals(reader.GetString(2), CoverageSchema, StringComparison.Ordinal) ||
             !string.Equals(reader.GetString(3), "validated", StringComparison.Ordinal) ||
             reader.GetString(4) is not ("valid_complete" or "valid_degraded") ||
             reader.Read())
@@ -1966,15 +2035,58 @@ internal sealed class AggregatorDatabase : IDisposable
         reader.Close();
 
         var current = schemaVersion == SchemaVersion &&
-            string.Equals(schemaIdentity, SchemaIdentity, StringComparison.Ordinal);
+            string.Equals(schemaIdentity, SchemaIdentity, StringComparison.Ordinal) &&
+            coverageSchema == CoverageSchema;
+        var scoped = schemaVersion == ScopedSchemaVersion &&
+            string.Equals(schemaIdentity, ScopedSchemaIdentity, StringComparison.Ordinal) &&
+            coverageSchema == ScopedCoverageSchema;
         var legacy = allowLegacyV4 && schemaVersion == LegacySchemaVersion &&
-            string.Equals(schemaIdentity, LegacySchemaIdentity, StringComparison.Ordinal);
-        if (!current && !legacy)
+            string.Equals(schemaIdentity, LegacySchemaIdentity, StringComparison.Ordinal) &&
+            coverageSchema == CoverageSchema;
+        if (!current && !scoped && !legacy)
         {
             throw new InvalidDataException("SQLite staging schema identity is unsupported.");
         }
 
-        if (current && ScalarLong(
+        if (scoped && candidateStatus == "valid_complete" &&
+            (ScalarLong(connection, """
+                SELECT count(*) FROM assets a
+                WHERE a.validity <> 'valid' OR a.freshness <> 'candidate' OR
+                  (a.completeness <> 'complete' AND NOT (
+                    a.completeness = 'unknown' AND
+                    a.last_failure_code = 'large_yaml_policy_disabled' AND
+                    a.node_kind = 'opaque' AND
+                    a.outgoing_coverage IN ('opaque', 'meta_only') AND
+                    a.resource_class = 'yaml_candidate' AND
+                    (lower(a.source_path) GLOB '*.unity' OR
+                     lower(a.source_path) GLOB '*.prefab') AND
+                    a.source_length >= 268435456 AND
+                    EXISTS (SELECT 1 FROM file_attempts f
+                      WHERE f.source_guid = a.guid AND
+                        f.provider = 'unity_yaml_deferred_v1' AND
+                        f.registry_version = 'large_yaml_policy_v1' AND
+                        f.state = 'failed' AND
+                        f.failure_code = 'large_yaml_policy_disabled' AND
+                        f.provisional_fact_count = 0 AND
+                        f.committed_fact_count = 0)));
+                """) != 0 ||
+             ScalarLong(connection, """
+                SELECT count(*) FROM file_attempts f
+                WHERE f.state <> 'completed' AND NOT (
+                  f.provider = 'unity_yaml_deferred_v1' AND
+                  f.registry_version = 'large_yaml_policy_v1' AND
+                  f.state = 'failed' AND
+                  f.failure_code = 'large_yaml_policy_disabled' AND
+                  EXISTS (SELECT 1 FROM assets a WHERE a.guid = f.source_guid AND
+                    a.completeness = 'unknown' AND
+                    a.last_failure_code = 'large_yaml_policy_disabled'));
+                """) != 0))
+        {
+            throw new InvalidDataException(
+                "Scoped complete coverage contains an unproven Provider or resource state.");
+        }
+
+        if ((current || scoped) && ScalarLong(
                 connection,
                 """
                 SELECT count(*) FROM assets
@@ -1988,7 +2100,7 @@ internal sealed class AggregatorDatabase : IDisposable
             throw new InvalidDataException("SQLite Source Evidence is invalid.");
         }
 
-        return new DatabaseSchemaDescriptor(schemaIdentity, schemaVersion);
+        return new DatabaseSchemaDescriptor(schemaIdentity, schemaVersion, coverageSchema);
     }
 
     private IReadOnlyList<string> RemoveConflictingAssetContributions(
@@ -2056,6 +2168,10 @@ internal sealed class AggregatorDatabase : IDisposable
         var schema = RequireValidatedMetadata(connection, allowLegacyV4: true);
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         AppendValue(hash, "staging_metadata");
+        if (schema.CoverageSchema == ScopedCoverageSchema)
+        {
+            AppendValue(hash, schema.CoverageSchema);
+        }
         AppendQuery(
             connection,
             hash,
@@ -2068,7 +2184,7 @@ internal sealed class AggregatorDatabase : IDisposable
         AppendQuery(
             connection,
             hash,
-            schema.SchemaVersion == SchemaVersion
+            schema.SchemaVersion != LegacySchemaVersion
                 ? """
                     SELECT guid, source_path, resource_class, node_kind, outgoing_coverage,
                            meta_sha256, source_sha256,
@@ -2143,7 +2259,8 @@ internal sealed class AggregatorDatabase : IDisposable
 
     private readonly record struct DatabaseSchemaDescriptor(
         string SchemaIdentity,
-        int SchemaVersion);
+        int SchemaVersion,
+        string CoverageSchema);
 
     private static void AppendQuery(
         SqliteConnection connection,

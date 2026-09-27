@@ -40,9 +40,16 @@ and never enter a production route.
 
 ## Dataset-snapshot and prefix-bound evidence preparation
 
-The capture-level settings and route artifacts are created only by the bounded
-materializer after separate authorization. It streams and validates the locked
-Dataset records once under pinned automatic settings. Identity-only records and
+New integrated Dataset captures produce settings and route artifacts during the
+same stable source/meta capture pass. The capture pins automatic settings before
+reading records, retains the complete source/meta locks and terminal identity
+checks, then checks effective settings again before publication. The supported
+`representative-prepare-manifest` entry remains the sole integrated capture
+producer. Existing published Datasets are not changed; the separately bounded
+materializer remains available for those Datasets under its own authorization.
+
+The route evidence uses `resdb-rebuild-projection-route-evidence-v1` in canonical
+Dataset order. Identity-only records and
 YAML records whose production route is deterministic from Provider capability
 and the effective activation threshold emit their canonical route binding from
 the accepted Dataset snapshot without resolving or opening a physical source or
@@ -50,14 +57,24 @@ meta file. That binding does not claim that the live project still has equal
 content; current-project freshness remains a separate admission concern.
 
 Only provider-capable YAML records at or above the effective threshold are
-prefix-dependent. For each such record, the materializer resolves the contained
-source, revalidates complete source and meta length and SHA-256, strong Windows
-identities and meta GUID, reads at most the existing 4096-byte prefix from the
-same locked source session, delegates admission to the production document-
-range/v4 owner, and performs terminal source, meta, and settings checks. Prefix
+prefix-dependent. For each such record, integrated capture retains at most the
+existing 4096-byte prefix during the complete stable source hash pass, verifies
+the meta GUID from that same stable meta read, delegates admission to the
+production document-range/v4 owner, and performs terminal identity and settings
+checks. Prefix
 bytes are part of the complete source stream and are not added again to the
 logical read budget. Raw prefixes, paths, GUIDs, digests, and file identities
 are not persisted in telemetry or planning output.
+
+An integrated capture publishes `integrated-route-binding.json` last. Its
+`resdb-integrated-dataset-route-binding-v1` document binds the terminal capture
+receipt, Dataset ID, Manifest and records digests, settings and route artifact
+digests, the pair commit digest, effective configuration/profile digests and
+mode. Consumers must validate the canonical marker, all members and exact
+record coverage together. A missing, partial, stale or conflicting marker is
+not an integrated Dataset/evidence pair. The final marker uses a flushed
+create-new temporary file and atomic rename. The capture never replaces an
+older Dataset or evidence member.
 
 Publication is a create-new three-file protocol. The canonical settings and
 route artifacts are written first from a unique owned staging directory, and

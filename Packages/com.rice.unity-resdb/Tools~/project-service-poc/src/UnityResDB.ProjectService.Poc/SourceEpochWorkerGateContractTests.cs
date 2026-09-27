@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json.Nodes;
 using Aggregator = Rice.UnityResDB.FactAggregator;
 using StableReader = Rice.UnityResDB.StableReader;
 
@@ -92,11 +93,15 @@ internal static class SourceEpochWorkerGateContractTests
         Require(fixture.Factory.CreateCount == 0, "Unknown handoff member reached Worker setup.");
         File.WriteAllBytes(fixture.WorkerPaths.HandoffPath, original);
 
-        var missingRequired = json.Replace(
-            ",\"require_complete_candidate\":true}",
-            "}",
-            StringComparison.Ordinal);
-        Require(missingRequired != json, "Required Fast handoff member was not found.");
+        var missingRequiredNode = JsonNode.Parse(json) as JsonObject ??
+            throw new InvalidOperationException("Fast handoff must be a JSON object.");
+        Require(missingRequiredNode.TryGetPropertyValue(
+                "require_complete_candidate", out var requiredValue) &&
+            requiredValue?.GetValue<bool>() == true,
+            "Required Fast handoff member was not found or changed value.");
+        Require(missingRequiredNode.Remove("require_complete_candidate"),
+            "Required Fast handoff member could not be removed.");
+        var missingRequired = missingRequiredNode.ToJsonString();
         File.WriteAllText(
             fixture.WorkerPaths.HandoffPath,
             missingRequired + "\n",
