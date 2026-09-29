@@ -9,6 +9,8 @@ These contracts freeze protocol and query behavior before later storage and MCP 
 ## Current source-index route
 
 - [External Source Reference Index v1 decision](external-source-reference-index-v1.md)
+- [Full Rebuild v1 contract (current implemented coverage semantics)](fast-full-rebuild-v1.md)
+- [Full Rebuild v2 meta-coverage contract (design, not activated)](fast-full-rebuild-v2.md)
 - [External Source Parser v1 contract](external-source-parser-v1.md)
 - [Large Unity YAML Budget v1 contract](large-unity-yaml-budget-v1.md)
 - [Unity YAML Document-Range Parallelism v1 rejected contract](unity-yaml-document-range-parallelism-v1.md)

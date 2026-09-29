@@ -465,6 +465,32 @@ internal static class Program
 
             if (args.Length != 0 && string.Equals(
                     args[0],
+                    "focused-representative-v1-advisory",
+                    StringComparison.Ordinal))
+            {
+                var focusedOptions = PocOptions.Parse(args[1..]);
+                var focusedPaths = new ProjectServicePaths(
+                    focusedOptions.ProjectRoot,
+                    focusedOptions.RunId);
+                focusedPaths.AssertOwned(focusedPaths.RunRoot);
+                Directory.CreateDirectory(focusedPaths.RunRoot);
+                var sourceSnapshotSha256 = Environment.GetEnvironmentVariable(
+                    "PROJECT_SERVICE_VALIDATION_SOURCE_SHA256") ?? string.Empty;
+                var fixtures = RepresentativeV1RebuildAdvisoryContractTests.RunFocused(
+                    focusedPaths,
+                    sourceSnapshotSha256);
+                Console.WriteLine(
+                    $"Focused representative v1 advisory fixtures: " +
+                    $"{fixtures.Count(value => value.Passed)}/{fixtures.Count}");
+                foreach (var fixture in fixtures.Where(value => !value.Passed))
+                {
+                    Console.Error.WriteLine($"{fixture.Name}: {fixture.Difference}");
+                }
+                return fixtures.All(value => value.Passed) ? 0 : 1;
+            }
+
+            if (args.Length != 0 && string.Equals(
+                    args[0],
                     "focused-rebuild-projection-input",
                     StringComparison.Ordinal))
             {

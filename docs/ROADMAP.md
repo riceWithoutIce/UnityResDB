@@ -728,6 +728,9 @@ TASK-020 的一次脱敏代表性 capture 共耗时 `3295.344s`，其中 `stable
   版本化的有界 prefix probe 降级，并必须显式标记 Evidence 类型。
 - 大型 Unity YAML 第一版继续复用现有 v4 独立策略，只补统一 route、容量与 telemetry；是否
   重构大型 YAML 数据路径由新 benchmark 决定，不作为 Fast 路线首个实现的前置条件。
+  当前 Full Rebuild v1 已进一步冻结为 `full_rebuild_coverage_v1`：大型 YAML
+  只保留身份并明确暂缓解析；其引用覆盖不被伪称完整。下文早期 v4 路由投影描述
+  是历史设计输入，不能替代现行 v1 覆盖合同。
 
 新 generation 统一使用 `source_evidence_kind`、`source_evidence_digest` 和
 `source_length`。YAML 使用 `content_sha256_v1`，identity-only/opaque 使用
@@ -750,7 +753,9 @@ TASK-020 的一次脱敏代表性 capture 共耗时 `3295.344s`，其中 `stable
 `1/2/4`，大型 YAML 只回归现有四 Parser 路线，并增加 mixed synthetic benchmark。允许只读
 现有 Dataset JSONL 生成脱敏的后缀与大小桶 histogram，但不得为投影重新打开 source。预测
 `<=600s` 才进入一次人工授权的真实 Full Rebuild；`>600s` 且 `<=750s` 继续优化最大卡点；`>750s`
-停止真实运行计划并返回架构优化。正确性合同始终是硬门，不因投影或速度放宽。
+停止真实运行计划并返回架构优化。这是旧严格投影合同；TASK-064 已另行实现
+明确不确定性的 v1 advisory 风险判断，未改变旧严格 Stage B 的历史语义。
+正确性合同始终是硬门，不因投影或速度放宽。
 
 当前路线按能力里程碑维护；TASK 编号只在任务卡实际创建时分配，不再为未来 backlog 预占编号。临时插入的
 修复或验证任务不得迫使已完成任务改号，也不得改变产品能力的依赖顺序。状态统一使用 `DONE`、`NEXT`、
@@ -769,28 +774,31 @@ TASK-020 的一次脱敏代表性 capture 共耗时 `3295.344s`，其中 `stable
 
 后续产品主线保持以下能力顺序：
 
-1. **Source Epoch Convergence**：`NEXT`。下一张实际任务卡使用 `TASK-027`；实现 Watcher-first、零正文
-   Inventory、按路径事件合并、最多三轮有界收敛与 quiet window，并对 overflow、漂移、取消和不收敛 fail closed。
-2. **Global Capacity Governor**：`PLANNED`。统一 `metadata_io`、`content_stream`、`parser` 与 `memory`
-   admission；不单独暴露 Worker/Parser 数量，普通 source-heavy lane 与大型 YAML session 第一版互斥。
-3. **Fast Full Rebuild Production Activation**：`NEXT`。TASK-031 已完成内部 generated integration，
-   但 TASK-051 证明 Project Control 的用户 Full Rebuild 仍启动 legacy `worker` / `IndexWorkerProcess`，
-   未进入 `FastFullRebuildCoordinator`。TASK-052 负责一次闭合 Unity producer、external control、Fast handoff、
-   production process entry、terminal convergence、progress projection、Runtime contents 与小型 Fixture 验收；
-   禁止静默回退 legacy Worker。
-4. **Rebuild Projection Gate**：`NEXT`。`TASK-032` 已完成 source-free synthetic matrix、报告与失败门禁，
-   但因没有脱敏 Dataset 输入，最终 disposition 仍为 `INCONCLUSIVE`。`TASK-033-dataset-projection-input`
-   的 Stage A 已完成；Stage B 受 `TASK-054-projection-route-settings-evidence` 阻塞。现有 Dataset
-   缺少采集时的 YAML prefix-admission evidence，不能仅靠当前前缀、时间戳或文件身份补齐生产 route 证明。
-   `TASK-055-integrated-dataset-route-evidence-capture` 已达到 `PASS_WITH_FOLLOW_UP`，其 P2 不阻塞主线。
-   当前进入 `TASK-056-representative-dataset-capture`：对已审阅代表性工程执行一次新的 Dataset capture，
-   在同一次稳定 source/meta 读取中生成完整内容锁和脱敏 route-admission receipt；旧 Dataset 不覆盖、不删除。
-   新 Dataset 仍需独立只读核验后，才恢复 TASK-033 Stage B；禁止直接启动 materialize 或 Full Rebuild。
-5. **Representative Full Rebuild**：`CONDITIONAL`。TASK-051 的 legacy-path 运行在约 32.7 分钟后由 User
-   取消，处理 `54,552 / 135,788` records，约 `29.7 records/s`，不能作为 Fast 路径验收。仅当 TASK-052
-   生产激活闭环通过、正确性门通过且新投影 `<=600s` 时，才由 User 单独授权下一次真实运行；
-   `>600s` 且 `<=750s` 返回最大卡点做 focused 优化，`>750s` 返回架构调整。
-6. **Productization And Release**：`PLANNED`。在代表性验收通过后收敛 Unity UI、高级配置、文档、
+1. **Source Epoch Convergence**：`DONE` 于当前生产主线。TASK-027 的 kernel、TASK-029 的生产路由
+   集成和后续 TASK-031/052 闭合共同承接此能力；TASK-028 的早期失败历史不被追溯改写。
+2. **Global Capacity Governor**：`DONE`，由 TASK-030 完成生产集成；用户界面仍不暴露
+   Worker/Parser 数量。
+3. **Full Rebuild v1 Production Activation**：`DONE` 于 Fixture 范围。TASK-052 激活用户入口，
+   TASK-059/060/062 完成 v1 覆盖、查询和计时闭环；TASK-063 的真实 Fixture 操作获得功能 `PASS`，
+   User 已接受其证据 `WARNING`。这不等于代表性工程 Runtime 或性能通过。
+4. **Representative Projection Admission**：`DEFERRED`。TASK-064 的 v1 source-free advisory
+   机制及生成夹具验收已完成，但未对私有 Dataset 执行，未取得代表性工程的实际投影结论。
+   TASK-033 Stage A 已通过；旧严格 Stage B 缺少同一 capture 的 route/settings evidence。
+   TASK-055 的集成捕获能力已验收，但 TASK-056 的唯一代表性 capture 在 3,600 秒
+   deadline 取消，未发布新 Dataset。旧严格 Stage B 保持原有 BLOCKED 语义。
+5. **Representative Full Rebuild v1 acceptance**：`DEFERRED`，TASK-064 已收束一次失败的有界尝试。
+   TASK-064 已完成 Stage A advisory 与受控 Runtime 发布、准入；User 在 Project Control
+   中只点击一次 `First Full Index`。该 external `full_rebuild_v1` 于约 131 秒后以
+   `source_epoch_route_failure` 失败，未发布 generation，未进入 query-ready。
+   这是正确性/覆盖路径的失败，不是完整重建耗时证据；`<=600s` 目标仍未验收，
+   TASK-064 不授权重跑。当前 Runtime 仍执行 `full_rebuild_coverage_v1`。
+6. **Full Rebuild v2 meta coverage**：`NEXT`，设计合同见
+   [Full Rebuild v2](contracts/fast-full-rebuild-v2.md)，尚未实现或激活。缺失 `.meta`
+   的资源在 GUID 关系索引中静默排除；仅可证明的冲突 `.meta` 允许诊断后跳过对应
+   资源；其余验证错误仍 fail closed。下一项实施应连续覆盖扫描、Source Epoch、
+   发布、查询完整性、Project Control 提示与冻结验证。通过后再分别授权 Runtime
+   部署和新的代表性运行；不从 TASK-064 自动延续操作授权。
+7. **Productization And Release**：`PLANNED`。在代表性验收通过后收敛 Unity UI、高级配置、文档、
    package 验证、一次完整回归和发布候选验收；约 `300s` 继续作为后续优化目标，不阻断首个 `<=600s` 版本。
 
 每个实现切片默认只运行直接相关的 focused synthetic 验收；组合 synthetic 只在 Integration Closure 执行，
@@ -801,8 +809,8 @@ TASK-020 的一次脱敏代表性 capture 共耗时 `3295.344s`，其中 `stable
 deadline 配置化、外部 SQLite 诊断工具兼容性、Stage A admission 耗时、独立的大型 YAML v4 后续优化，
 以及 extension policy/高级 UI。只有它们成为当前阶段的实际阻断，或由 User 明确提升优先级时，才创建任务卡并分配 TASK 编号。
 
-当前任务同步：`TASK-054` 保持 `BLOCKED`，`TASK-055` 已 PASS_WITH_FOLLOW_UP，`TASK-056` 负责一次新的
-代表性 Dataset capture。TASK-054 的旧 Dataset 已完成 source-free plan 和方案 1 可行性检查；
-15.40 GB 的候选 source 完整锁定读取预计超过现有 600s 硬停止线，因此未执行 materialize、Unity/MCP、
-Index 或 Full Rebuild。下一张任务卡应覆盖“集成 route evidence 的新 Dataset capture”这一完整开发闭环，
-不再把实现、验证和运行拆成互相依赖的碎片任务。
+当前任务同步：TASK-063 已由 User 接受为 Fixture 功能 `PASS` / 证据 `WARNING` 并关闭。
+TASK-056 保留 `PARTIAL` 的 60 分钟 deadline 结果，不重试、不采用部分 Dataset。
+TASK-033 旧严格 Stage B 与 TASK-054 旧 Dataset backfill 仍未解除。TASK-064 已收束为
+一次代表性 v1 `FAIL`，不得按原任务重跑；下一能力门是 v2 meta coverage 的完整实现与
+冻结验收。v2 合同落盘不改变当前 Runtime，也不授权新的真实资源运行或部署。

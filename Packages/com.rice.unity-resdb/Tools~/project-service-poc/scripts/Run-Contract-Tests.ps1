@@ -14,6 +14,7 @@ param(
         'focused-fast-production-progress-repair',
         'focused-fast-terminal-repair',
         'focused-coverage-timing-closure',
+        'focused-representative-v1-advisory',
         'focused-rebuild-projection-input',
         'focused-rebuild-projection-gate',
         'focused-rebuild-projection-execution',

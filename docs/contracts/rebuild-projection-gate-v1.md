@@ -7,6 +7,60 @@ source-free Dataset aggregates and generated calibration evidence. A projection
 disposition is evidence for a later user decision; it never starts or
 authorizes a rebuild by itself.
 
+## Full Rebuild v1 advisory boundary
+
+`resdb-representative-v1-rebuild-advisory-v1` is a parallel, advisory-only
+consumer for `full_rebuild_coverage_v1`. It does not replace or reinterpret the
+strict projection input, route-evidence, calibration, or report artifacts
+defined below. Historical consumers keep their existing v4 admission meaning.
+
+The v1 advisory validates an already published immutable Dataset through the
+same capture receipt, canonical Manifest, records digest, record ordering,
+coverage, Provider aggregate, and source-free JSONL checks. It never resolves
+or opens a project source or `.meta` file. Its route projection follows the
+enabled v1 Worker policy:
+
+- opaque and code records are `identity_only`;
+- ordinary Unity YAML is `ordinary_yaml`;
+- Unity Scene or Prefab YAML at or above the effective activation threshold is
+  `deferred_large_yaml`, with identity present and graph parsing explicitly
+  incomplete.
+
+The advisory does not request or infer `large_yaml_v4` prefix admission. It
+binds the capture receipt, Manifest, records, scope, settings, effective
+profile, tool source snapshot, calibration report, Provider mapping, and
+coverage policy. Its Dataset snapshot digest is an immutable-evidence binding,
+recomputed on every report read from the capture receipt, Manifest, records,
+and scope digests. It is not a claim that the current project still has equal
+content.
+
+The report contains only aggregate route/size counts and bytes, aggregate
+Provider and coverage totals, assumptions, uncertainty tokens, a conservative
+timing lower bound, an optional upper bound, and one risk band: `low`,
+`elevated`, `high`, or `unknown`. Missing calibration, unsupported route/size
+distribution, or arithmetic uncertainty yields `unknown`; no timing guarantee
+is fabricated. Even a numeric risk band remains `advisory_only` and never
+sets the strict `eligible_for_user_authorization` decision.
+
+Calibration may reuse a validated generated strict projection report only when
+its tool source snapshot, settings and effective-profile identities, immutable
+Dataset receipt/Manifest/records/scope binding, and mapped route/size/count
+distribution exactly match the advisory input. A missing or incompatible
+calibration produces `unknown` with no upper bound; it cannot produce a numeric
+risk band. For a compatible calibration, only exact route/size cells apply.
+Deferred-large-YAML may use identity work only when a matching identity size
+cell exists and remains explicitly marked as a proxy. Distribution staleness
+and absence of live content equality always remain disclosed. Actual Worker
+admission, Source Epoch convergence, drift checks, validation, atomic
+publication, query incompleteness, cancellation, and cleanup/fail-closed
+behavior remain authoritative and unchanged.
+
+The advisory report uses create-new durable publication beneath an owned
+Project Service report root and deletes its output on failure. It contains no
+resource path, GUID, per-record digest, raw Dataset record, machine identity,
+or user identity. Existing strict projection artifacts are never replaced or
+rewritten.
+
 ## Dataset input boundary
 
 `resdb-rebuild-projection-input-v2` has two explicit source kinds:
