@@ -36,7 +36,7 @@ Unity Project Control Window
   -> explicit initialization and first-full authority
 
 Project Service
-  -> Manifest/Reconcile and bounded Watcher hints
+  -> Manifest/Reconcile and Unity import-callback queue
   -> at most one external Index Worker
        -> Stable Reader
        -> one selected Parser engine
@@ -139,18 +139,24 @@ GUID 是文件级主身份，逻辑路径是可变属性。Provider 只产生临
 5. 完整校验 candidate、receipt、数据库与项目身份。
 6. 原子切换 active generation；旧读 session 继续固定在原 generation。
 
-安装 Package、修改 settings、调用 MCP、打开 Editor 或收到 Watcher hint 都不能替代
+安装 Package、修改 settings、调用 MCP、打开 Editor 或收到 Unity 导入回调都不能替代
 步骤 1-2 的显式权限门。
 
-### 4.2 自动维护
+### 4.2 自动维护（Full Rebuild v2 目标）
 
-- Project Service 启动时对离线区间做权威 reconcile。
-- Watcher 只提供有界提示；溢出、丢事件、目录变化、高事件率或不确定状态升级为更宽的
-  reconcile。
-- 变化在 quiet window 内合并；Worker 活跃时最多保留一个有界 tail，不并发启动第二个
-  Worker。
-- 修改、移动、GUID 替换、删除和恢复都以最终稳定身份为准。
-- 失败文件保留 last-known-good Facts 并显式标记 stale；`require_fresh` 快速失败。
+- Unity 负责资源发现、导入时机、`.meta`、GUID 和导入回调；ResDB 只消费
+  `AssetPostprocessor.OnPostprocessAllAssets` 产生的路径观察。
+- Full Rebuild v2 不运行操作系统文件系统 Watcher，不轮询源树，也不从“没有收到回调”推断
+  离线变化。Editor 未聚焦或关闭期间的外部变化，等待 Unity 重新聚焦或打开后的导入循环。
+- Full Rebuild 期间，已收到的回调进入有界更新队列；Full Rebuild 拥有索引执行权，发布
+  基线后再串行处理队列，不启动第二个 Worker 或多轮重建收敛。
+- 修改、移动、GUID 替换和删除由 Unity 回调提供路径线索，最终 GUID、关系和删除语义仍由
+  更新任务核对。
+- 已知的回调写入/队列失败才进入错误处理；没有回调本身不产生 stale 或 unknown 诊断。
+  用户怀疑遗漏时，显式手动 Full Rebuild 是 v2 恢复路径。
+
+当前已激活的 Full Rebuild v1 仍遵守其历史 Watcher、最终 Inventory 和有界收敛合同。
+本节描述 v2 未激活的产品目标，不改变现有 Runtime 行为。
 
 ### 4.3 恢复与停止
 
@@ -317,10 +323,11 @@ manual policy。fallback 仍需显式、版本化启用，默认
 退出条件：成功只发布完整且一致的 generation；任何 fatal failure 保留旧 active，
 不会残留不可归属的进程、lock、staging 或 partial Facts。
 
-### Phase 3：Project Service 与自动维护
+### Phase 3：Project Service 与回调驱动维护（v2 目标）
 
-- 建立显式 bootstrap、单 Service/Worker 所有权、bounded Watcher 和 Manifest/Reconcile。
-- 完成 startup offline reconcile、tail coalescing、draining、idle stop 和恢复。
+- 建立显式 bootstrap、单 Service/Worker 所有权、Unity import-callback queue 和 Manifest/Reconcile。
+- 完成回调队列的 tail coalescing、draining、idle stop 和恢复；不以操作系统 Watcher
+  或离线源树扫描替代 Unity 导入。
 - 统一 Query Manager、项目本地 IPC 与多个轻量 stdio bridge。
 
 退出条件：首次构建权限不能被后台路径绕过；自动维护最终收敛；并发客户端不增加重型
@@ -351,7 +358,7 @@ manual policy。fallback 仍需显式、版本化启用，默认
   是否增加一次调用、只读、fail-closed 的批量 admission receipt；该工具不得枚举或读取资源树，
   也不得成为当前 Stage 4A、Dataset capture 或完整运行的前置阻断开发项。
 - 按预先锁定的 cold/warm、内存、CPU、磁盘、超时、取消、查询和 Editor 共存矩阵执行。
-- 分开验证首次完整索引、启动 reconcile、Watcher 自动维护、Service/Worker 恢复和查询
+- 分开验证首次完整索引、重新聚焦/重开后的 Unity 导入回调维护、Service/Worker 恢复和查询
   连续性。
 - 记录大型场景或其他文件级异常为产品覆盖边界，不修改消费者资源来追求指标。
 - 未完成、超时或人工停止的运行只能记为 `INCOMPLETE`/`DEFERRED`；不得根据中途百分比线性外推完整耗时，也不得把部分结果写成性能通过。
@@ -423,7 +430,8 @@ headroom；通过后不能为一次失败提高上限、删除样本或隐式缩
 - 单文件或全阶段内存、CPU、磁盘、时间、取消或共存预算失败，且没有足够 headroom。
 - 失败或恢复路径可能发布 partial Facts、删除旧 active、清理非本组件生成物或错误报告
   `fresh`。
-- Watcher 丢事件、溢出或频繁变化后无法通过 authoritative reconcile 收敛。
+- Unity 回调观察队列写入失败、证据损坏，或已收到的更新无法通过 authoritative reconcile
+  收敛。ResDB 不以操作系统 Watcher 兜底。
 - MCP 必须写数据库、扫描原始资源、调用或等待 Unity，或触发 build/reconcile。
 - managed Parser 失败后自动切换第二 Parser，而没有独立评估、版本和全量回归。
 - consumer-specific limits、coverage 或 degraded profile 被提交为通用默认值。
@@ -703,6 +711,11 @@ TASK-021 的规范合同已冻结于
 Fast/Forensic 边界、Evidence、Source Epoch、容量、迁移和投影门禁；实现与真实运行仍按
 后续任务和单独授权推进。
 
+现行 Fixture Runtime 已激活 v1；后继
+[Full Rebuild v2](contracts/fast-full-rebuild-v2.md) 统一承接 Unity 导入回调和
+`.meta` 覆盖的新语义，仍未激活。以下历史 v1 设计与验收数字保持原口径；
+v2 的执行范围以自身合同及 TASK-066、TASK-065 的当前任务定义为准。
+
 TASK-020 的一次脱敏代表性 capture 共耗时 `3295.344s`，其中 `stable_capture` 为
 `3009.985s`（`91.34%`）。receipt 记录读取 `72.581 GiB`，平均吞吐
 `22.554 MiB/s`；opaque source 约 `41.961 GiB`，占 source bytes 的 `58.66%`。
@@ -741,9 +754,11 @@ TASK-020 的一次脱敏代表性 capture 共耗时 `3295.344s`，其中 `stable
 正确性与并发边界保持不降级：
 
 - Facts 先写入 provisional staging，只有 source/meta 最终验证通过后才允许事务提升。
-- Watcher 必须早于初始轻量 Inventory 启动；构建期间按路径合并事件，最多执行 3 个有界
-  收敛轮次并等待 quiet window。Watcher overflow、source drift 或无法收敛均 fail closed。
-- 最终轻量 Inventory 只比较路径与紧凑强身份，不重新完整读取 opaque/code source。
+- v2 Unity import-callback queue 必须早于唯一初始轻量 Inventory 接入；Manifest/candidate
+  复用该 Inventory，构建期间已收到的事件持久排队，发布后串行更新。每个源的稳定性
+  失败仍 fail closed，未收到回调不被 ResDB 解释为源状态。
+- v1 历史最终轻量 Inventory 只比较路径与紧凑强身份，不重新完整读取 opaque/code
+  source；v2 不执行该最终 Inventory。
 - 引入 Worker 进程级 Global Capacity Governor，统一管理 `metadata_io`、`content_stream`、
   `parser` 与 `memory`。普通 source-heavy lane 与大型 YAML session 第一版互斥。
 - 保留单 SQLite Writer、有界 FactBatch/backpressure、单 Worker publication ownership；不向
@@ -755,6 +770,8 @@ TASK-020 的一次脱敏代表性 capture 共耗时 `3295.344s`，其中 `stable
 `<=600s` 才进入一次人工授权的真实 Full Rebuild；`>600s` 且 `<=750s` 继续优化最大卡点；`>750s`
 停止真实运行计划并返回架构优化。这是旧严格投影合同；TASK-064 已另行实现
 明确不确定性的 v1 advisory 风险判断，未改变旧严格 Stage B 的历史语义。
+v2 的真实运行准入改由 User 基于正确性、资源余量、可观测性、取消和停止边界作有依据
+的风险判断；`<=600s` 仍是完成后实测的产品目标，不是预测数值硬门槛。
 正确性合同始终是硬门，不因投影或速度放宽。
 
 当前路线按能力里程碑维护；TASK 编号只在任务卡实际创建时分配，不再为未来 backlog 预占编号。临时插入的
@@ -792,12 +809,14 @@ TASK-020 的一次脱敏代表性 capture 共耗时 `3295.344s`，其中 `stable
    `source_epoch_route_failure` 失败，未发布 generation，未进入 query-ready。
    这是正确性/覆盖路径的失败，不是完整重建耗时证据；`<=600s` 目标仍未验收，
    TASK-064 不授权重跑。当前 Runtime 仍执行 `full_rebuild_coverage_v1`。
-6. **Full Rebuild v2 meta coverage**：`NEXT`，设计合同见
-   [Full Rebuild v2](contracts/fast-full-rebuild-v2.md)，尚未实现或激活。缺失 `.meta`
-   的资源在 GUID 关系索引中静默排除；仅可证明的冲突 `.meta` 允许诊断后跳过对应
-   资源；其余验证错误仍 fail closed。下一项实施应连续覆盖扫描、Source Epoch、
-   发布、查询完整性、Project Control 提示与冻结验证。通过后再分别授权 Runtime
-   部署和新的代表性运行；不从 TASK-064 自动延续操作授权。
+6. **Full Rebuild v2 Unity import and meta coverage**：`NEXT`，设计合同见
+   [Full Rebuild v2](contracts/fast-full-rebuild-v2.md)，尚未完成或激活。TASK-066
+   的回调队列/单次 Inventory 尝试为 `PARTIAL`，无稳定实现快照；TASK-065 的
+   `.meta` 覆盖已有未提交源码，最后一次 focused 结果 `6/7`，尚无 Verifier
+   准入。先闭合 TASK-066 的跨进程持久队列与 v2 Inventory 边界，再将 TASK-065
+   的缺失/冲突 `.meta`、发布、增量、查询完整性与 Project Control 提示接入同一
+   v2 合同并做冻结验证。v1 历史行为及已发布 generation 保持兼容。通过后再分别
+   授权 Runtime 部署和新的代表性运行；TASK-064 的操作授权不自动延续。
 7. **Productization And Release**：`PLANNED`。在代表性验收通过后收敛 Unity UI、高级配置、文档、
    package 验证、一次完整回归和发布候选验收；约 `300s` 继续作为后续优化目标，不阻断首个 `<=600s` 版本。
 
@@ -812,5 +831,6 @@ deadline 配置化、外部 SQLite 诊断工具兼容性、Stage A admission 耗
 当前任务同步：TASK-063 已由 User 接受为 Fixture 功能 `PASS` / 证据 `WARNING` 并关闭。
 TASK-056 保留 `PARTIAL` 的 60 分钟 deadline 结果，不重试、不采用部分 Dataset。
 TASK-033 旧严格 Stage B 与 TASK-054 旧 Dataset backfill 仍未解除。TASK-064 已收束为
-一次代表性 v1 `FAIL`，不得按原任务重跑；下一能力门是 v2 meta coverage 的完整实现与
-冻结验收。v2 合同落盘不改变当前 Runtime，也不授权新的真实资源运行或部署。
+一次代表性 v1 `FAIL`，不得按原任务重跑；下一能力门是 TASK-066 回调/Inventory
+边界和 TASK-065 meta 覆盖的完整 v2 集成与冻结验收。v2 合同落盘不改变当前
+Runtime，也不授权新的真实资源运行或部署。
