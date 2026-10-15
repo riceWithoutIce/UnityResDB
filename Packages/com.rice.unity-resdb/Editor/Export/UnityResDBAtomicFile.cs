@@ -280,11 +280,20 @@ namespace RiceWithoutIce.UnityResDB.Editor
         private static void RequireNotReparsePoint(string path, string description)
         {
             var fileSystemPath = GetFileSystemPath(path);
-            if ((Directory.Exists(fileSystemPath) || File.Exists(fileSystemPath)) &&
-                (File.GetAttributes(fileSystemPath) & FileAttributes.ReparsePoint) != 0)
+            try
             {
-                throw new InvalidDataException(
-                    (description ?? "path") + " crosses a symbolic link or junction: " + path);
+                if ((Directory.Exists(fileSystemPath) || File.Exists(fileSystemPath)) &&
+                    (File.GetAttributes(fileSystemPath) & FileAttributes.ReparsePoint) != 0)
+                {
+                    throw new InvalidDataException(
+                        (description ?? "path") + " crosses a symbolic link or junction: " + path);
+                }
+            }
+            catch (FileNotFoundException)
+            {
+            }
+            catch (DirectoryNotFoundException)
+            {
             }
         }
 

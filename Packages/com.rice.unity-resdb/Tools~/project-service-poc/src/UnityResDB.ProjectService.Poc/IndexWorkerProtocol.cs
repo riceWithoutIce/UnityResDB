@@ -360,6 +360,9 @@ internal sealed record IndexWorkerRequest(
     bool RequireCompleteCandidate)
 {
     public const string ExpectedSchema = "resdb-index-worker-request-v3";
+    public const string MemorySchema = "resdb-index-worker-request-v4";
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public WorkerMemoryBudget? MemoryBudget { get; init; }
 
     // The service creates this once at the launch boundary and the Worker echoes it
     // in every durable status record.
@@ -368,10 +371,10 @@ internal sealed record IndexWorkerRequest(
     [JsonIgnore]
     public IndexWorkerLimits Limits => ExecutionProfile.Limits;
 
-    public void Validate(ProjectServicePaths paths)
+    public void Validate(ProjectServicePaths paths, bool routeOnly = false)
     {
         ArgumentNullException.ThrowIfNull(paths);
-        if (Schema != ExpectedSchema || !IndexWorkerProtocol.IsJobId(JobId))
+        if ((Schema != ExpectedSchema && Schema != MemorySchema) || !IndexWorkerProtocol.IsJobId(JobId))
         {
             throw new ProjectServiceContractException(
                 "index_worker_request_identity_invalid",
@@ -391,6 +394,12 @@ internal sealed record IndexWorkerRequest(
         ArgumentNullException.ThrowIfNull(ExecutionProfile);
         AttemptSettings.Validate();
         ExecutionProfile.Validate();
+        if (!routeOnly && (ExecutionProfile.MemoryPolicy != null) != (MemoryBudget != null))
+            throw WorkerMemoryPolicy.Invalid("Request policy/budget presence differs.");
+        if (!routeOnly && (Schema == MemorySchema) != (MemoryBudget != null))
+            throw WorkerMemoryPolicy.Invalid("Request schema/budget presence differs.");
+        MemoryBudget?.Validate(ExecutionProfile, JobId, WorkerLaunchId, Generation,
+            ManifestReceipt.PlanHash);
         if (paths.IsProduction)
         {
             ProductionExecutionProfileRegistry.Package.RequireRegistered(ExecutionProfile);
@@ -567,11 +576,14 @@ internal sealed record IndexWorkerResult(
     IndexWorkerPerformanceMetrics Performance)
 {
     public const string ExpectedSchema = "resdb-index-worker-result-v3";
+    public const string MemorySchema = "resdb-index-worker-result-v4";
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public WorkerMemorySummary? MemorySummary { get; init; }
     public const string PreviousSchema = "resdb-index-worker-result-v2";
 
     public void Validate()
     {
-        if (Schema != ExpectedSchema || !IndexWorkerProtocol.IsJobId(JobId) ||
+        if ((Schema != ExpectedSchema && Schema != MemorySchema) || !IndexWorkerProtocol.IsJobId(JobId) ||
             Published != (State == IndexWorkerTerminalState.Published) ||
             (Published && (FailureCode != null || ActiveGenerationAfter != Generation)) ||
             (!Published && string.IsNullOrWhiteSpace(FailureCode)) ||
@@ -602,6 +614,12 @@ internal sealed record IndexWorkerResult(
         }
 
         DocumentRangeV4.Validate();
+        MemorySummary?.Validate();
+        MemorySummary?.ValidateTerminalReason(FailureCode);
+        if ((Schema == MemorySchema) != (MemorySummary != null) ||
+            MemorySummary != null && (MemorySummary.Budget.JobId != JobId ||
+                MemorySummary.Budget.Generation != Generation))
+            throw WorkerMemoryPolicy.Invalid("Worker result memory identity differs.");
         Performance.Validate();
         if (Performance.OrdinaryProviderAttemptCount > ProviderAttemptCount)
         {

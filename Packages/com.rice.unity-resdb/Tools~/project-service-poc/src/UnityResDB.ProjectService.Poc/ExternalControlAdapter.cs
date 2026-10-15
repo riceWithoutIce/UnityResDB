@@ -1,6 +1,9 @@
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Security.Cryptography;
+using System.Text.Json;
 using Aggregator = Rice.UnityResDB.FactAggregator;
+using RiceWithoutIce.UnityResDB.Editor;
 
 namespace Rice.UnityResDB.ProjectService;
 
@@ -8,14 +11,17 @@ internal sealed class ExternalControlStore
 {
     private readonly ProjectServicePaths projectPaths;
     private readonly IExternalControlAtomicReplace atomicReplace;
+    private readonly Action<ExternalCommandRetirementPoint>? retirementFaultInjector;
 
     public ExternalControlStore(
         ProjectServicePaths projectPaths,
         string? controlRootOverride = null,
-        IExternalControlAtomicReplace? atomicReplace = null)
+        IExternalControlAtomicReplace? atomicReplace = null,
+        Action<ExternalCommandRetirementPoint>? retirementFaultInjector = null)
     {
         this.projectPaths = projectPaths ?? throw new ArgumentNullException(nameof(projectPaths));
         this.atomicReplace = atomicReplace ?? SystemExternalControlAtomicReplace.Instance;
+        this.retirementFaultInjector = retirementFaultInjector;
         Paths = new ExternalControlPaths(projectPaths, controlRootOverride);
     }
 
@@ -32,6 +38,13 @@ internal sealed class ExternalControlStore
             Paths.ConfigurationPath,
             "external project configuration",
             value => value.Validate(projectPaths.ProjectRoot));
+    }
+
+    public ExternalProjectConfiguration ReadFormalConfiguration()
+    {
+        var configuration = ReadConfiguration();
+        configuration.ValidateFormalAdmission(projectPaths.ProjectRoot);
+        return configuration;
     }
 
     public ExternalEditorSession? ReadEditorSession(
@@ -118,6 +131,16 @@ internal sealed class ExternalControlStore
         return ReadCommand(slot, claimPath, "external command claim", configuration);
     }
 
+    public ExternalEditorCommand? ReadClaimForTerminalRecovery(
+        ExternalCommandSlot slot,
+        ExternalProjectConfiguration configuration)
+    {
+        var claimPath = Paths.GetClaimPath(slot);
+        return File.Exists(claimPath)
+            ? ReadCommand(slot, claimPath, "external command claim", configuration)
+            : null;
+    }
+
     public void CompleteClaim(
         ExternalEditorCommand command,
         ExternalProjectConfiguration configuration,
@@ -142,7 +165,8 @@ internal sealed class ExternalControlStore
         string disposition,
         DateTimeOffset completedUtc,
         string errorCode = "",
-        string errorMessage = "")
+        string errorMessage = "",
+        bool allowKnownPriorAckRetirement = false)
     {
         ArgumentNullException.ThrowIfNull(command);
         command.Validate(configuration);
@@ -179,6 +203,10 @@ internal sealed class ExternalControlStore
             configuration.PackageVersion,
             configuration.ProjectId);
         ack.Validate(configuration);
+        if (allowKnownPriorAckRetirement)
+        {
+            RetireAttributablePriorAck(command.Slot, configuration);
+        }
         var existingAck = ReadAck(command.Slot, configuration);
         if (existingAck != null && existingAck.CommandId == command.CommandId)
         {
@@ -200,6 +228,166 @@ internal sealed class ExternalControlStore
             atomicReplace);
         return ack;
     }
+
+    public string? RetireAttributablePriorAck(
+        ExternalCommandSlot slot,
+        ExternalProjectConfiguration configuration)
+    {
+        ArgumentNullException.ThrowIfNull(configuration);
+        var path = Paths.GetAckPath(slot);
+        if (!File.Exists(path))
+        {
+            return null;
+        }
+        var ack = ExternalControlProtocol.ReadCanonical<ExternalCommandAck>(
+            Paths,
+            path,
+            "external command acknowledgement",
+            value => value.ValidateContract());
+        if (ack.Slot != slot)
+        {
+            throw new ProjectServiceContractException(
+                "external_ack_slot_mismatch",
+                "External command acknowledgement is stored in the wrong fixed slot.");
+        }
+        var target = ToCommandIdentity(configuration);
+        var knownPrior = ReadKnownPriorBindings(configuration)
+            .Select(ToCommandIdentity)
+            .ToArray();
+        var ownership = UnityResDBCommandSlotOwnershipPolicy.Classify(
+            ToCommandIdentity(ack),
+            target,
+            knownPrior);
+        if (ownership == UnityResDBCommandSlotOwnership.Target)
+        {
+            return null;
+        }
+        if (ownership == UnityResDBCommandSlotOwnership.Unknown)
+        {
+            throw new ProjectServiceContractException(
+                "external_command_ack_ownership_unknown",
+                "External command acknowledgement has unknown or foreign project ownership.");
+        }
+
+        var bytes = File.ReadAllBytes(Paths.RequireOwned(
+            path,
+            "external command acknowledgement"));
+        if (!bytes.AsSpan().SequenceEqual(ack.ToCanonicalBytes()))
+        {
+            throw new ProjectServiceContractException(
+                "external_control_noncanonical",
+                "External command acknowledgement changed during retirement admission.");
+        }
+        var diagnosticRoot = Paths.RequireOwned(
+            Path.Combine(Paths.CommandHistoryRoot, slot.ToString().ToLowerInvariant()),
+            "external command acknowledgement retirement diagnostic root");
+        Directory.CreateDirectory(diagnosticRoot);
+        var digest = Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
+        var diagnostic = new UnityResDBCommandAckRetirementDiagnostic(
+            digest,
+            ack.CommandId,
+            ack.ConfigHash,
+            ack.Disposition,
+            ack.InstanceId,
+            ack.PackageVersion,
+            ack.ProjectId,
+            slot switch
+            {
+                ExternalCommandSlot.Index => "index",
+                ExternalCommandSlot.RunControl => "run_control",
+                ExternalCommandSlot.Cancel => "cancel",
+                _ => throw new ArgumentOutOfRangeException(nameof(slot))
+            });
+        var diagnosticBytes = diagnostic.ToCanonicalBytes();
+        var diagnosticPath = Paths.RequireOwned(
+            Path.Combine(diagnosticRoot, digest + ".retired.json"),
+            "external command acknowledgement retirement diagnostic");
+        if (File.Exists(diagnosticPath))
+        {
+            if (!File.ReadAllBytes(diagnosticPath).AsSpan().SequenceEqual(diagnosticBytes))
+            {
+                throw new ProjectServiceContractException(
+                    "external_command_ack_retirement_diagnostic_drift",
+                    "External command acknowledgement retirement diagnostic differs from the live record.");
+            }
+        }
+        else
+        {
+            using var stream = new FileStream(
+                diagnosticPath,
+                FileMode.CreateNew,
+                FileAccess.Write,
+                FileShare.Read,
+                4096,
+                FileOptions.WriteThrough);
+            stream.Write(diagnosticBytes);
+            stream.Flush(flushToDisk: true);
+        }
+        if (!File.ReadAllBytes(path).AsSpan().SequenceEqual(bytes))
+        {
+            throw new ProjectServiceContractException(
+                "external_command_ack_drift",
+                "External command acknowledgement changed before retirement.");
+        }
+        File.Delete(path);
+        retirementFaultInjector?.Invoke(ExternalCommandRetirementPoint.AfterPriorAckDiscarded);
+        return diagnostic.Description;
+    }
+
+    private IReadOnlyList<ExternalProjectConfiguration> ReadKnownPriorBindings(
+        ExternalProjectConfiguration target)
+    {
+        if (!Directory.Exists(Paths.BindingHistoryRoot))
+        {
+            return Array.Empty<ExternalProjectConfiguration>();
+        }
+        var result = new List<ExternalProjectConfiguration>();
+        foreach (var path in Directory.EnumerateFileSystemEntries(Paths.BindingHistoryRoot))
+        {
+            Paths.RequireOwned(path, "project binding history record");
+            if (Directory.Exists(path) ||
+                !path.EndsWith(".project.json", StringComparison.Ordinal))
+            {
+                throw new ProjectServiceContractException(
+                    "external_binding_history_invalid",
+                    "Project binding history contains an unknown entry.");
+            }
+            var configuration = ExternalControlProtocol.ReadCanonical<ExternalProjectConfiguration>(
+                Paths,
+                path,
+                "project binding history record",
+                value => value.Validate(projectPaths.ProjectRoot));
+            if (Path.GetFileName(path) !=
+                    Convert.ToHexString(SHA256.HashData(configuration.ToCanonicalBytes()))
+                        .ToLowerInvariant() + ".project.json")
+            {
+                throw new ProjectServiceContractException(
+                    "external_binding_history_invalid",
+                    "Project binding history record name does not match its digest.");
+            }
+            if (configuration.ProjectId != target.ProjectId ||
+                configuration.InstanceId != target.InstanceId ||
+                configuration.ConfigurationHash != target.ConfigurationHash)
+            {
+                result.Add(configuration);
+            }
+        }
+        return result;
+    }
+
+    private static UnityResDBCommandSlotIdentity ToCommandIdentity(
+        ExternalProjectConfiguration configuration) => new(
+            configuration.ProjectId,
+            configuration.InstanceId,
+            configuration.ConfigurationHash,
+            configuration.PackageVersion);
+
+    private static UnityResDBCommandSlotIdentity ToCommandIdentity(
+        ExternalCommandAck ack) => new(
+            ack.ProjectId,
+            ack.InstanceId,
+            ack.ConfigHash,
+            ack.PackageVersion);
 
     public void RetireClaim(
         ExternalEditorCommand command,
@@ -239,6 +427,7 @@ internal sealed class ExternalControlStore
                 "The durable acknowledgement changed before claim retirement.");
         }
 
+        retirementFaultInjector?.Invoke(ExternalCommandRetirementPoint.BeforeClaimRetired);
         DeleteClaim(claimPath);
     }
 
@@ -281,6 +470,34 @@ internal sealed class ExternalControlStore
             atomicReplace);
     }
 
+    public void WriteStatus(
+        ExternalServiceStatusV2 status,
+        ExternalProjectConfiguration configuration)
+    {
+        ArgumentNullException.ThrowIfNull(status);
+        status.Validate(configuration);
+        ExternalControlProtocol.WriteCanonical(
+            Paths,
+            Paths.ServiceStatusPath,
+            status,
+            replace: true,
+            atomicReplace);
+    }
+
+    public void WriteStatus(
+        ExternalServiceStatusV3 status,
+        ExternalProjectConfiguration configuration)
+    {
+        ArgumentNullException.ThrowIfNull(status);
+        status.Validate(configuration);
+        ExternalControlProtocol.WriteCanonical(
+            Paths,
+            Paths.ServiceStatusPath,
+            status,
+            replace: true,
+            atomicReplace);
+    }
+
     public ExternalServiceStatus? ReadStatus(
         ExternalProjectConfiguration configuration)
     {
@@ -293,6 +510,77 @@ internal sealed class ExternalControlStore
             Paths,
             Paths.ServiceStatusPath,
             "external Project Service status",
+            value => value.Validate(configuration));
+    }
+
+    public ExternalServiceStatusV2? ReadStatusV2(
+        ExternalProjectConfiguration configuration)
+    {
+        if (!File.Exists(Paths.ServiceStatusPath))
+        {
+            return null;
+        }
+
+        using (var document = JsonDocument.Parse(File.ReadAllBytes(Paths.ServiceStatusPath)))
+        {
+            if (document.RootElement.GetProperty("status_schema").GetString() ==
+                ExternalControlProtocol.StatusSchemaV3)
+            {
+                var v3 = ReadStatusV3(configuration) ??
+                    throw new InvalidDataException("External Project Service v3 status is missing.");
+                var projected = new ExternalServiceStatusV2(
+                    v3.ActiveGeneration,
+                    v3.AssetCount,
+                    v3.ConfigHash,
+                    v3.ConflictedMetaPaths,
+                    v3.ConflictedMetaPathsTruncated,
+                    v3.ConflictedMetaSkippedCount,
+                    v3.CoveragePolicy,
+                    v3.CpuMs,
+                    v3.DatabaseBytes,
+                    v3.Dirty,
+                    v3.EdgeCount,
+                    v3.ElapsedMs,
+                    v3.FirstFullComplete,
+                    v3.InstanceId,
+                    v3.LastError,
+                    v3.PackageVersion,
+                    v3.Paused,
+                    v3.ProcessedRecords,
+                    v3.ProjectId,
+                    v3.ServiceState,
+                    ExternalControlProtocol.StatusSchemaV2,
+                    v3.TotalRecords,
+                    v3.UnityAppliedWatermark,
+                    v3.UnityObservedWatermark,
+                    v3.UnityUpdateState,
+                    v3.UpdatedUtc,
+                    v3.WorkerPhase,
+                    v3.WorkingSetBytes);
+                projected.Validate(configuration);
+                return projected;
+            }
+        }
+
+        return ExternalControlProtocol.ReadCanonical<ExternalServiceStatusV2>(
+            Paths,
+            Paths.ServiceStatusPath,
+            "external Project Service v2 status",
+            value => value.Validate(configuration));
+    }
+
+    public ExternalServiceStatusV3? ReadStatusV3(
+        ExternalProjectConfiguration configuration)
+    {
+        if (!File.Exists(Paths.ServiceStatusPath))
+        {
+            return null;
+        }
+
+        return ExternalControlProtocol.ReadCanonical<ExternalServiceStatusV3>(
+            Paths,
+            Paths.ServiceStatusPath,
+            "external Project Service v3 status",
             value => value.Validate(configuration));
     }
 
@@ -421,6 +709,50 @@ internal sealed record ExternalControlAdapterSnapshot(
     string WorkerPhase,
     string LastError);
 
+internal sealed record ExternalServiceStatusV2Snapshot(
+    string Generation,
+    string CoveragePolicy,
+    int ConflictedMetaSkippedCount,
+    IReadOnlyList<string> ConflictedMetaPaths,
+    bool ConflictedMetaPathsTruncated,
+    ImportQueueUpdateStateV2 UnityUpdateState,
+    string LastError);
+
+internal sealed record ExternalCommandStatusProjection(
+    string CommandId,
+    string Command,
+    string Publication,
+    string Completion,
+    string Generation)
+{
+    public static ExternalCommandStatusProjection None { get; } = new(
+        "", "", "none", "none", "");
+
+    public static ExternalCommandStatusProjection Pending(
+        ExternalEditorCommand command,
+        string publication = "unproven",
+        string generation = "")
+    {
+        ArgumentNullException.ThrowIfNull(command);
+        return new ExternalCommandStatusProjection(
+            command.CommandId,
+            command.Command,
+            publication,
+            "pending",
+            generation);
+    }
+
+    public ExternalCommandStatusProjection Completed() => this with
+    {
+        Completion = "completed"
+    };
+}
+
+internal interface IExternalServiceStatusV2Source
+{
+    ExternalServiceStatusV2Snapshot? Observe();
+}
+
 internal sealed class ExternalProjectServiceAdapter
 {
     private readonly ExternalControlStore store;
@@ -432,6 +764,7 @@ internal sealed class ExternalProjectServiceAdapter
     private readonly IExternalWorkerProcessProbe workerProcessProbe;
     private readonly IndexLifecycleServiceIdentity serviceIdentity;
     private readonly IIndexJobMonotonicClock timingClock;
+    private readonly IExternalServiceStatusV2Source? statusV2Source;
     private readonly Stopwatch elapsed = Stopwatch.StartNew();
     private readonly Process process = Process.GetCurrentProcess();
 
@@ -451,6 +784,10 @@ internal sealed class ExternalProjectServiceAdapter
     private long assetCount;
     private long edgeCount;
     private long databaseBytes;
+    private string? projectedCounterGeneration;
+    private ExternalCommandStatusProjection commandStatus =
+        ExternalCommandStatusProjection.None;
+    private readonly bool allowKnownPriorAckRetirement;
 
     public ExternalProjectServiceAdapter(
         ExternalControlStore store,
@@ -459,10 +796,12 @@ internal sealed class ExternalProjectServiceAdapter
         IExternalEditorProcessProbe? editorProcessProbe = null,
         IExternalWorkerProcessProbe? workerProcessProbe = null,
         IndexLifecycleServiceIdentity? serviceIdentity = null,
-        IIndexJobMonotonicClock? timingClock = null)
+        IIndexJobMonotonicClock? timingClock = null,
+        IExternalServiceStatusV2Source? statusV2Source = null,
+        bool allowKnownPriorAckRetirement = false)
     {
         this.store = store ?? throw new ArgumentNullException(nameof(store));
-        configuration = store.ReadConfiguration();
+        configuration = store.ReadFormalConfiguration();
         this.activeGeneration = activeGeneration;
         if (activeGeneration != null)
         {
@@ -477,6 +816,8 @@ internal sealed class ExternalProjectServiceAdapter
         this.workerProcessProbe = workerProcessProbe ?? new SystemExternalWorkerProcessProbe();
         this.serviceIdentity = serviceIdentity ?? IndexLifecycleServiceIdentity.Current();
         this.timingClock = timingClock ?? SystemIndexJobMonotonicClock.Instance;
+        this.statusV2Source = statusV2Source;
+        this.allowKnownPriorAckRetirement = allowKnownPriorAckRetirement;
         ExternalControlProtocol.RequireCanonicalText(
             this.serviceIdentity.LaunchId,
             "service_launch_id",
@@ -561,7 +902,9 @@ internal sealed class ExternalProjectServiceAdapter
             return false;
         }
 
-        var claim = store.PeekCommand(ExternalCommandSlot.Index, configuration);
+        var claim = allowKnownPriorAckRetirement
+            ? store.ReadClaimForTerminalRecovery(ExternalCommandSlot.Index, configuration)
+            : store.PeekCommand(ExternalCommandSlot.Index, configuration);
         if (claim == null)
         {
             return false;
@@ -684,7 +1027,9 @@ internal sealed class ExternalProjectServiceAdapter
         {
             return false;
         }
-        var claim = store.PeekCommand(ExternalCommandSlot.Index, configuration);
+        var claim = allowKnownPriorAckRetirement
+            ? store.ReadClaimForTerminalRecovery(ExternalCommandSlot.Index, configuration)
+            : store.PeekCommand(ExternalCommandSlot.Index, configuration);
         if (claim == null || !IsFullRebuildCommand(claim.Command))
         {
             return false;
@@ -728,10 +1073,47 @@ internal sealed class ExternalProjectServiceAdapter
         return true;
     }
 
+    public void RestoreRestartCommandProjection(
+        ExternalEditorCommand claim,
+        FastFullRebuildWorkerResult? recovered = null)
+    {
+        ArgumentNullException.ThrowIfNull(claim);
+        claim.Validate(configuration);
+        if (claim.Slot != ExternalCommandSlot.Index || !IsFullRebuildCommand(claim.Command))
+        {
+            throw new ProjectServiceContractException(
+                "external_index_recovery_identity_mismatch",
+                "Restart projection requires the current claimed Fast command.");
+        }
+
+        commandStatus = ExternalCommandStatusProjection.Pending(claim);
+        if (recovered == null)
+        {
+            return;
+        }
+
+        ValidateFastTerminal(recovered, claim);
+        if (recovered.Published)
+        {
+            commandStatus = ExternalCommandStatusProjection.Pending(
+                claim,
+                "published",
+                recovered.Generation);
+        }
+    }
+
     public void PublishRecoveryFailure(ProjectServiceContractException exception)
     {
         ArgumentNullException.ThrowIfNull(exception);
-        lastError = BoundStatusError(exception.Code + ": " + exception.Message);
+        PublishCompletionFailure(exception);
+    }
+
+    private void PublishCompletionFailure(Exception exception)
+    {
+        ArgumentNullException.ThrowIfNull(exception);
+        lastError = BoundStatusError(exception is ProjectServiceContractException contract
+            ? contract.Code + ": " + contract.Message
+            : exception.GetType().Name + ": " + exception.Message);
         workerPhase = "failed";
         PublishStatus(forceFailed: true);
     }
@@ -757,6 +1139,10 @@ internal sealed class ExternalProjectServiceAdapter
             return false;
         }
     }
+
+    internal Action<string, string>? CancellationObserved { get; set; }
+    private void ObserveCancellation(string source, string stage)
+    { try { CancellationObserved?.Invoke(source, stage); } catch { } }
 
     public void CompleteActiveIndex(
         string disposition,
@@ -787,6 +1173,19 @@ internal sealed class ExternalProjectServiceAdapter
         }
 
         var published = disposition == "published";
+        if (disposition is "failed" or "blocked" && result?.MemorySummary is { } memorySummary)
+        {
+            var suffix = "; " + memorySummary.Describe();
+            var message = BoundStatusError(errorMessage);
+            var maximumMessageLength = 4096 - suffix.Length;
+            if (message.Length > maximumMessageLength)
+            {
+                if (maximumMessageLength > 0 && char.IsHighSurrogate(message[maximumMessageLength - 1]))
+                    maximumMessageLength--;
+                message = message[..maximumMessageLength];
+            }
+            errorMessage = message + suffix;
+        }
         if (published)
         {
             ExternalControlProtocol.RequireUuidV4(
@@ -845,7 +1244,9 @@ internal sealed class ExternalProjectServiceAdapter
                     string.Equals(result.JobId, lifecycleJobId, StringComparison.Ordinal) &&
                     File.Exists(launchedWorkerPaths.ResultPath) ||
                 terminalResultSchema is (FastFullRebuildWorkerResult.ExpectedSchema or
-                    FastFullRebuildWorkerResult.ScopedSchema) &&
+                    FastFullRebuildWorkerResult.ScopedSchema or
+                    FastFullRebuildWorkerResult.MetaCoverageSchema or
+                    FastFullRebuildWorkerResult.MemorySchema) &&
                     !string.IsNullOrWhiteSpace(terminalResultSha256);
             if (!hasMatchingPersistedResult)
             {
@@ -893,63 +1294,6 @@ internal sealed class ExternalProjectServiceAdapter
                     currentProcess.Id,
                     currentProcess.StartTime.ToUniversalTime().Ticks));
         }
-        ExternalCommandAck? durableAck = null;
-        if (completedCommand != null)
-        {
-            var validationAck = new ExternalCommandAck(
-                ExternalControlProtocol.AckSchema,
-                completedCommand.Command,
-                completedCommand.CommandId,
-                ExternalControlProtocol.FormatUtc(completionUtc),
-                configuration.ConfigurationHash,
-                disposition,
-                errorCode,
-                errorMessage,
-                configuration.InstanceId,
-                configuration.PackageVersion,
-                configuration.ProjectId);
-            validationAck.Validate(configuration);
-            durableAck = store.PublishClaimAck(
-                completedCommand,
-                configuration,
-                disposition,
-                completionUtc,
-                errorCode,
-                errorMessage);
-        }
-
-        coordinator.CompleteActiveJob(
-            success: published,
-            publishedCompleteActiveIndex: published);
-        if (published)
-        {
-            activeGeneration = publishedGeneration;
-        }
-
-        processedRecords = processed;
-        totalRecords = total;
-        assetCount = assets;
-        edgeCount = edges;
-        databaseBytes = databaseSize;
-        workerPhase = disposition switch
-        {
-            "published" => "complete",
-            "failed" => "failed",
-            "blocked" => "blocked",
-            _ => "cancelled"
-        };
-        if (disposition is "failed" or "blocked")
-        {
-            lastError = errorCode + ": " + errorMessage;
-        }
-        else
-        {
-            lastError = "";
-        }
-
-        activeIndexCommand = null;
-        activeInternalJobId = null;
-        PublishStatus(forceFailed: disposition is "failed" or "blocked");
         var terminalState = disposition switch
         {
             "published" => IndexWorkerTerminalState.Published,
@@ -963,53 +1307,131 @@ internal sealed class ExternalProjectServiceAdapter
                 "index_lifecycle_result_state_mismatch",
                 "Terminal disposition disagrees with the supplied Worker result.");
         }
+        if (completedCommand != null)
+        {
+            commandStatus = ExternalCommandStatusProjection.Pending(
+                completedCommand,
+                published ? "published" : "not_published",
+                publishedGeneration ?? "");
+        }
 
-        var workerPaths = new IndexWorkerPaths(store.ProjectPaths, lifecycleJobId);
-        var hasPersistedWorkerResult = result != null &&
-            result.JobId == lifecycleJobId && File.Exists(workerPaths.ResultPath);
-        var resultSchema = terminalResultSchema ?? (hasPersistedWorkerResult || published
-            ? IndexWorkerResult.ExpectedSchema
-            : IndexLifecycleServiceTerminal.ExpectedSchema);
-        var resultHash = terminalResultSha256 ?? (hasPersistedWorkerResult
-            ? IndexWorkerProtocol.ComputeSha256(workerPaths.ResultPath)
-            : IndexLifecycleReceiptStore.ServiceTerminalHash(
-                lifecycleJobId,
+        ExternalCommandAck? durableAck = null;
+        try
+        {
+            if (completedCommand != null)
+            {
+                var validationAck = new ExternalCommandAck(
+                    ExternalControlProtocol.AckSchema,
+                    completedCommand.Command,
+                    completedCommand.CommandId,
+                    ExternalControlProtocol.FormatUtc(completionUtc),
+                    configuration.ConfigurationHash,
+                    disposition,
+                    errorCode,
+                    errorMessage,
+                    configuration.InstanceId,
+                    configuration.PackageVersion,
+                    configuration.ProjectId);
+                validationAck.Validate(configuration);
+                durableAck = store.PublishClaimAck(
+                    completedCommand,
+                    configuration,
+                    disposition,
+                    completionUtc,
+                    errorCode,
+                    errorMessage,
+                    allowKnownPriorAckRetirement);
+            }
+
+            var workerPaths = new IndexWorkerPaths(store.ProjectPaths, lifecycleJobId);
+            var hasPersistedWorkerResult = result != null &&
+                result.JobId == lifecycleJobId && File.Exists(workerPaths.ResultPath);
+            var resultSchema = terminalResultSchema ?? (hasPersistedWorkerResult
+                ? result!.Schema
+                : published ? IndexWorkerResult.ExpectedSchema
+                : IndexLifecycleServiceTerminal.ExpectedSchema);
+            var resultHash = terminalResultSha256 ?? (hasPersistedWorkerResult
+                ? IndexWorkerProtocol.ComputeSha256(workerPaths.ResultPath)
+                : IndexLifecycleReceiptStore.ServiceTerminalHash(
+                    lifecycleJobId,
+                    disposition,
+                    errorCode,
+                    errorMessage));
+            IndexLifecycleReceipt terminalLifecycle;
+            if (completedCommand != null && durableAck != null)
+            {
+                terminalLifecycle = lifecycle.MarkTerminal(
+                    configuration,
+                    terminalState,
+                    resultHash,
+                    resultSchema,
+                    publishedGeneration,
+                    IndexLifecycleReceiptStore.Hash(durableAck.ToCanonicalBytes()),
+                    completionUtc);
+                store.RetireClaim(completedCommand, configuration, durableAck);
+            }
+            else
+            {
+                terminalLifecycle = lifecycle.MarkTerminal(
+                    configuration,
+                    terminalState,
+                    resultHash,
+                    resultSchema,
+                    publishedGeneration,
+                    ackSha256: null,
+                    completionUtc);
+            }
+
+            TryPublishServiceTiming(
+                terminalLifecycle,
                 disposition,
-                errorCode,
-                errorMessage));
-        IndexLifecycleReceipt terminalLifecycle;
-        if (completedCommand != null && durableAck != null)
-        {
-            terminalLifecycle = lifecycle.MarkTerminal(
-                configuration,
-                terminalState,
-                resultHash,
-                resultSchema,
                 publishedGeneration,
-                IndexLifecycleReceiptStore.Hash(durableAck.ToCanonicalBytes()),
-                completionUtc);
-            store.RetireClaim(completedCommand, configuration, durableAck);
+                resultSchema,
+                resultHash,
+                result,
+                completedCommand);
         }
-        else
+        catch (Exception exception)
         {
-            terminalLifecycle = lifecycle.MarkTerminal(
-                configuration,
-                terminalState,
-                resultHash,
-                resultSchema,
-                publishedGeneration,
-                ackSha256: null,
-                completionUtc);
+            try
+            {
+                PublishCompletionFailure(exception);
+            }
+            catch
+            {
+            }
+            throw;
         }
 
-        TryPublishServiceTiming(
-            terminalLifecycle,
-            disposition,
-            publishedGeneration,
-            resultSchema,
-            resultHash,
-            result,
-            completedCommand);
+        coordinator.CompleteActiveJob(
+            success: published,
+            publishedCompleteActiveIndex: published);
+        if (published)
+        {
+            activeGeneration = publishedGeneration;
+        }
+        processedRecords = processed;
+        totalRecords = total;
+        assetCount = assets;
+        edgeCount = edges;
+        databaseBytes = databaseSize;
+        workerPhase = disposition switch
+        {
+            "published" => "complete",
+            "failed" => "failed",
+            "blocked" => "blocked",
+            _ => "cancelled"
+        };
+        lastError = disposition is "failed" or "blocked"
+            ? errorCode + ": " + errorMessage
+            : "";
+        activeIndexCommand = null;
+        activeInternalJobId = null;
+        if (completedCommand != null)
+        {
+            commandStatus = commandStatus.Completed();
+        }
+        PublishStatus(forceFailed: disposition is "failed" or "blocked");
         activeJobTiming = null;
     }
 
@@ -1052,7 +1474,10 @@ internal sealed class ExternalProjectServiceAdapter
                 ? ""
                 : result.Outcome == SourceEpochOutcome.Blocked
                     ? "Fast Full Rebuild blocked without publication."
-                    : "Fast Full Rebuild failed closed.",
+                    : result.FailureAttribution?.Initiating is { } failure
+                        ? failure.Classification + "; stage=" + failure.Stage + "; " + failure.Summary +
+                            (result.MemorySummary == null ? "" : "; " + result.MemorySummary.Describe())
+                        : "Fast Full Rebuild failed closed.",
             result: null,
             terminalResultSchema: result.Schema,
             terminalResultSha256: resultHash,
@@ -1117,13 +1542,18 @@ internal sealed class ExternalProjectServiceAdapter
             ?? throw new ProjectServiceContractException(
                 "index_lifecycle_receipt_missing",
                 "Recovered Fast result has no durable lifecycle receipt.");
-        if (result != persisted || result.JobId != jobId ||
+        if (!IndexWorkerProtocol.FastResultContentEquals(result, persisted) ||
+            result.JobId != jobId ||
             handoff.ProjectId != configuration.ProjectId ||
             handoff.ConfigurationSha256 != configuration.ConfigurationHash ||
-            (claim?.Command == SourceEpochWorkerFastHandoff.CanonicalCommandIdentity ||
-                claim == null) !=
+            claim != null && claim.Command ==
+                SourceEpochWorkerFastHandoff.MetaCoverageCommandIdentity !=
                 (handoff.CoveragePolicyIdentity ==
-                    SourceEpochWorkerFastHandoff.ScopedCoveragePolicyIdentity) ||
+                    SourceEpochWorkerFastHandoff.MetaCoveragePolicyIdentity) ||
+            (claim?.Command == SourceEpochWorkerFastHandoff.CanonicalCommandIdentity ||
+                claim == null) && handoff.CoveragePolicyIdentity is not (
+                    SourceEpochWorkerFastHandoff.ScopedCoveragePolicyIdentity or
+                    SourceEpochWorkerFastHandoff.MetaCoveragePolicyIdentity) ||
             claim != null && handoff.CommandIdentity != claim.Command ||
             result.HandoffSha256 != IndexWorkerProtocol.ComputeSha256(fastPaths.HandoffPath) ||
             result.Published &&
@@ -1164,9 +1594,14 @@ internal sealed class ExternalProjectServiceAdapter
         if (activeGeneration != result.ActiveGenerationAfter ||
             (result.Published &&
                 (active == null || active.CandidateStatus != result.CandidateStatus ||
-                 active.CoverageSchema != (handoff.CoveragePolicyIdentity == null
-                     ? Aggregator.AggregatorDatabase.CoverageSchema
-                     : Aggregator.AggregatorDatabase.ScopedCoverageSchema) ||
+                 active.CoverageSchema != (handoff.CoveragePolicyIdentity switch
+                 {
+                     SourceEpochWorkerFastHandoff.MetaCoveragePolicyIdentity =>
+                         Aggregator.AggregatorDatabase.MetaCoverageSchema,
+                     SourceEpochWorkerFastHandoff.ScopedCoveragePolicyIdentity =>
+                         Aggregator.AggregatorDatabase.ScopedCoverageSchema,
+                     _ => Aggregator.AggregatorDatabase.CoverageSchema
+                 }) ||
                  active.Generation != result.Generation)))
         {
             throw new ProjectServiceContractException(
@@ -1186,13 +1621,20 @@ internal sealed class ExternalProjectServiceAdapter
         }
 
         var internalJobId = Guid.NewGuid().ToString("D");
+        var preserveMetaCoverage = new Aggregator.ImmutableGenerationPublisher(
+            store.ProjectPaths.RunRoot,
+            store.ProjectPaths.PublicationRoot).ReadActive()?.CoverageSchema ==
+            Aggregator.AggregatorDatabase.MetaCoverageSchema;
+        var jobKind = preserveMetaCoverage
+            ? IndexJobKind.ManualFull
+            : IndexJobKind.Incremental;
         var timing = ServiceIndexJobTimingSession.TryStart(
             "job-" + Guid.Parse(internalJobId).ToString("N"),
-            IndexJobKind.Incremental,
+            jobKind,
             "internal",
             timingClock);
         var disposition = coordinator.RequestIndex(
-            IndexJobKind.Incremental,
+            jobKind,
             IndexRequestOrigin.AutomaticMaintenance);
         if (disposition == IndexRequestDisposition.Started)
         {
@@ -1279,6 +1721,11 @@ internal sealed class ExternalProjectServiceAdapter
         {
             editorOpen = false;
             editorClosing = true;
+            if (coordinator.Snapshot().ActiveWorkers == 1)
+            {
+                ObserveCancellation("editor_close_observed", "editor_session_observation");
+                coordinator.RequestCancellation();
+            }
             coordinator.EditorClosed();
         }
     }
@@ -1294,16 +1741,30 @@ internal sealed class ExternalProjectServiceAdapter
             ?? throw new ProjectServiceContractException(
                 "external_cancel_claim_lost",
                 "Cancellation request disappeared during claim.");
+        var pendingIndex = store.PeekCommand(ExternalCommandSlot.Index, configuration);
+        var terminal = pendingIndex == null
+            ? WorkerTerminalObservation.NotLaunched
+            : EnsurePostLaunchResultAvailable(pendingIndex);
+        if (terminal == WorkerTerminalObservation.TerminalResultReady)
+        {
+            store.CompleteClaim(
+                cancel,
+                configuration,
+                "rejected",
+                clock.UtcNow,
+                "index_command_already_terminal",
+                "The matching Index command already has terminal evidence; use its recovery path.");
+            return;
+        }
         if (coordinator.Snapshot().ActiveWorkers == 1)
         {
+            ObserveCancellation("user_cancel", "cancel_command");
             coordinator.RequestCancellation();
         }
         else
         {
-            var pendingIndex = store.PeekCommand(ExternalCommandSlot.Index, configuration);
             if (pendingIndex != null)
             {
-                EnsurePostLaunchResultAvailable(pendingIndex);
                 var lifecycle = new IndexLifecycleReceiptStore(
                     store.ProjectPaths,
                     "job-" + Guid.Parse(pendingIndex.CommandId).ToString("N"),
@@ -1320,6 +1781,24 @@ internal sealed class ExternalProjectServiceAdapter
                         "external_index_claim_lost",
                         "Index request disappeared during cancellation claim.");
                 _ = lifecycle.MarkClaimed(pendingIndex, configuration, clock.UtcNow);
+                if (terminal == WorkerTerminalObservation.Live)
+                {
+                    var kind = pendingIndex.Command is "fast_full_rebuild_v1" or
+                        "full_rebuild_v1" or "full_rebuild_v2"
+                            ? coordinator.Snapshot().HasCompleteActiveIndex
+                                ? IndexJobKind.ManualFull
+                                : IndexJobKind.FirstFull
+                            : IndexJobKind.Incremental;
+                    coordinator.AdoptRecoveredJob(
+                        kind,
+                        "job-" + Guid.Parse(pendingIndex.CommandId).ToString("N"));
+                    activeIndexCommand = pendingIndex;
+                    workerPhase = "cancelling";
+                    ObserveCancellation("user_cancel", "cancel_command_recovery");
+                    coordinator.RequestCancellation();
+                    store.CompleteClaim(cancel, configuration, "completed", clock.UtcNow);
+                    return;
+                }
                 var ack = store.PublishClaimAck(
                     pendingIndex,
                     configuration,
@@ -1397,7 +1876,8 @@ internal sealed class ExternalProjectServiceAdapter
                 "Index request disappeared during claim.");
         var kind = observed.Command switch
         {
-            "fast_full_rebuild_v1" or "full_rebuild_v1" => snapshot.HasCompleteActiveIndex
+            "fast_full_rebuild_v1" or "full_rebuild_v1" or "full_rebuild_v2" =>
+                snapshot.HasCompleteActiveIndex
                 ? IndexJobKind.ManualFull
                 : IndexJobKind.FirstFull,
             "full_index" => snapshot.HasCompleteActiveIndex
@@ -1424,6 +1904,12 @@ internal sealed class ExternalProjectServiceAdapter
             workerPhase = "reconciling";
             processedRecords = 0;
             totalRecords = 0;
+            return;
+        }
+        if (postLaunch == WorkerTerminalObservation.TerminalResultReady)
+        {
+            // The host recovery path closes this exact result. Admission must not
+            // launch another Worker while terminal evidence is awaiting convergence.
             return;
         }
         var observedLifecycle = new IndexLifecycleReceiptStore(
@@ -1607,7 +2093,8 @@ internal sealed class ExternalProjectServiceAdapter
     private static bool IsFullRebuildCommand(string? command)
     {
         return command is SourceEpochWorkerFastHandoff.ExpectedCommandIdentity or
-            SourceEpochWorkerFastHandoff.CanonicalCommandIdentity;
+            SourceEpochWorkerFastHandoff.CanonicalCommandIdentity or
+            SourceEpochWorkerFastHandoff.MetaCoverageCommandIdentity;
     }
 
     private enum WorkerTerminalObservation
@@ -1655,29 +2142,91 @@ internal sealed class ExternalProjectServiceAdapter
                 ServicePhase.Draining => "draining",
                 _ => throw new ArgumentOutOfRangeException()
             };
-        var status = new ExternalServiceStatus(
-            activeGeneration ?? "",
+        var cpuMs = checked((long)process.TotalProcessorTime.TotalMilliseconds);
+        var dirty = snapshot.TailPending || snapshot.DirtyAfterDrain;
+        var updatedUtc = ExternalControlProtocol.FormatUtc(clock.UtcNow);
+        var v2 = statusV2Source?.Observe();
+        if (v2 != null)
+        {
+            TryRefreshPublishedCounterProjection(v2.Generation);
+        }
+
+        var projectedCommand = activeIndexCommand != null &&
+            commandStatus.CommandId != activeIndexCommand.CommandId
+                ? ExternalCommandStatusProjection.Pending(activeIndexCommand)
+                : commandStatus;
+        commandStatus = projectedCommand;
+        var statusGeneration = projectedCommand.Publication == "published"
+            ? projectedCommand.Generation
+            : v2?.Generation ?? activeGeneration ?? "";
+        var statusV3 = new ExternalServiceStatusV3(
+            statusGeneration,
             assetCount,
+            projectedCommand.Command,
+            projectedCommand.Completion,
+            projectedCommand.Generation,
+            projectedCommand.CommandId,
+            projectedCommand.Publication,
             configuration.ConfigurationHash,
-            checked((long)process.TotalProcessorTime.TotalMilliseconds),
+            v2?.ConflictedMetaPaths ?? Array.Empty<string>(),
+            v2?.ConflictedMetaPathsTruncated ?? false,
+            v2?.ConflictedMetaSkippedCount ?? 0,
+            v2?.CoveragePolicy ?? "",
+            cpuMs,
             databaseBytes,
-            snapshot.TailPending || snapshot.DirtyAfterDrain,
+            dirty,
             edgeCount,
             elapsed.ElapsedMilliseconds,
-            snapshot.HasCompleteActiveIndex,
+            statusGeneration.Length != 0,
             configuration.InstanceId,
-            lastError,
+            v2 is { LastError.Length: > 0 } ? v2.LastError : lastError,
             configuration.PackageVersion,
             snapshot.Paused,
             processedRecords,
             configuration.ProjectId,
             serviceState,
-            ExternalControlProtocol.StatusSchema,
+            ExternalControlProtocol.StatusSchemaV3,
             totalRecords,
-            ExternalControlProtocol.FormatUtc(clock.UtcNow),
+            v2?.UnityUpdateState.AppliedWatermark,
+            v2?.UnityUpdateState.ObservedWatermark,
+            v2?.UnityUpdateState.Value ?? ImportQueueUpdateStateV2.Unavailable,
+            updatedUtc,
             workerPhase,
             process.WorkingSet64);
-        store.WriteStatus(status, configuration);
+        store.WriteStatus(statusV3, configuration);
+    }
+
+    private void TryRefreshPublishedCounterProjection(string generation)
+    {
+        if (string.Equals(projectedCounterGeneration, generation, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        try
+        {
+            var publisher = new Aggregator.ImmutableGenerationPublisher(
+                store.ProjectPaths.RunRoot,
+                store.ProjectPaths.PublicationRoot);
+            var published = publisher.ReadActiveForQuery();
+            if (published == null ||
+                !string.Equals(published.Generation, generation, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            var counters = Aggregator.AggregatorDatabase.ValidatePublishedForQuery(
+                published.DatabasePath);
+            assetCount = counters.AssetCount;
+            edgeCount = counters.EdgeCount;
+            databaseBytes = published.DatabaseBytes;
+            projectedCounterGeneration = generation;
+        }
+        catch
+        {
+            // Status counters are diagnostic projections. A read/validation fault must not
+            // change the accepted terminal result, acknowledgement, lifecycle, or generation.
+        }
     }
 
     private void StartInternalJob(

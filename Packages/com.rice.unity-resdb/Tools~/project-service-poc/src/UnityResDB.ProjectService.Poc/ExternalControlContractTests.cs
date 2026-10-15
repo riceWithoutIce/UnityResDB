@@ -1,5 +1,7 @@
 using System.Diagnostics;
 using System.Text;
+using UnityResDBProjectBindingSettings =
+    RiceWithoutIce.UnityResDB.Editor.UnityResDBProjectBindingSettings;
 
 namespace Rice.UnityResDB.ProjectService;
 
@@ -150,6 +152,98 @@ internal static class ExternalControlContractTests
         return fixtures;
     }
 
+    public static IReadOnlyList<ContractFixtureResult> RunRebuildRunControlFocused(
+        ProjectServicePaths paths)
+    {
+        var context = new ExternalControlContractContext(paths);
+        var fixtures = new (string Name, Action<ExternalControlContractContext> Run)[]
+        {
+            ("claimed_live_cancel_reuses_worker_identity", ClaimedLiveCancelReusesWorkerIdentity),
+            ("terminal_published_cancel_is_rejected", TerminalPublishedCancelIsRejected)
+        };
+        return fixtures.Select(value => RunOne(context, value.Name, value.Run)).ToArray();
+    }
+
+    private static void ClaimedLiveCancelReusesWorkerIdentity(
+        ExternalControlContractContext context)
+    {
+        var harness = context.CreateHarness("claimed-live-cancel");
+        const string commandId = "6ab4701e-a464-45b2-9df8-2f120981ee01";
+        harness.WriteCommand(ExternalCommandSlot.Index, "fast_full_rebuild_v1", commandId);
+        var first = harness.CreateAdapter();
+        Require(first.ProcessOnce(), "The Full Rebuild command was not admitted.");
+        var handoff = WriteFastHandoff(harness, commandId);
+        first.RecordWorkerLaunched(
+            commandId,
+            new IndexWorkerLaunchObservation(
+                handoff.WorkerLaunchId,
+                harness.WorkerProbe.ProcessId,
+                harness.WorkerProbe.ProcessStartUtcTicks));
+        harness.WriteWorkerStatus(
+            commandId,
+            handoff.WorkerLaunchId,
+            harness.WorkerProbe.ProcessId,
+            harness.WorkerProbe.ProcessStartUtcTicks);
+
+        harness.WriteCommand(
+            ExternalCommandSlot.Cancel,
+            "cancel",
+            "6ab4701e-a464-45b2-9df8-2f120981ee02");
+        var recovered = harness.CreateAdapter();
+        Require(recovered.ProcessOnce(), "The recovered Service did not process cancellation.");
+        var lifecycle = new IndexLifecycleReceiptStore(harness.Paths, handoff.JobId)
+            .Read(harness.Configuration) ?? throw new InvalidOperationException(
+                "The recovered lifecycle receipt is missing.");
+        var snapshot = recovered.Snapshot();
+        Require(snapshot.ActiveIndexCommandId == commandId &&
+                snapshot.Service.CancellationRequested &&
+                snapshot.Service.ActiveWorkers == 1 &&
+                lifecycle.SuccessfulLaunchCount == 1 &&
+                lifecycle.WorkerLaunchId == handoff.WorkerLaunchId &&
+                harness.Store.ReadAck(ExternalCommandSlot.Cancel, harness.Configuration)
+                    ?.Disposition == "completed" &&
+                File.Exists(harness.Store.Paths.GetClaimPath(ExternalCommandSlot.Index)),
+            "Claimed live cancellation did not adopt the original Worker identity exactly once.");
+    }
+
+    private static void TerminalPublishedCancelIsRejected(
+        ExternalControlContractContext context)
+    {
+        var harness = context.CreateHarness("terminal-published-cancel");
+        const string commandId = "6ab4701e-a464-45b2-9df8-2f120981ee03";
+        const string activeBefore = "6ab4701e-a464-45b2-9df8-2f120981ee04";
+        harness.WriteCommand(ExternalCommandSlot.Index, "fast_full_rebuild_v1", commandId);
+        var first = harness.CreateAdapter(activeBefore);
+        Require(first.ProcessOnce(), "The published-result fixture was not admitted.");
+        var handoff = WriteFastHandoff(harness, commandId);
+        first.RecordWorkerLaunched(
+            commandId,
+            new IndexWorkerLaunchObservation(
+                handoff.WorkerLaunchId,
+                harness.WorkerProbe.ProcessId,
+                harness.WorkerProbe.ProcessStartUtcTicks));
+        var result = WriteFastPublished(harness, handoff, activeBefore);
+        var resultPath = new SourceEpochWorkerPaths(harness.Paths, handoff.JobId).ResultPath;
+        var resultHash = IndexWorkerProtocol.ComputeSha256(resultPath);
+
+        harness.WriteCommand(
+            ExternalCommandSlot.Cancel,
+            "cancel",
+            "6ab4701e-a464-45b2-9df8-2f120981ee05");
+        var recovered = harness.CreateAdapter(result.Generation);
+        Require(recovered.ProcessOnce(), "Terminal cancellation rejection did not complete.");
+        var cancelAck = harness.Store.ReadAck(ExternalCommandSlot.Cancel, harness.Configuration);
+        Require(cancelAck?.Disposition == "rejected" &&
+                cancelAck.ErrorCode == "index_command_already_terminal" &&
+                !recovered.Snapshot().Service.CancellationRequested &&
+                recovered.Snapshot().Service.ActiveWorkers == 0 &&
+                recovered.Snapshot().ActiveGeneration == result.Generation &&
+                resultHash == IndexWorkerProtocol.ComputeSha256(resultPath) &&
+                File.Exists(harness.Store.Paths.GetClaimPath(ExternalCommandSlot.Index)) &&
+                harness.Store.ReadAck(ExternalCommandSlot.Index, harness.Configuration) == null,
+            "Terminal published evidence was cancelled, relaunched, retired, or changed.");
+    }
+
     private static void FastPersistedHandoffWithoutResultBlocksOnce(
         ExternalControlContractContext context)
     {
@@ -169,7 +263,7 @@ internal static class ExternalControlContractTests
         var ack = harness.Store.ReadAck(ExternalCommandSlot.Index, harness.Configuration);
         var lifecycle = new IndexLifecycleReceiptStore(harness.Paths, handoff.JobId)
             .Read(harness.Configuration);
-        var status = harness.Store.ReadStatus(harness.Configuration);
+        var status = harness.Store.ReadStatusV3(harness.Configuration);
         var timing = new IndexJobTimingStore(harness.Paths, handoff.JobId).ReadService();
         Require(ack?.Disposition == "blocked" && lifecycle?.TerminalState == "blocked" &&
             status?.WorkerPhase == "blocked" && timing?.TerminalOutcome == "blocked" &&
@@ -192,7 +286,7 @@ internal static class ExternalControlContractTests
         var jobId = "job-" + Guid.Parse(id).ToString("N");
         var lifecycle = new IndexLifecycleReceiptStore(harness.Paths, jobId)
             .Read(harness.Configuration);
-        var status = harness.Store.ReadStatus(harness.Configuration);
+        var status = harness.Store.ReadStatusV3(harness.Configuration);
         var timing = new IndexJobTimingStore(harness.Paths, jobId).ReadService();
         if (ack is not { } durableAck)
         {
@@ -286,7 +380,7 @@ internal static class ExternalControlContractTests
             var ack = harness.Store.ReadAck(ExternalCommandSlot.Index, harness.Configuration);
             var lifecycle = new IndexLifecycleReceiptStore(harness.Paths, handoff.JobId)
                 .Read(harness.Configuration);
-            var status = harness.Store.ReadStatus(harness.Configuration);
+            var status = harness.Store.ReadStatusV3(harness.Configuration);
             var timing = new IndexJobTimingStore(harness.Paths, handoff.JobId).ReadService();
             Require(ack?.Disposition == disposition &&
                 lifecycle?.TerminalState == disposition &&
@@ -346,6 +440,25 @@ internal static class ExternalControlContractTests
         return result;
     }
 
+    private static FastFullRebuildWorkerResult WriteFastPublished(
+        ExternalControlHarness harness,
+        SourceEpochWorkerFastHandoff handoff,
+        string activeBefore)
+    {
+        var paths = new SourceEpochWorkerPaths(harness.Paths, handoff.JobId);
+        var result = new FastFullRebuildWorkerResult(
+            FastFullRebuildWorkerResult.ExpectedSchema,
+            handoff.CommandIdentity, handoff.ProfileIdentity, handoff.ResultIdentity,
+            handoff.JobId, handoff.WorkerLaunchId, handoff.Generation,
+            SourceEpochOutcome.Converged, SourceEpochReason.None,
+            Published: true, Recovered: false,
+            activeBefore, handoff.Generation, "valid_complete",
+            IndexWorkerProtocol.ComputeSha256(paths.HandoffPath), new string('a', 64),
+            12, 12, 9, 6, 98_304, 1_250, 64 * 1024 * 1024);
+        IndexWorkerProtocol.WriteFastResult(harness.Paths, paths.ResultPath, result, handoff);
+        return result;
+    }
+
     private static void WorkerLiveWaitPreservesActiveClaim(
         ExternalControlContractContext context)
     {
@@ -368,7 +481,7 @@ internal static class ExternalControlContractTests
             harness.WorkerProbe.ProcessStartUtcTicks);
 
         Require(adapter.ProcessOnce(), "A live Worker with fresh status was treated as failed.");
-        var status = harness.Store.ReadStatus(harness.Configuration)
+        var status = harness.Store.ReadStatusV3(harness.Configuration)
             ?? throw new InvalidOperationException("Live Worker fixture did not publish status.");
         Require(
             status.ServiceState == "running" && status.WorkerPhase == "reconciling" &&
@@ -400,7 +513,7 @@ internal static class ExternalControlContractTests
         harness.WorkerProbe.Alive = false;
 
         Require(!adapter.ProcessOnce(), "Exited Worker without a result was not failed closed.");
-        var status = harness.Store.ReadStatus(harness.Configuration)
+        var status = harness.Store.ReadStatusV3(harness.Configuration)
             ?? throw new InvalidOperationException("Exited Worker fixture did not publish status.");
         Require(
             status.ServiceState == "failed" &&
@@ -1596,19 +1709,43 @@ internal static class ExternalControlContractTests
                 new DateTimeOffset(2026, 7, 27, 10, 0, 0, TimeSpan.Zero));
             ProcessProbe = new FixedExternalEditorProcessProbe();
             WorkerProbe = new FixedExternalWorkerProcessProbe();
-            var instanceId = ExternalControlProtocol.ComputeInstanceId(paths.ProjectRoot, ProjectId);
-            var bytes = CanonicalObject(
-                ("config_schema", JsonString(ExternalControlProtocol.ConfigurationSchema)),
-                ("excludes", "[\"**/AIWork/**\",\"Assets/美术<&>/**\"]"),
-                ("initialized_utc", JsonString("2026-07-27T09:00:00Z")),
-                ("instance_id", JsonString(instanceId)),
-                ("limits_profile", JsonString(ExternalControlProtocol.LimitsProfile)),
-                ("package_version", JsonString(ExternalControlProtocol.PackageVersion)),
-                ("project_id", JsonString(ProjectId)),
-                ("providers", "[\"meta_external_object_v1\",\"meta_identity_v1\",\"opaque_identity_v1\",\"unity_yaml_reference_v1\"]"),
-                ("roots", "[\"Assets\",\"Assets/美术<&>\"]"),
-                ("unity_version", JsonString("2022.3.47f1")));
-            WriteBytes(Store.Paths.ConfigurationPath, bytes);
+            var settingsPath = Path.Combine(
+                paths.ProjectRoot,
+                "ProjectSettings",
+                "UnityResDBSettings.json");
+            var settingsBytes = UnityResDBProjectBindingSettings.CreateAdoptionBytes(
+                ProjectId,
+                new[] { "Assets" },
+                new[] { "**/AIWork/**" });
+            if (File.Exists(settingsPath))
+            {
+                if (!File.ReadAllBytes(settingsPath).AsSpan().SequenceEqual(settingsBytes))
+                {
+                    throw new InvalidDataException(
+                        "Synthetic project settings already contain a different binding.");
+                }
+            }
+            else
+            {
+                File.WriteAllBytes(settingsPath, settingsBytes);
+            }
+
+            var settings = UnityResDBProjectBindingSettings.Load(paths.ProjectRoot);
+            var configuration = new ExternalProjectConfiguration(
+                ExternalControlProtocol.ConfigurationSchema,
+                settings.Excludes,
+                "2026-07-27T09:00:00Z",
+                settings.InstanceId,
+                ExternalControlProtocol.LimitsProfile,
+                ExternalControlProtocol.PackageVersion,
+                settings.ProjectId,
+                ExternalControlProtocol.RequiredProviders,
+                settings.Roots,
+                "2022.3.47f1",
+                CaptureEnabled: true,
+                InstanceRuleVersion: ExternalControlProtocol.InstanceRuleVersion,
+                SettingsHash: settings.SettingsHash);
+            WriteBytes(Store.Paths.ConfigurationPath, configuration.ToCanonicalBytes());
             Configuration = Store.ReadConfiguration();
         }
 
@@ -1645,7 +1782,8 @@ internal static class ExternalControlContractTests
                 ("created_utc", JsonString("2026-07-27T10:00:00Z")),
                 ("instance_id", JsonString(Configuration.InstanceId)),
                 ("package_version", JsonString(Configuration.PackageVersion)),
-                ("project_id", JsonString(projectId ?? Configuration.ProjectId)));
+                ("project_id", JsonString(projectId ?? Configuration.ProjectId)),
+                ("stop_budget_milliseconds", IsFullRebuild(command) ? "750000" : "0"));
             WriteBytes(Store.Paths.GetRequestPath(slot), bytes);
         }
 
@@ -1660,8 +1798,12 @@ internal static class ExternalControlContractTests
                 "2026-07-27T10:00:00Z",
                 Configuration.InstanceId,
                 Configuration.PackageVersion,
-                Configuration.ProjectId);
+                Configuration.ProjectId,
+                IsFullRebuild(command) ? 750_000 : 0);
         }
+
+        private static bool IsFullRebuild(string command) =>
+            command is "fast_full_rebuild_v1" or "full_rebuild_v1" or "full_rebuild_v2";
 
         public void WriteSession(string state, long sequence, string sessionId)
         {

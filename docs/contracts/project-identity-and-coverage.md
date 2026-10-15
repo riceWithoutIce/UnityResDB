@@ -117,6 +117,28 @@ Version 1 deliberately does not resolve junctions or symbolic links. Opening one
 
 ## Coverage paths
 
+### Current v2 exclusion extension - 2026-10-09
+
+For the current Full Rebuild v2 route, resource paths and roots remain concrete
+Unity project-relative paths under the restrictions below. Exclusion rules have
+a separate grammar: bounded concrete path prefixes and the explicit recursive
+directory form `**/<directory-name>/**`, as defined in the current exclusion
+policy in `external-source-reference-index-v1.md` section9.3. The recursive form
+matches whole directory segments at any depth beneath configured roots, with
+the established normalized path comparer; it does not match substrings or
+ordinary filenames. `**/AIWork/**` is explicit configuration, not an implicit
+global ban. A concrete exclusion remains strictly below a configured root;
+the recursive rule is evaluated only within configured roots.
+
+Settings, formal binding/hash, Inventory/body admission and Unity callback queue
+must use the same effective rule values. This extension supersedes the
+historical no-wildcard/concrete-exclude-only statements below for current v2
+exclusion rules only; roots/resource-path validation is unchanged. Source
+acceptance and real Editor execution evidence are tracked by TASK-076. The
+extension does not activate an installed Runtime or authorize a real operation.
+
+### Historical concrete-path rules
+
 - Paths use Unity project-relative forward slashes and must start with `Assets` or a concrete `Packages/<package-id>`.
 - Absolute paths, backslashes, drive letters, URI schemes, empty segments, `.` and `..` segments, control characters, and wildcards are invalid.
 - A root includes the exact path and all descendants on a path-segment boundary.

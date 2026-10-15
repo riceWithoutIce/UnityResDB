@@ -26,6 +26,32 @@ internal static class IndexJobPhaseTimingContractTests
         };
     }
 
+    public static IReadOnlyList<ContractFixtureResult> RunCandidateCostAdjacent(
+        ProjectServicePaths paths,
+        Action<string, string>? fixtureObservation = null,
+        bool stopOnFirstFailure = false)
+    {
+        ArgumentNullException.ThrowIfNull(paths);
+        var cases = new (string Name, Action Test)[]
+        {
+            ("candidate_cost_adjacent_worker_terminal_outcomes_are_strict",
+                (Action)WorkerTerminalOutcomesAreStrict),
+            ("candidate_cost_adjacent_timing_publication_is_immutable_and_bounded",
+                () => TimingPublicationIsImmutableAndBounded(paths))
+        };
+        var results = new List<ContractFixtureResult>(cases.Length);
+        foreach (var testCase in cases)
+        {
+            fixtureObservation?.Invoke(testCase.Name, "starting");
+            var result = RunOne(testCase.Name, testCase.Test);
+            results.Add(result);
+            fixtureObservation?.Invoke(testCase.Name, result.Passed ? "passed" : "failed");
+            if (stopOnFirstFailure && !result.Passed)
+                break;
+        }
+        return results;
+    }
+
     private static ContractFixtureResult RunOne(string name, Action test)
     {
         var stopwatch = Stopwatch.StartNew();

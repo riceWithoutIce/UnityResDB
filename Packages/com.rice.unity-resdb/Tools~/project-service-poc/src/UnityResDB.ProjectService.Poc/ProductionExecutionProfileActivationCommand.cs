@@ -205,7 +205,8 @@ internal sealed record ProductionExecutionProfileActivationAck(
                     Active.ProfileVersion,
                     Active.ConfigurationSha256,
                     Active.ActivationEpoch,
-                    registry.Resolve(Active.ProfileId, Active.ProfileVersion).Limits)))
+                    registry.Resolve(Active.ProfileId, Active.ProfileVersion).Limits,
+                    registry.Resolve(Active.ProfileId, Active.ProfileVersion).MemoryPolicy)))
         {
             throw new ProjectServiceContractException(
                 "production_profile_activation_ack_invalid",

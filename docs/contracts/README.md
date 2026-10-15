@@ -34,6 +34,7 @@ These contracts freeze protocol and query behavior before later storage and MCP 
 - [Index Worker Control v1 contract](index-worker-control-v1.md)
 - [Index Worker Attempt Settings Handoff v1 contract](index-worker-attempt-settings-handoff-v1.md)
 - [Unity Window Control v1 contract](unity-window-control-v1.md)
+- [Development UI Cleanup v1 contract and deferred formal UI TODO](development-ui-cleanup-v1.md)
 - [Project Service Control Adapter v1 contract](project-service-control-adapter-v1.md)
 - [Project Query Manager v1 contract](project-query-manager-v1.md)
 - [Production Project Runtime v1 contract](production-project-runtime-v1.md)

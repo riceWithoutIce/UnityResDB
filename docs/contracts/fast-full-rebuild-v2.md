@@ -1,11 +1,19 @@
 # Full Rebuild Contract v2: Unity Import and Meta Coverage
 
-Status: normative design decision, not activated. This document defines an
-incompatible successor to [Full Rebuild Contract v1](fast-full-rebuild-v1.md).
-It does not itself authorize implementation, Runtime deployment, Dataset capture, or
-another representative-project Full Rebuild. Until a versioned implementation
-and its readers are accepted, `full_rebuild_coverage_v1` retains its exact v1
-missing-meta failure and query semantics.
+Status: normative design with accepted source/generated implementation and declared
+FixtureProject operational acceptance (TASK-065/066/067/074,2026-10-09).
+Representative-project correctness/performance and release acceptance remain pending.
+The 2026-10-13 candidate/publication durability clarification in section 5.1
+is accepted design; its implementation and validation are pending. Earlier
+accepted implementation does not constitute evidence for that new clarification.
+The 2026-10-13 Manifest projection/exclusion extension in section 5.2 is also
+accepted design; its implementation and validation are pending.
+This document defines an incompatible successor to
+[Full Rebuild Contract v1](fast-full-rebuild-v1.md). It does not itself authorize
+Runtime deployment,Dataset capture or another representative Full Rebuild.
+Historical `full_rebuild_coverage_v1` generations retain their exact v1 missing-meta
+failure and query semantics; accepted v2 operation uses the distinct versioned wires
+below. Fixture acceptance is not a blanket activation in other consuming projects.
 
 ## 1. Authority and unchanged boundaries
 
@@ -21,6 +29,22 @@ per-source identity and stability, ordinary YAML correctness, large-YAML
 deferral, cancellation, single-Worker ownership, integrity checks,
 failure-atomic publication, cleanup, old-generation continuity, and the first
 product target of `<=600s`.
+
+Every canonical Full Rebuild command also carries one explicit positive finite
+`stop_budget_milliseconds` value in the range `1..2147483647`. There is no
+implicit default or unlimited form. `600000ms` remains the current performance
+acceptance target and `300000ms` a later optimization target; crossing either
+does not fail or cancel a build. `750000ms` is an explicit operational/fixture
+choice, not a shipped default.
+
+The stop budget begins at the durable lifecycle `ClaimUtc`. The handoff persists
+that admission UTC and the derived Unix-millisecond deadline. Service downtime
+and recovery consume the same budget; phases and processes cannot restart it.
+UTC establishes the remaining duration at a process boundary, after which that
+process uses only its local monotonic clock. Raw monotonic ticks are never
+persisted or compared across processes. Expiry reports `stop_budget_expired`,
+requests cooperative cancellation, and then uses the existing bounded cleanup
+grace. Expiry itself is not successful terminal completion.
 
 The new coverage identity is `full_rebuild_coverage_v2`. It MUST be bound to
 the canonical request/handoff, Source Epoch receipt, terminal result, candidate,
@@ -45,11 +69,25 @@ The frozen wire pairs are:
 | active pointer | `unity-resdb-external-active-v2` | `unity-resdb-external-active-v3` |
 | query response | `full_rebuild_coverage_v1` / `query_schema_version=2` | `full_rebuild_coverage_v2` / `query_schema_version=3` |
 
+TASK-094's opt-in `development_validation/v2` memory policy changes only the
+launch handoff envelope to `resdb-index-worker-fast-handoff-v4` and terminal
+envelope to `full_rebuild_result_v4`. Command/coverage/result identities, Source
+Epoch receipt, candidate, generation, active-pointer and query schemas keep the
+table's meanings. The independent `memory_budget`/`memory_summary` and exact
+numeric failure display follow Production Execution Profile section9.
+Historical envelopes and results are not relabelled; actual project activation
+and installed Runtime deployment remain separately authorized gates.
+
 The v2 receipt, terminal result, candidate database, generation manifest and
-active pointer carry `conflicted_meta_skipped_count`, a maximum of 32 sorted
-project-relative `conflicted_meta_paths`, and an explicit
-`conflicted_meta_paths_truncated` flag. The exact count is authoritative when
-the bounded path list is truncated. These members are absent from v1 wires.
+active pointer carry bounded exclusion diagnostics. They include
+`conflicted_meta_skipped_count`, a maximum of 32 sorted project-relative
+`conflicted_meta_paths`, and an explicit `conflicted_meta_paths_truncated`
+flag. The development v2 projection extension adds the same bounded shape for
+`meta_projection_overflow`, using one count, at most 32 sorted project-relative
+paths, and one `meta_projection_overflow_paths_truncated` flag.
+Missing `.meta` remains a silent exclusion and has no user-facing count or
+path sample. The exact counts are authoritative when a bounded path list is
+truncated. These members are absent from v1 wires.
 The v2 handoff and Source Epoch receipt MUST bind the initial inventory and
 durable callback observation fence. A v2 receipt MUST NOT claim the v1 final
 Inventory or global convergence proof. The Editor-to-Service queue protocol,
@@ -62,6 +100,27 @@ custom code using a path; it is simply outside ResDB's GUID-bound relation
 index until it has usable `.meta` identity.
 
 ## 2. Missing `.meta`: silent exclusion
+
+Explicit scope decision -2026-10-09: User retains `**/AIWork/**` as exclusion of
+AIWork directory subtrees at every depth beneath configured roots. Root-level
+and nested AIWork paths are equally excluded; substring names/ordinary files
+containing that text are not implicitly excluded. This is an explicit configured
+rule,not a global directory-name convention. TASK-076 must close settings/formal
+binding/production scan/callback agreement before the paused TASK-075 adoption
+is retried. This decision neither authorizes a source repair nor makes R6 support
+that rule; previous Fixture acceptance and failed adoption remain unchanged.
+
+TASK-076 responsibility/evidence alignment -2026-10-09: the cross-boundary move
+requirement applies to v2 Unity import callback handling and serial incremental
+application. The legacy Source Epoch OS watcher is not a v2 update authority.
+Its known cross-exclusion rename defect remains recorded for the legacy route;
+it must not become an implicit prerequisite to v2 acceptance or a reason to
+restore watcher convergence. Current source dispatch and existing focused
+evidence must establish that v2 does not start that watcher. Shared .NET settings
+tests establish only their declared shared layer; acceptance of real Editor
+settings requires execution of `UnityResDBSettings` in Unity. Local release,
+Fixture installation/Editor evidence and representative admission remain
+separate explicit stages; no prior FAIL is retroactively changed.
 
 For an otherwise in-scope source with no corresponding `.meta` file, Full
 Rebuild v2 MUST exclude that source before any source-content route. It MUST
@@ -102,6 +161,23 @@ truncated, the count and truncation must remain explicit. Diagnostics MUST NOT
 expose absolute machine paths or source/meta contents. No unbounded log or
 unbounded receipt is permitted.
 
+## 3.1 Bounded projection policy exclusion
+
+The v2 projection extension permits one additional resource-level policy
+exclusion: `meta_projection_overflow` when a valid `.meta` would exceed the
+bounded projection limits. The current resource classifier treats otherwise
+unhandled extensions as `opaque`; this task does not introduce an
+`unsupported_resource` class. Overflow resources are excluded once, with no
+retry, source-body fallback, raw-content retention, or unbounded log. Other
+indexable resources continue through their normal route. The terminal result
+and published generation MUST expose the exact bounded count and reason.
+
+An unrecognized malformed `.meta`, ambiguous GUID, source or `.meta` I/O
+failure, identity instability, ownership uncertainty, scope drift, candidate
+validation failure, or publication failure is not a policy exclusion. It keeps
+the existing fail-closed task-level outcome and MUST NOT be reclassified merely
+to complete a rebuild.
+
 ## 4. Initial inventory and Unity import updates
 
 Before the one-time lightweight Inventory, ResDB MUST establish a project-local,
@@ -120,12 +196,16 @@ Inventory. The Inventory records paths, classification keys, and compact strong
 identities, including transient `.meta` presence/identity for excluded paths;
 it reads zero source or `.meta` content bytes. The Manifest and candidate MUST
 derive from this same inventory, not a second independent scope enumeration.
-The normal source routes then perform required `.meta` parsing, Evidence,
-per-source stability, Fact, and graph validation. A source whose required
-identity changes while its route is being validated cannot contribute an
-unverified record: the route MUST fail closed rather than publish mixed or
-borrowed Facts. Scope/configuration drift, cancellation, ownership uncertainty,
-and candidate validation failures retain distinct fail-closed outcomes.
+The Manifest stage performs the required bounded `.meta` parse once and emits
+the GUID, resource class, digest, and bounded external-object projection used
+by downstream routes. Normal source routes consume that projection; they MUST
+NOT reopen or reparse the `.meta` solely to reconstruct the same fields. Source
+content still receives the required stability, Evidence, Fact, and graph
+validation. A source whose required identity changes while its route is being
+validated cannot contribute an unverified record: the route MUST fail closed
+rather than publish mixed or borrowed Facts. Scope/configuration drift,
+cancellation, ownership uncertainty, and candidate validation failures retain
+distinct fail-closed outcomes.
 
 Unity callbacks received during the rebuild are durably queued by path. They
 MUST NOT start a second Worker, trigger another Inventory, extend the rebuild
@@ -164,16 +244,18 @@ eligible in the frozen initial inventory completed its required routes and all
 per-source identity, integrity, and publication checks passed. It does not
 mean that Unity imports received after the observation fence have already
 been applied. Silent missing-meta files are outside that eligible set. A
-proven conflicted-meta exclusion and the existing large-YAML deferral are the
-only permitted baseline coverage omissions; both MUST be represented by
-distinct versioned evidence. Neither may be mistaken for a parser, I/O,
-identity, or publication failure.
+proven conflicted-meta exclusion, `meta_projection_overflow`, and the existing
+large-YAML deferral are the
+permitted baseline coverage omissions; each MUST be represented by distinct,
+bounded evidence. None may be mistaken for an unexpected parser, I/O, identity,
+or publication failure.
 
-Conflict exclusions do not block publication of an otherwise valid candidate,
+Policy exclusions do not block publication of an otherwise valid candidate,
 but they make generation-wide relation coverage incomplete. The generation and
-query responses MUST expose `analysis_complete=false` and a distinct
-`conflicted_meta_skipped` reason whenever such exclusions exist. Existing
-`large_yaml_policy_disabled` remains separate; both reasons may apply. In
+query responses MUST expose `analysis_complete=false` and a distinct reason
+(`conflicted_meta_skipped` or `meta_projection_overflow`) whenever such
+exclusions exist. Existing
+`large_yaml_policy_disabled` remains separate; multiple reasons may apply. In
 particular, a References result for any target MUST NOT claim completeness
 while excluded sources could contain outgoing references. Search, Get, and
 Dependencies may claim completeness only for the exact result whose required
@@ -206,7 +288,167 @@ incremental maintenance on a v2 generation MUST preserve v2 policy and these
 exclusion semantics; it cannot fall back to v1, start an automatic full rebuild,
 or silently restore excluded records.
 
+Cancel targets the matching unfinished command, including a durable claim whose
+Service status is missing or stale. Recovery adopts only the same job and
+source-bound Worker launch identity; it does not launch a replacement Worker.
+Terminal result evidence rejects a new Cancel and remains for the normal
+completion/recovery path. A generation already switched active is never rolled
+back by cancellation or cleanup.
+
+## 5.1 Disposable candidate and durable publication - 2026-10-13
+
+Full Rebuild does not promise recovery of an unfinished candidate, per-batch
+durable progress, or resume from a persisted parsing/writing checkpoint. The
+unpublished candidate is owned, rebuildable scratch state. Failure, cancellation
+or loss of its Worker may discard that candidate under the existing ownership
+and cleanup rules. This does not authorize deleting arbitrary project state or
+automatically starting a replacement Full Rebuild.
+
+Transactional atomicity and per-batch crash durability are distinct. Candidate
+construction MUST retain bounded transactions, rollback/error propagation,
+file-attempt isolation, strict content/identity/UTF-8 checks, Fact/Evidence
+accounting and final coverage/graph validation. No incomplete file contribution
+may become valid merely because the containing candidate is disposable. These
+requirements do not demand a durable disk synchronization after every candidate
+batch. The selected first implementation policy for an explicitly owned fresh
+Full Rebuild candidate is `journal_mode=DELETE` and `synchronous=OFF`. Both
+settings MUST be read back and verified before candidate work. This keeps the
+rollback journal and healthy-process transactional semantics while omitting
+per-batch disk synchronization. System crash or power loss may corrupt or lose
+the candidate; it must be discarded, not reopened for resume. Rollback failure
+also invalidates the candidate and must not permit publication. Do not select
+this policy merely because a database has no baseline: other fresh databases
+and shared incremental work retain their existing durable default. No global
+setting, user option, WAL adoption or SQLite dependency upgrade is introduced.
+
+SQL command/parameter reuse starts with the high-frequency provisional Fact
+insert. Reusable commands belong to one database connection and its single
+writer, are disposed with that owner, bind the current transaction on each use,
+and assign every parameter including explicit SQL NULL on each execution.
+Preserve SQL constraints, ordering, nullable meanings, accounting and file
+contribution isolation; no process-wide command cache is introduced.
+
+Before active publication, all writers must be quiesced and the candidate must
+be complete under the declared coverage policy. The final generation database
+and its bound manifest must be materialized, durably written and verified
+before the active pointer is atomically switched. Required durability or
+validation failure before the switch MUST leave the prior active generation
+unchanged. A candidate must not depend on an unmaterialized journal/WAL or a
+live writer connection once it becomes an immutable query generation. A
+generation directory prepared before pointer activation is not an active index.
+
+The existing publisher may satisfy this boundary through its durable copy,
+manifest validation and pointer switch; no separate publisher or user-facing
+fast/legacy path is required. Exact storage settings, connection closure,
+durable-output order and failure evidence must be validated together before
+activation. Fewer commits alone do not establish correctness or performance.
+
+After the active pointer switches, cancellation or cleanup failure MUST NOT
+discard or roll back the newly active generation. Full Rebuild completion means
+both successful index publication and completed command convergence/cleanup.
+Published-but-unclosed work is shown as "index active, task recovery required"
+and uses the existing completion/recovery path, not another Full Rebuild.
+
+This clarification applies to the fresh Full Rebuild candidate only. It does
+not weaken durable Unity callback observations, incremental acknowledgement,
+command/lifecycle evidence, published generation integrity or query truthfulness.
+Adopting an already running same-identity Worker and converging a published
+command remain supported; neither is reconstruction of a dead Worker's partial
+candidate. Old Results and acceptance evidence remain immutable. During current
+unreleased development no new partial-candidate migration/resume compatibility
+is introduced.
+
+Implementation acceptance must cover unchanged canonical/count/Evidence results
+with writer-owned SQL command/parameter reuse; candidate failure/cancellation
+and rollback with the prior generation intact; writer termination and complete
+final database materialization; failure before active-pointer switch; and
+published-but-unclosed recovery. Keep the existing two-parser/bounded-queue/
+single-writer layout and producer batching disabled for the initial coherent
+optimization. The selected policy and SQL reuse are design-approved, with
+implementation/generated verification tracked in TASK-091. Writing this
+clarification does not execute source repair or activate the policy in Runtime,
+deploy a release, or authorize a real-project run.
+
+
+## 5.2 Manifest projection reuse and bounded diagnostics - 2026-10-13
+
+The Manifest projection is the single in-process source for downstream `.meta`
+identity and external-object relation data during one baseline build. It carries
+the GUID, resource class, `.meta` digest/length, and bounded external-object
+fields required by the route. It MUST NOT retain raw `.meta` or source content.
+The projection has explicit entry, edge, and byte limits; exceeding a limit is
+the `meta_projection_overflow` policy exclusion and does not trigger a retry or
+an unbounded fallback.
+
+The hot path records exclusion state separately from user diagnostics. The
+incremental store retains the minimal path/reason state required to replace or
+remove an affected exclusion exactly; it MUST NOT load an unbounded path set
+into memory. User-facing diagnostics retain at most 32 sorted project-relative
+path samples and a truncation flag for each reason. The terminal result,
+candidate evidence, generation manifest, and query coverage expose the
+aggregate count and bounded samples once; no per-resource file log or exception
+stack is permitted. Missing `.meta` remains silent and does not enter these
+diagnostics.
+
+This is a pre-activation v2 wire extension. Its producer, candidate, publisher,
+query reader, and focused fixtures MUST be updated and validated together before
+the policy is activated. Existing v1 wires and historical v1 generations remain
+unchanged, and earlier v2 evidence does not prove this extension.
+
 ## 6. Acceptance before activation
+
+### Failure attribution (TASK-092, 2026-10-13)
+
+Worker terminal results may carry the additive `failure_attribution` field,
+whose explicit schema is `full_rebuild_failure_attribution_v1`. Existing result
+schema, outcome, reason, publication proof, generation and acknowledgement
+semantics remain authoritative. Historical results are not rewritten. Source
+identity is the handoff's frozen binding identity and attempt identity is its
+job ID; unavailable context is explicitly absent.
+
+The initiating detail contains its stable terminal code, exception classification,
+failure stage, fixed safe summary, and optional route/logical path. Classification
+and stage are independent. Classifications are `io_failure`, `data_invalid`,
+`resource_failure`, `route_failure`, `publication_failure`, `cancelled`, `timeout`
+and `unclassified_failure`. Classification uses known exception types or explicitly
+listed stable contract codes, never arbitrary message keywords, elapsed time or
+last progress. Unknown types/codes and ambiguous aggregate causes stay unclassified.
+Cancellation retains existing terminal behavior; an explicit stop-budget expiry
+has timeout diagnostics and does not become user cancellation diagnostically.
+
+Messages use trusted templates (under 128 characters), never arbitrary exception
+Message, resource text or stacks. Codes/identities are bounded to 128 characters;
+logical paths to 512, only safe project logical `Assets/` or `Packages/` paths;
+route owners use the existing production owner set. Exception types use a bounded
+allowlist with `unclassified_exception` for unknown types. Canonical result readers
+validate these bounds and the source/attempt/terminal-code binding. Service failure
+status/ack use the safe classification/stage summary and retain the original code;
+lifecycle evidence binds the hash of the complete Worker result, including diagnostics.
+
+Route context is attached to the exact exception at its actual failing call
+boundary. Parallel exceptions never share a global last-path cursor; a composite
+failure does not inherit one child's path. Missing route/path context is allowed.
+Independent cleanup/diagnostic failures are retained in a bounded secondary list
+(at most 8), preserving the initiating terminal reason. Unknown exceptions still
+retain the gate's completed cleanup evidence when they propagate to the coordinator.
+A failed diagnostic write cannot change the initiating terminal; fatal process
+termination or allocation failure does not guarantee diagnostic persistence.
+
+Before publication, failure/cancellation/timeout cannot create a success publication
+proof or change the active generation. After the active-pointer switch, an exception
+keeps the new active generation and uses the existing published-but-unclosed receipt
+recovery path; diagnostics do not invent successful command completion. Focused
+coordinator/codec/Service fixtures and independent build graphs are generated
+evidence only, not a ZT rerun, Unity/Runtime activation or performance acceptance.
+
+Acceptance status - 2026-10-09: TASK-065/066 source/generated boundaries and
+TASK-067's declared Fixture Runtime/binding/reference-edit/move/deletion-recovery/
+owned-cleanup scope are accepted,including TASK-074's ordered completion repair.
+The TASK-067 D1 result explicitly does not claim a new creation callback from
+retained assets,a runtime timestamp trace of acknowledgement ordering,or representative
+performance. Earlier status-generation presentation discrepancy remains deferred.
+TASK-075 prepares a separately authorized representative run; no legacy evidence is
+rewritten and no installation/run is authorized by this status update.
 
 The implementation and frozen verification must cover at least:
 
@@ -215,8 +457,14 @@ The implementation and frozen verification must cover at least:
 - a directory without `.meta` whose descendant has valid `.meta`;
 - a recognizable conflict: affected source excluded, bounded completion
   diagnostic emitted, and unaffected sources published;
+- a bounded `.meta` projection overflow: excluded once with its reason/count/
+  sample limit, without retry or raw content fallback, while unaffected sources
+  publish; otherwise unhandled extensions remain opaque;
 - malformed, ambiguous, unreadable, and unstable `.meta` cases that are not
   proven conflicts: fail closed with the prior generation unchanged;
+- one Manifest `.meta` projection consumed by all downstream routes, with no
+  second `.meta` parse for the same projection fields and no unbounded
+  diagnostic output;
 - callback ingress for imported, deleted, paired moved, and `.meta`-affected
   asset paths actually reported by Unity,
   with a durable Editor-to-Service fence, restart recovery, and queue ownership;

@@ -371,6 +371,23 @@ manual policy。fallback 仍需显式、版本化启用，默认
 
 ### Phase 6：发布与长期维护
 
+- 已冻结本地发布布局：`dist/<version>-<release-id>/` 包含 `release.json`、
+  `package/com.rice.unity-resdb/` 与 `runtime/win-x64/`，产物不提交 Git。
+  先在开发工作目录构建验证一次，再将同一发布副本安装到测试工程；安装端无需
+  开发源码、SDK 或重新构建。现有 publisher/installer 的拆分适配和本地安装验收
+  尚待实施，详见 [Runtime 发布合同 2.1](contracts/production-project-runtime-v1.md#21-workspace-local-release-layout---2026-10-08)。
+  先验证本地 UPM 发布副本与配套 Runtime，后续再接固定 tag/commit 的 Git URL；
+  Runtime 随包分发或从对应 Release 获取的方式另行确定。
+- [TASK-072](tasks/TASK-072-local-release-install.md) 已授权源码/本地分发/生成安装闭环：
+  publisher 输出工作目录 dist，独立 installer 消费已验证包与 Runtime，真实生产产物
+  通过生成消费者的安装、校验、更新与失败保护验证后独立复核。真实 Fixture UPM
+  切换和 Runtime 安装待下一操作阶段；TASK-071 状态语义与恢复事项独立保留。
+  TASK-072 已生成真实本地发布产物，安装验证9/9通过。独立复核返回FAIL/WARNING：
+  新正常安装路径与制品通过，但旧Test-RuntimeSideBySide仍调用已移除参数，属于
+  非BLOCKER的相邻验证入口回归；待User决定迁移、明确退役或接受延期。未安装真实工程。
+  User已选择明确退役旧入口：默认及Diagnostic仅返回退役提示和exit64，新入口定向验证
+  8/8通过且未重新构建/发布；同一Verifier finding-only复核PASS/COMPLETE，原P1关闭。
+  TASK-072源码/本地分发/生成安装范围DONE；原FAIL保留，真实Unity安装与产品验收仍待进行。
 - 冻结支持矩阵、离线自包含分发、移除/清理流程和迁移策略。
 - 将监控指标、诊断、版本兼容与弃用政策纳入发布门。
 - TODO（非阻塞）：统一 SQLite 诊断与分发边界。只使用随 Runtime 发布并经版本校验的
@@ -810,13 +827,455 @@ v2 的真实运行准入改由 User 基于正确性、资源余量、可观测�
    这是正确性/覆盖路径的失败，不是完整重建耗时证据；`<=600s` 目标仍未验收，
    TASK-064 不授权重跑。当前 Runtime 仍执行 `full_rebuild_coverage_v1`。
 6. **Full Rebuild v2 Unity import and meta coverage**：`NEXT`，设计合同见
-   [Full Rebuild v2](contracts/fast-full-rebuild-v2.md)，尚未完成或激活。TASK-066
-   的回调队列/单次 Inventory 尝试为 `PARTIAL`，无稳定实现快照；TASK-065 的
-   `.meta` 覆盖已有未提交源码，最后一次 focused 结果 `6/7`，尚无 Verifier
-   准入。先闭合 TASK-066 的跨进程持久队列与 v2 Inventory 边界，再将 TASK-065
-   的缺失/冲突 `.meta`、发布、增量、查询完整性与 Project Control 提示接入同一
-   v2 合同并做冻结验证。v1 历史行为及已发布 generation 保持兼容。通过后再分别
-   授权 Runtime 部署和新的代表性运行；TASK-064 的操作授权不自动延续。
+   [Full Rebuild v2](contracts/fast-full-rebuild-v2.md)，整体尚未完成或激活。
+   TASK-066 已按源码范围 `DONE` / `PASS` / evidence `COMPLETE` 关闭：实际 Editor
+   writer 到 Service reader 的持久回调队列、fence 和单次 Inventory 边界已验收，
+   focused queue `6/6`、相邻 lifecycle `9/9`；真实 Unity 回调与 Runtime 激活未验收。
+   TASK-065 已按源码/生成 focused 范围 `DONE` / `PASS` / evidence `COMPLETE`
+   关闭：缺失/冲突 `.meta`、基线发布、真实 path-scoped 增量 Fact 替换、持久队列
+   确认、查询完整性/新鲜度和 Project Control 状态已形成源码集成闭环。Attempt 8
+   统一 generation-control 内容比较并补齐 v2 查询字段，关闭 Query Manager 身份
+   finding；构建 `0 warnings/errors`，TASK-065 `7/7`、TASK-066 `6/6`、相邻 v1
+   `2/2`，合计 `15/15`，独立只读 Verifier `PASS`。旧失败与历史合同证据保留。
+   v1 历史行为及已发布 generation 保持兼容；源码尚未提交，该源码阶段未改变 Runtime。
+   下一能力门为 [TASK-067](tasks/TASK-067-fixture-v2-activation.md)。Stage A
+   Attempt 1 已按唯一验证链停止为功能 `FAIL` / 证据 `PARTIAL`：restore/build
+   通过（`0 warnings/errors`），首个 primary fixture 在读取 Source Epoch receipt
+   时失败（`0/1`），其余五项主测试与四项相邻回归未运行。Coder 已停止，未准入
+   Verifier、未重试。有界只读归因确认 fixture 在检查 Worker 发布成功前读取
+   receipt，旧证据未保留 Worker outcome/reason，因此生产根因仍未确定。
+   Attempt 2 已完成 fixture-only 诊断修正和唯一验证链，仍为 `FAIL` / `PARTIAL`：
+   restore/build `0 warnings/errors`，首项 `0/1`，明确捕获 Worker
+   `published=false / blocked / fast_full_rebuild_launch_failure`，receipt 不存在。
+   其余五项主测试和四项相邻回归未运行，Coder 已停止，未准入 Verifier。
+   Attempt 3 已补齐脱敏启动诊断并按唯一链停止为 `FAIL` / `PARTIAL`：restore/build
+   `0 warnings/errors`，首项 `0/1`，明确定位 `Process.Start` 的 Win32 错误 `267`
+   （目录名无效），生成 working directory 为 `289` 字符。长度/布局是候选根因，
+   尚未通过路径修正验证；其余五项及四项相邻回归未运行，未派发 Verifier。
+   Attempt 4 已仅修正受控生成目录及对应 ownership/cleanup，生产行为/断言未改。
+   目录 `289 -> 213` 字符，最长案例 `221`，原 Win32 `267` 未复现；Worker 报告
+   `published=true / converged` 且 receipt 存在。但严格终态
+   `CompleteActiveFastIndex` 报 `external_index_recovery_identity_mismatch`，
+   首项仍为 `0/1`、整体 `FAIL` / `PARTIAL`。restore/build `0 warnings/errors`，
+   其余未运行，Coder 已停止，未派发 Verifier。有界只读归因已确认首个比较
+   使用 record-instance equality，v2 ordered conflict-path collection 在独立
+   canonical 读取后具有不同引用，导致相同内容被拒绝；这是既有合同下的内容
+   比较缺陷，不改变产品语义，也不证明后续身份/哈希谓词已通过。Attempt 5
+   已实现完整终态内容比较及七个紧邻子例，restore/build `0 warnings/errors`，
+   空列表子例通过真实 adapter；非空子例的生成 resource path 使用 `.meta`
+   后缀，违反既有路径规则，在 fixture 构造阶段失败。首组 `0/1`、其余未运行，
+   整体 `FAIL` / `PARTIAL`，owned run 已清理。Coder 已停止，未派发 Verifier，
+   未重试。Attempt 6 仅修正九处生成诊断路径 literal，生产代码未变；构建
+   `0 warnings/errors`，前四主组及子例 1-5 PASS，第五主组的顺序子例却要求
+   故意倒序的数据先通过 canonical validity，与既有 sorted-list 合同矛盾。
+   主组 `4/5`，最后主组、四相邻及子例 7 未运行；整体 `FAIL` / `PARTIAL`，
+   owned run 已清理，未派发 Verifier。按 workflow 完成有界只读归因：生产排序
+   规则不变。Attempt 7 仅修正倒序子例的 validity 期待，保留精确拒绝、内容
+   不等和真实 adapter claim/no-success-ack 检查；生产代码不变，构建
+   `0 warnings/errors`，唯一原链 `6/6 + 4/4`、七子例全部 PASS，清理及不变
+   状态通过。独立只读 Stage A Verifier 已返回 `FAIL` / `COMPLETE`，唯一
+   `BLOCKER` 为 published v3 result 在 count=0 时允许缺失必填 conflict-path/
+   truncation 字段，恢复时两次读取同一不完整文件仍可成功 ack/claim retirement。
+   内容比较及既有六主组边界已确认，无其他冻结 finding；Stage A 尚未接受。
+   Attempt 8 已仅修复 published v3 必填诊断字段存在性，并补齐同一 malformed
+   persisted result 的 recovery 及紧邻缺失字段回归；保留 v1/non-published
+   语义和全部校验。唯一原链 `6/6 + 4/4`、13 新旧子例全部 PASS，构建
+   `0 warnings/errors`、cleanup `removed`，稳定状态不变。独立 finding-only
+   Verifier 已返回 `PASS` / `COMPLETE`，原 `BLOCKER` 已关闭，无新紧邻 finding。
+   结合此前完整复核已确认范围，TASK-067 Stage A 源码/生成前置闭环已接受；
+   历史失败保留，未重启全审、不授权部署或实跑。真实 Fixture 激活仍未完成。
+   接下来的
+   Stage B 受支持 Runtime 发布与 live admission、Stage C 唯一一次手工 Fixture
+   重建及有界 Unity 回调实测、Stage D 只读查询/SQLite/计时/后继链复核均保留
+   各自授权门。User 已单独授权 Stage B 一次受支持发布、launcher 校验及随后
+   有界 live admission；Stage B Attempt 1 已在预检驱动的非规范 source-hash
+   排序处停止为 `INCONCLUSIVE` / `PARTIAL`，不构成产品缺陷或源码漂移证据。
+   Attempt 2 直接复用原 helper，源码快照、工程绑定/opt-in、九 locks 均 PASS，
+   但 protected-state 驱动因 `.meta` 路径名停止为 `INCONCLUSIVE` / `PARTIAL`；
+   保护集合未完成校验，发布/launcher/live 仍未运行，writer 已释放。
+   Planner 已做有界静态归因；User 接受仅固定八个保护文件（含其 `.meta`）
+   的行政只读哈希核对，资源扫描/解析/修改仍禁止，并授权恢复 Stage B Attempt 3。
+   原发布完整性、冻结身份和旧 Runtime/证据保护保持不变；尚无操作激活。
+   原八条清单及缺失标记已从既有记录恢复并写入任务卡。Attempt 3 全部发布前置
+   已通过：六个现存保护文件共 `18,204` bytes、两条既有删除态保持，规范汇总匹配。
+   唯一受支持发布已 `PASS`，exit `0` / `33,295 ms`；新 release 为
+   `20261002T132240379Z-9a016f75c706`，manifest/pointer `245/245` 和唯一
+   launcher `-ValidateOnly` 均 PASS。最终 post-invariance 驱动在解析阶段报错，
+   命令体未执行；整体证据 `PARTIAL`、Stage B closure `INCONCLUSIVE`，writer
+   已释放。未证明源码/保护态漂移，也不构成 Runtime 发布失败。拟仅补一次独立
+   只读 post-invariance；User 已授权的独立补证已停止为 `INCONCLUSIVE` / `PARTIAL`。
+   整轮 `670.627s`，预算守卫在 AST/body 前触发，没有任何新 invariance 证据。
+   这是验证准备/预算编排耗时，不是 Runtime 或索引耗时。两角色已停止；Planner
+   暂停同类补证派发。User 已接受本任务的行政 owner 调整；Planner 的固定核对
+   已通过：287-path source、九 lock 逐项、八项保护身份、pointer/manifest 绑定
+   均匹配，单次进程/冲突快照为 Unity/Service/Worker `0/0/0`、旧 bridges `4`，
+   request/claim/三类 staging 全 `0`。三组执行耗时合计 `1,208 ms`，不含准备和
+   沟通，不作为总轮预算或索引耗时。遗漏行政证据已补齐，不重发、不重跑成功链。
+   User 已报告正常打开 Fixture；独立 single live 准入已完成为 `NOT ADMITTED` /
+   `PARTIAL`（约 `197s`）。ResDB status成功，新 selected Service Runtime 实际
+   在运行且 owner/heartbeat 有效、idle、Worker和request/claim/staging全0；
+   但既有 `unity_fixture` project/resources 指向 Balance，不能证明Fixture
+   编译 readiness。这是连接前置不匹配，不是产品失败，旧Result不改写。
+   后续诊断确认两个工程共享既有服务器；User授权的一次客户端实例选择已成功，
+   当前真实project-info为FixtureProject，canonical状态不编译/不reload、idle、
+   ready且不stale。该前置仅在父客户端已纠正；User 授权的独立 finding-only
+   复核已在唯一 project-info probe 首错停止：Verifier 客户端仍指向 Balance。
+   结论 `NOT ADMITTED` / `PARTIAL`，probe `0.1s`（不含准备），未继续
+   readiness/Console/ResDB/live 检查；Verifier 已停止。这是客户端路由前置，
+   不是产品故障，也不否定父客户端成功证据。User 后续授权的 Verifier 自己
+   客户端一次 Fixture 选择及有界复核已 `PASS / COMPLETE`，总耗时约
+   `124.257s`（含准备）。路由/readiness finding 已关闭，Console error `0`，
+   selected live Service 有效且 idle，Worker/request/claim/staging 全 `0`。
+   当前可见 bridges `4` 均为旧 release，未证明具体 transport bridge 归属，
+   按已披露 side-by-side 限制保留。Planner 结合此前接受的发布/行政证据
+   接受 Stage B；角色均停止，不重跑源码/发布、不启动重建或激活 v2。
+   历史v1 generation证据保留。User 最新已报告唯一一次手工 Full Rebuild 点击，
+   独立早期只读证据已确认 external manual baseline 终态 published、唯一
+   Worker launch/最大并发 `1/1`，并区分此前 internal Incremental，无需 Cancel。
+   独立最终报告为 baseline 功能 `PASS` / 证据 `PARTIAL`：canonical
+   `full_rebuild_v2`、v3 发布链/coverage v2、SQLite `user_version=7` 且
+   integrity/quick check `ok`、有界查询 schema `3`/caught_up 均确认。
+   Service job `1.2979414s`、Worker result `868ms`、Worker peak 约 `56.73 MiB`。
+   复核报告准备超过 `600s`，Planner 已停止补证并仅收回已有观察；不是重建超时。
+   Worker phase `worker_timing_missing`、post-run Console 归属缺口及
+   project/query edge-count 口径 FOLLOW-UP 明确保留，未推断索引损坏。
+   Verifier 已停止，完整 callback/激活闭环仍未完成，不重跑 baseline。
+   [TASK-068](tasks/TASK-068-rebuild-diagnostics.md) 已按源码/生成范围
+   `DONE / PASS / COMPLETE` 关闭：v3 handoff/result 的 Worker phase receipt
+   生成与 Service canonical identity 接收、诊断故障隔离及 staging 外保留已闭合。
+   project `edge_count` 修正为 published database 去重关系数，query evidence
+   和 Worker facts 保持各自单位，不把 `21/21/11` 差异推断为损坏。最终 focused
+   `6/6 + 9/9`、构建 `0 warnings/errors`、cleanup `removed`，独立 standard
+   Verifier `PASS`；`10/10` 文件和 `9/9` lock 哈希精确匹配，复核在硬预算内返回。
+   TASK-068 两个源码角色均停止，TASK-067 历史 `PARTIAL` 不改写。
+   User 已授权 TASK-067 的新诊断 Runtime 更新 → 人工正常重开 → 三个小资源
+   回调实测及清理 → 独立只读复核串行链。R1 已发布新诊断 Runtime，`PASS / COMPLETE`：
+   publish exit `0` / `33,001 ms`、manifest `245/245`、pointer 绑定及一次 launcher
+   校验通过；保护状态、旧 releases/bridges 和 generation/queue 保留。Coder 已停止，
+   User 已报告 Fixture 重开；L1 在首次 inventory gate 停止为 `NOT ADMITTED /
+   PARTIAL`，现有客户端只见 Balance、不见 Fixture，selection `0`，未 probe 后续
+   readiness/live Service/Console。该失败保留为外部前置而非产品 FAIL。
+   User 于 2026-10-04 授权的 L1 Attempt 2 已证明 exact Fixture selection、
+   工程就绪、实际 live Service 使用新诊断 Runtime 和 v2 查询兼容。后续 canonical
+   evidence reader 在 PowerShell 解析阶段失败，未重试；owner/heartbeat 与完整
+   idle/Worker/queue/staging 闭环未证明，仍为 `NOT ADMITTED / INCONCLUSIVE /
+   PARTIAL`。L1 Attempt 3 corrected reader 语法校验后唯一执行通过，完整 owner/
+   heartbeat、idle/Worker/queue/staging 准入已闭合，`PASS / ADMITTED / COMPLETE`。
+   Coder 已释放 writer；既有 C1 创建前 exact-root ownership guard 已 `PASS /
+   COMPLETE`。User 于 2026-10-05 将第一步委托给 assistant：使用现有 native Unity
+   MCP 工具创建约定小资源及 Prefab-to-A。首轮 folder/两 Material/Cube/shared-A
+   成功，Prefab 工具按新 Cube 返回 ID 定位失败，首次失败即停且未重试。仅本次
+   新建对象/资产已全部 native cleanup，root/meta absent；callback/query 证据
+   `MISSING / NOT RUN`，结果 `INCONCLUSIVE / PARTIAL`，writer 已释放。等待明确
+   Prefab target contract 与新限域尝试决策。User 已授权 C1 step 1 Attempt 2：
+   同一 Coder 已只读确认 Prefab 仅按 exact name 定位、不支持 raw ID；计划按唯一
+   name 与新建 ID 绑定。Attempt 2 首个 create_folder 却遇到 catalog/filesystem
+   不一致：磁盘 root/meta absent，工具用旧已删除目录 GUID 报 Unknown/non-folder。
+   首次失败即停，创建数 `0`，无需清理，结果 `INCONCLUSIVE / PARTIAL`，writer
+   已释放；等待目录存在性/GUID 语义的只读归因或人工路径决策，不叠加 Attempt 3。
+   User 后续授权既有 MCP 功能在 frozen C1 范围直接串行推进。Planner 只读确认
+   create_folder 把 recently-deleted GUID 当作存在资产；existing-only GUID为空且
+   loaded asset/folder均不存在，无需 catalog/产品修复。使用受限 MCP 内存标准
+   Editor API 仅创建原固定目录，然后回到原 native 材质/Prefab 操作；每步真实
+   callback/query PASS 后才推进下一步，缺证据即停。R1 不重跑，不修改源码/配置。
+   Attempt 3 创建三资源与精确 ID 临时 Cube 清理成功，但自然观察 queue head/
+   observations/ack 均为 `0`，generation 未推进，查询未找到三资源。保留 owned
+   三资源用于诊断，`INCONCLUSIVE / PARTIAL / NOT ADMITTED`，writer 已释放；
+   Planner 仅做有界只读回调归因，不继续修改/移动/删除，不强制刷新或启动 D1。
+   后续 frozen C1 MCP 常规操作无需逐项批准，但前一步真实证据门必须通过。
+   只读归因已闭合：旧 producer activation 文件缺失会令回调提前返回，且 Editor
+   settings 与外部 production config 的 project identity 不一致会令后续 ingress
+   拒绝。等待 User 对 v2 正式入口的启用/身份一致性源码修复决策，不补旧 marker。
+   User 已冻结 [Project Binding and Admission v2](contracts/project-binding-and-admission-v2.md)
+   的目标身份/启用/校验原则（`INACTIVE / NOT IMPLEMENTED`）：单一工程身份来源、
+   统一本地副本身份规则，分离 legacy 前置并保留写入/跨进程正确性检查。当前继续
+   对齐 admission/capture/result/notification 职责及迁移边界，未派发源码修复。
+   User 已确认 `Initialize Project` 同时接入并启用变化记录，但不枚举/读取资源树
+   或自动建索引；First Full Index/Full Rebuild 是独立执行动作。当前仅合同落盘，
+   本地启用/版本格式及具体迁移保存机制仍待落地，不实际初始化或重写配置。
+   User 已冻结开发阶段显式换代：沿用权威工程 ID，旧配置/索引/receipt 保留原身份
+   与摘要；不匹配新绑定时提示需要新基线，另行授权 Full Rebuild。复杂自动无损
+   迁移与 ID alias 延后，当前仅设计落盘，不执行迁移或清理。
+   User 已确认显式 Initialize 可以使轻量 Service 就绪，但不能自动开始首次索引；
+   接入/变化记录与 Service 就绪分别报告。就绪失败保留身份、队列及既有索引，
+   提供有界 Retry Service 与明确原因，复用正常启动入口，不把 MCP Repair、删
+   Library、改 ID 或强制重开客户端作为兜底。多 bridge/单 Query Manager 架构保留；
+   身份换代必须同步 Service/bridge 的 pipe 与握手，验收同副本多会话及跨副本隔离。
+   以上仍为未激活设计，不授权启动/重试、源码修改或新建索引。
+   User 已冻结具体格式/结果原则：沿用 ProjectSettings 权威身份，版本化升级本地
+   control/project.json 承载绑定、实例规则版本及 capture_enabled，不加并行 marker；
+   共用现有 settings 实例算法。启用/暂停/重试不改变索引兼容性指纹，但启用变化
+   使回调缓存失效，文件完整性与旧 config_hash/摘要语义保留。录入明确返回
+   recorded/ignored/not_enabled/failed，sequence 不再充当 PendingCount。
+   [TASK-069](tasks/TASK-069-project-adoption-closure.md) 已授权为 DOING：统一版本化
+   binding/指纹、Initialize/Service 恢复、真实回调录入及多会话消费者兼容，源码/
+   生成范围，两个 deep Profile 串行。原两次验证均在 Sidecar locked restore 报
+   `NU1004`。新授权的图隔离 Attempt 3 已返回：Harness restore PASS，首次 Harness
+   build 为 0 warnings / 5 errors；共享身份方法声明类型与调用方不一致，相邻 fixture
+   缺 settings 类型命名空间引用。Sidecar 生产 restore/build 及 focused `12 + 6`
+   均 NOT RUN，旧 `NU1004` 尚未证明关闭，overall `FAIL / PARTIAL`；cleanup `removed`。
+   同任务三文件修复的 Attempt 4 已返回：Harness restore/build PASS，0 warnings /
+   0 errors；原编译接线已闭合，但随后产物校验的集合形态导致 `.Count` 属性错误。
+   Sidecar 生产 restore/build 与 `12 + 6` 仍 NOT RUN，overall `INCONCLUSIVE / PARTIAL`，
+   cleanup `removed`，预执行卡片归档保留，该次 writer 已释放、Verifier 未准入。
+   Attempt 5 已停止：集合归一化通过五个 Harness 输出校验，Harness restore/build PASS；
+   production Sidecar locked restore PASS，旧 `NU1004` 在该快照闭合。但真实 production
+   build 因 Program 两处 Harness 测试类引用不可用而失败，上层 `MSB4181` 为后果；
+   `12 + 6` NOT RUN、Verifier 未准入。wrapper 50.195s，完整准备/取证/报告收口约
+   762.262s，超 600s 预算，overall `FAIL / PARTIAL`，cleanup `removed`，writer 已释放。
+   User 已接受三条测试/生产构建职责约束，先写入 workflow/card，再完成同任务
+   Attempt 6：现有 project-binding selector 的 Harness 边界已修正，真实双图
+   restore/build 与每图五模块产物校验均 PASS、0 warnings/errors。主组 `10/12`，
+   两项 Service readiness/retry 因 Query Manager reachable timeout 失败；相邻
+   `0/6 NOT RUN`。overall `FAIL / COMPLETE`，完整验证/报告331.757s、wrapper51.158s，
+   cleanup `removed`、writer 已释放、Verifier 未准入。只读归因已收敛：初始 processing
+   `Stopped` 被 host 当作退出，刚建的 broker 随即释放。已授权的 Attempt 7 完成
+   host 生命周期和两组 fixture 早退诊断修复，双图 restore/build/产物均通过，
+   `0 warnings/errors`、主组 `12/12`、相邻 `6/6`、生命周期子边界 `4/4`，cleanup
+   `removed`，Coder `PASS / COMPLETE`；wrapper35.256s、完整验证交接168.237s。
+   首次完整独立 S1-S4 复核为 `FAIL / COMPLETE`：唯一 P1 是换代保留的旧身份队列
+   仍占唯一 capture root，新的正式 binding 后续录入被旧 head 身份拒绝。host/
+   shutdown/Pause 修复已确认，不能凭 tests PASS 关闭整体任务。复核529.515s，
+   超target300但未超hard600。User 已批准开发期显式重置，已同步 workflow/合同/
+   TASK-069 当前验收：保留一个固定队列，不要求旧队列兼容或无损迁移；显式不兼容
+   换代可重置完整队列有效状态，需证明新 capture/Service 读取闭环。普通初始化/
+   Retry/启停不自动清空；丢弃未应用变化不能冒充 caught_up，需明确 baseline/rebuild。
+   原 FAIL/P1 保留；User 已授权同任务 Attempt 8 源码/生成修复及稳定 PASS 后独立
+   finding-only 复审，覆盖固定队列和旧可复用应用进度，不做迁移或多 namespace。
+   唯一双图12+6链已停止为 `FAIL / PARTIAL`：两图 build 均0 warnings/errors、
+   五输出 provenance通过，primary11/12；transition未知 observation归属断言失败，
+   adjacent0/6 NOT RUN。receipt/归档/单次重建绑定一致，cleanup removed，writer已释放。
+   未重试、未准入Verifier；失败原因待有界归因，不自动 Attempt 9。未删除真实队列、
+   未放松身份校验或自动索引；原P1未关闭，C1仍为 NOT ADMITTED。
+   有界只读归因确认 fixture期待了未到达的后续错误文本。User已授权Attempt9：
+   只对齐该fixture精确预期/诊断，生产不变；一条原12+6链，完整稳定PASS后独立
+   原finding/紧邻回归复审。无重试或自动Attempt10，真实C1仍不准入。
+   Attempt9现已稳定 `PASS / COMPLETE`：两图零warning/error、primary12/12、adjacent6/6、
+   cleanup removed；独立finding-only复审 `PASS / COMPLETE`，原P1 CLOSED、无新紧邻finding。
+   TASK-069源码/生成范围DONE，复核358.032s超target300但未超hard600；真实C1仍NOT ADMITTED。
+   TASK-067已落盘连续R2 -> C1r -> D1：受支持Runtime更新、正式Initialize/显式旧开发队列
+   重置、复用保留资源的修改/移动/删除/查询及只读复审；User已明确授权执行与后续独立
+   复审，User已确认正常关闭Fixture Unity。R2 Attempt1在只读预检驱动误录lock摘要处停止，
+   为INCONCLUSIVE/PARTIAL；真实摘要与冻结handoff一致，不构成产品/lock漂移结论。
+   Attempt2的冻结lock映射检查通过，但临时驱动将337个历史manifest目录误判为活跃任务，
+   再次停止为INCONCLUSIVE/PARTIAL。发布器两次均未调用，build/Initialize/launcher均NOT RUN。
+   User批准边界修订后的Attempt3仍在临时PowerShell语法解析处停止，发布器三次均未调用。
+   writer已释放。完整600s窗口合规未证实，编排接收检查点约714s，不是构建/索引性能证据。
+   User现已批准publication-only例外，由本会话Planner直接执行一次受支持的Attempt4，
+   保留必要检查/完整计时/证据及原后续独立复核，仍无Full Rebuild授权。
+   Attempt4现已实际发布成功：exit0，245文件distribution校验，manifest/pointer绑定与10locks/
+   当前source helper前后一致；旧release及4bridges保留。600s在postflight时耗尽，报告证据PARTIAL。
+   User已确认正常重开/编译完成；原deep Coder续接在既有unity_fixture的8082 MCP启动握手
+   首败停止，未读取工程身份/Editor状态，未Initialize/launcher或改资源。writer已释放，
+   remaining R2为INCONCLUSIVE/PARTIAL，C1r NOT ADMITTED，D1未启动；不重复发布/Full Rebuild。
+   User请求的新只读复检已恢复既有MCP连接，精确Fixture身份及Editor idle通过；未执行
+   Initialize/launcher。User授权同deep Profile新Coder后，Resume2当前准入PASS，但现有MCP
+   无原生Initialize按钮调用能力，已稳定释放writer。User现已完成一次Initialize；新正式
+   binding与权威settings一致，但旧parallel settings/profile ack仍绑定保留的旧身份。
+   只读归因确认辅助状态衔接缺口，现有UI无适用的完整rebind入口；Service ready未证实，
+   launcher0/1，C1r NOT ADMITTED。User已冻结旧辅助配置作废与显式恢复语义：一次完整转换覆盖
+   parallel/profile有效状态及ack、队列进度、Service/查询状态；已提交新binding的中间态可收尾，
+   保留新身份有效工作，重复Initialize幂等。合同新修订DESIGN FROZEN / IMPLEMENTATION PENDING，
+   已创建并授权[TASK-070](tasks/TASK-070-binding-state-retirement.md)一个连贯源码闭环，
+   deep Coder -> stable-pass independent Verifier串行；默认profile冻结为现有acceptance_pending/v1，
+   真实重置/Runtime发布/Full Rebuild仍未执行或新增授权。
+   TASK-070 Coder两图零warning/error、primary16/16+adjacent6/6；R1编译接线错误保留。
+   独立复核FAIL/PARTIAL：唯一P1为profile active/ack逐文件退役中断后的显式恢复被一致性检查
+   阻断；非BLOCKER。两角色均停止，待User/Planner决定finding-only修复，不推进live。
+   User已批准该P1窄修复，原deep Coder续接，稳定PASS后仅复核原finding和紧邻回归。
+   修复现已PASS：16/16+6/6、两图零warning/error、cleanup removed；独立finding-only复查
+   PASS/COMPLETE，原P1 CLOSED，无新finding。TASK-070源码/生成范围DONE；后续回TASK-067
+   单独对齐Runtime发布和显式live恢复，不能把source PASS当作当前工程已修复。
+   TASK-067 R3操作计划已备妥：人工正常关闭 -> 一次受支持生产发布 -> 人工重开编译 ->
+   一次Initialize显式收尾 -> readiness/launcher/基线检查。当前Fixture仍打开且Runtime为旧版，
+   等待正常关闭及本轮执行确认；未发布、未恢复、无Full Rebuild授权。
+   User已确认关闭并授权R3；Attempt1实际准入仍发现精确FixtureProject的Unity进程，
+   在调用publisher前停止，publication/completion/launcher均0/1。writer已释放；
+   等待目标Unity完整退出后的续接，不将本次前置失败记作产品或发布器失败。
+   User再次确认后R3 Attempt2已PASS/COMPLETE：publisher唯一调用exit0，新Runtime发布，
+   245文件manifest/pointer一致、303文件input及10locks前后不变，旧release与2bridges保留。
+   publication1/1，completion/launcher仍0/1；当前等User正常重开编译，不重复发布。
+   User已正常重开且未点按钮；reopen只读准入在既有unity_fixture transport send error停止，
+   未取得current Editor payload。连接前提NOT ADMITTED/PARTIAL，不视作产品失败；
+   publication PASS保留，completion/launcher均0/1，等既有MCP恢复后再一次有界准入。
+   不重跑源码验证；旧baseline兼容性或应用连续性不成立时，停在新的Fixture Full Rebuild
+   授权门，不自动运行。绑定合同状态同步为SOURCE ACCEPTED / NOT LIVE-ACTIVATED。
+   队列历史枚举的校验时机仅为待设计项，不视作已批准移除或已证明的性能瓶颈。
+   Fixture回调闭环之后再单独授权 ZT Full Rebuild；本链不自动重跑任何 baseline。
+   User 保留 Unity 正常关闭/重开职责。
+   2026-10-08：R3 Initialize 后新Runtime的Service与查询已就绪，launcher校验通过。
+   User另行授权的一次Fixture Full Rebuild已发布新generation，但旧身份固定ack阻断
+   当前命令收尾，claim仍保留；TASK-067整体尚未通过，C1r继续暂停。
+   已批准[TASK-071](tasks/TASK-071-command-state-recovery.md)：统一命令槽位退役、
+   已发布命令恢复及准确UI状态；源码/generated Coder -> independent Verifier连续执行。
+   现场保留，Runtime部署和真实恢复在源码复核后另行进入操作阶段，不重复Full Rebuild。
+   TASK-071 C3两图零warning/error、primary18/18+adjacent6/6通过；独立源码复核
+   PASS/COMPLETE，存在一个非阻塞UI归属FOLLOW-UP：恢复提示需证明当前claim已发布，
+   不能仅凭存在旧active baseline。User已批准D1统一Service状态来源：发布且命令收尾
+   才算完成，已发布未收尾显示待恢复；已知旧ack直接退役并记录日志，不强制归档。
+   D1普通重启丢失恢复入口finding及D2失败历史保留。D3诊断确认生成测试的Worker证据
+   路径与生产Host不同；修正夹具路径和计数后，两图零warning/error、20/20+6/6通过。
+   独立finding-only复核PASS/COMPLETE，原UI归属与重启恢复问题均关闭，无剩余finding。
+   TASK-071源码/generated范围DONE；下一步是新本地发布及另行授权Fixture安装/恢复，
+   既有发布包不覆盖，现场未部署，不需要新增Full Rebuild来修复这次命令收尾。
+   2026-10-08 R4已在User关闭Fixture后完成新本地发布及Package/Runtime安装：
+   package137文件、runtime244文件校验通过，launcher只读校验通过；旧Runtime/bridge
+   与现有索引/claim/ack保留。当前等待User重新打开Unity完成编译；真实命令恢复尚未执行。
+   R4重开准入通过，但用户恢复按钮请求未完成：实际Sidecar service CLI不接收/传递
+   --recover-published-command，生成测试仅覆盖内部Host。已记录真实入口FAIL及自动重启
+   循环，索引/claim/ack仍保留；待决策正式CLI与启动失败处理闭环，禁止绕路重建。
+   User已关闭Fixture并批准[TASK-073](tasks/TASK-073-recovery-entry-closure.md)：
+   统一正式恢复参数、失败后停止自动重试、保留实际启动错误，补真实Sidecar入口验收。
+   源码/generated Coder->Verifier连续执行；现场恢复与新发布仍为后续操作阶段。
+   TASK-073源码/generated已DONE：两图零warning/error、22/22+6/6、真实生产Sidecar
+   入口生成验收通过，独立Verifier PASS/COMPLETE无finding。待新本地发布、Fixture安装
+   与一次正式入口恢复；既有R4现场FAIL保留，不由源码PASS替代。
+   R5已完成一次本地发布及Fixture Package/Runtime安装：package141/runtime244文件，
+   Runtime校验与launcher ValidateOnly通过；12项已审源码、9个lock、8项受保护文件
+   未变化，两个旧bridge保留。当前等待人工重开Fixture编译，再做只读准入和正式恢复；
+   尚未进行现场恢复或Full Rebuild，TASK-067继续DOING。
+   R5人工重开后只读准入PASS：精确Fixture连接、Editor idle、Console error0、UPM已解析
+   R5，7项现场保护文件未变。Supervisor已记录等待显式恢复，未见继续自动启动；当前
+   等待一次Complete Published Command操作，旧published/pending状态不视为恢复成功。
+   用户随后完成显式恢复，R5真实Sidecar入口只读核验PASS：当前ack与terminal lifecycle
+   身份/hash一致、claim退役、Service idle且published/completed；原generation/DB未变，
+   Worker launch仍为1，未重跑Full Rebuild。恢复阻塞关闭；C1r callback/query及D1仍待完成，
+   TASK-067整体继续DOING，此结果不替代后续独立验收。
+   C1r实际A到B引用修改及同GUID移动的查询验收通过；随后删除步骤FAIL/PARTIAL：
+   回调4同时记录文件夹和Prefab删除，intent已写但outcome/ack未形成，水位4/3且
+   unavailable，fresh查询正确拒绝。既有索引保留；已停止清理及后续D1，待有界归因。
+   有界归因定位异步计数终态缺口及异常丢失，User授权TASK-074源码修复。首次实现完成，
+   Harness/生产双图零warning/error；唯一验证在生成配置缺少正式绑定字段时停止，
+   primary0/4未进入行为断言，meta7/queue6未运行，PARTIAL且未准入Verifier。
+   下一步仅需决策fixture绑定修正及同范围新验证；现场未部署、未重试。
+   TASK-074 Attempt3双图构建通过，延迟写入的单文件及目录子文件删除2项通过；另2项
+   在测试基线阶段失败，尚未进入取消/诊断断言。只读归因确认测试扩展名/内容不匹配、
+   production fixture注入未注册profile两处准备矛盾；待统一fixture修正，Verifier未启动。
+   TASK-074最终Attempt5已4/4+7/7+6/6及真实双图零warning/error通过；独立Verifier
+   PASS/COMPLETE无finding，异步终态计数/失败诊断源码闭环DONE。
+   R6已完成工作目录本地发布（78,000ms，package141/runtime244，保护状态未变），
+   Fixture关闭后R6安装及launcher验证PASS，全部文件hash匹配、队列/索引保留，
+   人工重开后R6真实Service已自动处理保留删除回调，fresh4/4、Prefab/旧引用移除、
+   successor/DB闭合PASS；人工清理后fresh5/5、全部探针GUID移除、DB闭合PASS，
+   C1r稳定完成；D1 Attempt1解析失败PARTIAL历史保留，授权修正后Attempt2
+   PASS/COMPLETE_FOR_DECLARED_D1_SCOPE，无finding，108.984s；TASK-067在声明的
+   Fixture操作范围DONE。原现场FAIL及未采集创建回调/ack时间追踪等证据限制保留。
+   Stage C手工baseline与实际引用修改/移动/删除恢复/清理的callback/query闭环已接受；
+   baseline SQLite历史检查ok，D1未对后继DB重跑PRAGMA；显示差异继续延期。
+   TASK-075已创建，复用同一R6发布包开展代表性v2闭环：有依据的风险准入 ->
+   安装/现场身份 -> 唯一一次Full Rebuild -> 耗时/内存归因及独立复核。
+   scope维持Assets/exclude **/AIWork/**，大型YAML延期解析；目标600s、750s请求Cancel。
+   User继续授权后已完成关闭目标的有界配置/占用检查及同一R6安装，244文件hash匹配；
+   重开后R6解析及MCP身份通过；授权adoption首次因 **/AIWork/** 与生产设置路径前缀
+   语法不兼容而停止PARTIAL，新增无效配置已精确撤回、旧身份/资源保留。
+   需统一排除规则语义后再做正式adoption；
+   User确认任意层级AIWork目录都排除；TASK-076 Attempt3双图构建及5+22+6测试通过，
+   独立复核FAIL保留；对齐后确认watcher缺陷属旧路线、延期且不阻塞v2，v2不启用OS
+   watcher。真实Editor设置入口证据仍OPEN。TASK-076下一源码阶段已准备：新增真实
+   设置EditMode测试及原finding定向复核 -> 新不可变发布/Fixture安装 -> 四项Editor
+   验收 -> TASK-075同包ZT安装/初始化/代表性运行；各阶段授权分别记录，不拆碎任务。
+   S4 Attempt4已完成并独立SOURCE PASS/READY_FOR_FIXTURE，无finding；新增四项真实
+   Editor设置测试。S5新本地发布task076-s5-20261009及Fixture安装/ValidateOnly通过，
+   R6/设置/绑定/既有DB保留；临时独立四测试包不进入产品发布。待User正常重开
+   Fixture后继续已授权S6四项验收/独立复核，Unity执行仍PENDING。
+   S6已实际Editor4/4并独立PASS，无finding，临时验证依赖/lock已清理，设置/绑定/DB
+   未变；TASK-076按v2排除语义/Fixture设置范围DONE。TASK-075待对齐同一S5版本
+   的ZT安装/初始化。TASK-075 Stage B Attempt2已授权并完成同包ZT关闭状态安装，
+   Runtime244hash匹配、R6/旧绑定保留；User重开后已完成一次正式Initialize/readiness，
+   Stage B Attempt2 PASS：原project ID/Assets保留，**/AIWork/**生效，同S5轻量Service
+   ready、尚无首次索引基线；三个旧终态ack保留退役摘要。Stage C/D单次运行/分析/
+   独立Verifier链已获User授权；User负责Start及750s未完成时Cancel，Planner采证。
+   运行前快照已保存，当前Waiting for first full index/无错误、无活Service或Worker；
+   正式请求负责正常启动Service，不重复Initialize。User唯一点击已执行：Worker约
+   305.073s因resource_elapsed_time失败，真实handoff仍有300s硬上限，未发布索引。
+   Service另有Access denied/exit1并由产品重启后恢复failed ack/lifecycle；User报告
+   Cancel不可用，未伪称取消成功。request/claim/staging清零、无active基线；冻结证据
+   已完成独立Stage D复核：证据解释PASS，实测Functional FAIL / Performance
+   INCONCLUSIVE / Evidence PARTIAL-WARNING，无新BLOCKER。回User/Planner合并处置
+   300s真实限制、Service异常及Cancel不可用，不自动修复或重跑。
+   User已确认目标/停止预算分离；创建TASK-077统一运行预算、任务/Cancel状态、原job
+   恢复与异常/耗时诊断闭环，PLANNED未派发。600s仍为完整正确结果目标，750s仅本次
+   测试取消边界；替代默认停止策略及恢复预算先冻结，再实现，不靠改大数字反复试跑。
+   TASK-077已获有界只读Coder设计归因授权并派发deep子agent，Planner等待报告；
+   实现/测试/Runtime部署/新实测仍未授权，不再扩大为前置全仓审核。
+   只读设计归因COMPLETE：多处独立预算/恢复重新起表，UI及Service取消漏掉claimed
+   live job，顶层异常丢栈；已有原job恢复与计量producer可复用。下一步冻结显式有限
+   停止预算和恢复accounting；600s仍验收目标，Coder候选600s硬停/300s判线未获批准。
+   User已接受显式有限停止预算、admission起算、Service恢复不重置且停机计时。
+   TASK-077实现Attempt1及成功后的独立Verifier串行链已授权；无预算显式选择时提示
+   配置，不暗设通用600/750s硬停。源码/生成验证与后续部署/实测分开，未授权新ZT运行。
+   TASK-077 Attempt1源码已落地，唯一wrapper39397ms：Harness/production图build通过，
+   首个primary在ActivationHarness配置准入失败（invalid v2 binding contract），0/1；
+   其余9 primary及25 adjacent未跑、Verifier未派发。结果PARTIAL，owned run已清理，
+   冻结原错/快照返回User/Planner，不重试、不弱化binding检查、不宣称源码接受。
+   User已授权TASK-077 Attempt2窄归因/fixture绑定修复及一次新focused链，通过后
+   自动独立Verifier；同一Coder继续，不改严格契约、不扩展功能、不操作真实工程。
+   中断后占用核对并恢复同Attempt2；正式settings helper修复单个ActivationHarness
+   构造。唯一新wrapper43ms在dotnet版本探测因PTY/StandardOutputEncoding失败，
+   restore/build/10主+25相邻均NOT RUN，cleanup removed，无retry/Verifier。
+   Attempt2 PARTIAL，待处置验证启动环境，不归因产品或继续打功能补丁。
+   Attempt3非PTY SDK/locked restore通过，Harness build在fixture两处未限定namespace
+   的shared settings type报CS0103停止（0warning/2error）；22792ms，cleanup removed。
+   未执行测试/production图/Verifier，产品行为未验收；下一步仅fixture类型引用收口。
+   Attempt4一行类型alias修复，双图build0warning/0error，主8/9后另一ExternalControl
+   harness重复invalid v2 binding失败；其余/25相邻未跑，无retry/Verifier。返回测试
+   构造设计收束：统一直接参与harness的正式binding producer，避免逐fixture补丁。
+   User提升持久环境变量污染为P1，先暂停TASK-077并处理TASK-078：备份并精确清理
+   用户PATH中的ResDB生成目录，六个SDK入口统一禁止全局工具PATH注册并核对持久
+   环境。小规模工具链验证11/11，环境未变、探测目录已清理；未恢复TASK-077构建或
+   测试，未部署或重跑真实索引。User已重启Codex，只读确认Process/User/Machine PATH
+   均无ResDB残留；回到TASK-077 binding构造设计收束，未授权新的Attempt5执行。
+   User随后授权Attempt5：ExternalControlHarness接入正式settings producer，双图
+   build均0warning/0error；主8/9在历史JSON特殊字符路径不符合正式asset-path规则时
+   停止，35475ms，cleanup removed、持久环境未变。PARTIAL，无retry/Verifier；需
+   区分正式绑定正向fixture与codec特殊字符测试，不修改生产路径规则来迁就fixture。
+   Attempt6按合法Unicode路径收敛后仍在正式settings helper拒绝`Assets/美术/**`
+   非递归排除语法处停止；双图build0warning/0error，主8/9，32256ms，cleanup
+   removed且持久环境未变。PARTIAL，无retry/Verifier；需按正式`**/<目录>/**`
+   语法再授权Attempt7，不放宽生产合同。Attempt7改用正式递归排除后，正向fixture
+   仍因roots `Assets` 与 `Assets/美术` 重叠/嵌套被settings helper拒绝；双图build
+   0warning/0error，主8/9，36615ms，cleanup removed且持久环境未变。PARTIAL，无
+   retry/Verifier；Attempt8保留单一正式binding后，adapter进一步证明synthetic
+   project还必须有权威`ProjectSettings/UnityResDBSettings.json`；仅写generated
+   configuration不足。Attempt8双图build0warning/0error，主8/9，35933ms，cleanup
+   removed且持久环境未变。下一次只应在owned synthetic root内用正式producer落盘并
+   Load settings后再写configuration，不得触碰真实FixtureProject或绕过准入。
+   Attempt9补齐synthetic权威settings并正式Load后，主10/10 PASS，首次相邻Worker
+   terminal convergence为4/6；两项仍用旧ReadStatus读取现行v3状态，被command字段
+   严格校验拒绝。双图build0warning/0error，39256ms，cleanup removed、环境未变。
+   PARTIAL；剩余4+6+9相邻NOT RUN，无retry/Verifier。下一步集中对齐直接参与的
+   fixture状态读取契约，保持既有断言及v3生产语义，不再逐字段放宽或降级producer。
+   Attempt10已将Worker terminal convergence读者统一到v3并通过6/6；主10/10继续
+   PASS。Fast terminal repair首项仍调用旧ReadStatus，在v3 `command`字段处停止，
+   0/1，双图build0warning/0error，36400ms，cleanup removed且环境未变；其余
+   Fast/6+9相邻NOT RUN，无retry/Verifier。下一步仅对齐本selector直接参与的Fast
+   正向读者并保留legacy/malformed意图，需新授权Attempt11。
+   Attempt11按授权将三个Fast terminal repair正向读者统一到ReadStatusV3，主10/10、
+   Worker6/6、Fast4/4均通过；双图build0warning/0error，37080ms。链路在相邻
+   Full Rebuild v2 activation第3项停止（2/3）：`v2_blocked_ack_binds_persisted_result_v3`
+   仍调用旧ReadStatus，严格读取现行v3 `command`字段失败。结果PARTIAL，cleanup
+   removed、环境未变，无retry/Verifier；不得放宽v3严格校验，下一次仅对齐直接参与
+   的正向v2读取器，保留legacy/malformed负向意图并重新取得授权。
+   Attempt12完成同一正向v2读取器对齐后，focused链完整通过：主10/10、Worker6/6、
+   Fast4/4、v2 activation6/6、phase timing9/9；双图build0warning/0error，
+   44303ms，cleanup removed、环境未变。只读Verifier给出PASS_WITH_FOLLOW_UP，
+   无新增阻断finding；源码快照与receipt一致。Unity/Runtime/真实资源/性能和旧
+   Access denied归因仍是单独后续门禁，不由本次synthetic/source结果替代。
+   2026-10-10：TASK-077新本地release发布/安装已完成，ZT实际Package及Runtime
+   指向task077-attempt12-r1-20261009；Editor idle、Supervisor等待首次索引、
+   无活Service/Worker、无request/claim或staging。User单独授权TASK-075 Stage C
+   Attempt2唯一Full Rebuild及后续有界采证/独立只读复核；目标600s，显式停止预算
+   750s，User负责Start/Cancel，Planner有限快照采证。唯一运行已由User取消，
+   约715s终态cancelled、未发布；600s目标未达（实际~682s仍构建中）。原Service
+   alive/idle、Worker退出、request/claim移除、三staging0；750s到期未实测。
+   Worker714.244s中candidate占671.419s/94.004%，manifest42.762s，峰值494.094MiB；
+   生产route/read/parse/write成本仍未分解；独立只读证据解释复核PASS、无新finding，
+   不代表Full Rebuild/性能PASS。TASK-075仍DOING，下一步对齐candidate内部成本/设计。
+   不自动重试、修复或重复Initialize，旧真实FAIL保持不变。
+   既有33/33与Editor4/4保持分层，不作实测PASS。
+   当前唯一代表性运行含 `<=600s` 性能验收、750s取消边界；不自动重试或派发修复。
+   TASK-064 的操作授权不自动延续，源码 PASS 不代表 v2 已激活或
+   真实工程已通过；Fixture 耗时仅为小工程基线。
 7. **Productization And Release**：`PLANNED`。在代表性验收通过后收敛 Unity UI、高级配置、文档、
    package 验证、一次完整回归和发布候选验收；约 `300s` 继续作为后续优化目标，不阻断首个 `<=600s` 版本。
 
@@ -831,6 +1290,1450 @@ deadline 配置化、外部 SQLite 诊断工具兼容性、Stage A admission 耗
 当前任务同步：TASK-063 已由 User 接受为 Fixture 功能 `PASS` / 证据 `WARNING` 并关闭。
 TASK-056 保留 `PARTIAL` 的 60 分钟 deadline 结果，不重试、不采用部分 Dataset。
 TASK-033 旧严格 Stage B 与 TASK-054 旧 Dataset backfill 仍未解除。TASK-064 已收束为
-一次代表性 v1 `FAIL`，不得按原任务重跑；下一能力门是 TASK-066 回调/Inventory
-边界和 TASK-065 meta 覆盖的完整 v2 集成与冻结验收。v2 合同落盘不改变当前
-Runtime，也不授权新的真实资源运行或部署。
+一次代表性 v1 `FAIL`，不得按原任务重跑。TASK-066 与 TASK-065 均已按源码范围
+`DONE` / `PASS` 关闭；TASK-065 Attempt 8 `15/15` 和独立 Verifier PASS 关闭读端
+身份问题。下一能力门 TASK-067 Stage A Attempt 1 为 `FAIL` / `PARTIAL`，历史
+结果不变；Attempt 2 同样以 `FAIL` / `PARTIAL` 停止，fixture 诊断已暴露
+`fast_full_rebuild_launch_failure`。Attempt 3 同样以 `FAIL` / `PARTIAL` 停止，
+已定位 `Process.Start` / Win32 native error `267`，生成工作目录 `289` 字符；
+restore/build 通过，首项 `0/1`，其余未运行。Attempt 4 越过原启动失败，Worker
+报告发布成功并生成 receipt，但严格终态身份校验仍失败；整体 `FAIL` / `PARTIAL`。
+有界 `external_index_recovery_identity_mismatch` 归因已确认 collection 的引用
+比较缺陷。Attempt 5 已按唯一链停止为 `FAIL` / `PARTIAL`：restore/build 通过，
+真实 adapter 的空列表子例 PASS；非空子例因生成 resource path 以 `.meta`
+结尾而构造失败。首组 `0/1`，其余五主组、四相邻和子例 3-7 均未运行。
+Coder 已释放 writer，未派发 Verifier，owned run 已清理。Attempt 6 保持生产代码
+不变，构建通过、主组 `4/5`、子例 1-5 PASS；倒序子例的 validity 期待与排序
+合同矛盾，整体 `FAIL` / `PARTIAL`。有界只读归因后，Attempt 7 已仅修正该
+fixture 的 validity 期待，保留排序、完整比较和真实 adapter 拒绝；构建
+`0 warnings/errors`、原 `6+4` 与全部七子例完整稳定 PASS，owned cleanup
+`removed`。独立 Stage A Verifier 已完成并停止，结论 `FAIL` / `COMPLETE`：
+published v3 required diagnostics 存在性缺口使同一 malformed persisted result
+可通过 recovery；记录唯一 `BLOCKER`，其余冻结边界已确认。User 授权的
+Attempt 8 必填字段存在性窄修复及 durable/recovery 回归已完成，原 `6+4`
+与 13 新旧子例完整稳定 PASS，构建 `0 warnings/errors`，owned cleanup
+`removed`。独立原 finding-only Verifier 已 `PASS` / `COMPLETE`，原 `BLOCKER`
+已关闭，无新紧邻 finding；结合此前完整复核，Stage A 源码前置 `PASS` 已接受。
+Stage A 两个角色均停止，writer 已释放；TASK-067 保持开放。User 最新单独授权
+Stage B 受支持 Runtime 发布、launcher 校验与有界 live admission。Attempt 1
+已在非规范 source-digest 预检驱动处停止为 `INCONCLUSIVE` / `PARTIAL`；
+不能据此断言源码漂移，发布/launcher/live 均 `NOT RUN`，writer 已释放。
+Corrected Stage B Attempt 2 已通过原 source-digest helper、Fixture 绑定和九 locks，
+随后在 `.meta` 保护路径拒绝处停止为 `INCONCLUSIVE` / `PARTIAL`；
+八条保护身份未完成，发布/launcher/live 均未运行，writer 已释放。
+User 已接受固定八个保护文件（含其 `.meta`）的有限行政哈希读取范围，
+并授权 Stage B Attempt 3 恢复原发布链；资源扫描/解析/修改仍禁止。
+原发布目标、完整性要求、冻结身份与旧 Runtime/证据保护不变；历史失败保留。
+原八条保护清单及 `missing` 编码已恢复；Attempt 3 发布前置全部 PASS，
+唯一 publication、`245/245` manifest/pointer 与唯一 launcher 均 PASS；
+最终 post-invariance 驱动解析失败，未执行读取，整体证据 `PARTIAL`、
+Stage B closure `INCONCLUSIVE`。Coder 已停止并释放 writer；User 已授权
+仅针对现有 release 的独立只读补证，但该轮准备耗时 `670.627s`，
+预算守卫在检查体前触发，结论 `INCONCLUSIVE` / `PARTIAL`，没有新补证。
+Verifier 已停止。User 已接受行政 owner 调整；Planner 已完成固定行政核对：
+源码/九 locks/八项保护身份/最小 pointer 绑定均 PASS，唯一进程/冲突快照
+Unity/Service/Worker `0/0/0`、旧 bridges `4`、request/claim/staging 全 `0`。
+行政遗漏证据已关闭，旧 PARTIAL 不改写；整项 Stage B 的 live gate 尚未完成。
+User 已正常打开 Fixture；single live 准入已停止为 `NOT ADMITTED` / `PARTIAL`。
+新 selected Service Runtime、实际ResDB连通/有效owner/idle和零冲突已观察；
+但 `unity_fixture` 连接归属Balance，Fixture编译readiness尚未获可归因证明。
+Verifier已停止，旧NOT ADMITTED不改写。User随后授权的一次实例选择及只读确认
+已成功：现有unity_fixture真实指向Fixture，canonical编译/readiness为ready/idle。
+路由前置仅在父客户端已纠正；授权的独立 finding-only closure 已返回
+`NOT ADMITTED` / `PARTIAL`，唯一实际 project-info probe 仍识别 Balance，
+因此首错即停，未继续 readiness/Console/ResDB/live snapshot。Verifier 已停止，
+Planner 等待时已接收并记录结果；没有重复探测。User 最新已授权并派发独立客户端
+自己的唯一 Fixture 选择及一次 `<=600s` 有界复核；该轮已完成
+`PASS / COMPLETE`，routing finding `CLOSED`、bounded live admission `ADMITTED`。
+独立 Fixture readiness、Console error `0`、所选 Service Runtime 和当前零冲突
+均已证明；总耗时约 `124.257s`。当前四个可见 bridges 均为旧 release，
+具体 transport bridge 未暴露，限制明确保留，不猜测或判作产品失败。
+Planner 接受 Stage B（结合此前已接受发布/行政证据），不改 endpoint/配置，
+不重启 Unity/Codex、不重跑全审或成功链。User 最新报告 Stage C 唯一手工
+Fixture baseline 已点击并功能通过：external `full_rebuild_v2`、唯一 Worker、
+v3 发布链/coverage v2、SQLite version `7`/integrity及quick check `ok`，
+status/search/get/dependencies/references 有界调用均 schema `3`、caught_up。
+Service job `1.2979414s`、Worker result `868ms`、Worker reported peak
+`59,486,208 bytes`（约 `56.73 MiB`），不加总，不采用 Service uptime。
+这不是 ZT 性能或 UI click-to-ready 的测量。证据 `PARTIAL`：只读复核报告准备
+超过原 `600s` 预算，Planner 已停止后续检查并要求 report-only wrap；
+既有证据在截止前取得，没有续跑。Worker phase timing missing、post-run Console
+未归属及 project/query edge-count `21/11`（query evidence `21`）口径未归因；
+后者是非阻断 FOLLOW-UP，未证明索引损坏。角色已停止，User/Planner 决定限域处置。
+TASK-068 已按 frozen source/generated `DONE / PASS / COMPLETE` 收束，Worker
+timing v3 身份与 fault isolation、去重关系/证据计数口径和 client-local evidence
+handoff 已完成；最终 `6/6 + 9/9` 与独立只读 Verifier PASS，两个角色均停止。
+诊断源码已通过 TASK-067 R1 发布至 Fixture，publish/manifest/pointer/launcher
+`PASS / COMPLETE`，L1 Attempt 2 已证明实际 live Service 运行新版本。TASK-067 保持开放，历史
+baseline `PASS / PARTIAL` 不改写。三个小资源的真实回调/清理及独立复核已授权且
+范围已冻结；L1 首次 inventory 只见 Balance、不见 Fixture，`NOT ADMITTED /
+PARTIAL` 后停止，未 selection/readiness/live probe，原结果保持不变。L1 Attempt 2
+已完成 Fixture selection/readiness/live Runtime 与 v2 query compatibility，但 evidence
+reader 解析失败，owner/heartbeat 和完整 conflict proof 未证明；保留 `INCONCLUSIVE /
+NOT ADMITTED / PARTIAL`，不归为已证明的产品失败。L1 Attempt 3 已以唯一 corrected
+reader 补齐只读证明，`PASS / ADMITTED / COMPLETE`；既有 C1 exact-root ownership
+guard 已 `PASS / COMPLETE`。User 于 2026-10-05 委托 native Unity MCP 执行第一步
+创建及 callback/query 检查。首轮 Prefab exact-ID targeting 失败，已按首次失败停止
+为 `INCONCLUSIVE / PARTIAL`，本次新建 Cube/两 Material/目录均安全清理，writer
+已释放；Prefab 未创建，真实 callback/query 证明仍缺失。User 已授权 C1 step 1
+Attempt 2 已确认 native Prefab target 为 exact name 而非 raw ID，但首个 create_folder
+因 retained deleted-folder GUID / absent filesystem 状态矛盾停止，创建 `0`、无待清理
+资产，`INCONCLUSIVE / PARTIAL`，writer 已释放。等待只读归因或原人工路径决策，
+两次失败均保留，不归为已证明的 ResDB 产品缺陷。User 最新授权 scope 内既有 MCP
+功能可直接推进；只读工具归因已闭合，开始受限标准 Editor API 目录适配后的 C1
+串行 continuation，真实 callback/query 硬断言保持，不据 MCP 可用扩大产品/配置范围。
+Attempt 3 API creation 成功，临时 Cube 已清理；callback queue 仍为 `0/0/0`、generation
+未推进、三 GUID 查询为空，因此 `INCONCLUSIVE / PARTIAL / NOT ADMITTED`。三资源保留，
+writer 已释放。有界只读归因确认旧 producer activation 门与外部 production identity
+未对齐：marker 缺失且 settings/config project identity 不同；等待统一 v2 回调启用与
+绑定的源码修复授权，不做测试配置绕过。后续修改/移动/删除未派发；D1 保留在完整
+callback/cleanup Result 之后，R1 不重跑。
+User 已冻结目标 [身份与准入原则](contracts/project-binding-and-admission-v2.md)，仅文档
+落盘、不激活新行为。当前讨论职责与二义性：旧 activation 门、v2 capture 与 legacy
+state/fence 混合、默认 notifier 操作旧 coordinator、PendingCount 混用序号与数量。
+尚未授权实现；旧证据/配置/owned 三资源保持。User 已冻结 Initialize Project 接入并
+启用 capture、绝不自动扫描/建索引的动作语义；开发阶段显式迁移策略也已冻结：
+旧身份/摘要不改写，不匹配的新绑定需要独立授权的新基线，自动无损迁移/ID alias 延后。
+当前仅收束版本化 binding/result/legacy 隔离及具体保存机制，不派发源码修复，
+不实际初始化、迁移或重写配置。
+User 已冻结 Initialize 后轻量 Service 就绪与显式失败恢复边界：启动失败不撤销
+有效接入，不清队列/索引；Retry Service 复用正常启动路径并有界返回原因，不新增
+Full Rebuild 请求或强制重启客户端。保留多 bridge 共用 Query Manager，并将实例
+换代的端点/握手兼容性纳入同一接入闭环；CodeDB 路由不在本次修改范围。
+合同仍为 INACTIVE / NOT IMPLEMENTED，未派发、启动、重试或实际迁移。
+User 已冻结绑定存储及四类录入结果：现有 project.json 做版本化升级，共用 settings
+实例算法；capture_enabled 与索引兼容性指纹分离，变更使缓存失效但不取消完整性
+校验或重写旧摘要。Initialize 成功以绑定提交为界，Service 就绪另报；生产整合及
+精确格式/换代机制已收束为 [TASK-069](tasks/TASK-069-project-adoption-closure.md)，
+源码/生成 DOING、两个 deep Profile 串行。原两次 Sidecar locked restore 失败保留。
+新授权的图隔离 Attempt 3 已停止：Harness restore PASS，Harness build 0 warnings /
+5 errors，现有共享方法接线和相邻 fixture 类型引用未闭合；Sidecar 生产 restore/build
+与 `12 + 6` 均 NOT RUN，旧 `NU1004` 未证明关闭。overall `FAIL / PARTIAL`，cleanup
+`removed`。同任务统一接线修复 Attempt 4 已返回：Harness restore/build PASS，0
+warnings/errors，但后续产物集合校验报 `.Count` 属性错误；Sidecar 生产 restore/build
+与 `12 + 6` 仍未运行。overall `INCONCLUSIVE / PARTIAL`，cleanup `removed`、卡片归档
+保留、该次 writer 已释放、Verifier 未准入。Attempt 5 已返回：集合边界及 Harness
+五模块输出校验通过；production locked restore PASS，旧 `NU1004` 在该快照闭合。
+production build 在 Program 的两处测试类引用失败，并产生上层 `MSB4181`；`12 + 6`
+未运行。wrapper 50.195s，不代表完整预算；准备/取证/报告收口约 762.262s，超过600s，
+overall `FAIL / PARTIAL`，cleanup `removed`、writer none、Verifier 未准入。只收尾现有
+证据。User 已接受并要求先落盘三条测试/生产构建职责约束，同任务 Attempt 6 已
+修正现有 Harness-only selector 的编译边界，真实双图 restore/build 与每图五模块
+产物均 PASS、0 warnings/errors；主组10/12，两项 Service readiness/retry 报 Query
+Manager reachable timeout，相邻0/6 NOT RUN。overall `FAIL / COMPLETE`，完整验证/
+报告331.757s、wrapper51.158s，cleanup removed、writer none、Verifier未准入；
+静态归因确认初始 processing Stopped 被误当作 host 退出，刚建 broker 随即释放。
+Attempt 7 已修正 host 退出边界与两组 fixture 早退诊断，保留既有 EditorClosing/
+draining/cancellation/Pause、不自动索引；唯一双图restore/build/五模块产物均通过，
+0warnings/errors、主组12/12、相邻6/6、生命周期子边界4/4、cleanup removed，Coder
+PASS/COMPLETE，wrapper35.256s、完整验证交接168.237s。首次完整独立S1-S4复核为
+FAIL/COMPLETE，唯一P1：旧身份队列保留在唯一capture root，换代后的新binding
+无法录入。host/shutdown/Pause与其他已复核边界保留；复核529.515s，超target300
+但在hard600内。User 已批准并落盘开发期显式重置：一个固定队列，不做旧队列迁移/
+兼容或多 namespace；不兼容显式换代重置完整有效状态，并验证正式 capture 与
+Service 读取。匹配 Initialize/Retry/启停不清空，损失应用连续性需 baseline/rebuild，
+不自动索引。原 FAIL/P1 与历史证据不改写；User 已授权同任务 Attempt 8，限定
+显式换代、固定队列/可复用应用进度和生产 capture/reader fixture，一条双图12+6，
+hard600s、首败停止。Attempt 8 已收口 `FAIL / PARTIAL`：两图build/五输出检查通过、
+primary11/12，transition未知 observation归属断言首败；adjacent未运行，cleanup removed。
+源/归档/receipt重建绑定一致，writer已释放；无重试或Verifier准入。User/Planner决定
+有界归因或新授权，不自动Attempt 9，不把未归因断言当作已确认的生产缺陷。
+未授权真实队列清理、Unity/Runtime/index，原P1未关闭，C1仍未通过。
+只读归因已确认先行ReadHead拒绝与fixture错误文本预期不同；User授权Attempt9仅修
+fixture及诊断，生产代码不动，一次原12+6验证，稳定完整PASS后独立finding-only复审。
+两个deep子agent串行，首败停止、无自动Attempt10；既有FAIL与真实C1状态不变。
+Attempt9与独立原finding/紧邻回归复审均 `PASS / COMPLETE`，原P1 CLOSED，TASK-069源码/
+生成范围DONE。复审超target300未超hard600；既有FAIL保留，未重跑或开放真实操作。
+当前继续同一TASK-067的R2 -> C1r -> D1连续方案，User已授权执行及后续独立复审；当前
+R2 Attempt1在User正常关闭确认后，因只读预检驱动误录lock摘要停止为INCONCLUSIVE/PARTIAL。
+真实lock与冻结handoff一致。Attempt2关闭摘要抄写误报，但将337个历史manifest目录错误视作
+活跃任务，首败停止；两次均未调用发布器，也未build/Initialize/launcher。writer已释放。
+User批准准入修订后的Attempt3在临时PowerShell语法解析处停止；三次均未运行发布器，
+writer已释放。准备至Parent接收检查点约714s，完整预算合规未证实，不是Runtime/索引性能。
+User现已明确批准Planner直接操作一次现有发布入口的Attempt4例外；旧结果保留，
+无临时验证程序、生产改动、历史清理或Full Rebuild，后续C1r/D1授权门不变。
+Attempt4发布exit0，245文件及manifest/pointer闭包通过，旧release/4bridges保留。新Runtime已安装，
+但整体live激活未完成；600s报告窗口未闭合，Evidence PARTIAL。User已确认正常重开与编译完成，
+原Coder live续接在既有unity_fixture的8082 MCP启动握手首败停止，未取得工程身份或Editor状态。
+正式Initialize/launcher均0/1，资源未变；remaining R2为INCONCLUSIVE/PARTIAL，writer已释放，
+当前由User/Planner处理现有工具连接前置，不推导ResDB产品FAIL或自动重连/重试。
+最新User请求只读复检已PASS：既有unity_fixture正确指向FixtureProject，Editor idle且工具就绪。
+User已授权同deep Profile新Coder完成Resume2：当前准入PASS，原生Initialize能力缺失，
+INCONCLUSIVE/PARTIAL；writer已释放。User已点击Initialize一次，新正式绑定已commit；旧parallel
+settings/profile ack保留旧身份，Service无匹配的新ready证据。User已同意并冻结辅助状态退役与
+中间态显式恢复设计，区分身份变化与普通配置/Runtime更新/重启，保留新身份有效状态及历史证据。
+绑定合同新增修订尚未实现/验收；TASK-070已创建并派发deep Coder，完整PASS后同授权独立复核。
+本链仅源码/生成验证，不重复Initialize/Retry或自动Full Rebuild。
+TASK-070源码实现与16+6验证完成，独立复核返回唯一P1：profile半退役状态不可恢复，
+当前FAIL/PARTIAL；快照与receipt闭合，原错误保留，待修复范围决策，writer已释放。
+User批准的P1窄修复已16+6 PASS；独立finding-only复查PASS/COMPLETE、原P1 CLOSED，
+TASK-070当前DONE（源码/生成范围），原FAIL历史保留。两角色停止，待TASK-067操作对齐。
+正式绑定
+及必要的已确认归属旧开发队列重置后，先判断baseline兼容性和应用连续性，再做保留
+资源的实际回调/查询/清理。不能沿用时停在另行明确授权的Fixture Full Rebuild门，
+不把历史数据库存在或空队列当作caught_up；源码合同已验收，真实激活仍待证明。
+之后才进入
+单独授权的 ZT实跑，不借本链新增 Full Rebuild 或性能验收。
+无需 Cancel；点击时间未知，不用消息时间冒充 job start。
+旧已完成 Verifier 句柄释放后，沿用同 profile 的新只读子agent；未启动第二次重建。
+不重新发布、不重跑成功链、不自动启动 Unity/MCP 或删除必要检查。
+该授权不包含真实 callback 创建/导入/移动/删除/清理，其他 Stage C/D 扩展仍须授权。
+代表性正确性、Unity 回调实测和 `<=600s` 性能目标尚未验收，
+不自动触发任何实跑。
+此前源码授权本身不授权 Runtime 部署或真实资源；本次 Runtime 变化来自独立
+授权的 Stage B 发布，仍不授权新的真实资源运行。
+
+## 2026-10-11 TASK-081 candidate writer batching experiment
+
+TASK-075 Attempt 4 reached the finite 750-second stop budget without publishing
+an index. The new diagnostics identify candidate build as the dominant phase;
+the next work is deliberately narrowed to an offline comparison of the current
+single-writer transaction batching with a bounded queue-fill window. TASK-081
+does not authorize another ZT run, Full Rebuild, Runtime operation, parser
+concurrency change, schema change, or correctness-check removal. Its result is
+only a design decision for a possible later production change.
+
+TASK-081 Attempt 1 stopped as PARTIAL: both build graphs passed, primary 5/6,
+but the generated production handoff used an incompatible deferred-YAML flag
+and failed before any measured comparison sample. Nearest regression NOT RUN;
+owned output removed and persistent environment unchanged. No performance
+conclusion or production adoption; a fixture-only new allowance is pending
+User/Planner. The primary runner also evaluated later cases after its first
+failure, violating the case-level stop rule; the proposed fixture-only repair
+includes immediate first-failure return. No real Full Rebuild is authorized.
+
+TASK-081 Attempt 2 is PARTIAL/PARTIAL: both build graphs passed; all four
+generated ABBA samples converged/published individually, then canonical/count
+equivalence failed. Primary 0/1, remaining five and adjacent eleven NOT RUN;
+first-failure stop observed, owned output removed, writer none, Verifier not
+admitted. No retained performance comparison. Planner read-only attribution
+found that separately generated physical source files carry distinct strong
+identity evidence, which is included in the complete candidate digest; equal
+bytes/GUIDs alone do not meet the comparison precondition. Actual sample
+digests/counts were not retained, so additional differences remain unresolved.
+Proposed, not authorized: one immutable owned source tree with fresh candidate
+databases per sample and bounded diagnostics retained before assertions and
+cleanup, preserving complete equality and all bounds. User/Planner decides
+the next allowance; no new run or production adoption is implied.
+
+TASK-081 Attempt 3 is PARTIAL/PARTIAL. Both Release graphs/five outputs passed;
+first primary failed at handoff physical-root admission before any ABBA sample
+ran (0/4). Remaining five primary and eleven adjacent NOT RUN, cleanup removed,
+environment unchanged, writer none, Verifier not admitted. Shared generated
+source was passed as production source, which the fixture marks non-synthetic;
+the production Assets-root validation correctly rejected its owned Library
+location. Planner proposes explicit test-only shared synthetic-source support,
+separating source provenance from per-fixture cleanup ownership. This local
+Harness repair and a new bounded acceptance allowance await User decision;
+no product contract change, performance conclusion or real-project run.
+
+TASK-081 Attempt 4 and independent frozen-scope review are PASS/COMPLETE;
+TASK-081 DONE for the generated experiment. Dual Release graphs/five outputs
+passed with zero warnings/errors; primary 6/6, adjacent 11/11. All four ABBA
+samples have identical complete canonical content and exact asset/edge/route
+counts. Cleanup removed, environment unchanged, writer none; no findings.
+Commits reduced 3504 -> 2230 (36.36%), but aggregate candidate time only
+37.684 -> 37.227 seconds (1.21%), with pair 2 effectively neutral/slower.
+Bounded fill is a candidate for separate production design review, not an
+adopted optimization. Production default stays zero; real-project <=600s,
+deployment and another Full Rebuild remain unproven/not authorized. Next align
+one coherent performance slice addressing commit reduction versus collection
+wait cost; no further task, validation or Git publication dispatched here.
+
+## 2026-10-12 TASK-082 bounded producer batching
+
+User accepted explicit bounded producer batches as the next coherent direction.
+TASK-082-aggregator-producer-batch is TODO, writer none, pending execution
+authorization. Integrate ordered grouping into the existing sequential Worker/
+bridge/writer path, collect before transactions, preserve 32-operation/4-MiB
+limits and jointly bound producer/queue/in-flight ownership. Compare baseline
+with grouping at zero timed fill using the same immutable generated source and
+four fixed ABBA samples. Scope includes implementation, eight focused cases,
+eleven existing adjacent cases, metrics and independent read-only review.
+The proposed execution grant includes bounded initial/corrective self-checks
+to avoid per-compiler-error dispatch. No implementation or validation has begun;
+production activation, Runtime publication, ZT/Unity runs and the real 600-second
+Full Rebuild target retain separate acceptance/authorization boundaries.
+
+TASK-082 execution authorized by User on 2026-10-12. State DOING, sole writer
+resdb.coder.deep; one initial and at most one eligible corrective validation
+chain, each hard 600 seconds and cumulatively at most 1200 seconds. Stable
+complete PASS releases writer and admits independent read-only Verifier under
+the same grant. Real-project operation, activation/deployment and Git
+publication are not included; parent waits through the serial chain.
+
+TASK-082 execution ended `INCONCLUSIVE / PARTIAL`. The producer-batch
+implementation compiled in both Harness/Production graphs (0 warnings/errors,
+5/5 outputs each), but the initial chain stopped on a resource-observation
+fixture handoff (`0/1`) and the sole corrective chain reached its 600-second
+wrapper timeout before any primary summary. Cleanup was removed and persistent
+environment unchanged; writer released; Verifier not admitted. No correctness,
+candidate-equivalence, bounded-runtime or performance result exists and the
+producer mode is not adopted. The two-chain allowance is consumed; any further
+work requires a new design/diagnostic decision and authorization. Real ZT,
+Runtime, Unity and Full Rebuild remain unaffected.
+
+## 2026-10-12 TASK-083 timeout phase diagnostics
+
+TASK-083 is TODO and pending execution authorization. It is a bounded diagnostic
+slice for TASK-082's missing timeout attribution: persist the last ABBA sample,
+fixed terminal phase and monotonic elapsed milestone before cleanup, and retain
+bounded child output on wrapper timeout. It will not modify producer batching,
+queue capacity, SQLite, parser, route behavior or production defaults. One
+initial and at most one in-scope corrective diagnostic chain are proposed;
+stable PASS admits read-only Verifier. No TASK-082 retry, real project, Unity,
+Runtime, Full Rebuild or production adoption is included.
+
+TASK-083 execution authorized on 2026-10-12. Coder is the sole writer for the
+bounded phase-diagnostic slice; one initial plus at most one eligible corrective
+chain is allowed, each hard 600 seconds and cumulative 1200 seconds. Stable
+complete PASS admits independent read-only Verifier. No TASK-082 retry,
+producer-batch change, real project, Unity, Runtime, Full Rebuild or Git
+publication is included.
+
+Planner attribution: the corrective timeout has no child log tail or primary
+summary. Existing grouped code has bounded logical-slot admission, producer
+gate, queue completion and cancellation, so the timeout alone does not prove a
+deadlock or product performance failure. Missing per-sample/phase heartbeats
+leave producer backpressure, route execution, candidate drain/publication and
+evidence capture unresolved. Recommended next slice (not authorized) is fixed
+milestone diagnostics with current ABBA sample/terminal phase retained on
+timeout, plus an isolated completion watchdog only if needed; no batching,
+SQLite, parser or production-default change before the boundary is identified.
+
+TASK-083 Coder completed `PASS / COMPLETE`. The new Harness-only selector built
+both locked Release graphs with zero warnings/errors and passed its frozen five
+cases. The controlled watchdog retained `aggregator_drain`; the single grouped
+512 ordinary/64 identity generated probe completed in about 17.94 seconds with
+durable milestones through `completed`. Wrapper receipts now retain a bounded
+child tail and `last_durable_phase` on outer timeout; wrapper/reporting/cleanup
+attribution remains explicitly unresolved when it cannot be proven. No
+TASK-082 batching/default, producer/queue/SQLite/parser/route/publication
+behavior or historical receipt changed. This diagnostic result does not accept
+TASK-082 or make a performance/adoption claim. Writer released; the stable
+snapshot is admitted to the declared independent read-only Verifier.
+
+TASK-083 initial independent review returned `FAIL / PARTIAL`, without a
+product BLOCKER: session disposal was mislabeled publication and the controlled
+watchdog waited on a placeholder rather than a real grouped completion.
+User authorized a finding-only repair. Attempt 2 Coder reports `PASS /
+COMPLETE`: genuine publication callbacks now supply milestones; a run-owned
+grouped completion watchdog retains flushed diagnostics before cleanup.
+The single corrective chain passed 5/5 in 61960 ms with both Release graphs
+clean and persistent environment unchanged. Stable snapshot is admitted to
+finding-only read-only recheck. Historical TASK-082 timeout remains unresolved,
+producer mode remains unadopted, and real wrapper-stop proof must be stated
+separately from in-process/file-retention evidence. No real-project run or Git
+publication is included.
+
+TASK-083 Attempt 2 independent finding-only review returned `PASS / COMPLETE`,
+with both original findings closed and no new findings or product BLOCKER.
+The real grouped completion/cancellation and pre-cleanup durable file evidence
+are verified; the real outer-wrapper hard-timeout child-stop branch is NOT RUN.
+Planner closes the authorized TASK-083 chain as DONE and preserves this limit.
+TASK-082 remains `INCONCLUSIVE / PARTIAL`, its historical timeout cause is
+unresolved, and producer batching is `DO NOT ADOPT`. No retry, deployment,
+Unity/Full Rebuild or Git publication is triggered by this closure.
+
+## 2026-10-12 TASK-084 producer batch attribution and closure
+
+User aligned one coherent successor to TASK-082:
+`TASK-084-producer-batch-closure` is TODO, writer none, execution pending.
+Reuse corrected diagnostics on the actual original chain; run seven behavioral
+cases and eleven unchanged adjacent cases first, then conditionally the original
+four-sample production-route ABBA comparison. Preserve the eight primary
+requirements, inputs and assertion meaning. Demonstrated local defects may be
+repaired within the future bounded grant; contract/strategy changes return to
+User/Planner. The proposed maximum is two 600-second chains, cumulative 1200
+seconds, with evidence retained before cleanup and no blind/success reruns.
+Functional closure and performance/adoption interpretation remain separate.
+TASK-082's historical timeout stays unresolved until attributable evidence
+exists; defaults remain unadopted. No subagent dispatch, validation, deployment,
+real-resource/Unity/Full Rebuild run or Git publication starts with card creation.
+
+TASK-084 execution authorized by User on 2026-10-12. State DOING, sole writer
+resdb.coder.deep; one initial and at most one eligible corrective chain, hard
+600 seconds each and cumulative 1200 seconds. Stable complete functional PASS
+and comparison evidence admit independent read-only Verifier automatically;
+parent waits through both roles. No default/adoption activation, real-project
+run, Unity/Runtime/Full Rebuild or Git publication is included.
+
+TASK-084 execution ended `FAIL / PARTIAL`; writer released, Verifier not
+admitted. Initial chain timed out at 600075 ms in the first behavior fixture;
+a held artificial writer gate plus synchronous publication beyond 64 logical
+slots explained that local Harness self-block and was corrected. The only
+corrective chain ended after 42681 ms on the original tail/barrier assertion,
+with 2/8 primary passed, adjacent 0/11 NOT RUN and ABBA 0/4 NOT RUN. Both
+Harness/Production builds and five output checks per graph passed in each
+chain; cleanup removed and persistent environment unchanged. Cumulative
+validation 642756 ms; both chains consumed. The composite assertion's exact
+failed predicate is not retained, so production ordering/root cause is not
+claimed. No canonical/performance/adoption result exists; batching remains
+DO NOT ADOPT and TASK-082's historical timeout remains unresolved. Any next
+execution needs alignment/new authorization; no third chain or Git publication.
+
+## 2026-10-12 TASK-085 tail/barrier failure attribution
+
+User requested a separate diagnostic task for the TASK-084 corrective failure.
+`TASK-085-tail-barrier-attribution` is TODO, writer none, pending execution
+authorization. It will split the composite tail/barrier assertion into named
+predicates, retain actual metrics and ordered batch/message observations, and
+identify whether the mismatch is test expectation/metric semantics or an
+Aggregator ordering defect. It will not change production batching or rerun
+TASK-084's exhausted chains. Proposed allowance is one 300-second chain plus
+one 300-second in-scope correction; no adjacent suite, ABBA, Unity, Runtime,
+real resources or Git publication.
+
+TASK-085 execution authorized by User on 2026-10-12. State DOING, sole writer
+resdb.coder.standard; one initial plus at most one eligible corrective chain,
+300 seconds each and cumulative 600 seconds. Stable complete attribution PASS
+admits the declared read-only Verifier. No TASK-084 rerun, ABBA, Unity,
+Runtime, real-resource operation or Git publication is included.
+
+TASK-085 attribution completed. The isolated fixture reported asset 3/3,
+catalog completion 1/1, producer batches 2/2 and logical messages 4/4. Only
+`db_commit_count` differed: expected 1, actual 5. Static mapping shows the
+counter includes the producer writer commit plus ResolveTargetStates,
+FinalizeCandidateState, staging metadata validation and PRAGMA optimize
+autocommit commits. This is a test expectation/metric-semantic mismatch, not
+evidence of tail/barrier ordering failure. Harness/Production builds passed,
+cleanup removed and environment unchanged. Coder result is `FAIL / COMPLETE`
+for the original predicate with complete attribution; Planner closes TASK-085
+as diagnostic DONE, does not admit Verifier or run a corrective chain. TASK-084
+remains FAIL/PARTIAL and batching remains DO NOT ADOPT. A future metric-contract
+revision needs a new task and authorization.
+
+## 2026-10-12 TASK-086 producer metrics and behavior closure
+
+User agreed to a coherent successor combining metric semantics and producer
+batch behavior closure. `TASK-086-producer-metrics-closure` is TODO, writer none,
+pending execution authorization. It will distinguish total lifecycle
+`CommitCount` from writer `CommittedBatchCount` and producer publication
+counts, correct only the test/contract expectation, then run behavior `7/7`,
+adjacent `11/11`, and conditional ABBA in that order. Existing TASK-084/085
+results remain immutable. Proposed allowance is two fresh 600-second chains,
+cumulative 1200 seconds; no production default change, real project, Unity,
+Runtime, Full Rebuild or Git publication starts with card creation.
+
+TASK-086 execution authorized by User on 2026-10-12. State DOING, sole writer
+resdb.coder.deep; one initial and at most one eligible corrective 600-second
+chain, cumulative validation at most 1200 seconds. Frozen metric meanings and
+test/report corrections precede behavior 7/7, adjacent 11/11 and conditional
+ABBA. Stable complete Coder PASS admits declared read-only Verifier under the
+same grant; parent waits through the serial chain. No production semantics,
+default/adoption activation, real-project/Unity/Runtime/Full Rebuild operation
+or Git publication is included.
+
+## 2026-10-12 TASK-086 generated closure disposition
+
+TASK-086 is DONE. Initial chain passed once in 118926 ms: behavior 7/7,
+unchanged Candidate Cost adjacent 11/11, ABBA 4/4, primary 8/8; both locked
+Release graphs had zero warnings/errors and output checks 5/5. Independent
+read-only Verifier returned PASS_WITH_FOLLOW_UP with no frozen-scope finding.
+Writer released, cleanup removed, persistent environment unchanged; no
+corrective or success rerun. Historical cards and available prior receipt
+hashes match; missing prior hashes for three historical receipts remain an
+evidence limitation rather than a repair gate.
+
+The metric conflict is closed: tail input reports lifecycle CommitCount 5,
+writer committed batches 1, producer batches 2 and logical messages 4.
+Producer batching remains DO NOT ADOPT: recorded lifecycle commit/autocommit
+counts decreased 81.23%, while aggregate candidate time regressed 5.83%
+(pair regressions 7.98% and 3.61%). Production defaults remain disabled.
+Generated closure does not accept the real Full Rebuild <=600s target.
+Next: align a cost investigation from existing ABBA evidence before selecting
+another optimization. No real-project run, Unity, Runtime activation or Git
+publication is included in this closure.
+
+## 2026-10-12 TASK-087 producer cost attribution plan
+
+User agreed to continue with one coherent cost-attribution closure.
+TASK-087-producer-cost-attribution is TODO, writer none, execution pending.
+Existing sample records collect Provider/bridge, writer/transaction/commit and
+wait durations, but TASK-086's summary/receipt tail did not retain the complete
+four-sample breakdown. TASK-087 will persist existing measurements as bounded,
+run/source-bound structured evidence outside timed candidate intervals, reuse
+the existing behavior 7 -> adjacent 11 -> ABBA 4 selector, then rank measured
+costs and paired deltas without summing nested/concurrent intervals. No new
+production instrumentation or optimization is included. Proposed budget is
+one initial plus at most one in-scope reporting corrective chain, 600 seconds
+each and cumulative 1200 seconds. Task execution includes serial deep Coder
+and read-only Verifier only after an explicit grant. Batching remains unadopted;
+no real-project/Unity/Runtime/Full Rebuild or Git publication starts with card
+creation.
+
+## 2026-10-12 TASK-087 disposition
+
+TASK-087 is DONE. The initial chain stopped at Harness compile `CS7036` after
+19846 ms; the one authorized in-scope corrective chain passed in 108556 ms,
+with cumulative 128402 ms. Harness/Production outputs were 5/5, behavior 7/7,
+adjacent 11/11, ABBA 4/4 and primary 8/8. A durable four-sample structured
+artifact survived cleanup (complete 4/4, SHA-256
+`92112daa590d10fb8f3210f4a6aef7347c3d6b8b9c4a78912833be06f95d50e2`).
+Independent read-only Verifier returned PASS with no finding. The report keeps
+inclusive and concurrent intervals separate and identifies the missing
+critical-path overlap/blocking observation.
+
+The corrective generated samples showed 3.67585% lower mean candidate time,
+while TASK-086's two-pair experiment regressed 5.83129%; this is not stable
+adoption evidence. Producer batching remains `DO NOT ADOPT`, production defaults
+remain unchanged, and the real Full Rebuild `<=600s` target is unverified.
+No Unity, Runtime, real-project Full Rebuild, commit or push was performed.
+
+## 2026-10-12 TASK-088 producer critical-path attribution
+
+TASK-088 is authorized and DOING with sole writer `resdb.coder.deep`.
+It measures Provider/bridge route production against concurrent writer dequeue,
+transaction/commit, drain and publication milestones using the existing
+focused producer closure and fixed four-sample ABBA. The task adds bounded
+Harness-only overlap/blocking evidence and no production optimization or
+semantic change. One initial plus one eligible corrective chain are allowed,
+600 seconds each and cumulative 1200 seconds; stable Coder PASS admits the
+read-only deep Verifier. Producer batching remains `DO NOT ADOPT`; no Unity,
+real resources, Full Rebuild, Runtime activation or Git publication is part of
+this task.
+
+## 2026-10-12 TASK-088 attribution disposition
+
+TASK-088 is DONE; initial-only closure passed in 129217 ms, behavior 7/7,
+adjacent 11/11, ABBA 4/4 and primary 8/8. Durable attribution artifact is
+complete (22372 bytes, SHA-256
+`83088bfa8e7938c9ade89da8635076648009258ddbad17fc9fea8611c5d9882f`).
+Independent read-only Verifier returned PASS with no finding. Broader candidate
+wall time and the narrower Aggregator-start/completion envelope are distinct;
+route overlap and publication boundaries are observed, while writer/transaction/
+commit/drain absolute boundaries remain explicitly unavailable. Queue wait
+13/404548 us in the second grouped sample is retained without causal inference.
+
+Overall candidate time regressed 2.9601% (one pair improved 5.2157%, the other
+regressed 11.5309%). Together with TASK-086/087 this does not establish stable
+benefit. Producer batching remains DO NOT ADOPT. Further writer-boundary
+instrumentation requires a separate scope decision; no production change,
+Unity/real Full Rebuild, Runtime operation, commit or push occurred here.
+
+## 2026-10-12 TASK-087 execution authorization
+
+User authorized TASK-087. State DOING, sole writer resdb.coder.deep. One initial
+and at most one eligible reporting/compile/wiring/fixture corrective chain,
+600 seconds each and cumulative 1200 seconds. Existing behavior 7 -> adjacent
+11 -> original ABBA 4 ordering and production semantics remain frozen. Stable
+complete Coder PASS with durable evidence and released writer admits the
+independent read-only deep Verifier; parent waits through the serial chain.
+No production optimization/default activation, real-project, Unity, Runtime,
+Full Rebuild or Git publication is included.
+
+## 2026-10-12 TASK-089 YAML resource cost plan
+
+User aligned two first-version changes: central Worker resource sampling and
+conditional reusable locked-text completion buffers. TASK-089-yaml-resource-cost
+is TODO, writer none, execution pending. Existing production/fixture sampling
+intervals (250/100 ms) are retained, with explicit sampled detection latency;
+content/hash/identity/fingerprint/path correctness remains unchanged. One coherent
+task covers implementation, focused Reader/resource checks, Candidate Cost adjacent
+11 and original/optimized ABBA on fixed generated input with producer batching
+disabled. Candidate time, allocations and GC are reported with equal observation
+settings and attributable baseline builds. Proposed two-chain allowance is
+600 seconds each, cumulative 1200 seconds. No real-project, Unity, Runtime,
+Full Rebuild, Git publication or producer-batching activation starts with planning.
+
+## 2026-10-12 TASK-089 execution authorization
+
+User authorized TASK-089 implementation and bounded generated validation.
+State DOING, sole writer resdb.coder.deep. The single coherent task covers
+Worker-owned periodic resource sampling, Reader hot-path probe removal,
+conditional reusable completion buffers, direct correctness checks and same-input
+original/optimized ABBA with producer batching disabled. One initial plus at
+most one eligible compile/wiring/fixture corrective chain, 600 seconds each and
+cumulative 1200 seconds. Stable complete Coder PASS with released writer admits
+the independent read-only deep Verifier; parent waits through terminal completion.
+No Unity, real resources, Runtime, real Full Rebuild or Git publication included.
+
+## 2026-10-12 TASK-089 final-snapshot recheck authorization
+
+Initial/corrective receipts remain immutable. A final seal-revalidation
+observation correction postdated the successful corrective receipt, so a single
+validation-only frozen chain was authorized and completed as `PASS` with
+`COMPLETE` evidence. Independent read-only deep Verifier review found no
+findings. The generated result does not authorize Runtime, Unity, real-project,
+Full Rebuild, deployment, release, or producer-batching adoption.
+
+## 2026-10-12 TASK-090 ZT Full Rebuild acceptance plan
+
+TASK-090 is created as `TODO` for one coherent operational closure in
+`F:\work\ZT\Client`: local Package/Runtime release and installation, one real
+Full Rebuild over `Assets` with any-depth `AIWork` exclusion, deferred large
+YAML, producer batching disabled, and complete timing/publication/cleanup
+evidence. The target is `<=600s`; `750s` is the single-run stop boundary.
+Generated TASK-089 evidence does not substitute for this real-project gate.
+The new default route is subagent Coder -> read-only Verifier using the current
+GPT-6.1 profiles; cross-session routing requires an explicit User request.
+Creation does not authorize release, installation, Unity operations or the run.
+
+## 2026-10-12 TASK-090 terminal analysis disposition
+
+The subsequently User-authorized local release/install and single ZT run are
+recorded in TASK-090. The run automatically stopped at its finite budget:
+Job 749.8215793 s, Worker candidate 698.8617934 s incomplete, Manifest
+50.2315583 s completed, no validation/publication. Processed 47996/133634
+records (35.916%), versus prior 11018; Job-wall throughput 64.009894 versus
+14.683736 records/s. Sampled Worker peak 492.72 MiB stayed close to prior
+493.38 MiB. Different prefixes prevent causal or full-completion forecasts.
+Provider/writer/commit/queue inclusive totals remain nested/concurrent.
+Independent read-only terminal review passed with limits; functional acceptance
+remains INCOMPLETE/CANCELLED and performance NOT MET. Attempt closed, no retry;
+TASK-090 remains DOING for a User/Planner cost/design decision. No new repair,
+run, deployment or Git publication is authorized by analysis closure.
+
+## 2026-10-13 Full Rebuild candidate/publication boundary alignment
+
+User accepted disposable unpublished Full Rebuild candidates with no promise
+of partial recovery, per-batch durable progress or checkpoint resume. Transaction
+atomicity, file isolation and canonical/coverage checks remain mandatory; final
+generation materialization and durability precede active-pointer publication.
+Published-but-unclosed work preserves the index and uses command recovery.
+The design is recorded in Full Rebuild v2 section 5.1 and Production Runtime
+section 4; implementation and verification remain pending. Durable callback
+queues, incremental acknowledgement and lifecycle evidence retain their policy.
+
+Existing source order already closes the candidate writer, durably copies the
+database and manifest, validates generation content, and replaces the active
+pointer. This is static source evidence only. The next coherent slice aligns
+writer-owned SQL command/parameter reuse and candidate/publication durability
+with that existing publisher. SQLite journal/synchronous settings remain
+undecided. Two parsers, bounded queue, single writer and disabled producer
+batching remain the initial baseline; no deployment, second ZT run, tests,
+source modification or Git publication occurred in this contract alignment.
+
+## 2026-10-13 TASK-091 candidate write cost plan
+
+User accepted the concrete policy: explicitly owned fresh Full Rebuild candidates
+use DELETE/OFF with effective-setting verification, retaining rollback and all
+correctness checks; writer-owned provisional Fact commands/parameters are reused.
+Other database defaults, incremental/queue/lifecycle durability, two parsers,
+bounded queue, single writer and disabled producer batching remain unchanged.
+Existing writer close, durable final copy/manifest verification and active-pointer
+switch provide the publication boundary; generated verification is still required.
+
+TASK-091-candidate-write-cost is TODO, writer none, execution pending. One
+coherent task covers implementation, storage/SQL/publication checks, Candidate
+Cost adjacent 11 and fixed-input comparison of storage-only, SQL-only and
+combined changes against the original baseline. Declared ABBA/ACCA/ADDA samples
+preserve attributable builds and canonical equality; no real performance promise
+is inferred. Proposed allowance is two chains maximum, 600 seconds each,
+cumulative 1200 seconds. TASK-090's prior attempt remains immutable and its
+real-project acceptance is still incomplete. No subagent, code change, build,
+test, Runtime deployment, second ZT run or Git publication ran in this planning.
+
+## 2026-10-13 TASK-091 execution authorization
+
+User authorized the frozen candidate-write implementation and generated checks.
+TASK-091 is DOING, sole writer resdb.coder.deep, subagent GPT-6.1-sol/high.
+One initial and at most one eligible compile/wiring/fixture corrective chain,
+600 seconds each and cumulative 1200 seconds, preserve immutable receipts.
+Stable complete Coder evidence and writer release admit the independent
+read-only deep Verifier automatically; parent waits through terminal completion.
+No Runtime release/install, Unity, ZT Full Rebuild, or Git publication included.
+
+## 2026-10-13 TASK-091 Coder terminal, allowance exhausted
+
+TASK-091 implementation is stable; writer released; status BLOCKED,
+Functional verdict BLOCKED / Evidence PARTIAL. Initial chain stopped on selector
+CS0136 compilation names. Authorized corrective chain built locked Harness and
+Production Release with 0 warnings/errors, passed storage-default/readback and
+A/B/C/D nullable/canonical tests, then stopped on the isolation fixture's invalid
+duplicate source_guid/provider attempt (existing SQLite UNIQUE constraint).
+Two chains consumed (19.825s +37.112s); no automatic further fix/run.
+Primary2/8 PASS; Candidate Cost11 and all12 ABBA/ACCA/ADDA performance samples
+NOT RUN. Failed receipts and stable source binding retained; both owned roots
+removed and persistent environment unchanged. Complete Verifier admission is
+not satisfied. Next actor User/Planner: decide a new bounded fixture-correction
+grant. No generated speedup, production adoption, Runtime/Unity/ZT acceptance
+or Git publication is claimed; TASK-090 remains incomplete.
+
+## 2026-10-13 TASK-091 fixture-repair authorization
+
+User authorized one additional 600-second chain solely to separate source
+identities inside the invalid isolation fixture. Production UNIQUE constraints,
+all assertions, storage policy and the declared eight/11/12-case focused chain
+remain frozen. Earlier two Results remain immutable; no automatic retry or
+broader repair is allowed. Stable complete Coder evidence admits the declared
+read-only Verifier. No Runtime, Unity, ZT or Git publication scope is added.
+
+## 2026-10-13 TASK-091 fixture-repair terminal and attribution
+
+The single additional fixture chain stopped after36.371 seconds. Harness and
+Production builds passed; primary4/8 passed, including isolation and failed
+rollback invalidation. Fifth publication case was rejected during fixture
+construction; adjacent11 and comparison12 remain NOT RUN. Writer released,
+cleanup removed, persistent environment unchanged; Verifier not admitted.
+Read-only attribution found both new v2 Publication/Cancellation fixtures omit
+deferLargeYaml:true and therefore contradict the active v2 admission inputs.
+Production validation and contract remain correct. A two-call fixture-only
+repair plus one600-second full focused chain is proposed, not authorized.
+No performance/adoption conclusion or further Runtime/Unity/ZT/Git action.
+
+## 2026-10-13 TASK-091 v2 fixture authorization
+
+User authorized the two new fixture calls to explicitly defer large YAML,
+matching the active v2 contract, plus exactly one full focused chain capped
+at600 seconds. No production/constraint/assertion change or retry is admitted.
+Stable complete evidence and released writer automatically admit the declared
+read-only Verifier; earlier Results remain immutable. Runtime, Unity, ZT and
+repository publication remain excluded.
+
+## 2026-10-13 TASK-090 Attempt2 terminal review
+
+Independent read-only Verifier returned `TERMINAL_EVIDENCE_REVIEW_PASS_WITH_LIMITS`.
+Evidence binding and cleanup are consistent, but the real run failed in
+candidate construction at705.652s with44377/133634 processed (33.208% exact
+rounded), no validation/publication and no active-generation change. The
+<=600s target and complete-index acceptance remain unmet; no BLOCKER or repair
+finding was raised. The card's33.212% display is a non-blocking precision
+FOLLOW-UP. No retry, second run, Runtime/Unity operation or Git publication
+followed.
+
+## 2026-10-13 TASK-091 v2 fixture terminal and evidence boundary
+
+The authorized chain completed primary8/8, adjacent11/11 and samples12/12;
+Harness/Production builds had0 warnings/errors, child0. Final artifact write
+failed with validation_workspace_evidence_too_large, wrapper1,64.288 seconds.
+Functional generated PASS; evidence PARTIAL; complete performance/build JSON
+removed by owned cleanup, so benefit INCONCLUSIVE and complete Verifier not
+admitted. Prior Results remain immutable; writer released/environment unchanged.
+Read-only attribution: artifact read cap262144 versus omitted final-write cap
+default32768. An artifact-local explicit262144 write cap plus one fresh bounded
+chain is proposed, NOT AUTHORIZED; shared defaults and product behavior unchanged.
+No Runtime/Unity/ZT or Git publication action follows.
+
+## 2026-10-13 TASK-091 evidence-repair authorization
+
+User authorized only the candidate-write artifact's explicit262144-byte final
+write cap and one600-second full focused chain. Shared evidence defaults,
+production code, all fixtures and sample design remain frozen. Prior Results
+stay immutable. Complete durable evidence and writer release automatically
+admit the read-only deep Verifier; no Runtime/Unity/ZT/Git action is included.
+
+## 2026-10-13 TASK-091 frozen review completion
+
+Independent read-only `resdb.verifier.deep` returned PASS with no findings.
+Primary8/8, Candidate Cost adjacent11/11 and comparison12/12 are bound to the
+complete artifact/receipt and stable source/build identities. DELETE/OFF reduced
+the generated candidate mean by23.679%, combined storage+reuse by32.053%; SQL
+reuse alone was0.602% and inconsistent. This is generated evidence only; real
+ZT/Unity/Runtime and <=600s acceptance remain separate. TASK-091 is DONE; no
+commit, push, Runtime deployment or second ZT run occurred.
+
+## 2026-10-13 TASK-090 next attempt alignment
+
+TASK-091 generated acceptance is complete. Real-project closure stays in
+TASK-090 as proposed immutable Attempt2: one workspace-local release of the
+accepted source, matching ZT install after User closure, User reopen/compile,
+read-only identity/scope admission, one User-started Full Rebuild, terminal
+analysis and independent read-only Verifier. Assets/any-depth AIWork exclusion,
+v2 large-YAML deferral and disabled producer batching remain; <=600 seconds is
+the goal and750 seconds the stop budget. Generated gains are not a forecast.
+This is planning only, awaiting explicit operational authorization; no release,
+install, Unity action, real source read, run or repository publication performed.
+
+## 2026-10-13 TASK-090 Attempt2 execution authorization
+
+User confirmed ZT closed and authorized the aligned coherent Attempt2 chain.
+Sole writer resdb.coder.deep, GPT-6.1-sol/high subagent. Publish accepted TASK-091
+source once in workspace dist, verify/install the matching production release,
+then await User reopen/compile/Start and observe exactly one ZT Full Rebuild
+with600-second target and750-second automatic stop. Stable terminal evidence
+admits independent read-only Verifier under this grant. Preserve Attempt1 and
+prior Runtime/index/project data. No retries, code repair, Unity launch, full
+regression, persistent environment/PATH changes, external process kills or
+Git publication included.
+
+## 2026-10-13 TASK-092 failure attribution execution
+
+TASK-090 Attempt2 failed during candidate construction with only the generic
+`fast_full_rebuild_failure`; no validation/publication occurred. Terminal
+evidence review passed with limits, while complete-index and <=600s acceptance
+remain incomplete. Writer/commit/queue reductions are descriptive local gains,
+not proof of real-project completion or a controlled throughput improvement.
+
+TASK-092 is DOING under the user's continuation instruction: one deep Coder
+subagent, one bounded failure-classification/context/result-consumer chain,
+then stable-snapshot read-only deep Verifier. Preserve initiating reason and
+separate cleanup/diagnostic errors; unknown root causes stay unknown. No parser,
+route, writer-policy, concurrency or publication-semantic change; no ZT retry,
+Runtime publication/install, Unity action or Git publication. Editor status-read
+competition is separate. Existing attempts and unrelated dirty state remain.
+
+Workflow clarification agreed after TASK-092 Attempt2: routine compiler,
+local-wiring and fixture-construction errors inside an already authorized,
+coherent development slice may be corrected by Coder within the cumulative
+budget, preserving immutable failure receipts. They do not create a new manual
+approval gate. The named frozen acceptance chain remains strict: once source is
+stable, its first-failure/one-run boundary is not bypassed. Semantic or scope
+conflicts, correctness failures, protected-state impact or budget exhaustion
+still return to User/Planner.
+
+## 2026-10-13 TASK-092 initial Coder terminal
+
+TASK-092 implementation is stable and writer released. Functional FAIL / evidence
+PARTIAL: one 600-second wrapper chain exited 1 after 43,780 ms. Independent
+Harness and Production locked restore/build each passed once, with no observed
+warnings/errors. Primary attribution fixtures passed 9/10 executed (15 planned);
+first failure is `diagnostic_failure_preserves_initiating_reason`. Remaining five
+primary fixtures and the one adjacent run-control suite (10 planned) were NOT RUN.
+
+The failed boundary is known: secondary diagnostic retention tries to write the
+create-new immutable Fast terminal a second time after its first publication;
+the second write is refused and the initiating result survives without secondary
+evidence. Repair must close diagnostic collection before first immutable terminal
+publication, preserving result/outcome/publication semantics. No repair or retry
+was performed under the exhausted one-shot grant. Task status is BLOCKED awaiting
+User/Planner; Verifier is not admitted.
+
+Evidence: `.codex-artifacts/unityresdb-validation/evidence/project-service/task092-initial-20261013/result.json`
+and `.codex-artifacts/task092/initial-20261013/coder-result.json`. Source snapshot
+`6da0319d26360e70559ba41deb3d3fb90209749a5c9060d557e0f2917fec8faf`
+remained stable after validation. Owned run cleanup is removed; persistent
+environment unchanged. Historical attempts/protected dirty state were preserved;
+Unity/MCP, Runtime activation/deploy/install, ZT rerun, performance and Git
+publication remain NOT RUN / NOT AUTHORIZED.
+
+## 2026-10-13 TASK-092 Attempt 2 Coder terminal
+
+User authorized only collecting secondary diagnostic state before the first
+immutable Fast result write and one new bounded chain. The source delta is
+limited to `FastFullRebuildProduction.cs`: canonical result hashing and in-memory
+diagnostic collection before the single create-new terminal write. This delta
+has not passed compilation or behavior acceptance; earlier Attempts remain intact.
+
+Attempt 2 exited 1 after 18,171 ms. Harness locked restore passed; the first
+Harness Release build failed at `FastFullRebuildProduction.cs(634,18)` with
+`CS0103: 当前上下文中不存在名称“success”`. The local was renamed to
+`diagnosticsPublished` but `if (!success)` remained. Production restore/build,
+the 15 focused fixtures and 10 adjacent run-control fixtures were NOT RUN.
+There was no automatic compile repair or retry. TASK-092 stays BLOCKED,
+functional FAIL / evidence PARTIAL; writer released and Verifier not admitted.
+
+Receipt: `.codex-artifacts/unityresdb-validation/evidence/project-service/task092-attempt2-20261013/result.json`.
+Coder evidence: `.codex-artifacts/task092/attempt2-20261013/coder-result.json`
+and the appended task-card Result. Receipt source snapshot is
+`52ec966678cc328822b5c48c3fbb967fe176daa14399bd9190e3e79ea9c73e0e`;
+changed source SHA256 is
+`637c329c4baeda1545da8dff223693f3d5575fce5264ca7f96cb29d57a6083ff`.
+Owned cleanup is removed / error none; persistent environment unchanged.
+The exact CS0103 is recorded from the attempt output and source check; the
+receipt retains only the generic dotnet exit error. Next actor is User/Planner:
+the narrow compile fix and a new one-shot validation require new explicit
+authorization. Unity/MCP, Runtime/ZT, private resources and Git publication
+remain NOT RUN / NOT AUTHORIZED.
+
+## 2026-10-13 TASK-092 Attempt 3 frozen Coder acceptance
+
+The updated authorized coherent-development rule permits routine compile/wiring/
+fixture repair without per-error approval while retaining immutable failure
+receipts. The continuation changed only the stale `success` reference to
+`diagnosticsPublished` in `FastFullRebuildProduction.cs`. Development self-check
+budget was 600s cumulative child wall, used 0ms; the subsequent unique frozen
+wrapper budget was 600s, used 39,089ms. No extra self-check or second frozen run.
+
+Actual frozen RunId is `task092-continuation-acceptance-20261013`; the requested
+`task092-attempt3-frozen-20261013` name arrived after this chain completed. The
+actual immutable identity is retained without renaming, copying or rerunning.
+Wrapper exit 0; independent Harness/Production locked restore and Release builds
+PASS, 0 warnings/errors, five output checks per graph PASS. Focused attribution
+15/15 and sole adjacent run-control suite 10/10 PASS, including the original
+secondary diagnostic persistence finding. Coder verdict PASS / COMPLETE for
+the frozen source/generated scope; source is stable and writer released.
+
+Receipt: `.codex-artifacts/unityresdb-validation/evidence/project-service/task092-continuation-acceptance-20261013/result.json`.
+Coder Result: `.codex-artifacts/task092/attempt3-20261013/coder-result.json`.
+Tested and recomputed source snapshot:
+`01d12ac7450e0409f73103c2f4cc944d4b292aaaa15582827b255417de682cb7`.
+Owned cleanup removed / error none; persistent environment unchanged. Earlier
+Attempts and protected dirty state remain. Parent Planner may now admit the
+independent read-only Verifier; no repeated build/selector, Unity/MCP, Runtime/ZT,
+private resource read, real performance acceptance or Git publication follows.
+
+## 2026-10-13 TASK-092 independent review closure
+
+Independent read-only deep Verifier returned PASS / COMPLETE for frozen source
+and generated fixtures, with no actionable finding. The secondary diagnostic
+loss is closed: collect diagnostics before the single immutable Fast result
+write, retain initiating reason and independent secondary failures, keep actual
+canonical result hash reconciliation and Service/ack binding. Snapshot/receipt
+match; focused15/15 and adjacent10/10 evidence reviewed without rerun.
+
+TASK-092 is DONE; writer/reviewer released. Workflow now distinguishes bounded
+routine development correction from strict frozen acceptance. Historical
+Attempts remain immutable. TASK-090 complete-index/<=600s acceptance remains
+open; this does not recover its lost exception or prove real ZT performance.
+Next align local publication/install and a separately authorized real-project
+run. No Unity, Runtime deployment, ZT retry, commit or push was performed.
+
+## 2026-10-13 TASK-090 Attempt3 operational proposal
+
+Proposed one coherent workspace-local release, ZT installation, human reopen/
+Start, one bounded Full Rebuild and read-only Verifier using independently
+accepted TASK-092 snapshot `01d12ac7450e0409f73103c2f4cc944d4b292aaaa15582827b255417de682cb7`.
+Keep TASK-091 optimization, Assets/any-depth AIWork policy, deferred large YAML,
+two parsers and disabled producer batching. Target600s/stop750s unchanged.
+Purpose is complete-index acceptance or attributable new failure evidence,
+not a diagnostic-only speedup claim. Attempt1/2 remain immutable. Planning only:
+no release/install/run is authorized or executed.
+
+## 2026-10-13 TASK-090 Attempt3 execution authorization
+
+User authorized the whole proposed sequence and confirmed ZT closed. Default
+deep Coder subagent publishes and installs the accepted TASK-092 snapshot once,
+verifies identity, then waits for User reopen/compile/Start. One real run retains
+600s target/750s cooperative stop, accepted scope and immutable prior evidence.
+Stable terminal evidence admits independent read-only deep Verifier automatically.
+No source repair, retries, Unity launch, protected cleanup, persistent environment
+write, process termination or Git publication is included.
+
+## 2026-10-13 TASK-090 Attempt3 terminal Coder Result
+
+The one accepted TASK-092-source release/install and human First Full Index run
+are closed, with immutable prior evidence preserved. Publication/install identity
+passed (Package/Runtime141/244; `task090-attempt3-20261013`). The authoritative
+claim/handoff bound750000ms to command `4799a5d8-fff0-4d25-bf97-9a6678a4e2c9`,
+job `job-4799a5d8fff04d25bf979a6678a4e2c9`, one Worker launch
+`73b7ca10-0211-4a7e-a1c8-13ca1d8406e5`. Claim09:49:14Z, terminal10:01:44Z.
+Functional verdict FAIL/incomplete; <=600s NOT MET. Terminal reason is explicit
+`stop_budget_expired`, classification `timeout`, stage `parsing_provider`,
+exception absent, route/path null, no secondary errors. No specific YAML cause
+is inferred. Processed50743/133634 (37.972%), Facts581360, no active generation.
+Manifest78.4398237s completed; candidate671.0837236s incomplete;
+validation/publication not entered. Job750.2254098s, Worker749.6141454s and
+result749.583s retain distinct clocks. Sampled Worker peak478.39453125MiB.
+Terminal cleanup converged Service idle/completed/not_published with requests/
+claims absent and staging empty. Receipt/analysis binds source snapshot, matching
+release/install and15 copied metadata files;16 binding checks passed. Immutable
+evidence: `.codex-artifacts/task090/attempt3-20261013/terminal-evidence/snapshot.json`
+SHA256 `771ce36f26953c9f0f40cf6643dbc4961d26c58b5478d7c33e38391aaa7bb332`;
+analysis SHA256 `067cbad963d1016613a0c32479aa4622dd3cd95f06046adb192211ae253299a3`.
+Writer released; next actor independent read-only deep Verifier for terminal
+evidence/result review. No retry, source repair, Unity/MCP click/launch, kill,
+private resource reads, persistent environment change or Git mutation followed.
+
+## 2026-10-13 TASK-090 Attempt3 independent terminal review
+
+Verifier returned TERMINAL_EVIDENCE_REVIEW_PASS_WITH_LIMITS: evidence integrity
+PASS,complete index FAIL/INCOMPLETE,<=600s NOT MET;no new actionable finding.
+Accepted source/release/install,15 copies and16 binding checks match. One750s
+run processed50743/13363437.972%,then stop_budget_expired/timeout;candidate
+671.084s incomplete,no validation/publication,active unchanged empty. Service/
+command/owned staging cleanup converged;this is not normal-success cleanup.
+
+Attempt3 grant closed;writer/reviewer released. TASK-090 remains DOING for
+User/Planner design/performance alignment,no automatic repair or new run.
+Descriptive throughput67.637 records/s and sampled478.395MiB cannot prove
+controlled speedup or predict complete coverage. Historical evidence preserved;
+no commit/push or further Runtime/Unity operation performed.
+
+## 2026-10-14 TASK-093 Manifest projection reuse source closure
+
+TASK-093 is DONE for source/generated acceptance. Manifest forms a bounded
+meta projection once for production route reuse; exact policy-exclusion
+membership remains on disk, with bounded count/sample/truncation diagnostics.
+Unknown extensions remain opaque and missing meta remains silently excluded.
+Independent Attempt 5 finding-only review returned PASS/WARNING, closing the
+Dependencies intermediate-coverage and query-summary propagation findings plus
+the stale contract wording. Frozen source
+`e2c41ffd0aa50767c45b9e2cd685e81eac93ce48b1348153dd83b6255cdc2400`
+binds primary 10/10 and named Worker Gate adjacent 9/9, 55.405 seconds, successful
+receipts and removed owned run roots. Complete build transcripts were not
+retained; Editor review was static and missing-node reason attribution remains
+conservative. No new review or test rerun followed finding closure.
+
+TASK-090 real complete-index and <=600s acceptance remain open. No Editor
+execution, Unity/MCP, Runtime release/install, real/private resource read,
+Dataset, Full Rebuild, performance, full regression, commit or push is claimed
+or automatically authorized by this source closure. Next align the operational
+release/install/run gate with User/Planner.
+
+## 2026-10-14 TASK-090 Attempt4 operational proposal
+
+Proposed one coherent release/install/real-run/terminal-review chain using the
+accepted TASK-093 Attempt5 source. Keep Assets/any-depth AIWork exclusions,
+deferred large YAML, two parsers and disabled producer batching, <=600s target
+and existing750s stop budget. Compare phase costs and bounded coverage/memory
+evidence with immutable Attempt3 without predicting real speedup from generated
+tests. Package/Runtime identity and target closure precede installation; User
+reopen/compile/Start remain handoffs within a single operational grant. Proposal
+only: explicit execution authorization and ZT closure confirmation are pending;
+no new release, install, Unity action, run or repository publication occurred.
+
+## 2026-10-14 TASK-090 Attempt4 execution authorization
+
+User authorized the complete proposed chain and confirmed ZT closed. Dispatch
+one deep Coder subagent to publish/install the accepted TASK-093 snapshot, then
+await human reopen/compile/Start and observe one bounded real Full Rebuild.
+Stable terminal evidence admits the independent deep read-only Verifier without
+another approval. Keep600s goal/750s stop and existing scope; no source repairs,
+operational retries, process termination, persistent environment changes,
+protected cleanup or Git publication. Historical Attempts remain immutable.
+
+## 2026-10-14 TASK-090 Attempt4 terminal review and closure
+
+One accepted TASK-093-source release/install and human-started ZT run ended
+failed at resource_available_memory, not750s stop. Independent terminal evidence
+review PASS WITH LIMITS; complete index FAIL/INCOMPLETE and <=600s NOT MET.
+Job353.2861361s, Manifest56.143217s complete, candidate296.4021359s incomplete;
+3247/133989 processed, no validation/publication, active remains empty. Sampled
+Worker peak505.51171875MiB; the512MiB system available-physical-memory reserve
+is a separate guard and exact trigger sample/external attribution is unavailable.
+Exception-local resource path is context, not a proven cause. meta_read0 supports
+projection reuse only for the reached prefix; no overall speedup is inferred.
+
+Fourteen originals and seventeen bindings agree, failure cleanup converged,
+writer/reviewer released and Attempt4 grant closed. Readiness derived-field
+corrections are disclosed with originals preserved. TASK-090 stays DOING for
+memory-failure attribution/design discussion; no automatic repair, new run,
+release/install, source changes or repository publication follows this review.
+
+## 2026-10-14 TASK-094 Worker memory policy alignment
+
+User aligned the initial adaptive policy; TASK-094 is TODO for one coherent
+source/generated implementation and independent review. Service observes launch
+available memory once and pins a whole-Worker budget of25%, capped at2GiB;
+budget stays fixed. System memory below512MiB warns once; below256MiB for3000ms
+monotonically stops, recovery resets the interval. One <=4096-byte numeric
+summary retains launch/budget/trigger values without sample history or external
+process attribution. A new immutable profile revision preserves old tuples;
+no existing real-project profile is activated by this alignment.
+
+TASK-090 Attempt4 remains closed and failed; its exact trigger sample cannot
+be reconstructed. Implementation dispatch is pending. No source edits, builds,
+tests, Runtime release/install, real profile activation, Unity/Full Rebuild,
+performance or Git publication occurred while creating this card. Parameters
+are first calibration candidates, not a proven hardware or <=600s guarantee.
+
+## 2026-10-14 TASK-094 source execution authorization
+
+User authorized the coherent source/generated Coder -> independent Verifier
+chain. TASK-094 is DOING: one deep Coder, cumulative600-second development
+self-check allowance followed by one600-second frozen chain, primary memory
+policy fixtures plus named failure-attribution adjacent coverage. Stable PASS
+automatically admits read-only deep Verifier; parent waits through completion.
+No real profile activation, Runtime release/install, ZT retry or Git publication
+is included. Frozen first failure or semantic conflict returns to User/Planner.
+
+## 2026-10-14 TASK-094 Attempt1 frozen review disposition
+
+Coder froze primary18/18 and original adjacent15/15, serial two-graph builds
+with0 warnings/errors;45.353s, owned cleanup removed. Independent source/log/
+lock/evidence binding agrees, but scoped Verifier returned FAIL/PARTIAL: two
+P2 ordinary Worker consumers retain the old lifecycle schema and omit numeric
+memory-summary failure projection. Fast guard/session/Service chain is covered;
+ordinary normal completion/recovery is not closed. No BLOCKER or extra audit.
+
+TASK-094 is BLOCKED for User/Planner finding disposition; writer/reviewer stopped.
+Existing immutable Results and failed self-checks remain preserved. No automatic
+Attempt2, real profile activation, Runtime release/install, ZT rebuild or Git
+publication is authorized. A repair recheck would cover these two findings and
+their immediate regression only.
+
+## 2026-10-14 TASK-094 Attempt2 repair authorization
+
+User authorized repair of the two ordinary Worker consumer P2 findings in one
+coherent attempt: actual result schema in completion/recovery lifecycle/timing,
+and bounded memory summary in normal/recovered failure Service/UI projection.
+TASK-094 returns to DOING. Existing primary and named adjacent assertions remain;
+one600-second development allowance precedes one600-second frozen chain. Stable
+PASS admits original-finding-only deep read-only recheck automatically. Prior
+Results remain immutable; no real activation, deployment, ZT run or Git write.
+
+## 2026-10-14 TASK-094 source/generated closure
+
+TASK-094 is DONE. Attempt2 finding-only independent review PASS/COMPLETE closes
+ordinary Worker actual-schema lifecycle/timing binding and bounded failure
+memory-summary Service/UI projection. Frozen primary22/22 and original
+adjacent15/15, two actual build graphs0 warnings/errors,46.969s; independently
+recomputed322-input source
+`0536d7a171dccbeca5868008a8e4e5c333156d249009e4918cb6d7afac1c1314`,
+six evidence hashes, ten locks and direct Editor/contracts identities agree.
+Historical attempts/self-check failures retained; owned run removed, writer
+and reviewer released. Recovery coverage uses an admitted timing session,
+not a whole-host restart.
+
+Adaptive budget and sustained pressure are source/generated accepted, not
+hardware calibrated or active in ZT. TASK-090 complete index/<=600s remains open.
+Next align separately authorized release/install/profile activation and one
+real run; no automatic deployment, retry or Git publication follows closure.
+
+## 2026-10-14 TASK-090 Attempt5 profile-calibration proposal
+
+Proposed one accepted TASK-094-source publish/install, human reopen/compile and
+visible development_validation/v2 activation, one human-started ZT Full Rebuild
+and independent terminal evidence review. Explicit profile differences include
+128GiB input/8GiB candidate database and30min/2h profile target/elapsed values;
+single-source4GiB and parser/queue remain unchanged. Real operational goal600s
+and mandatory750000ms run stop remain distinct and unchanged. New launch-adaptive
+budget and sustained pressure evidence require the exact registered v2 tuple.
+This is a development calibration, not a memory-only causal comparison.
+
+Proposal is NOT AUTHORIZED. No release/install/real activation/Unity action/run
+or Git publication performed. One grant may cover the entire coherent chain;
+installation still requires confirmed target closure and profile activation is
+owned by the existing visible Unity Window/Service channel.
+
+## 2026-10-14 TASK-090 Attempt5 execution authorization
+
+User authorized the complete proposal including development_validation/v2
+capacity changes and confirmed ZT closed. Deep Coder subagent publishes/installs
+accepted TASK-094 source once, then human reopen/compile/visible activation/Start
+handoffs continue the same chain. Keep600s operational target/750s actual stop;
+stable terminal evidence admits independent deep read-only Verifier automatically.
+No retries, source repairs, direct profile-binding edits, agent Unity actions,
+process termination, persistent environment mutation or Git publication.
+
+## 2026-10-14 TASK-090 Attempt5 terminal review and closure
+
+Attempt5 grant consumed and closed; writer/reviewer released. Independent deep
+read-only terminal evidence review PASS WITH LIMITS, product FAIL/INCOMPLETE,
+complete-index <=600s NOT MET. Run ended cancelled during candidate construction
+before validation/publication; prior no-index state preserved, Worker exited,
+claim retired and owned staging empty. No retry or source repair performed.
+
+User-reported memory exhaustion and Unity crash are retained as an operational
+incident. Captured low-physical-memory interval recovered before sustained-stop
+threshold; no memory-stop or explicit OOM text was recorded. This does not prove
+Unity/system safety. Actual cancellation source and crash/memory causal order
+remain F-01 FOLLOW-UP, without a new evidence-integrity BLOCKER. Detailed frozen
+records and clocks are in the task and ignored owned evidence.
+
+TASK-090 remains DOING for User/Planner evidence/design alignment. TASK-094
+source/generated closure remains distinct from real-project safety acceptance.
+No automatic investigation expansion, Unity restart, release/install, profile
+change, rebuild, cleanup, environment registration or Git publication follows.
+
+## 2026-10-14 TASK-095 bounded memory incident evidence
+
+User approved the next source/generated slice after Attempt5 incident analysis.
+TASK-095 is DOING: one deep Coder -> independent read-only Verifier chain adds
+job-bound Unity/Service/Worker Working Set/private-memory and system physical/
+commit evidence plus first-observed cancellation source. Diagnostics are2s-rate
+limited, fixed32-sample recent history plus numeric summaries, <=32768 canonical
+UTF-8 bytes, terminal output only. Missing probes and diagnostics errors remain
+explicit evidence limitations and cannot alter build outcome or initiating reason.
+
+Existing TASK-094 memory policy/limits/profile hashes remain unchanged. No broad
+process inventory, automatic memory manipulation, UI expansion, publication,
+installation, real resources, Unity action or operational rebuild is authorized.
+Source/generated PASS will not establish crash prevention or explain historical
+incident causality. TASK-090 complete-index/performance acceptance remains open.
+
+TASK-095 source attempt stopped at its first frozen fixture failure. Production
+and Harness locked restore/build passed with 0 warnings, but the required runner
+reported `11/12` primary fixtures before
+`actual_control_editor_close_first` failed with `NullReferenceException`; its
+wrapper then exited nonzero while handling bounded stderr. The adjacent memory
+policy suite did not run, so no Verifier was admitted. Three earlier direct
+`dotnet` development builds (two failed, one passed) were outside the safe
+runner and are disclosed as an execution deviation; their existing G-drive
+FixtureProject output was preserved and no persistent-environment claim is made.
+
+TASK-095 remains PARTIAL/INCONCLUSIVE for User/Planner decision. The bounded
+collector implementation and actual Service/Worker paths are present in the
+working tree, but the editor-close cancellation fixture needs a separately
+authorized narrow repair/recheck. No Unity, operational rebuild, cleanup,
+release/install, environment mutation or Git publication follows automatically.
+
+TASK-095 Attempt2 consumed the narrow editor-close repair authorization and is
+also closed at first subsequent failure. The fixture and production wiring now
+pass: primary focused coverage reached `12/13`. The next fixture,
+`actual_worker_budget_source_cleanup`, failed because an immutable control file
+already existed; the runner's bounded stderr wrapper then exited nonzero. No
+adjacent suite or Verifier ran. Attempt1 and Attempt2 remain immutable; the
+editor-close fix changed only its direct fixture and `ExternalControlAdapter`
+wiring. A separate authorization is required for the budget-fixture failure;
+there is no automatic Attempt3, cleanup, Unity action, operational rebuild or
+repository publication.
+
+TASK-095 Attempt3 independent deep review completed with evidence self-consistent
+and implementation paths covered, but verdict is INCONCLUSIVE / WARNING pending
+one P1 contract gap. Primary 13/13 and adjacent memory-policy 22/22 plus the
+existing failure-attribution 15/15 passed under the same snapshot, with both
+locked graphs at zero warnings/errors, unchanged persistent environment and
+owned cleanup removed. Verifier confirmed real Service/Worker collector, commit
+counter, exact PID/start, cancellation and terminal consumers; 32-ring/2s/
+bounded evidence remained explicit about unavailable roles.
+
+F-01: TASK-095 requires a versioned governing production-execution-profile
+addendum for `resdb-memory-incident-evidence-v1`, system physical/commit units,
+bounded sample meaning, exact role identity and first-cancellation source/clock
+semantics. No such contract addendum is present; task card/roadmap intent is not
+a governing contract. Real Unity/crash causality and performance remain warning/
+not run. A separate authorization is required for the contract-only repair and
+finding-only recheck; no source change, operational rebuild or automatic retry
+follows.
+
+TASK-095 Attempt4 finding-only review is complete: F-01 is **PASS/COMPLETE**.
+The governing addendum in `production-execution-profile-v1.md:278-329` fixes the
+diagnostic schema, terminal boundary, 2s/32-ring/32KiB limits, exact process
+identity, Windows physical/commit units, separate clocks and first-cancellation
+semantics. The 20,078-byte contract hash matches the frozen Coder Result; no
+source or tests were rerun. TASK-095 is DONE for source/generated acceptance.
+Real Unity process completeness, historical crash/OOM causality, release/install
+and performance remain WARNING/NOT RUN and require a separate operational
+decision.
+
+## 2026-10-14 TASK-096 ZT memory diagnostic preparation
+
+TASK-096 is created as TODO for a separate operational gate after TASK-095
+source/generated closure. The target consumer is `F:\work\ZT\Client`, currently
+confirmed closed. The proposed chain is one workspace-local Package/Runtime
+publish, exact local install/activation preserving old state, human reopen and
+compile/readiness confirmation, then one bounded human-started diagnostic run
+with the existing600s target and750s finite stop, followed by a read-only
+Verifier review.
+
+Task creation authorizes no publish, install, Unity action or Full Rebuild. The
+historical Unity crash/OOM causal question, complete index, performance and
+query acceptance remain separate. User/Planner must authorize the complete
+operational chain before Coder acts.
+
+## 2026-10-15 TASK-097 candidate phase attribution closure
+
+TASK-097 is DONE for source/generated scope after Attempt 3 and independent
+deep read-only review: PASS / COMPLETE, six primary and eleven adjacent
+candidate-cost fixtures passed, both dependency graphs built with zero
+warnings/errors, owned run removed and persistent environment unchanged.
+Attempts 1/2 remain immutable PARTIAL records. Candidate-cost diagnostics v2
+adds fixed provider-core, bridge-publication, bridge-synchronous-wait and
+identity/meta-finalization measurements while retaining existing operations.
+Nested timing and queue-wait distinctions are explicit; execution policies
+are unchanged. No real-project overhead or throughput improvement is claimed.
+A new workspace-local release/install and bounded ZT observation need a
+separate operational scope and authorization; no automatic rebuild follows.
+
+## 2026-10-15 development UI cleanup alignment
+
+The [Development UI Cleanup v1 contract](contracts/development-ui-cleanup-v1.md)
+is accepted design for a basic Project Control cleanup before the next planned
+deployment. Implementation and Unity acceptance are pending. A shared summary
+separates Service readiness, index availability and operation outcome; Index
+becomes the main testing page with explicit admission reasons, existing progress,
+finite stop budget and cancellation. Published-but-unclosed work is shown as
+index effective / recovery pending. Existing control and safety semantics remain
+owned by their contracts; performance targets do not become stop deadlines.
+
+The contract also records an unchecked formal release UI TODO for later visual,
+layout, accessibility and user-journey work. It is deferred and does not block
+this development cleanup. This documentation update does not implement UI,
+authorize deployment, or start a real-project Full Rebuild.
+
+## 2026-10-15 TASK-098 development UI source snapshot
+
+TASK-098 Coder implemented the shared Project / Service / Index / Operation
+summary, folded Setup technical settings, made Index the operation/progress/
+configured-budget/cancellation page, and retained the existing five tabs and
+control entry points. Unknown admitted job origin/deadline stays unavailable;
+Service uptime is never substituted. Prior generation, cancellation submission,
+terminal outcome and publication/convergence remain separate.
+
+Bounded self-check Attempt 2 compiled all 61 current Editor sources with real
+Unity 2022.3.47f1 API references and 14 focused presentation fixtures with zero
+warnings/errors. Attempt 1's temporary duplicate-UnityEditor reference failure
+is retained. Fixture execution in Attempt 2 is INCONCLUSIVE: the installed Unity
+NUnit requires the unavailable .NET Remoting CallContext under the offline net10
+runner; all 14 fail before their first assertion, so no fixture PASS is claimed.
+The two-run allowance is exhausted. Coder released the stable writer for the
+declared read-only review and User/Planner handling of this validation boundary.
+No Unity launch/MCP, live UI, TASK-097 rerun, release, install or real-project
+operation occurred. Combined TASK-098 UI + TASK-097 operational acceptance remains
+separately pending.
+
+## 2026-10-15 TASK-098 authorized repair and focused closure
+
+The accepted observation-error FOLLOW-UP is repaired: published/completed status
+cannot imply terminal convergence when the request/claim observations failed.
+The helper keeps the index effective and marks terminal convergence unconfirmed;
+the adjacent fixture also checks independent generation availability and restored
+completion wording after observations succeed.
+
+Attempt 4 compiled all 61 current Editor sources and 15 fixture methods with real
+Unity 2022.3.47f1 API references, zero warnings/errors, and executed 15/15 with real
+official NUnit 3.14 netstandard2.0 assertions. Attempt 3's task-local reference
+resolution failure remains preserved with logs and artifacts; Attempts 1/2 were
+not changed. The repaired snapshot is released for the narrow independent recheck.
+User authorized one combined TASK-098/TASK-097 local release and ZT installation
+after that recheck; no release/install, Unity launch or real operation occurred
+in this source stage. Human Unity compilation/readiness and interaction/diagnostic
+acceptance remain separate subsequent gates.
+
+## 2026-10-15 TASK-098 independent source review
+
+Independent read-only review is complete: no BLOCKER, one FOLLOW-UP concerning
+completion wording when request/claim reads fail. The error remains visible and
+command authority is unchanged. User disposition is pending; this is not an
+automatic repair or deferral. Overall TASK-098 remains INCONCLUSIVE / PARTIAL
+because focused assertions could not run under the offline NUnit runtime.
+Real-API Editor compilation is confirmed evidence, not live Unity acceptance.
+The next consumer release/acceptance must combine TASK-098 UI and TASK-097
+diagnostics in the same Package/Runtime snapshot, with UI behavior and diagnostic
+results reported separately. No deployment or real-project run has started.
+
+## 2026-10-15 TASK-098 combined local deployment
+
+Independent narrow source repair review confirmed PASS / COMPLETE and CLOSED the
+observation-error FOLLOW-UP. The already authorized single publisher chain then
+produced `0.3.0-preview.1-task098-ui097-20261015a`, combining the reviewed UI with
+accepted TASK-097 Runtime. Existing distribution verification passed; the same
+release's packaged installer installed/activated it into `F:\work\ZT\Client`.
+Only the two matching ResDB manifest/lock references were switched, preserving
+all other bytes. Complete 143-file Package and 244-file Runtime inventories,
+release/pointer/launcher binding and launcher `-ValidateOnly` passed.
+
+Fresh closed-project admission passed without process termination. Protected
+administrative hashes, metadata for 7785 old generated files, all 14 prior release
+manifests and persistent environment were unchanged; exact package/pointer/launcher
+backups and immutable stage receipts are retained. Coder released the stable
+deployment for independent read-only review. TASK-098 remains DOING: User reopen,
+consumer compilation/readiness, UI interaction and joint diagnostic acceptance
+remain pending. No Unity/Service/index start, new Full Rebuild, source/test rerun,
+remote publication or Git commit/push occurred in this deployment.
+
+Independent deployment review subsequently confirmed PASS / COMPLETE for the
+local release/install stage, matching release identity, exact package-reference
+deltas and existing preservation evidence. No further runs or source edits were
+performed. The next actor is User: reopen ZT, confirm compilation/readiness and
+inspect Project Control before any index/control action. Live UI and TASK-097
+diagnostics remain DEFERRED; this is not full operational acceptance.
+
+## 2026-10-15 TASK-098 joint bounded live observation
+
+User confirmed clean ZT compilation, new UI and explicit Service Retry/readiness,
+then authorized and started one joint TASK-098/TASK-097 First Full Index. The
+750s command budget ended in CANCELLED / stop_budget_expired / NOT PUBLISHED,
+58115/133989 records. No baseline was published; 600s target was missed. Worker
+exit, claim retirement, acknowledgement/lifecycle and empty staging are bound
+by the captured evidence. No second run, retry or control automation occurred.
+
+Independent terminal evidence consistency review PASS / WARNING: all four
+TASK-097 production phases measured with nested semantics retained; memory
+evidence PARTIAL due to two unavailable observations. This is diagnostic evidence,
+not complete-index or performance acceptance. TASK-098 remains DOING pending
+human terminal Index-page feedback and UI disposition. The next step is read-only
+cost analysis, not another automatic Full Rebuild or implementation change.
+
+Human terminal Index screenshot subsequently confirms cancelled/no-baseline,
+retained 58115/133989 phase records and disabled Cancel with its reason, matching
+the reviewed JSON evidence. A nonblocking stale bottom `request queued` message
+is recorded for UI disposition; no repair or new run was started. The observed
+basic UI path is documented; complete-index/performance goals remain unmet.
+
+## 2026-10-15 frozen UI simplification and performance investigation route
+
+User accepted the dated noise-reduction revision in
+[Development UI Cleanup v1](contracts/development-ui-cleanup-v1.md). Keep compact
+normal-state information, show errors/recovery only when applicable and move
+technical/history/unavailable fields into details. Hide/fold non-current actions,
+retain adjacent reasons for a blocked main action, and replace stale queued
+acknowledgements with matching observed state. This is not yet implemented or
+validated; formal release UI remains deferred.
+
+The next performance step is bounded read-only attribution of actual Manifest
+preparation, sequential resource routes and Aggregator/single-writer flow using
+existing evidence. Evaluate finite resource concurrency only after those
+boundaries are clear; do not infer execution concurrency from profile values or
+sum nested measurements. No new instrumentation, scheduling change, source
+dispatch, release or real-project run is authorized by this design freeze.
+
+## 2026-10-15 Manifest preparation boundary alignment
+
+User accepted retaining the current Full Rebuild preparation sequence: frozen
+scope/callback fence, one zero-content Inventory, Manifest classification and
+single meta parse with reusable projection, global sorting/identity constraints,
+and persisted Manifest validation before resource processing. Existing workflow
+already requires development preparation before dispatch.
+
+The next proposed performance scope separates Manifest collection/parsing,
+sorting/persistence and readback validation. Repeated record traversals are
+confirmed in source, but exact subphase costs and safe consolidation remain
+unproven. Preserve reopening/recovery validation; assess same-process reuse from
+evidence. Resource concurrency remains a later candidate because both the
+production loop and content-stream capacity currently serialize ordinary work.
+See [TASK-098 preparation alignment](tasks/TASK-098-development-ui-cleanup.md).
+This is design alignment; implementation scope/acceptance is the next decision.
+
+## 2026-10-15 TASK-099 Manifest preparation attribution prepared
+
+[TASK-099](tasks/TASK-099-manifest-prep-cost.md) is TODO with an executable
+source/generated scope for preparation total, lazy collection/meta parsing,
+sorting/persistence and readback validation. It explicitly handles collection
+nested within the sort call, interrupted/disabled observation and bounded
+terminal evidence. Existing preparation order, checks, resource scheduling and
+memory/queue limits remain the basis. Coder/Verifier dispatch awaits the task
+grant; optimization and representative deployment/runs are later decisions.
+
+## 2026-10-15 TASK-099 source/generated closure
+
+TASK-099 is DONE: Coder and independent read-only Verifier both PASS within the
+frozen source/generated scope. The single frozen owned chain `task099-frozen01`
+completed in 47.855s, primary 9/9 and adjacent 11/11; production and Harness
+graphs built with zero warnings/errors. Source identity independently matches
+`1d2b9639ef2970edfeda7a65ed629cb32fce8bf6eee5bf7c593e2675d6f0b0f4`.
+Cleanup is removed and persistent environment unchanged; development failures
+remain preserved. No findings require repair.
+
+Candidate-cost v3 now exposes fixed preparation total, collection,
+sorting/persistence and readback spans while retaining prior timing meanings and
+execution/check order. Evidence WARNING remains for generated overhead and absent
+representative measurements: this is not a speedup or complete-index acceptance.
+No local release, consumer installation, Unity operation or real Full Rebuild ran.
+Next is User/Planner alignment of a separately scoped representative measurement;
+TASK-098 UI simplification remains independently pending.
+
+## 2026-10-15 TASK-100 ZT preparation measurement planned
+
+[TASK-100](tasks/TASK-100-zt-manifest-cost.md) is TODO. User authorized writing
+the agreed plan: one workspace-local TASK-099 Package/Runtime release, installation
+into closed `F:\work\ZT\Client`, human reopen/compile and one human-started
+Full Rebuild with explicit 750s stop budget. The 600s performance target remains
+separate. Observe Manifest total/collection/sorting-persistence/readback plus
+existing throughput/memory and terminal state, then obtain independent read-only
+evidence review. Partial/cancelled diagnostic validity does not imply index or
+performance acceptance. Current UI remains; simplification and optimization are
+outside this task. Execution grant and current consumer closure are pending;
+task creation has not started publication, installation or a real run.
+
+## 2026-10-15 TASK-100 diagnostic closure
+
+TASK-100 is DONE after its authorized local release/install, human readiness/
+Start and one observed 750s run; independent review PASS / WARNING, no findings.
+Release `0.3.0-preview.1-task100-manifest099-20261015a` contains accepted TASK-099
+source; 143 Package/244 Runtime entries and consumer bindings match. Historical
+state/releases are retained. Final 66-item evidence inventory verifies under
+`.codex-artifacts/task100-20261015a/`.
+
+Completed Manifest preparation is `217.775135s`: collection/classification/meta
+`209.900563s` (96.384081%), sorting/persistence `6.883020s`, readback validation
+`0.991551s`. The latter is not this run's dominant preparation cost. These spans
+partition preparation ticks and remain nested in candidate build.
+
+Full Rebuild remains INCOMPLETE: `cancelled / stop_budget_expired`,
+63501/133989 processed, no publication/active generation. Worker exited, claim
+retired, acknowledgement/command completed and staging empty without manual
+Cancel. No complete-index or <=600s performance acceptance is claimed.
+Memory is PARTIAL with two unavailable observations; process-lifetime and sampled
+peaks remain distinct. Raw observer elapsed display had a disclosed timezone
+conversion defect; verified derived elapsed uses original UTC/numeric deadline.
+Next is evidence-based attribution of the dominant collection component, not
+an automatic rerun, concurrency change, removed check or UI implementation.
+
+## 2026-10-15 development snapshot before Manifest optimization
+
+User requested a repository commit before further design/implementation. The
+checkpoint groups accumulated Package source, build/release scripts, tests,
+contracts, workflow and TASK-065 through TASK-100 records. It is a development
+snapshot, not a declaration that every historical task or Full Rebuild acceptance
+is complete. TASK-099 source/generated and TASK-100 diagnostic review passed;
+representative full-index completion and <=600s performance remain unmet.
+
+Machine-local Codex/FixtureProject configuration and its installed-release
+references are preserved outside the checkpoint. Workspace and historical
+tool-local generated validation artifacts and `dist/` stay local/ignored; no
+evidence or release was deleted. Subsequent work remains read-only analysis of
+the 209.900563s collection/classification/meta component until a new scope is
+agreed. No optimization, operational rerun or remote push is implied.

@@ -94,6 +94,8 @@ internal sealed class PublishedExternalGenerationQueryBackend : IExternalGenerat
         ArgumentNullException.ThrowIfNull(active);
         var published = publisher.ReadActiveForQuery(cancellationToken) ??
             throw new InvalidDataException("Active external generation disappeared.");
+        var metaCoverage = published.ControlSchema ==
+            Aggregator.GenerationControlDocument.MetaCoverageActiveSchema;
         var actual = new Aggregator.GenerationControlDocument(
             published.ControlSchema,
             published.Generation,
@@ -104,8 +106,14 @@ internal sealed class PublishedExternalGenerationQueryBackend : IExternalGenerat
             published.CandidateStatus,
             published.LogicalContentSha256,
             published.DatabaseSha256,
-            published.DatabaseBytes);
-        if (actual != active)
+            published.DatabaseBytes,
+            metaCoverage ? published.ConflictedMetaSkippedCount : null,
+            metaCoverage ? published.ConflictedMetaPaths : null,
+            metaCoverage ? published.ConflictedMetaPathsTruncated : null,
+            metaCoverage ? published.MetaProjectionOverflowSkippedCount : null,
+            metaCoverage ? published.MetaProjectionOverflowPaths : null,
+            metaCoverage ? published.MetaProjectionOverflowPathsTruncated : null);
+        if (!Aggregator.GenerationControlDocument.HasSameContent(actual, active))
         {
             throw new InvalidDataException("Active external generation changed during validation.");
         }
@@ -475,7 +483,9 @@ internal sealed class ExternalProjectQueryManager : IDisposable, IAsyncDisposabl
                 return null;
             }
 
-            if (session != null && sessionRevision == observation.Active)
+            if (session != null && sessionRevision != null &&
+                Aggregator.GenerationControlDocument.HasSameContent(
+                    sessionRevision, observation.Active))
             {
                 return session;
             }
@@ -494,7 +504,8 @@ internal sealed class ExternalProjectQueryManager : IDisposable, IAsyncDisposabl
                     return null;
                 }
 
-                if (current.Active != observation.Active)
+                if (!Aggregator.GenerationControlDocument.HasSameContent(
+                        current.Active, observation.Active))
                 {
                     candidate.Dispose();
                     observation = current;
@@ -714,6 +725,40 @@ internal static class ExternalQueryDispatcher
         ExternalQueryManagerMetrics metrics)
     {
         var context = session.Context;
+        if (context.QuerySchemaVersion == 3)
+        {
+            RequireV3Freshness(freshness);
+            return ExternalQueryWireProtocol.SerializeToElement(new
+            {
+                query_schema_version = context.QuerySchemaVersion,
+                project_id = context.ProjectId,
+                instance_id = context.InstanceId,
+                config_hash = context.ConfigHash,
+                available = true,
+                generation = context.Generation,
+                candidate_status = context.CandidateStatus,
+                coverage_policy = context.CoveragePolicyIdentity,
+                analysis_complete = context.AnalysisComplete,
+                incomplete_reasons = context.IncompleteReasons,
+                freshness = freshness.Value,
+                freshness_reasons = freshness.Reasons,
+                unity_update_state = freshness.UnityUpdateState,
+                conflicted_meta_skipped_count = context.ConflictedMetaSkippedCount,
+                conflicted_meta_paths = context.ConflictedMetaPaths,
+                conflicted_meta_paths_truncated = context.ConflictedMetaPathsTruncated,
+                meta_projection_overflow_skipped_count = context.MetaProjectionOverflowSkippedCount,
+                meta_projection_overflow_paths = context.MetaProjectionOverflowPaths,
+                meta_projection_overflow_paths_truncated = context.MetaProjectionOverflowPathsTruncated,
+                unity_observed_watermark = freshness.UnityObservedWatermark,
+                unity_applied_watermark = freshness.UnityAppliedWatermark,
+                unavailable_reason = (string?)null,
+                asset_count = context.AssetCount,
+                evidence_count = context.EvidenceCount,
+                edge_count = context.EdgeCount,
+                query_manager = metrics
+            });
+        }
+
         if (context.QuerySchemaVersion == 2)
         {
             return ExternalQueryWireProtocol.SerializeToElement(new
@@ -727,9 +772,7 @@ internal static class ExternalQueryDispatcher
                 candidate_status = context.CandidateStatus,
                 coverage_policy = context.CoveragePolicyIdentity,
                 analysis_complete = context.AnalysisComplete,
-                incomplete_reasons = context.AnalysisComplete
-                    ? Array.Empty<string>()
-                    : new[] { SourceEpochWorkerFastHandoff.DeferredLargeYamlReason },
+                incomplete_reasons = context.IncompleteReasons,
                 freshness = freshness.Value,
                 freshness_reasons = freshness.Reasons,
                 unavailable_reason = (string?)null,
@@ -801,8 +844,17 @@ internal static class ExternalQueryDispatcher
                 member.Limit,
                 member.Cursor,
                 cancellationToken);
-            results[index] = Success(index, page.Items, page.NextCursor,
-                session.Context.QuerySchemaVersion == 2 ? true : null);
+            var covered = session.Context.QuerySchemaVersion == 3
+                ? session.Context.PolicyExclusionReasons.Count == 0
+                : session.Context.QuerySchemaVersion == 2 ? true : (bool?)null;
+            results[index] = Success(
+                index,
+                page.Items,
+                page.NextCursor,
+                covered,
+                covered == false
+                    ? session.Context.PolicyExclusionReasons
+                    : null);
         }
 
         return Envelope(session.Context, freshness, results);
@@ -825,13 +877,19 @@ internal static class ExternalQueryDispatcher
         var results = new object[members.Length];
         for (var index = 0; index < members.Length; index++)
         {
+            var covered = session.Context.QuerySchemaVersion == 3
+                ? assets[index] != null || session.Context.PolicyExclusionReasons.Count == 0
+                : session.Context.QuerySchemaVersion == 2 ? true : (bool?)null;
             results[index] = Success(
                 index,
                 assets[index] == null
                     ? Array.Empty<ExternalQueryAsset>()
                     : new[] { assets[index]! },
                 nextCursor: null,
-                analysisComplete: session.Context.QuerySchemaVersion == 2 ? true : null);
+                analysisComplete: covered,
+                incompleteReasons: covered == false
+                    ? session.Context.PolicyExclusionReasons
+                    : null);
         }
 
         return Envelope(session.Context, freshness, results);
@@ -895,22 +953,29 @@ internal static class ExternalQueryDispatcher
                     index,
                     page.Items,
                     page.NextCursor,
-                    session.Context.QuerySchemaVersion == 2
+                    session.Context.QuerySchemaVersion is 2 or 3
                         ? session.IsGraphAnalysisComplete(operation, member.Guid, member.MaxDepth)
+                        : null,
+                    session.Context.QuerySchemaVersion == 3
+                        ? session.GraphIncompleteReasons(operation, member.Guid, member.MaxDepth)
                         : null);
             }
             catch (KeyNotFoundException)
             {
-                if (session.Context.QuerySchemaVersion == 2)
+                if (session.Context.QuerySchemaVersion is 2 or 3)
                 {
+                    var covered = session.Context.QuerySchemaVersion == 2 ||
+                        session.Context.PolicyExclusionReasons.Count == 0;
                     results[index] = new
                     {
                         request_index = index,
                         items = Array.Empty<object>(),
                         next_cursor = (string?)null,
                         truncated = false,
-                        analysis_complete = true,
-                        incomplete_reasons = Array.Empty<string>(),
+                        analysis_complete = covered,
+                        incomplete_reasons = covered
+                            ? Array.Empty<string>()
+                            : session.Context.PolicyExclusionReasons,
                         error = new
                         {
                             code = ExternalQueryErrorCodes.AssetNotFound,
@@ -944,6 +1009,34 @@ internal static class ExternalQueryDispatcher
         ExternalQueryFreshness freshness,
         IReadOnlyList<object> results)
     {
+        if (context.QuerySchemaVersion == 3)
+        {
+            RequireV3Freshness(freshness);
+            return ExternalQueryWireProtocol.SerializeToElement(new
+            {
+                query_schema_version = context.QuerySchemaVersion,
+                project_id = context.ProjectId,
+                instance_id = context.InstanceId,
+                config_hash = context.ConfigHash,
+                generation = context.Generation,
+                candidate_status = context.CandidateStatus,
+                coverage_policy = context.CoveragePolicyIdentity,
+                analysis_complete = context.AnalysisComplete,
+                freshness = freshness.Value,
+                freshness_reasons = freshness.Reasons,
+                unity_update_state = freshness.UnityUpdateState,
+                unity_observed_watermark = freshness.UnityObservedWatermark,
+                unity_applied_watermark = freshness.UnityAppliedWatermark,
+                results,
+                conflicted_meta_skipped_count = context.ConflictedMetaSkippedCount,
+                conflicted_meta_paths = context.ConflictedMetaPaths,
+                conflicted_meta_paths_truncated = context.ConflictedMetaPathsTruncated,
+                meta_projection_overflow_skipped_count = context.MetaProjectionOverflowSkippedCount,
+                meta_projection_overflow_paths = context.MetaProjectionOverflowPaths,
+                meta_projection_overflow_paths_truncated = context.MetaProjectionOverflowPathsTruncated
+            });
+        }
+
         if (context.QuerySchemaVersion == 2)
         {
             return ExternalQueryWireProtocol.SerializeToElement(new
@@ -977,11 +1070,23 @@ internal static class ExternalQueryDispatcher
         });
     }
 
+    private static void RequireV3Freshness(ExternalQueryFreshness freshness)
+    {
+        if (freshness.UnityUpdateState == null)
+        {
+            throw new InvalidDataException(
+                "Query schema 3 requires explicit Unity update state.");
+        }
+
+        _ = freshness.Validate();
+    }
+
     private static object Success<T>(
         int requestIndex,
         IReadOnlyList<T> items,
         string? nextCursor,
-        bool? analysisComplete = null)
+        bool? analysisComplete = null,
+        IReadOnlyList<string>? incompleteReasons = null)
     {
         if (analysisComplete.HasValue)
         {
@@ -994,7 +1099,8 @@ internal static class ExternalQueryDispatcher
                 analysis_complete = analysisComplete.Value,
                 incomplete_reasons = analysisComplete.Value
                     ? Array.Empty<string>()
-                    : new[] { SourceEpochWorkerFastHandoff.DeferredLargeYamlReason },
+                    : incompleteReasons ??
+                        new[] { SourceEpochWorkerFastHandoff.DeferredLargeYamlReason },
                 error = (object?)null
             };
         }

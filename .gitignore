@@ -5,3 +5,8 @@
 
 # Codex-owned disposable test clones, probe output, and validation artifacts.
 /.codex-artifacts/
+# Older tool-local validation runs are generated data as well.
+/Packages/com.rice.unity-resdb/Tools~/project-service-poc/.codex-artifacts/
+
+# Immutable workspace-local Package and Runtime release artifacts.
+/dist/

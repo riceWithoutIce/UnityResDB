@@ -39,6 +39,13 @@ and the first full job still require the visible Unity Window control surface.
 
 ## Control documents
 
+TASK-094 adds opt-in memory-policy launch envelopes
+`resdb-index-worker-request-v4` / `resdb-index-worker-result-v4`, plus the direct
+Full Rebuild handoff/result v4 envelopes. Their independent attempt budget and
+bounded terminal summary are defined in
+[Production Execution Profile, section9](production-execution-profile-v1.md#9-adaptive-worker-memory-policy-alignment--2026-10-14).
+Non-policy v3 requests/results and v1 profile hashes remain unchanged.
+
 The service writes one immutable canonical request:
 
 ```text

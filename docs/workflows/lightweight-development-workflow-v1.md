@@ -13,6 +13,31 @@ Use a small Markdown task as the shared contract between Planner, Coder, and Ver
 - New tasks default to `subagent`. Already dispatched tasks retain their existing mode and latest explicit authorization; do not migrate them or rewrite historical attempts automatically.
 - Task status is stored inside the file. Do not move files between status directories.
 - Use `docs/tasks/TASK-TEMPLATE.md` as the task structure.
+- Reuse the governing product contract. Clarify field/state ownership only when this task introduces or changes shared meaning; no mandatory semantic table, coverage document, or extra pre-review stage is required.
+
+## Toolchain environment ownership
+
+- Development build/test/publish tooling and installed ResDB entry points must not
+  silently register User/Machine environment variables or append to persistent
+  PATH. Installed ResDB locates its packaged Runtime through explicit paths;
+  package use does not require SDK/global-tool registration.
+- Pass required toolchain/cache/temp settings only to the current or child
+  process. Fresh `DOTNET_CLI_HOME` remains allowed for owned validation isolation,
+  but every SDK entry must explicitly force `DOTNET_ADD_GLOBAL_TOOLS_TO_PATH=false`
+  before even its version probe. `DOTNET_SKIP_FIRST_TIME_EXPERIENCE` alone is not
+  a guarantee against persistent PATH registration.
+- Shared SDK invocation compares User/Machine persistent environment before and
+  after success, failure and cooperative cancellation, and restores process
+  variables, including originally absent variables. A persistence-verification
+  failure prevents success; if work already failed, keep its initiating error
+  authoritative and retain the environment failure separately. Directory cleanup
+  alone is not proof that the machine environment was restored. Forced host
+  termination cannot guarantee a final check; do not claim it did.
+- Historical environment cleanup requires an attributable exact inventory and
+  a raw-value/type backup. Remove only authorized entries, preserve unrelated
+  values and PATH order, verify the exact delta, and leave inherited environments
+  of running applications for a controlled user restart. Never reset all PATH
+  entries or automatically overwrite unrelated concurrent changes.
 
 ## Task file naming
 
@@ -26,12 +51,12 @@ Use a small Markdown task as the shared contract between Planner, Coder, and Ver
 
 ## Execution routing
 
-- Use `subagent` for ordinary bounded tasks. Use `session` when cross-day work, repeated manual-operation waits, or sustained independent observation makes a dedicated conversation useful.
-- Task importance selects reasoning strength, not execution mode. A critical but bounded task may use a `deep` subagent.
-- Planner selects `standard` or `deep` for each participating role once. The same Profile registry applies to both modes; `standard` uses `high` and `deep` uses `max` reasoning.
+- Use `subagent` for every new task by default, including important, multi-stage and long-running tasks. Use `session` only after the User explicitly requests cross-session routing, a named independent conversation, or sustained observation that the User wants kept in that conversation. Planner must not infer a session from duration, importance, cross-day work or manual waits.
+- Task importance selects reasoning strength, not execution mode. A critical but bounded task still uses a `deep` subagent unless the User explicitly requests a session.
+- Planner selects `standard` or `deep` for each participating role once. The current registry uses `gpt-6.1-sol` with `medium` reasoning for `standard` and `high` reasoning for `deep`; use the exact declared Profile and do not silently downgrade, upgrade or substitute a model.
 - In `subagent` mode, the parent Planner starts only the participating roles with the frozen task, minimal context, and the exact registered model/reasoning settings. No pre-created session, session-pool lookup, or separate Relay/Controller is required.
-- A single User/Planner authorization for a task covers its Coder stage and the subsequent declared Verifier stage in `subagent` mode. This authorization includes the subagent starts; it does not authorize scope expansion, a new attempt, commit/push, Unity or external operations. When both roles participate, a stable Coder result satisfying the listed review-admission checks triggers a read-only Verifier automatically without another dispatch confirmation. A Verifier-only task uses its declared stable snapshot/evidence directly, without inserting a Coder stage.
-- In `session` mode, Planner resolves the declared Profile once and routes only to its exact pre-created session. A missing session requires user creation and binding.
+- A single User/Planner authorization for a task covers its Coder stage, bounded in-scope development self-checks, and the subsequent declared Verifier stage in `subagent` mode. It includes the subagent starts; it does not authorize scope expansion, a new frozen acceptance attempt outside the grant, commit/push, Unity or external operations. When both roles participate, a stable Coder result satisfying the listed review-admission checks triggers a read-only Verifier automatically without another dispatch confirmation. A Verifier-only task uses its declared stable snapshot/evidence directly, without inserting a Coder stage.
+- In `session` mode, Planner records the explicit User request, resolves the declared Profile once, and routes only to its exact pre-created session. A missing session requires user creation and binding; no session is created or selected automatically.
 - Both modes share one exclusive writer boundary for this checkout. Do not start Verifier against changing Coder sources; Planner does not review or append instructions while Coder is executing.
 - Use completion notifications or the provided wait mechanism instead of repeated progress scans or cross-session polling.
 - Unavailable tools, model/reasoning settings, or session bindings require a user notification. Do not silently change mode, reduce reasoning, create a fallback session, or duplicate a running writer.
@@ -55,14 +80,33 @@ Use a small Markdown task as the shared contract between Planner, Coder, and Ver
 
 ## Responsibilities and trust
 
-- Planner defines a development-ready task and intervenes only when scope, direction, acceptance, or a blocking decision must change.
-- Coder trusts the written task, implements only its scope, runs the listed focused verification, and reports changed files, results, and remaining risks.
-- Verifier trusts the task and Coder result as the starting point. Verification is limited to the acceptance criteria and adjacent regression risk.
-- The parent Planner transports subagent results and persists the read-only Verifier's report and task metadata; it does not repeat Coder verification or perform a second code review.
-- Verifier returns findings once to User/Planner, without dispatching or interrupting Coder. User decides repair, deferral, or risk acceptance. A repair recheck covers the original finding and immediate regression only.
+The following three responsibility rules were aligned on 2026-10-10:
+
+1. Coder completes implementation and bounded self-checks within the frozen scope and the task's declared time/run budget. Routine compilation, local wiring and fixture errors may be corrected without a separate approval for each error. Report actual tested implementation/entry points and unrun boundaries in the existing Result; test names, counts or exit codes alone do not prove coverage. No additional coverage document is required.
+2. Changes to contract meaning, user behavior, scope or correctness guarantees return to User/Planner. Coder does not add exceptions to evade an unresolved contract. Planner resolves those decisions and does not take over implementation or continuously review changing sources. Genuine unresolved failures at the same boundary may require design alignment; attempt count alone does not.
+3. A stable Result goes to an independent Verifier for one consolidated review of frozen acceptance and direct regression risk. Verifier remains read-only, returns findings once, and does not contact or interrupt Coder. User decides repair, deferral or risk acceptance; a repair recheck covers the original finding and immediate regression only. Parent Planner transports results, persists reports and waits for completion without repeating tests or code review.
+
+- These rules do not introduce universal preflight tables, new review stages or new workflow tooling. They apply to subsequent grants; archived failures stay immutable and an existing explicit single-run/first-failure grant is not silently broadened. A documentation revision does not resume a paused task.
 - Execution-mode approval does not authorize Unity, private or large-resource reads, destructive operations, expanded verification, commit, or push.
 - Do not repeat checks already supported by adequate evidence unless the result is stale, contradictory, or relevant to a newly discovered risk.
 - Stop for user input only when requirements are materially ambiguous, protected state would be affected, a destructive action is needed, or an external prerequisite is missing.
+
+## Test and production build boundaries
+
+- Dependency direction is tests to production implementation. Production functionality and normal production execution paths must not depend on test implementations or test-only dependencies; tests must exercise the real production implementation rather than substitute it.
+- A shared `Program.cs` is allowed, but Harness-only test classes and their selector registration, dispatch and helper references must use the same compilation boundary. Production builds must exclude those Harness-only entries. Do not remove a test-only guard or enable Harness in production merely to make a production build pass. This rule does not authorize a blanket migration of historical selectors or require a new test project for every bounded repair.
+- Validate Harness and production graphs independently through their real dependency references when both are affected. `Release` is a build configuration, not proof of a production graph. A Harness PASS or artifact cannot substitute for a production PASS; preserve the declared graph properties, locks, output isolation and build provenance.
+
+## Development-stage explicit reset
+
+- During unreleased development, ResDB does not promise lossless migration or continued compatibility for old generated state. An explicitly approved operation may discard and recreate confirmed-owned, rebuildable generated state instead of introducing migration, identity aliases or parallel compatibility queues. A task must name the resettable state and the compatibility boundary; this is not permission to clear arbitrary `Library` content.
+- For the current project-binding revision, the resettable object is the development import queue and its effective queue/application progress. Keep one fixed active queue. Matching Initialize, normal startup/reopen, queries/MCP connection, Service Retry and capture enablement changes do not automatically clear it. An incompatible binding transition/reset must explicitly declare its destructive queue semantics.
+- Reset requires an exact project-local owned target, safe containment without reparse traversal, and no active queue writer, reader, Worker or in-flight index/control operation. Refuse unknown ownership or active use; do not terminate external processes to manufacture admission. Reuse existing ownership/lock primitives rather than adding a general recovery controller.
+- Reset covers the complete declared effective state. Do not overwrite only a head while reusing old observations, sequence/application watermarks, acknowledgements, fences or recovery state. Current-format canonical, digest, ownership and publication checks remain mandatory; routine corruption must not trigger a hidden reset.
+- User resources, authoritative settings/project identity, installed Runtime, published index/database generations and immutable task/validation history are outside this reset policy. Other resettable generated objects require their own explicit task scope. After discarding unprocessed changes or losing application continuity, report a required baseline/rebuild rather than claiming freshness; do not automatically start Full Rebuild.
+- Failure before destructive reset leaves existing state unchanged. Once an authorized reset starts, old queue loss is allowed and lossless rollback is not promised, but partial reset or binding commit failure must expose the initiating reason and never report success/ready/current. Declare and test that boundary; it is not a claim that deletion and a configuration write are one filesystem-atomic operation.
+- Policy approval and source/generated validation do not authorize a real-project reset. Operational use requires its own named target/action authorization. A reset-policy revision for an unreleased generated-state candidate may remain in the same task when its objective is unchanged, with a dated contract/acceptance revision and a newly authorized attempt. Previous Results, FAIL verdicts and executed snapshots remain immutable; a new policy does not retroactively pass old evidence.
+- This limited development-state rule does not waive the new-task/version boundary for a material objective change or a compatibility change outside this approved reset policy. Released-user compatibility is an explicit future release decision, not an automatic consequence of the development policy.
 
 ## Gate classification
 
@@ -85,7 +129,9 @@ Evidence status: COMPLETE | WARNING | PARTIAL | DEFERRED
 - Verifier checks the acceptance criteria and may add at most one adjacent regression suite by default.
 - Full-repository tests, all Unity Test Runner suites, complete index rebuilds, performance matrices, large-source reads, and external-project scans are excluded by default.
 - The task `Verification` section must name the exact command, test suite, or menu entry. `Run relevant tests` is not sufficient.
-- Keep a coherent development slice rather than creating a new task or dispatch for every routine compile correction. Any preauthorized in-scope fix/recheck stays within the task's explicit attempt/run budget. A first-failure-stop rule still stops that attempt; never retry indefinitely, expand scope, or rewrite failed evidence automatically.
+- Keep a coherent development slice. The task's grant distinguishes bounded development self-checks from the named frozen acceptance run and states the allowed time/runs and stop conditions. Routine in-scope compile/wiring/fixture corrections within that allowance need no per-error authorization. Preserve failed-check evidence; do not reset the allowance or expand suites. A default ordinary self-check does not create a new User/Planner decision on its first compiler error. Real-project runs, deployment and destructive operations retain their existing explicit stop/authorization boundaries. Existing tasks that explicitly permit only one run or require first-failure stop still obey that grant until revised.
+- When the user has authorized a coherent development slice, compiler errors, local wiring errors and fixture-construction errors discovered before the frozen acceptance result may be corrected within the task's declared cumulative development budget. The Coder may rerun the affected build or focused self-check as needed inside that budget, while preserving each failure receipt and never weakening assertions or expanding scope. This does not authorize a new frozen acceptance attempt, a real-project run, deployment, destructive action, or publication. Once the source is stable and the named frozen acceptance chain begins, its declared first-failure/one-run rule remains strict unless the task explicitly says otherwise. Do not turn routine development errors into separate User/Planner gates; return to User/Planner for semantic conflict, correctness failure, protected-state impact, budget exhaustion, or scope change.
+- Never retry indefinitely or rewrite frozen Results. A subsequent authorized corrective chain gets a new immutable Attempt record, but does not erase or retroactively pass an earlier failure.
 - Notify the user before expanding verification across unrelated modules or starting a verification step expected to exceed 10 minutes.
 - If a running check unexpectedly exceeds 10 minutes, notify the user and do not start further checks until directed. Record the attempt as `PARTIAL` unless the task explicitly defines the elapsed-time target as a release gate. Do not terminate an external process unless instructed.
 - A fix recheck covers the original failure and its adjacent regression only; it does not restart a full review.
@@ -94,10 +140,10 @@ Evidence status: COMPLETE | WARNING | PARTIAL | DEFERRED
 ## Repeated-repair design review
 
 - Routine compile corrections, fixture maintenance, and unrelated defects may use bounded in-scope repair attempts. Attempt count alone does not prove a design defect or authorize broader work.
-- Pause new repair dispatch when the same user flow or identity/state invariant produces related findings after two focused repairs, or immediately when a finding exposes a contradictory contract, inconsistent cross-component field meaning, or an acceptance fixture that bypasses the required user entry. Do not keep adding allowlist entries or special cases without resolving the governing invariant.
-- Coder and Verifier report the observed failures, affected boundaries, and existing evidence without expanding their roles. Verifier remains read-only and does not contact or interrupt Coder. The first-failure stop and immutable attempt history still apply.
+- Pause repair when evidence exposes contradictory contracts, unclear field/state ownership, or repeated unresolved failure at the same boundary that cannot be closed under the governing requirement. Routine local compile or wiring errors do not by themselves require design review. An incorrect test entry can be fixed within the frozen scope; if fixing it requires changing the required user entry or contract, return to User/Planner. Do not keep adding allowlist entries or special cases without resolving the governing invariant; no fixed attempt count is a design-review trigger.
+- Coder and Verifier report observed failures, affected boundaries and existing evidence without expanding their roles. Verifier remains read-only and does not contact or interrupt Coder. Preserve immutable attempt history and the current task's explicit stop conditions.
 - Planner performs a bounded, read-only design review using existing evidence: restate the user goal and end-to-end entry, identify field ownership and valid identity/state combinations, locate the first broken boundary, and distinguish a local implementation omission from a contract or architecture problem. Do not rerun tests, inspect private resources, or start Unity as part of this review.
-- Present one consolidated decision to the user: continue a specifically bounded repair under the existing contract, revise the contract and task scope, or defer/accept the risk. No option is selected automatically. A material objective or compatibility change requires an explicit version/migration boundary and a new task; preserve prior Results and Verdicts unchanged.
+- Present one consolidated decision to the user: continue a specifically bounded repair under the existing contract, revise the contract and task scope, or defer/accept the risk. No option is selected automatically. A material objective or compatibility change outside the explicitly approved unreleased generated-state reset policy requires an explicit version/migration boundary and a new task. The limited reset-policy revision follows the dated contract/new-attempt rule above; preserve prior Results and Verdicts unchanged.
 - After the user decides, resume only the authorized path. A local repair recheck covers the resolved finding and immediate regression; a redesigned contract receives its own frozen acceptance criteria before Coder resumes.
 
 ## Unity boundary
@@ -115,6 +161,23 @@ Evidence status: COMPLETE | WARNING | PARTIAL | DEFERRED
 - Do not invoke version-control commands merely to prove a task result. Use task-scoped changed-file disclosure, protected-path checks, or content digests only when the task requires that evidence.
 - Any add, stage, commit, check-in, push, branch publication, or equivalent repository mutation requires explicit user authorization and must name the exact tool and path scope when applicable.
 
+## Local package and Runtime releases
+
+- Follow the accepted workspace-local layout in
+  [Production Project Runtime v1, section 2.1](../contracts/production-project-runtime-v1.md#21-workspace-local-release-layout---2026-10-08).
+  Release output belongs under `<workspace>/dist/<version>-<release-id>/`;
+  use relative roots in versioned documentation and keep artifacts out of Git.
+- Build/verify once in the development workspace, then install the same Package
+  snapshot and matching prebuilt Runtime into an explicitly selected consumer.
+  Installation does not rebuild the Runtime or depend on the source checkout.
+- Keep local release production, consuming-project installation/activation and
+  functional acceptance as explicit stages. Source-linked package testing is not
+  acceptance of a distributable release. Future Git URL acquisition must use the
+  same release binding; remote publication is a separate operation.
+- These are accepted workflow requirements pending publisher/installer adaptation.
+  They do not automatically switch existing fixture dependencies, deploy Runtime,
+  discard project state or start Full Rebuild.
+
 ## Handoff
 
 Every completion or block report ends with:
@@ -129,4 +192,4 @@ The normal logical path is Planner to Coder, Coder to Verifier, and Verifier to 
 
 Coder appends its Result to the task card. A strictly read-only Verifier returns its report for Planner to append; in session mode, Verifier may append only if the task explicitly permits it. Preserve earlier attempt reports and original errors. Every handoff identifies the next role, one action, and any remaining authorization gate.
 
-Coder and Verifier may complete a focused fix/recheck cycle only after the relevant repair is authorized and within its frozen scope and budget. A partial Coder result or Verifier finding returns to User/Planner when a new decision is required; it does not trigger an automatic new attempt. Stop review when the original blocking findings are closed, agreed checks pass, and follow-ups are recorded.
+Coder may complete routine implementation/self-check corrections under the existing bounded grant. A repair/recheck after frozen acceptance or a Verifier finding follows its specific authorization and budget. A partial Result or finding returns to User/Planner when a new scope, meaning, risk or budget decision is required; it does not trigger an automatic new acceptance attempt. Stop review when the original blocking findings are closed, agreed checks pass, and follow-ups are recorded.

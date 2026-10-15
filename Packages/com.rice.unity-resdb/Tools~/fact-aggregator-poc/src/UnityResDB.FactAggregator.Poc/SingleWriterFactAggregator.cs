@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.ExceptionServices;
 using System.Threading.Channels;
 
 namespace Rice.UnityResDB.FactAggregator;
@@ -17,6 +18,47 @@ internal sealed record AggregatorResourceMeasurement(
     int Gen1Collections,
     int Gen2Collections);
 
+internal sealed record AggregatorOperationCountBuckets(
+    long One,
+    long TwoToFour,
+    long FiveToEight,
+    long NineToSixteen,
+    long SeventeenToThirtyTwo,
+    long ThirtyThreeToSixtyFour);
+
+internal sealed record AggregatorWorkByteBuckets(
+    long Zero,
+    long OneToFourKiB,
+    long OverFourKiBToSixtyFourKiB,
+    long OverSixtyFourKiBToOneMiB,
+    long OverOneMiBToFourMiB);
+
+internal sealed record AggregatorBatchMetrics(
+    long ConfiguredFillWindowMicroseconds,
+    long CollectionWaitCount,
+    long CollectionWaitInclusiveMicroseconds,
+    long CommittedBatchCount,
+    long OperationCountSum,
+    int OperationCountMinimum,
+    int OperationCountMaximum,
+    long DeclaredWorkBytesSum,
+    long DeclaredWorkBytesMinimum,
+    long DeclaredWorkBytesMaximum,
+    AggregatorOperationCountBuckets OperationCountBuckets,
+    AggregatorWorkByteBuckets DeclaredWorkByteBuckets);
+
+internal sealed record AggregatorProducerBatchMetrics(
+    bool Enabled,
+    int LogicalMessageLimit,
+    long PublishedBatchCount,
+    long PublishedLogicalMessageCount,
+    int PeakBufferedLogicalMessageCount,
+    long PeakBufferedDeclaredWorkBytes,
+    int QueueHighWaterLogicalMessages,
+    long QueueHighWaterDeclaredWorkBytes,
+    int InFlightHighWaterLogicalMessages,
+    long InFlightHighWaterDeclaredWorkBytes);
+
 internal sealed record AggregatorRuntimeMetrics(
     long PublishedMessageCount,
     long ProcessedMessageCount,
@@ -27,15 +69,26 @@ internal sealed record AggregatorRuntimeMetrics(
     int WriterConnectionCount,
     int QueueHighWater,
     long BackpressureWaitCount,
+    long BackpressureWaitMicroseconds,
     long WriterOperationCount,
     long WriterOperationMicroseconds,
     long TransactionCount,
-    long CommitCount);
+    long CommitCount,
+    long TransactionMicroseconds,
+    long CommitMicroseconds,
+    long DrainWaitCount,
+    long DrainWaitMicroseconds,
+    long ValidationCount,
+    long ValidationMicroseconds,
+    AggregatorBatchMetrics? BatchMetrics = null,
+    AggregatorProducerBatchMetrics? ProducerBatchMetrics = null,
+    AggregatorResourceMeasurement? Resources = null);
 
 internal sealed record AggregatorRunMetrics(
     int ChannelCapacity,
     int QueueHighWater,
     long BackpressureWaitCount,
+    long BackpressureWaitMicroseconds,
     long PublishedMessageCount,
     long ProcessedMessageCount,
     long IdentityCount,
@@ -59,6 +112,14 @@ internal sealed record AggregatorRunMetrics(
     long WriterOperationMicroseconds,
     long TransactionCount,
     long CommitCount,
+    long TransactionMicroseconds,
+    long CommitMicroseconds,
+    long DrainWaitCount,
+    long DrainWaitMicroseconds,
+    long ValidationCount,
+    long ValidationMicroseconds,
+    AggregatorBatchMetrics BatchMetrics,
+    AggregatorProducerBatchMetrics ProducerBatchMetrics,
     AggregatorResourceMeasurement Resources);
 
 internal sealed record AggregatorRunResult(
@@ -73,9 +134,14 @@ internal sealed class SingleWriterFactAggregator : IAsyncDisposable
     private readonly AggregatorDatabase database;
     private readonly CancellationToken cancellationToken;
     private readonly AggregatorTransactionBatchPolicy transactionBatchPolicy;
+    private readonly AggregatorBatchFillSettings batchFillSettings;
+    private readonly AggregatorProducerBatchSettings producerBatchSettings;
+    private readonly SemaphoreSlim producerGate = new(1, 1);
+    private readonly List<AggregatorMessage> producerBuffer = new();
     private readonly Task writerStartGate;
     private readonly Action<int>? batchMessageProcessed;
     private readonly Action<int>? transactionBatchCommitted;
+    private readonly Action? batchFillWaitStarted;
     private readonly Dictionary<string, AttemptState> attempts = new(StringComparer.Ordinal);
     private readonly HashSet<string> provisionalIdentities = new(StringComparer.Ordinal);
     private readonly Process process = Process.GetCurrentProcess();
@@ -102,6 +168,40 @@ internal sealed class SingleWriterFactAggregator : IAsyncDisposable
     private int maximumConcurrentWriterOperations;
     private long writerOperationCount;
     private long writerOperationStopwatchTicks;
+    private long drainWaitCount;
+    private long drainWaitStopwatchTicks;
+    private long validationCount;
+    private long validationStopwatchTicks;
+    private long batchCollectionWaitCount;
+    private long batchCollectionWaitStopwatchTicks;
+    private long committedBatchCount;
+    private long committedBatchOperationCountSum;
+    private int committedBatchOperationCountMinimum = int.MaxValue;
+    private int committedBatchOperationCountMaximum;
+    private long committedBatchWorkBytesSum;
+    private long committedBatchWorkBytesMinimum = long.MaxValue;
+    private long committedBatchWorkBytesMaximum;
+    private long operationBucketOne;
+    private long operationBucketTwoToFour;
+    private long operationBucketFiveToEight;
+    private long operationBucketNineToSixteen;
+    private long operationBucketSeventeenToThirtyTwo;
+    private long operationBucketThirtyThreeToSixtyFour;
+    private long workByteBucketZero;
+    private long workByteBucketOneToFourKiB;
+    private long workByteBucketOverFourKiBToSixtyFourKiB;
+    private long workByteBucketOverSixtyFourKiBToOneMiB;
+    private long workByteBucketOverOneMiBToFourMiB;
+    private int producerBufferOperationCount;
+    private long producerBufferWorkBytes;
+    private int producerBufferPeakCount;
+    private long producerBufferPeakWorkBytes;
+    private long producerPublishedBatchCount;
+    private long producerPublishedMessageCount;
+    private int inFlightHighWaterCount;
+    private long inFlightHighWaterWorkBytes;
+    private AggregatorResourceMeasurement? completedResourceMeasurement;
+    private int drainWaitRecorded;
     private bool completionRequested;
     private bool candidateCatalogCompleted;
     private bool disposed;
@@ -115,22 +215,44 @@ internal sealed class SingleWriterFactAggregator : IAsyncDisposable
         Task? writerStartGate = null,
         Action<int>? batchMessageProcessed = null,
         Action<int>? transactionBatchCommitted = null,
-        string coverageSchema = AggregatorDatabase.CoverageSchema)
+        string coverageSchema = AggregatorDatabase.CoverageSchema,
+        AggregatorBatchFillSettings? batchFillSettings = null,
+        Action? batchFillWaitStarted = null,
+        AggregatorProducerBatchSettings? producerBatchSettings = null,
+        AggregatorStoragePolicy storagePolicy = AggregatorStoragePolicy.DurableDefault)
     {
         this.limits = (limits ?? throw new ArgumentNullException(nameof(limits))).Validate();
         this.cancellationToken = cancellationToken;
         this.transactionBatchPolicy = (transactionBatchPolicy ??
             AggregatorTransactionBatchPolicy.Default).Validate(this.limits);
+        this.batchFillSettings = (batchFillSettings ??
+            AggregatorBatchFillExperiment.Current).Validate();
+        this.producerBatchSettings = producerBatchSettings ??
+            AggregatorProducerBatchExperiment.Current;
+        if (this.producerBatchSettings.Enabled &&
+            this.batchFillSettings.MaximumWaitMilliseconds != 0)
+        {
+            throw new AggregatorContractException(
+                "producer_batch_fill_window_conflict",
+                "Producer batching executes complete batches without a writer fill window.");
+        }
         this.writerStartGate = writerStartGate ?? Task.CompletedTask;
         this.batchMessageProcessed = batchMessageProcessed;
         this.transactionBatchCommitted = transactionBatchCommitted;
+        this.batchFillWaitStarted = batchFillWaitStarted;
         resourceBefore = ResourceSnapshot.Capture(process);
         queue = new BoundedAggregatorQueue(this.limits.ChannelCapacity);
-        database = new AggregatorDatabase(databasePath, baseline, coverageSchema);
+        database = new AggregatorDatabase(databasePath, baseline, coverageSchema, storagePolicy);
+        identityCount = database.InitialIdentityCount;
         worker = Task.Run(RunWorkerAsync);
     }
 
     internal long CurrentBackpressureWaitCount => queue.BackpressureWaitCount;
+
+    internal string EffectiveJournalMode => database.EffectiveJournalMode;
+    internal int EffectiveSynchronous => database.EffectiveSynchronous;
+
+    internal long CurrentIdentityCount => Interlocked.Read(ref identityCount);
 
     internal AggregatorRuntimeMetrics CaptureMetrics()
     {
@@ -144,10 +266,20 @@ internal sealed class SingleWriterFactAggregator : IAsyncDisposable
             WriterConnectionCount: 1,
             queue.HighWater,
             queue.BackpressureWaitCount,
+            queue.BackpressureWaitMicroseconds,
             Interlocked.Read(ref writerOperationCount),
             ToMicroseconds(Interlocked.Read(ref writerOperationStopwatchTicks)),
             database.TransactionCount,
-            database.CommitCount);
+            database.CommitCount,
+            database.TransactionMicroseconds,
+            database.CommitMicroseconds,
+            Interlocked.Read(ref drainWaitCount),
+            ToMicroseconds(Interlocked.Read(ref drainWaitStopwatchTicks)),
+            Interlocked.Read(ref validationCount),
+            ToMicroseconds(Interlocked.Read(ref validationStopwatchTicks)),
+            CaptureBatchMetrics(),
+            CaptureProducerBatchMetrics(),
+            completedResourceMeasurement);
     }
 
     public async ValueTask PublishAsync(
@@ -161,7 +293,20 @@ internal sealed class SingleWriterFactAggregator : IAsyncDisposable
             throw new InvalidOperationException("Aggregator input is already complete.");
         }
 
-        await queue.WriteAsync(message, cancellationToken).ConfigureAwait(false);
+        if (producerBatchSettings.Enabled)
+        {
+            await PublishProducerMessageAsync(message, cancellationToken).ConfigureAwait(false);
+        }
+        else
+        {
+            var workBytes = TransactionWorkBytes(message);
+            RequireWithinTransactionWorkLimit(workBytes);
+            await queue.WriteAsync(
+                message,
+                TransactionOperationCount(message),
+                workBytes,
+                cancellationToken).ConfigureAwait(false);
+        }
         Interlocked.Increment(ref publishedMessageCount);
     }
 
@@ -171,10 +316,53 @@ internal sealed class SingleWriterFactAggregator : IAsyncDisposable
         if (!completionRequested)
         {
             completionRequested = true;
-            queue.Complete();
+            if (producerBatchSettings.Enabled)
+            {
+                try
+                {
+                    await producerGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+                    try
+                    {
+                        await FlushProducerBufferAsync(cancellationToken).ConfigureAwait(false);
+                    }
+                    finally
+                    {
+                        producerGate.Release();
+                    }
+                }
+                finally
+                {
+                    queue.Complete();
+                }
+            }
+            else
+            {
+                queue.Complete();
+            }
         }
 
-        return await worker.ConfigureAwait(false);
+        var started = Interlocked.CompareExchange(
+            ref drainWaitRecorded, 1, 0) == 0
+            ? Stopwatch.GetTimestamp()
+            : 0;
+        if (started != 0)
+        {
+            Interlocked.Increment(ref drainWaitCount);
+        }
+
+        try
+        {
+            return await worker.ConfigureAwait(false);
+        }
+        finally
+        {
+            if (started != 0)
+            {
+                Interlocked.Add(
+                    ref drainWaitStopwatchTicks,
+                    Stopwatch.GetTimestamp() - started);
+            }
+        }
     }
 
     public async ValueTask DisposeAsync()
@@ -214,6 +402,12 @@ internal sealed class SingleWriterFactAggregator : IAsyncDisposable
         try
         {
             await writerStartGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+            if (producerBatchSettings.Enabled)
+            {
+                await ConsumeProducerBatchesAsync().ConfigureAwait(false);
+            }
+            else
+            {
             AggregatorMessage? pendingMessage = null;
             while (true)
             {
@@ -221,11 +415,12 @@ internal sealed class SingleWriterFactAggregator : IAsyncDisposable
                 pendingMessage = null;
                 if (message == null)
                 {
-                    message = await queue.ReadAsync(cancellationToken).ConfigureAwait(false);
-                    if (message == null)
+                    var queued = await queue.ReadAsync(cancellationToken).ConfigureAwait(false);
+                    if (queued == null)
                     {
                         break;
                     }
+                    message = RequireSingleton(queued);
                 }
 
                 var batch = new List<AggregatorMessage>(
@@ -234,11 +429,47 @@ internal sealed class SingleWriterFactAggregator : IAsyncDisposable
                 var workBytes = TransactionWorkBytes(message);
                 RequireWithinTransactionWorkLimit(workBytes);
                 batch.Add(message);
+                var fillDeadline = BatchFillDeadline();
 
                 while (batch.Count < AggregatorTransactionBatchPolicy.HardMaximumOperationCount &&
                        operationCount < transactionBatchPolicy.MaximumOperationCount &&
-                       queue.TryRead(out var available))
+                       workBytes < transactionBatchPolicy.MaximumWorkBytes)
                 {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    AggregatorMessage available;
+                    if (!queue.TryRead(out var queuedAvailable))
+                    {
+                        if (batchFillSettings.MaximumWaitMilliseconds == 0)
+                        {
+                            break;
+                        }
+
+                        var waitStarted = Stopwatch.GetTimestamp();
+                        Interlocked.Increment(ref batchCollectionWaitCount);
+                        batchFillWaitStarted?.Invoke();
+                        try
+                        {
+                            var awaited = await queue.ReadUntilAsync(
+                                    fillDeadline, cancellationToken)
+                                .ConfigureAwait(false);
+                            if (awaited == null)
+                            {
+                                break;
+                            }
+                            available = RequireSingleton(awaited);
+                        }
+                        finally
+                        {
+                            Interlocked.Add(
+                                ref batchCollectionWaitStopwatchTicks,
+                                Stopwatch.GetTimestamp() - waitStarted);
+                        }
+                    }
+                    else
+                    {
+                        available = RequireSingleton(queuedAvailable);
+                    }
+
                     var availableOperations = TransactionOperationCount(available);
                     var availableWorkBytes = TransactionWorkBytes(available);
                     RequireWithinTransactionWorkLimit(availableWorkBytes);
@@ -288,6 +519,7 @@ internal sealed class SingleWriterFactAggregator : IAsyncDisposable
                     {
                         TimedWriterBoundary(transaction.Commit);
                         transaction = null;
+                        RecordCommittedBatch(operationCount, workBytes);
                         transactionBatchCommitted?.Invoke(batch.Count);
                     }
                 }
@@ -306,6 +538,7 @@ internal sealed class SingleWriterFactAggregator : IAsyncDisposable
                     transaction?.Dispose();
                 }
             }
+            }
 
             cancellationToken.ThrowIfCancellationRequested();
             if (attempts.Count != 0)
@@ -322,10 +555,23 @@ internal sealed class SingleWriterFactAggregator : IAsyncDisposable
                     "A candidate cannot validate before its full identity/catalog view is sealed.");
             }
 
-            var snapshot = InWriterOperation(database.ValidateAndSnapshot);
-            var runtimeMetrics = CaptureMetrics();
+            StagingDatabaseSnapshot snapshot;
+            var validationStarted = Stopwatch.GetTimestamp();
+            Interlocked.Increment(ref validationCount);
+            try
+            {
+                snapshot = InWriterOperation(database.ValidateAndSnapshot);
+            }
+            finally
+            {
+                Interlocked.Add(
+                    ref validationStopwatchTicks,
+                    Stopwatch.GetTimestamp() - validationStarted);
+            }
             stopwatch.Stop();
             var resources = MeasureResources();
+            completedResourceMeasurement = resources;
+            var runtimeMetrics = CaptureMetrics();
             return new AggregatorRunResult(
                 database.DatabasePath,
                 snapshot,
@@ -333,6 +579,7 @@ internal sealed class SingleWriterFactAggregator : IAsyncDisposable
                     limits.ChannelCapacity,
                     queue.HighWater,
                     queue.BackpressureWaitCount,
+                    queue.BackpressureWaitMicroseconds,
                     runtimeMetrics.PublishedMessageCount,
                     runtimeMetrics.ProcessedMessageCount,
                     runtimeMetrics.IdentityCount,
@@ -356,6 +603,16 @@ internal sealed class SingleWriterFactAggregator : IAsyncDisposable
                     runtimeMetrics.WriterOperationMicroseconds,
                     runtimeMetrics.TransactionCount,
                     runtimeMetrics.CommitCount,
+                    runtimeMetrics.TransactionMicroseconds,
+                    runtimeMetrics.CommitMicroseconds,
+                    runtimeMetrics.DrainWaitCount,
+                    runtimeMetrics.DrainWaitMicroseconds,
+                    runtimeMetrics.ValidationCount,
+                    runtimeMetrics.ValidationMicroseconds,
+                    runtimeMetrics.BatchMetrics ?? throw new InvalidOperationException(
+                        "Aggregator batch metrics were unavailable."),
+                    runtimeMetrics.ProducerBatchMetrics ?? throw new InvalidOperationException(
+                        "Aggregator producer-batch metrics were unavailable."),
                     resources));
         }
         catch (Exception exception)
@@ -363,6 +620,186 @@ internal sealed class SingleWriterFactAggregator : IAsyncDisposable
             queue.Complete(exception);
             throw;
         }
+    }
+
+    private async ValueTask PublishProducerMessageAsync(
+        AggregatorMessage message,
+        CancellationToken publicationCancellationToken)
+    {
+        var operationCount = TransactionOperationCount(message);
+        var workBytes = TransactionWorkBytes(message);
+        RequireWithinTransactionWorkLimit(workBytes);
+        await producerGate.WaitAsync(publicationCancellationToken).ConfigureAwait(false);
+        try
+        {
+            if (IsProducerBarrier(message))
+            {
+                await FlushProducerBufferAsync(publicationCancellationToken)
+                    .ConfigureAwait(false);
+                await PublishProducerBatchAsync(
+                    new[] { message }, operationCount, workBytes,
+                    publicationCancellationToken).ConfigureAwait(false);
+                return;
+            }
+
+            var logicalLimit = ProducerLogicalMessageLimit;
+            if (producerBuffer.Count != 0 &&
+                (producerBuffer.Count + 1 > logicalLimit ||
+                 checked(producerBufferOperationCount + operationCount) >
+                    transactionBatchPolicy.MaximumOperationCount ||
+                 checked(producerBufferWorkBytes + workBytes) >
+                    transactionBatchPolicy.MaximumWorkBytes))
+            {
+                await FlushProducerBufferAsync(publicationCancellationToken)
+                    .ConfigureAwait(false);
+            }
+
+            producerBuffer.Add(message);
+            producerBufferOperationCount = checked(
+                producerBufferOperationCount + operationCount);
+            producerBufferWorkBytes = checked(producerBufferWorkBytes + workBytes);
+            producerBufferPeakCount = Math.Max(producerBufferPeakCount, producerBuffer.Count);
+            producerBufferPeakWorkBytes = Math.Max(
+                producerBufferPeakWorkBytes,
+                producerBufferWorkBytes);
+            if (producerBuffer.Count == logicalLimit ||
+                producerBufferOperationCount == transactionBatchPolicy.MaximumOperationCount ||
+                producerBufferWorkBytes == transactionBatchPolicy.MaximumWorkBytes)
+            {
+                await FlushProducerBufferAsync(publicationCancellationToken)
+                    .ConfigureAwait(false);
+            }
+        }
+        finally
+        {
+            producerGate.Release();
+        }
+    }
+
+    private async ValueTask FlushProducerBufferAsync(
+        CancellationToken publicationCancellationToken)
+    {
+        if (producerBuffer.Count == 0)
+        {
+            return;
+        }
+
+        var messages = producerBuffer.ToArray();
+        await PublishProducerBatchAsync(
+            messages,
+            producerBufferOperationCount,
+            producerBufferWorkBytes,
+            publicationCancellationToken).ConfigureAwait(false);
+        producerBuffer.Clear();
+        producerBufferOperationCount = 0;
+        producerBufferWorkBytes = 0;
+    }
+
+    private async ValueTask PublishProducerBatchAsync(
+        IReadOnlyList<AggregatorMessage> messages,
+        int operationCount,
+        long workBytes,
+        CancellationToken publicationCancellationToken)
+    {
+        await queue.WriteBatchAsync(
+            new AggregatorQueuedBatch(messages, operationCount, workBytes),
+            publicationCancellationToken).ConfigureAwait(false);
+        Interlocked.Increment(ref producerPublishedBatchCount);
+        Interlocked.Add(ref producerPublishedMessageCount, messages.Count);
+    }
+
+    private async Task ConsumeProducerBatchesAsync()
+    {
+        while (true)
+        {
+            var batch = await queue.ReadAsync(cancellationToken).ConfigureAwait(false);
+            if (batch == null)
+            {
+                return;
+            }
+
+            if (batch.Messages.Count > ProducerLogicalMessageLimit ||
+                batch.OperationCount > transactionBatchPolicy.MaximumOperationCount ||
+                batch.DeclaredWorkBytes > transactionBatchPolicy.MaximumWorkBytes)
+            {
+                throw new AggregatorContractException(
+                    "producer_batch_bound_violation",
+                    "A completed producer batch exceeded its configured transaction bound.");
+            }
+            inFlightHighWaterCount = Math.Max(
+                inFlightHighWaterCount,
+                batch.Messages.Count);
+            inFlightHighWaterWorkBytes = Math.Max(
+                inFlightHighWaterWorkBytes,
+                batch.DeclaredWorkBytes);
+
+            if (limits.ArtificialMessageDelayMilliseconds != 0)
+            {
+                foreach (var _ in batch.Messages)
+                {
+                    await Task.Delay(
+                        limits.ArtificialMessageDelayMilliseconds,
+                        cancellationToken).ConfigureAwait(false);
+                }
+            }
+
+            AggregatorDatabase.WriterBatch? transaction = null;
+            try
+            {
+                if (batch.OperationCount != 0)
+                {
+                    transaction = TimedWriterBoundary(database.BeginWriterBatch);
+                }
+
+                for (var index = 0; index < batch.Messages.Count; index++)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    ProcessMessage(batch.Messages[index]);
+                    Interlocked.Increment(ref processedMessageCount);
+                    batchMessageProcessed?.Invoke(index + 1);
+                }
+
+                cancellationToken.ThrowIfCancellationRequested();
+                if (transaction != null)
+                {
+                    TimedWriterBoundary(transaction.Commit);
+                    transaction = null;
+                    RecordCommittedBatch(batch.OperationCount, batch.DeclaredWorkBytes);
+                    transactionBatchCommitted?.Invoke(batch.Messages.Count);
+                }
+            }
+            catch
+            {
+                if (transaction != null)
+                {
+                    TimedWriterBoundary(transaction.Dispose);
+                    transaction = null;
+                }
+                throw;
+            }
+            finally
+            {
+                transaction?.Dispose();
+            }
+        }
+    }
+
+    private int ProducerLogicalMessageLimit => Math.Min(
+        transactionBatchPolicy.MaximumOperationCount,
+        limits.ChannelCapacity);
+
+    private static bool IsProducerBarrier(AggregatorMessage message) =>
+        message is CandidateCatalogCompleted or CandidateCatalogCompletionRequested;
+
+    private static AggregatorMessage RequireSingleton(AggregatorQueuedBatch batch)
+    {
+        if (batch.Messages.Count != 1)
+        {
+            throw new AggregatorContractException(
+                "unexpected_producer_batch",
+                "The immediate-drain writer received a grouped producer batch.");
+        }
+        return batch.Messages[0];
     }
 
     private void ProcessMessage(AggregatorMessage message)
@@ -418,11 +855,25 @@ internal sealed class SingleWriterFactAggregator : IAsyncDisposable
                 RequireCandidateCatalogOpen();
                 RemoveContribution(removed.SourcePath);
                 return;
+            case MetaPolicyExclusionChanged exclusion:
+                RequireCandidateCatalogOpen();
+                InWriterOperation(() => database.ChangeMetaPolicyExclusion(exclusion.SourcePath, exclusion.Reason));
+                return;
             case TargetCatalogBatchAccepted catalog:
                 AcceptTargetCatalogBatch(catalog);
                 return;
             case CandidateCatalogCompleted completed:
                 CompleteCandidateCatalog(completed);
+                return;
+            case CandidateCatalogCompletionRequested requested:
+                CompleteCandidateCatalog(new CandidateCatalogCompleted(
+                    identityCount,
+                    requested.TargetCatalogBatchCount,
+                    requested.TargetCatalogEntryCount,
+                    requested.SerializedTargetCatalogBytes)
+                {
+                    MetaCoverage = requested.MetaCoverage
+                });
                 return;
             case ProviderFileStarted started:
                 StartAttempt(started);
@@ -491,6 +942,11 @@ internal sealed class SingleWriterFactAggregator : IAsyncDisposable
             throw new AggregatorContractException(
                 "candidate_catalog_count_mismatch",
                 "Candidate catalog terminal counts do not match accepted identities and batches.");
+        }
+
+        if (message.MetaCoverage != null)
+        {
+            InWriterOperation(() => database.SetMetaCoverageEvidence(message.MetaCoverage));
         }
 
         candidateCatalogCompleted = true;
@@ -745,6 +1201,102 @@ internal sealed class SingleWriterFactAggregator : IAsyncDisposable
         }
     }
 
+    private long BatchFillDeadline()
+    {
+        var windowTicks = checked((long)Math.Ceiling(
+            batchFillSettings.MaximumWaitMilliseconds *
+            (double)Stopwatch.Frequency / 1_000d));
+        return checked(Stopwatch.GetTimestamp() + windowTicks);
+    }
+
+    private void RecordCommittedBatch(int operationCount, long workBytes)
+    {
+        committedBatchOperationCountMinimum = Math.Min(
+            committedBatchOperationCountMinimum,
+            operationCount);
+        committedBatchOperationCountMaximum = Math.Max(
+            committedBatchOperationCountMaximum,
+            operationCount);
+        committedBatchWorkBytesMinimum = Math.Min(
+            committedBatchWorkBytesMinimum,
+            workBytes);
+        committedBatchWorkBytesMaximum = Math.Max(
+            committedBatchWorkBytesMaximum,
+            workBytes);
+        Interlocked.Add(ref committedBatchOperationCountSum, operationCount);
+        Interlocked.Add(ref committedBatchWorkBytesSum, workBytes);
+
+        if (operationCount == 1)
+            Interlocked.Increment(ref operationBucketOne);
+        else if (operationCount <= 4)
+            Interlocked.Increment(ref operationBucketTwoToFour);
+        else if (operationCount <= 8)
+            Interlocked.Increment(ref operationBucketFiveToEight);
+        else if (operationCount <= 16)
+            Interlocked.Increment(ref operationBucketNineToSixteen);
+        else if (operationCount <= 32)
+            Interlocked.Increment(ref operationBucketSeventeenToThirtyTwo);
+        else
+            Interlocked.Increment(ref operationBucketThirtyThreeToSixtyFour);
+
+        if (workBytes == 0)
+            Interlocked.Increment(ref workByteBucketZero);
+        else if (workBytes <= 4L * 1024)
+            Interlocked.Increment(ref workByteBucketOneToFourKiB);
+        else if (workBytes <= 64L * 1024)
+            Interlocked.Increment(ref workByteBucketOverFourKiBToSixtyFourKiB);
+        else if (workBytes <= 1024L * 1024)
+            Interlocked.Increment(ref workByteBucketOverSixtyFourKiBToOneMiB);
+        else
+            Interlocked.Increment(ref workByteBucketOverOneMiBToFourMiB);
+        Interlocked.Increment(ref committedBatchCount);
+    }
+
+    private AggregatorBatchMetrics CaptureBatchMetrics()
+    {
+        var count = Interlocked.Read(ref committedBatchCount);
+        return new AggregatorBatchMetrics(
+            ConfiguredFillWindowMicroseconds:
+                batchFillSettings.MaximumWaitMilliseconds * 1_000L,
+            Interlocked.Read(ref batchCollectionWaitCount),
+            ToMicroseconds(Interlocked.Read(ref batchCollectionWaitStopwatchTicks)),
+            count,
+            Interlocked.Read(ref committedBatchOperationCountSum),
+            count == 0 ? 0 : Volatile.Read(ref committedBatchOperationCountMinimum),
+            count == 0 ? 0 : Volatile.Read(ref committedBatchOperationCountMaximum),
+            Interlocked.Read(ref committedBatchWorkBytesSum),
+            count == 0 ? 0 : Interlocked.Read(ref committedBatchWorkBytesMinimum),
+            count == 0 ? 0 : Interlocked.Read(ref committedBatchWorkBytesMaximum),
+            new AggregatorOperationCountBuckets(
+                Interlocked.Read(ref operationBucketOne),
+                Interlocked.Read(ref operationBucketTwoToFour),
+                Interlocked.Read(ref operationBucketFiveToEight),
+                Interlocked.Read(ref operationBucketNineToSixteen),
+                Interlocked.Read(ref operationBucketSeventeenToThirtyTwo),
+                Interlocked.Read(ref operationBucketThirtyThreeToSixtyFour)),
+            new AggregatorWorkByteBuckets(
+                Interlocked.Read(ref workByteBucketZero),
+                Interlocked.Read(ref workByteBucketOneToFourKiB),
+                Interlocked.Read(ref workByteBucketOverFourKiBToSixtyFourKiB),
+                Interlocked.Read(ref workByteBucketOverSixtyFourKiBToOneMiB),
+                Interlocked.Read(ref workByteBucketOverOneMiBToFourMiB)));
+    }
+
+    private AggregatorProducerBatchMetrics CaptureProducerBatchMetrics()
+    {
+        return new AggregatorProducerBatchMetrics(
+            producerBatchSettings.Enabled,
+            ProducerLogicalMessageLimit,
+            Interlocked.Read(ref producerPublishedBatchCount),
+            Interlocked.Read(ref producerPublishedMessageCount),
+            Volatile.Read(ref producerBufferPeakCount),
+            Interlocked.Read(ref producerBufferPeakWorkBytes),
+            queue.HighWater,
+            queue.DeclaredWorkBytesHighWater,
+            Volatile.Read(ref inFlightHighWaterCount),
+            Interlocked.Read(ref inFlightHighWaterWorkBytes));
+    }
+
     private static int TransactionOperationCount(AggregatorMessage message)
     {
         return message is CandidateCatalogCompleted ? 0 : 1;
@@ -859,22 +1411,35 @@ internal sealed class SingleWriterFactAggregator : IAsyncDisposable
     }
 }
 
+internal sealed record AggregatorQueuedBatch(
+    IReadOnlyList<AggregatorMessage> Messages,
+    int OperationCount,
+    long DeclaredWorkBytes);
+
 internal sealed class BoundedAggregatorQueue
 {
     private readonly object sync = new();
-    private readonly Channel<AggregatorMessage> channel;
+    private readonly int capacity;
+    private readonly Channel<AggregatorQueuedBatch> channel;
+    private readonly SemaphoreSlim logicalSlots;
+    private readonly CancellationTokenSource completionCancellation = new();
     private int occupancy;
     private int highWater;
+    private long queuedWorkBytes;
+    private long queuedWorkBytesHighWater;
     private long backpressureWaitCount;
+    private long backpressureWaitStopwatchTicks;
+    private Exception? completionException;
 
     public BoundedAggregatorQueue(int capacity)
     {
-        channel = Channel.CreateBounded<AggregatorMessage>(new BoundedChannelOptions(capacity)
+        this.capacity = capacity;
+        logicalSlots = new SemaphoreSlim(capacity, capacity);
+        channel = Channel.CreateUnbounded<AggregatorQueuedBatch>(new UnboundedChannelOptions
         {
             SingleReader = true,
             SingleWriter = false,
-            AllowSynchronousContinuations = false,
-            FullMode = BoundedChannelFullMode.Wait
+            AllowSynchronousContinuations = false
         });
     }
 
@@ -882,47 +1447,104 @@ internal sealed class BoundedAggregatorQueue
 
     public long BackpressureWaitCount => Interlocked.Read(ref backpressureWaitCount);
 
+    public long BackpressureWaitMicroseconds => ToMicroseconds(
+        Interlocked.Read(ref backpressureWaitStopwatchTicks));
+
+    public long DeclaredWorkBytesHighWater => Interlocked.Read(
+        ref queuedWorkBytesHighWater);
+
     public async ValueTask WriteAsync(
         AggregatorMessage message,
+        int operationCount,
+        long declaredWorkBytes,
         CancellationToken cancellationToken)
     {
-        var waited = false;
-        while (true)
+        await WriteBatchAsync(
+            new AggregatorQueuedBatch(new[] { message }, operationCount, declaredWorkBytes),
+            cancellationToken).ConfigureAwait(false);
+    }
+
+    public async ValueTask WriteBatchAsync(
+        AggregatorQueuedBatch batch,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(batch);
+        if (batch.Messages.Count is < 1 || batch.Messages.Count > capacity)
         {
+            throw new AggregatorContractException(
+                "producer_batch_queue_capacity",
+                "A producer batch must fit the configured logical-message queue capacity.");
+        }
+
+        var waited = logicalSlots.CurrentCount < batch.Messages.Count;
+        var waitStarted = 0L;
+        var acquired = 0;
+        if (waited)
+        {
+            Interlocked.Increment(ref backpressureWaitCount);
+            waitStarted = Stopwatch.GetTimestamp();
+        }
+        try
+        {
+            using var linkedCancellation = CancellationTokenSource.CreateLinkedTokenSource(
+                cancellationToken,
+                completionCancellation.Token);
+            while (acquired < batch.Messages.Count)
+            {
+                await logicalSlots.WaitAsync(linkedCancellation.Token).ConfigureAwait(false);
+                acquired++;
+            }
+
             lock (sync)
             {
-                if (channel.Writer.TryWrite(message))
+                if (!channel.Writer.TryWrite(batch))
                 {
-                    occupancy++;
-                    highWater = Math.Max(highWater, occupancy);
-                    return;
+                    ThrowCompleted();
                 }
-            }
 
-            if (!waited)
-            {
-                Interlocked.Increment(ref backpressureWaitCount);
-                waited = true;
+                occupancy += batch.Messages.Count;
+                queuedWorkBytes = checked(queuedWorkBytes + batch.DeclaredWorkBytes);
+                highWater = Math.Max(highWater, occupancy);
+                queuedWorkBytesHighWater = Math.Max(
+                    queuedWorkBytesHighWater,
+                    queuedWorkBytes);
+                acquired = 0;
             }
-
-            if (!await channel.Writer.WaitToWriteAsync(cancellationToken).ConfigureAwait(false))
+        }
+        catch (OperationCanceledException) when (
+            completionCancellation.IsCancellationRequested &&
+            !cancellationToken.IsCancellationRequested)
+        {
+            ThrowCompleted();
+        }
+        finally
+        {
+            if (acquired != 0)
             {
-                throw new ChannelClosedException();
+                logicalSlots.Release(acquired);
+            }
+            if (waited)
+            {
+                Interlocked.Add(
+                    ref backpressureWaitStopwatchTicks,
+                    Stopwatch.GetTimestamp() - waitStarted);
             }
         }
     }
 
-    public async ValueTask<AggregatorMessage?> ReadAsync(
+    public async ValueTask<AggregatorQueuedBatch?> ReadAsync(
         CancellationToken cancellationToken = default)
     {
         while (await channel.Reader.WaitToReadAsync(cancellationToken).ConfigureAwait(false))
         {
             lock (sync)
             {
-                if (channel.Reader.TryRead(out var message))
+                if (channel.Reader.TryRead(out var batch))
                 {
-                    occupancy--;
-                    return message;
+                    occupancy -= batch.Messages.Count;
+                    queuedWorkBytes -= batch.DeclaredWorkBytes;
+                    logicalSlots.Release(batch.Messages.Count);
+                    return batch;
                 }
             }
         }
@@ -930,22 +1552,79 @@ internal sealed class BoundedAggregatorQueue
         return null;
     }
 
-    public bool TryRead(out AggregatorMessage message)
+    public async ValueTask<AggregatorQueuedBatch?> ReadUntilAsync(
+        long monotonicDeadline,
+        CancellationToken cancellationToken)
+    {
+        while (true)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (TryRead(out var batch))
+            {
+                return batch;
+            }
+
+            var remainingTicks = monotonicDeadline - Stopwatch.GetTimestamp();
+            if (remainingTicks <= 0)
+            {
+                return null;
+            }
+
+            using var deadlineCancellation =
+                CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            deadlineCancellation.CancelAfter(TimeSpan.FromSeconds(
+                remainingTicks / (double)Stopwatch.Frequency));
+            try
+            {
+                if (!await channel.Reader.WaitToReadAsync(deadlineCancellation.Token)
+                        .ConfigureAwait(false))
+                {
+                    return null;
+                }
+            }
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+            {
+                return null;
+            }
+        }
+    }
+
+    public bool TryRead(out AggregatorQueuedBatch batch)
     {
         lock (sync)
         {
-            if (!channel.Reader.TryRead(out message!))
+            if (!channel.Reader.TryRead(out batch!))
             {
                 return false;
             }
 
-            occupancy--;
+            occupancy -= batch.Messages.Count;
+            queuedWorkBytes -= batch.DeclaredWorkBytes;
+            logicalSlots.Release(batch.Messages.Count);
             return true;
         }
     }
 
     public void Complete(Exception? exception = null)
     {
+        lock (sync)
+        {
+            completionException ??= exception;
+        }
+        completionCancellation.Cancel();
         channel.Writer.TryComplete(exception);
     }
+
+    private void ThrowCompleted()
+    {
+        var exception = completionException;
+        if (exception != null)
+        {
+            ExceptionDispatchInfo.Capture(exception).Throw();
+        }
+        throw new ChannelClosedException();
+    }
+
+    private static long ToMicroseconds(long stopwatchTicks) => Math.Max(0,
+        checked(stopwatchTicks * 1_000_000L / Stopwatch.Frequency));
 }

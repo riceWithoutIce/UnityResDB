@@ -2,6 +2,8 @@ using System.Collections.ObjectModel;
 using System.Security.Cryptography;
 using System.Text;
 using StableReader = Rice.UnityResDB.StableReader;
+using EditorCoverage = RiceWithoutIce.UnityResDB.Editor.UnityResDBCoverageExclusion;
+using EditorCoverageMatcher = RiceWithoutIce.UnityResDB.Editor.UnityResDBCoverageExclusionMatcher;
 
 namespace Rice.UnityResDB.ProjectService;
 
@@ -695,7 +697,7 @@ internal sealed class SourceEpochKernel
         }
     }
 
-    private CanonicalInventory CanonicalizeInventory(
+    private static CanonicalInventory CanonicalizeInventory(
         SourceEpochInventoryCapture capture,
         SourceEpochFrozenBinding binding)
     {
@@ -761,6 +763,43 @@ internal sealed class SourceEpochKernel
             new ReadOnlyCollection<CanonicalInventoryEntry>(ordered),
             entries,
             HashLines(identityLines));
+    }
+
+    internal const string InitialInventoryProofSchema =
+        "resdb-source-epoch-initial-inventory-proof-v1";
+
+    internal static SourceEpochConvergenceProof CreateInitialInventoryProofForIntegration(
+        SourceEpochFrozenBinding binding,
+        SourceEpochInventoryCapture capture)
+    {
+        ArgumentNullException.ThrowIfNull(binding);
+        ArgumentNullException.ThrowIfNull(capture);
+        if (capture.SourceContentBytesRead != 0 || capture.MetaContentBytesRead != 0)
+        {
+            throw Failure(SourceEpochReason.InventoryFailure,
+                "Initial Inventory read source or meta content.");
+        }
+        var identity = CanonicalizeInventory(capture, binding).Identity;
+        return new SourceEpochConvergenceProof(
+            InitialInventoryProofSchema,
+            binding.Identity,
+            identity,
+            1,
+            HashLines(new[] { InitialInventoryProofSchema, binding.Identity, identity }));
+    }
+
+    internal static void ValidateInitialInventoryProofForIntegration(
+        SourceEpochFrozenBinding binding,
+        SourceEpochConvergenceProof proof)
+    {
+        if (proof.Schema != InitialInventoryProofSchema ||
+            proof.BindingIdentity != binding.Identity || proof.RoundCount != 1 ||
+            proof.ProofSha256 != HashLines(new[] {
+                InitialInventoryProofSchema, binding.Identity, proof.FinalInventoryIdentity }))
+        {
+            throw Failure(SourceEpochReason.InventoryFailure,
+                "Initial Inventory proof does not match its frozen binding.");
+        }
     }
 
     private static IReadOnlyList<DirtyCandidate> Compare(
@@ -930,7 +969,8 @@ internal sealed class SourceEpochKernel
             normalized = LogicalPath.NormalizeRelative(rawPath);
         }
         catch (Exception exception) when (
-            exception is ArgumentException or ProjectServiceContractException)
+            exception is ArgumentException or InvalidDataException or
+            ProjectServiceContractException)
         {
             throw Failure(
                 SourceEpochReason.PathAmbiguityOrEscape,
@@ -951,8 +991,10 @@ internal sealed class SourceEpochKernel
 
     private static bool IsExcluded(string logicalPath, SourceEpochFrozenBinding binding)
     {
-        return binding.Excludes.Any(exclude =>
-            IsWithin(logicalPath, exclude, binding.PathComparison));
+        return new EditorCoverageMatcher(
+            binding.Excludes,
+            binding.PathComparison == SourceEpochPathComparison.OrdinalIgnoreCase)
+            .IsExcluded(logicalPath);
     }
 
     private static bool IsWithin(
@@ -1177,12 +1219,17 @@ internal sealed class SourceEpochKernel
                 .OrderBy(value => ComparisonKey(value, input.PathComparison), StringComparer.Ordinal)
                 .ToArray();
             excludes = input.Excludes
-                .Select(LogicalPath.NormalizeRelative)
+                .Select(value =>
+                {
+                    EditorCoverage.RequireRule(value, "Source Epoch exclusion");
+                    return value;
+                })
                 .OrderBy(value => ComparisonKey(value, input.PathComparison), StringComparer.Ordinal)
                 .ToArray();
         }
         catch (Exception exception) when (
-            exception is ArgumentException or ProjectServiceContractException)
+            exception is ArgumentException or InvalidDataException or
+            ProjectServiceContractException)
         {
             throw Failure(
                 SourceEpochReason.ScopeOrConfigurationDrift,
@@ -1191,13 +1238,25 @@ internal sealed class SourceEpochKernel
         }
 
         if (roots.Distinct(comparer).Count() != roots.Length ||
-            excludes.Distinct(comparer).Count() != excludes.Length ||
-            excludes.Any(exclude => !roots.Any(root =>
-                IsWithin(exclude, root, input.PathComparison))))
+            excludes.Distinct(comparer).Count() != excludes.Length)
         {
             throw Failure(
                 SourceEpochReason.ScopeOrConfigurationDrift,
                 "Source Epoch binding contains duplicate or out-of-scope paths.");
+        }
+        try
+        {
+            EditorCoverage.RequireRulesWithinRoots(
+                excludes,
+                roots,
+                "Source Epoch exclusions");
+        }
+        catch (InvalidDataException exception)
+        {
+            throw Failure(
+                SourceEpochReason.ScopeOrConfigurationDrift,
+                "Source Epoch binding contains an invalid exclusion rule.",
+                exception);
         }
 
         var identityLines = new List<string>

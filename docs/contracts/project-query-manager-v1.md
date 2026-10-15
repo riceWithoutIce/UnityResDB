@@ -146,6 +146,14 @@ generation, candidate status, `analysis_complete`, freshness, and member
 results. A degraded generation has `analysis_complete = false`; consumers must
 not present it as complete coverage.
 
+Status counters are generation-bound projections with distinct units.
+`asset_count` is `count(*)` from `assets`; `evidence_count` is the number of
+rows in `reference_evidence`; and `edge_count` is the number of distinct
+resource-relation rows materialized in `reference_edges`. Multiple evidence
+rows may support one `(source_guid, target_guid, relation)` edge, so
+`evidence_count` may exceed `edge_count`. Numeric disagreement between those
+units is not corruption and does not change completeness or freshness.
+
 ## 6. Freshness and error boundary
 
 `require_fresh` is read-only precondition logic. When freshness is not `fresh`,

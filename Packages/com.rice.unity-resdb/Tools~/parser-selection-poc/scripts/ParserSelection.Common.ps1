@@ -1,6 +1,8 @@
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
+. (Join-Path $PSScriptRoot '..\..\common\ToolchainEnvironment.Common.ps1')
+
 $script:ParserSelectionToolRoot = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $script:ParserSelectionRepositoryRoot = [System.IO.Path]::GetFullPath(
     (Join-Path $script:ParserSelectionToolRoot '..\..\..\..'))
@@ -108,6 +110,7 @@ function Initialize-ParserSelectionToolchain {
         DOTNET_CLI_HOME = Join-Path $layout.ToolchainRoot 'dotnet-home'
         DOTNET_NOLOGO = '1'
         DOTNET_SKIP_FIRST_TIME_EXPERIENCE = '1'
+        DOTNET_ADD_GLOBAL_TOOLS_TO_PATH = 'false'
         DOTNET_CLI_TELEMETRY_OPTOUT = '1'
         NUGET_PACKAGES = $layout.PackagesRoot
         NUGET_HTTP_CACHE_PATH = Join-Path $layout.ToolchainRoot 'http-cache'
@@ -144,49 +147,11 @@ function Invoke-ParserSelectionDotNet {
         [Parameter(Mandatory = $true)] $ToolchainState
     )
 
-    $previousEnvironment = @{}
-    $pushedLocation = $false
-    $exitCode = 1
-    try {
-        foreach ($name in $ToolchainState.Environment.Keys) {
-            $previousEnvironment[$name] = [System.Environment]::GetEnvironmentVariable(
-                $name,
-                [System.EnvironmentVariableTarget]::Process)
-            [System.Environment]::SetEnvironmentVariable(
-                $name,
-                [string]$ToolchainState.Environment[$name],
-                [System.EnvironmentVariableTarget]::Process)
-        }
-
-        Push-Location -LiteralPath $script:ParserSelectionToolRoot
-        $pushedLocation = $true
-        $actualSdk = (& dotnet --version)
-        if ($LASTEXITCODE -ne 0 -or
-            -not [string]::Equals(
-                $actualSdk.Trim(),
-                $script:ParserSelectionExpectedSdk,
-                [System.StringComparison]::Ordinal)) {
-            throw "Parser selection POC requires .NET SDK $script:ParserSelectionExpectedSdk; selected '$actualSdk'."
-        }
-
-        & dotnet @Arguments
-        $exitCode = $LASTEXITCODE
-    } finally {
-        if ($pushedLocation) {
-            Pop-Location
-        }
-
-        foreach ($name in $previousEnvironment.Keys) {
-            [System.Environment]::SetEnvironmentVariable(
-                $name,
-                $previousEnvironment[$name],
-                [System.EnvironmentVariableTarget]::Process)
-        }
-    }
-
-    if ($exitCode -ne 0) {
-        throw "dotnet failed with exit code $exitCode."
-    }
+    Invoke-ResDBIsolatedDotNet `
+        -Arguments $Arguments `
+        -EnvironmentVariables $ToolchainState.Environment `
+        -WorkingDirectory $script:ParserSelectionToolRoot `
+        -ExpectedSdk $script:ParserSelectionExpectedSdk
 }
 
 function Assert-ParserSelectionRestoreIsolation {

@@ -8,16 +8,16 @@ This contract defines stable Coder and Verifier profiles for both subagent and i
 
 | Profile | Role | Model | Reasoning | Fallback |
 | --- | --- | --- | --- | --- |
-| `resdb.coder.standard` | Coder | `gpt-5.6-sol` | `high` | none |
-| `resdb.coder.deep` | Coder | `gpt-5.6-sol` | `max` | none |
-| `resdb.verifier.standard` | Verifier | `gpt-5.6-sol` | `high` | none |
-| `resdb.verifier.deep` | Verifier | `gpt-5.6-sol` | `max` | none |
+| `resdb.coder.standard` | Coder | `gpt-6.1-sol` | `medium` | none |
+| `resdb.coder.deep` | Coder | `gpt-6.1-sol` | `high` | none |
+| `resdb.verifier.standard` | Verifier | `gpt-6.1-sol` | `medium` | none |
+| `resdb.verifier.deep` | Verifier | `gpt-6.1-sol` | `high` | none |
 
 Subagent dispatch does not require these four sessions to exist. Independent-session dispatch requires only the participating Profiles to be pre-created and bound. An idle session has no authorization for Unity, MCP, tests, processes, or repository activity.
 
 Profile IDs are stable names and do not contain a product version. This document version defines the registry revision.
 
-New dispatches must use the exact model and reasoning above. Earlier pilots that used `high` while labelled `deep` remain historical exceptions with their actual settings intact; they do not redefine `deep` or authorize silent downgrades.
+New dispatches must use the exact model and reasoning above. Earlier tasks and pilots retain their disclosed model/reasoning as historical execution facts; they are not retroactively migrated and do not redefine the current profiles.
 
 ## Task declaration
 
@@ -32,15 +32,15 @@ Each task declares its execution mode and both routing choices once:
 - Selection reason: bounded single-module change and focused verification
 ```
 
-Use `none` when a role does not participate. `subagent` is the default for new tasks; select `session` for sustained independent history/observation, cross-day work, or repeated manual-operation waits. Complexity selects the Profile, not the mode. Existing dispatched cards without a mode retain their latest explicit handoff; do not automatically reinterpret or migrate them.
+Use `none` when a role does not participate. `subagent` is the default and normal mode for every new task. `session` is an exception and may be selected only when the User explicitly requests cross-session routing, a named independent conversation, or sustained history/observation that cannot be handled by a subagent. Planner must not infer `session` from task importance, duration, cross-day work or repeated manual-operation waits. Complexity selects the Profile, not the mode. Existing dispatched cards without a mode retain their latest explicit handoff; do not automatically reinterpret or migrate them.
 
 The task does not record runtime model/reasoning bindings, thread ID, host ID, endpoint, lease, or session state; those values are derived from this contract or local runtime binding. Historical attempt reports retain their actual execution disclosures.
 
-`standard` is the default. Planner selects `deep` when architecture, concurrency, persistence, recovery, cross-module behavior, release safety, conflicting evidence, or repeated failure requires materially deeper reasoning. Coder and Verifier may recommend an escalation but must not silently change profiles or create sessions.
+`standard` is the default. Planner selects `deep` when architecture, concurrency, persistence, recovery, cross-module behavior, release safety, conflicting evidence, or repeated failure requires materially deeper reasoning. Coder and Verifier may recommend an escalation, but must not silently change profiles, models, reasoning levels or create sessions.
 
 ## Subagent dispatch
 
-- A single User/Planner authorization for a task covers its Coder stage and the subsequent declared Verifier stage in `subagent` mode. It does not authorize scope expansion, a new attempt, commit/push, Unity, or other external operations. The parent Planner starts only the roles and stages authorized by the frozen task; routine starts within that authorization do not need another user confirmation.
+- A single User/Planner authorization for a task covers its Coder stage, the task's bounded in-scope development self-checks, and the subsequent declared Verifier stage in `subagent` mode. Routine compile/wiring/fixture corrections within the declared allowance need no per-error approval; follow [workflow responsibility and verification rules](../workflows/lightweight-development-workflow-v1.md#responsibilities-and-trust). This does not authorize scope expansion, a new frozen acceptance attempt outside the grant, commit/push, Unity or other external operations. Existing explicit single-run/first-failure grants retain their stop conditions until revised. The parent starts only authorized roles/stages and waits for completion without reviewing a running Coder or duplicating stable-result review.
 - Set model and reasoning explicitly from the selected Profile. Use the task card, applicable repository rules, and minimal bounded context; do not accidentally inherit a different parent configuration through a full-history fork.
 - When both roles participate, start one Coder as the sole writer, then a separate read-only Verifier only after a stable Result satisfies the task's review-admission checks. A Verifier-only task uses its declared stable snapshot/evidence without inserting a Coder. The parent relays results and appends the returned Verifier report without duplicating review.
 - Verifier must not modify implementation, configuration, task cards, or existing evidence, and must not dispatch Coder. Findings return once to User/Planner for repair, deferral, or risk acceptance.
@@ -56,7 +56,7 @@ For `session` mode, the repository must not store `thread_id`, `host_id`, endpoi
 profile -> thread_id / host_id / cwd / state / active_task
 ```
 
-Until a Relay/Controller owns this mapping, the Planner may use the current Codex session registry as the runtime binding. The session title must exactly equal the Profile ID; similar titles are not matches.
+Until a Relay/Controller owns this mapping, the Planner may use the current Codex session registry as the runtime binding after the User's explicit cross-session request. The session title must exactly equal the Profile ID; similar titles are not matches.
 
 At dispatch, Planner performs one lightweight resolution. The mapped session must:
 

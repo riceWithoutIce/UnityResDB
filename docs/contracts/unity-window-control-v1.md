@@ -9,6 +9,11 @@ directly starting a process from the Window. It defines project initialization,
 bounded command admission, generated large-file settings, production profile
 selection, and read-only status presentation.
 
+The [Development UI Cleanup v1 addendum](development-ui-cleanup-v1.md), accepted
+on 2026-10-15, defines the basic development presentation and deferred formal
+release UI TODO. It does not change command authority or owning lifecycle and
+readiness contracts. Its implementation and Unity acceptance remain pending.
+
 ## Visible authority
 
 `Tools/Unity ResDB/Project Control` is the only package surface that may create

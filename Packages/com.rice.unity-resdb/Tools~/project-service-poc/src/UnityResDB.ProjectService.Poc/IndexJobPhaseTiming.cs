@@ -330,11 +330,15 @@ internal sealed record IndexWorkerPhaseTimingReceipt(
         if (Schema != IndexJobPhaseTimingContract.WorkerSchema ||
             !IndexWorkerProtocol.IsJobId(JobId) ||
             RequestSchema is not (IndexWorkerRequest.ExpectedSchema or
+                IndexWorkerRequest.MemorySchema or SourceEpochWorkerFastHandoff.MemorySchema or
                 SourceEpochWorkerFastHandoff.ExpectedSchema or
-                SourceEpochWorkerFastHandoff.ScopedSchema) ||
+                SourceEpochWorkerFastHandoff.ScopedSchema or
+                SourceEpochWorkerFastHandoff.MetaCoverageSchema) ||
             ResultSchema is not (IndexWorkerResult.ExpectedSchema or
+                IndexWorkerResult.MemorySchema or FastFullRebuildWorkerResult.MemorySchema or
                 FastFullRebuildWorkerResult.ExpectedSchema or
-                FastFullRebuildWorkerResult.ScopedSchema) ||
+                FastFullRebuildWorkerResult.ScopedSchema or
+                FastFullRebuildWorkerResult.MetaCoverageSchema) ||
             TerminalOutcome is not ("published" or "failed" or "cancelled"))
         {
             throw Invalid("Worker timing identity is invalid.");
@@ -422,13 +426,19 @@ internal sealed record IndexJobTimingReceipt(
             TerminalOutcome is not ("published" or "failed" or "cancelled" or "blocked") ||
             ResultSchema is not (FastFullRebuildWorkerResult.ExpectedSchema or
                 FastFullRebuildWorkerResult.ScopedSchema or
+                FastFullRebuildWorkerResult.MetaCoverageSchema or
+                FastFullRebuildWorkerResult.MemorySchema or IndexWorkerResult.MemorySchema or
                 IndexWorkerResult.ExpectedSchema or
                 IndexLifecycleServiceTerminal.ExpectedSchema) ||
             (TerminalOutcome == "blocked" &&
-                (Command is not ("fast_full_rebuild_v1" or "full_rebuild_v1") ||
-                 ResultSchema != (Command == "full_rebuild_v1"
-                     ? FastFullRebuildWorkerResult.ScopedSchema
-                     : FastFullRebuildWorkerResult.ExpectedSchema))) ||
+                (Command is not ("fast_full_rebuild_v1" or "full_rebuild_v1" or
+                        "full_rebuild_v2") ||
+                 ResultSchema != FastFullRebuildWorkerResult.MemorySchema && ResultSchema != (Command switch
+                 {
+                     "full_rebuild_v2" => FastFullRebuildWorkerResult.MetaCoverageSchema,
+                     "full_rebuild_v1" => FastFullRebuildWorkerResult.ScopedSchema,
+                     _ => FastFullRebuildWorkerResult.ExpectedSchema
+                 }))) ||
             LifecycleSchema != IndexLifecycleReceipt.ExpectedSchema)
         {
             throw Invalid("Service timing identity is invalid.");
@@ -454,7 +464,8 @@ internal sealed record IndexJobTimingReceipt(
             ExternalControlProtocol.RequireUuidV4(CommandId, "job_timing.command_id");
             var commandMatchesJobKind = Command switch
             {
-                "full_rebuild_v1" or "fast_full_rebuild_v1" or "full_index" =>
+                "full_rebuild_v2" or "full_rebuild_v1" or "fast_full_rebuild_v1" or
+                    "full_index" =>
                     parsedKind is IndexJobKind.FirstFull or IndexJobKind.ManualFull,
                 "incremental_index" => parsedKind == IndexJobKind.Incremental,
                 _ => false
@@ -896,7 +907,9 @@ internal static class IndexJobPhaseTimingDiagnostics
         try
         {
             if (receipt.RequestSchema is SourceEpochWorkerFastHandoff.ExpectedSchema or
-                SourceEpochWorkerFastHandoff.ScopedSchema)
+                SourceEpochWorkerFastHandoff.MemorySchema or
+                SourceEpochWorkerFastHandoff.ScopedSchema or
+                SourceEpochWorkerFastHandoff.MetaCoverageSchema)
             {
                 var handoffEvidence = IndexWorkerProtocol.ReadFastHandoff(
                     store.ProjectPaths,

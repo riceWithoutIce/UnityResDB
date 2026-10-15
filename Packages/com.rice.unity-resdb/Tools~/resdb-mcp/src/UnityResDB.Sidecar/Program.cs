@@ -38,7 +38,7 @@ internal static class Program
                     await RunMcpBridgeAsync(ParseOptions(args, 1)).ConfigureAwait(false);
                     return 0;
                 case "service":
-                    return await RunProjectServiceAsync(ParseOptions(args, 1))
+                    return await RunProjectServiceAsync(args[1..])
                         .ConfigureAwait(false);
                 case "worker":
                     return await RunIndexWorkerAsync(ParseOptions(args, 1))
@@ -61,9 +61,28 @@ internal static class Program
         }
         catch (Exception error)
         {
-            Console.Error.WriteLine(error.GetType().Name + ": " + error.Message);
+            Console.Error.WriteLine(FormatFailure(args, error));
             return 1;
         }
+    }
+
+    internal static string FormatFailure(IReadOnlyList<string> args, Exception error)
+    {
+        const int maximumCharacters = 8192;
+        var operation = args.Count == 0 ? "startup" : args[0];
+        var chain = new List<string>();
+        for (Exception? current = error;
+             current != null && chain.Count < 8;
+             current = current.InnerException)
+        {
+            chain.Add((current.GetType().FullName ?? current.GetType().Name) + ": " + current.Message);
+        }
+        var text = "operation=" + operation +
+            ";hresult=" + error.HResult +
+            ";exception_chain=" + string.Join(" > ", chain) +
+            ";stack=" + (error.StackTrace ?? "unavailable");
+        text = text.Replace('\r', ' ').Replace('\n', ' ').Replace('\0', ' ');
+        return text.Length <= maximumCharacters ? text : text[..maximumCharacters];
     }
 
     internal static bool TryRunRepresentativeCommand(
@@ -106,12 +125,12 @@ internal static class Program
         return ResDbMcpBridgeServer.RunAsync(projectRoot);
     }
 
-    private static Task<int> RunProjectServiceAsync(
-        IReadOnlyDictionary<string, string> options)
+    private static Task<int> RunProjectServiceAsync(string[] args)
     {
-        var projectRoot = RequireOption(options, "--project-root");
-        RequireOnly(options, "--project-root");
-        return ProjectServiceRuntime.RunHostAsync(projectRoot);
+        var options = UnityResDBServiceCommandOptions.Parse(args);
+        return ProjectServiceRuntime.RunHostAsync(
+            options.ProjectRoot,
+            recoverPublishedCommand: options.RecoverPublishedCommand);
     }
 
     private static Task<int> RunIndexWorkerAsync(
@@ -323,7 +342,9 @@ internal static class Program
             "--measurement-root <reports/phase5-large-project-v1/work/<workspace-id>>");
         Console.WriteLine("  mcp --project-root <Unity project root>");
         Console.WriteLine("  mcp-bridge --project-root <Unity project root>");
-        Console.WriteLine("  service --project-root <Unity project root>");
+        Console.WriteLine(
+            "  service --project-root <Unity project root> " +
+            "[--recover-published-command]");
         Console.WriteLine(
             "  worker --project-root <Unity project root> --mode <production|poc> " +
             "[--run-id <id>] --request <path>");

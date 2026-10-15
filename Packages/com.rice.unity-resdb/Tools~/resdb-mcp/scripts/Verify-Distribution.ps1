@@ -1,7 +1,8 @@
 [CmdletBinding()]
 param(
     [string] $RuntimeRoot,
-    [string] $ProjectRoot
+    [string] $ProjectRoot,
+    [string] $ExpectedVersion = '0.3.0-preview.1'
 )
 
 . (Join-Path $PSScriptRoot 'Toolchain.Common.ps1')
@@ -14,7 +15,7 @@ if ([string]::IsNullOrWhiteSpace($RuntimeRoot)) {
     $RuntimeRoot = Join-Path $script:ResDBGeneratedRoot 'runtime\sidecar-c4\win-x64'
 }
 
-$RuntimeRoot = Assert-ResDBGeneratedPath -Path $RuntimeRoot
+$RuntimeRoot = [System.IO.Path]::GetFullPath($RuntimeRoot).TrimEnd('\', '/')
 if (-not (Test-Path -LiteralPath $RuntimeRoot -PathType Container)) {
     throw "Runtime directory is missing: $RuntimeRoot"
 }
@@ -277,7 +278,7 @@ if ($providerHarnessDependencyEntries -ne 0) {
 }
 
 $reportedVersion = (& $executable version 2>&1 | Out-String).Trim()
-if ($LASTEXITCODE -ne 0 -or $reportedVersion -cne '0.3.0-preview.1') {
+if ($LASTEXITCODE -ne 0 -or $reportedVersion -cne $ExpectedVersion) {
     throw "Published runtime reports an unexpected package version: $reportedVersion"
 }
 

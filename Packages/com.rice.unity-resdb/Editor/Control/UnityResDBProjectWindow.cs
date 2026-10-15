@@ -31,6 +31,7 @@ namespace RiceWithoutIce.UnityResDB.Editor
         private UnityResDBProjectRuntime projectRuntime;
         private UnityResDBCodexMcpRegistrationSnapshot mcpRegistration;
         private UnityResDBExternalCommand indexRequest;
+        private UnityResDBExternalCommand indexClaim;
         private UnityResDBExternalCommand runControlRequest;
         private UnityResDBExternalCommand cancelRequest;
         private UnityResDBProductionExecutionProfileIdentity activeExecutionProfile;
@@ -51,6 +52,9 @@ namespace RiceWithoutIce.UnityResDB.Editor
         private bool parallelSettingsAdvancedExpanded;
         private bool parallelSettingsDraftDirty;
         private bool executionProfileAdvancedExpanded;
+        private bool setupAdvancedExpanded;
+        private bool serviceRetryAcknowledged;
+        private string fullRebuildStopBudgetSeconds = string.Empty;
         private int selectedExecutionProfileIndex = -1;
         private UnityResDBExternalQueryOperation queryOperation;
         private string queryMembers = string.Empty;
@@ -62,6 +66,7 @@ namespace RiceWithoutIce.UnityResDB.Editor
         private CancellationTokenSource queryCancellation;
         private Task<UnityResDBExternalQueryRunResult> queryTask;
         private UnityResDBExternalQueryRunResult queryResult;
+        private string queryBindingRecordSha256;
         private int selectedTab;
         private Vector2 scroll;
         private double nextRefreshAt;
@@ -151,6 +156,7 @@ namespace RiceWithoutIce.UnityResDB.Editor
             }
 
             EditorGUILayout.Space(5f);
+            DrawSharedSummary();
             selectedTab = GUILayout.Toolbar(selectedTab, TabNames, GUILayout.Height(24f));
             EditorGUILayout.Space(8f);
 
@@ -181,43 +187,121 @@ namespace RiceWithoutIce.UnityResDB.Editor
         private void DrawSetup()
         {
             DrawSectionTitle("Project Setup");
-            DrawValue("Project", controlStore.Paths.ProjectRoot);
-            DrawValue("Package", UnityResDBExternalControlProtocol.PackageVersion);
             DrawValue("State", GetConfigurationState());
-            if (configuration != null)
-            {
-                DrawValue("Project ID", configuration.ProjectId);
-                DrawValue("Initialized", configuration.InitializedUtc);
-                DrawValue("Roots", string.Join(", ", configuration.Roots));
-                DrawValue("Excludes", string.Join(", ", configuration.Excludes));
-                DrawValue("Providers", string.Join(", ", configuration.Providers));
-                DrawValue("Limits", configuration.LimitsProfile);
-            }
-
-            if (!string.IsNullOrEmpty(configurationError))
-            {
-                EditorGUILayout.HelpBox(configurationError, MessageType.Error);
-            }
+            EditorGUILayout.HelpBox(
+                "Initialize prepares the project binding and lightweight Service only. " +
+                "Open Index to explicitly start the first index with a finite stop budget.",
+                MessageType.Info);
 
             EditorGUILayout.Space(10f);
-            using (new EditorGUI.DisabledScope(
-                configuration != null || !string.IsNullOrEmpty(configurationError)))
+            using (new EditorGUI.DisabledScope(!string.IsNullOrEmpty(configurationError)))
             {
                 if (GUILayout.Button("Initialize Project", GUILayout.Height(30f)))
                 {
                     RunAction(() =>
                     {
-                        controlStore.InitializeDefault(Application.unityVersion, DateTime.UtcNow);
-                        actionMessage = "Project initialized.";
+                        var result = controlStore.InitializeDefaultWithOutcome(
+                            Application.unityVersion,
+                            DateTime.UtcNow);
+                        if (result.BindingCommitted || result.AuxiliaryStateChanged)
+                        {
+                            InvalidateQueryEvidence();
+                        }
+                        UnityResDBProjectServiceSupervisor.RequestServiceReadiness(
+                            result.BindingCommitted || result.AuxiliaryStateChanged);
+                        actionMessage =
+                            (result.BindingCommitted
+                                ? "Project binding committed; "
+                                : "Project binding retained; ") +
+                            "auxiliary state complete; Project Service readiness requested; " +
+                            "baseline availability pending.";
                     });
                 }
             }
+            DrawDisabledReason(configurationError);
 
-            EditorGUILayout.Space(14f);
-            DrawParallelSettings();
+            setupAdvancedExpanded = EditorGUILayout.Foldout(
+                setupAdvancedExpanded, "Advanced / Diagnostics", true);
+            if (setupAdvancedExpanded)
+            {
+                DrawValue("Package", UnityResDBExternalControlProtocol.PackageVersion);
+                if (configuration != null)
+                {
+                    DrawValue("Project ID", configuration.ProjectId);
+                    DrawValue("Initialized", configuration.InitializedUtc);
+                    DrawValue("Roots", string.Join(", ", configuration.Roots));
+                    DrawValue("Excludes", string.Join(", ", configuration.Excludes));
+                    DrawValue("Providers", string.Join(", ", configuration.Providers));
+                    DrawValue("Limits", configuration.LimitsProfile);
+                }
+                EditorGUILayout.Space(14f);
+                DrawParallelSettings();
+                EditorGUILayout.Space(14f);
+                DrawExecutionProfile();
+            }
+        }
 
-            EditorGUILayout.Space(14f);
-            DrawExecutionProfile();
+        private void DrawSharedSummary()
+        {
+            using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
+            {
+                DrawValue("Project", Path.GetFileName(controlStore.Paths.ProjectRoot));
+                EditorGUILayout.LabelField(controlStore.Paths.ProjectRoot, EditorStyles.wordWrappedLabel);
+                DrawValue("Service", UnityResDBProjectPresentation.Service(
+                    UnityResDBProjectServiceSupervisor.State,
+                    UnityResDBProjectServiceSupervisor.LastError, HasFormalConfiguration()));
+                DrawValue("Index", GetIndexSummary());
+                DrawValue("Operation", GetOperationSummary());
+                EditorGUILayout.LabelField("Next: " + GetNextAction(), EditorStyles.wordWrappedLabel);
+                if (DrawActionButton("Retry Service",
+                    HasFormalConfiguration() ? null : "Initialize a valid formal project binding first.", 22f))
+                {
+                    RunAction(() =>
+                    {
+                        UnityResDBProjectServiceSupervisor.RetryService();
+                        serviceRetryAcknowledged = true;
+                    });
+                }
+                if (serviceRetryAcknowledged)
+                {
+                    // Submission is transient feedback, never a readiness result.
+                    EditorGUILayout.LabelField("Retry Service submitted; observing readiness.");
+                    serviceRetryAcknowledged = false;
+                }
+                DrawDisabledReason(UnityResDBProjectServiceSupervisor.LastError, MessageType.Warning);
+                DrawDisabledReason(configurationError, MessageType.Error);
+                DrawDisabledReason(statusError, MessageType.Warning);
+                DrawDisabledReason(requestError, MessageType.Error);
+                if (actionFailed)
+                {
+                    DrawDisabledReason(actionMessage, MessageType.Error);
+                }
+            }
+            EditorGUILayout.Space(5f);
+        }
+
+        private string GetIndexSummary()
+        {
+            return UnityResDBProjectPresentation.Index(
+                serviceStatus, statusError, UnityResDBProjectServiceSupervisor.State);
+        }
+
+        private string GetOperationSummary()
+        {
+            return UnityResDBProjectPresentation.Operation(
+                serviceStatus, indexRequest, indexClaim, cancelRequest != null,
+                !string.IsNullOrEmpty(statusError) || !string.IsNullOrEmpty(requestError));
+        }
+
+        private string GetNextAction()
+        {
+            if (!HasFormalConfiguration()) return "Setup → Initialize Project; resolve the binding reason above.";
+            if (HasPublishedCommandCompletionFailure()) return "Index → Complete Published Command; preserve the active index.";
+            if (indexRequest != null || indexClaim != null || IsObservedRunning()) return "Index → observe progress or request Cancel.";
+            if (!string.IsNullOrEmpty(UnityResDBProjectServiceSupervisor.LastError)) return "Resolve the Service reason above, then Retry Service.";
+            return serviceStatus != null && serviceStatus.FirstFullComplete
+                ? "Query the available generation, or Index → configure a stop budget and Full Rebuild."
+                : "Index → configure a positive finite stop budget, then First Full Index.";
         }
 
         private void DrawParallelSettings()
@@ -350,6 +434,12 @@ namespace RiceWithoutIce.UnityResDB.Editor
                     }
                 }
             }
+            if (!parallelSettingsValidation.IsValid || !parallelSettingsDraftDirty)
+            {
+                DrawDisabledReason(!parallelSettingsValidation.IsValid
+                    ? "Apply Settings: " + parallelSettingsValidation.ErrorMessage
+                    : "Apply Settings / Reset Draft: no draft changes.");
+            }
         }
 
         private void DrawExecutionProfile()
@@ -429,8 +519,7 @@ namespace RiceWithoutIce.UnityResDB.Editor
             var selected = profiles[selectedExecutionProfileIndex];
             DrawExecutionProfileLimits(selected);
 
-            var configured = configuration != null &&
-                string.IsNullOrEmpty(configurationError);
+            var configured = HasFormalConfiguration();
             var busy = serviceStatus != null &&
                 (string.Equals(serviceStatus.ServiceState, "running", StringComparison.Ordinal) ||
                  string.Equals(serviceStatus.ServiceState, "draining", StringComparison.Ordinal));
@@ -451,6 +540,13 @@ namespace RiceWithoutIce.UnityResDB.Editor
                     EnqueueExecutionProfileActivation(selected);
                 }
             }
+            DrawDisabledReason(!configured ? "Initialize a valid formal project binding first." :
+                !string.IsNullOrEmpty(executionProfileError) ? executionProfileError :
+                !string.IsNullOrEmpty(statusError) ? statusError :
+                !string.IsNullOrEmpty(requestError) ? requestError :
+                pending ? "A profile request or claim is already pending." :
+                busy ? "Wait until the current running/draining operation finishes." :
+                !changed ? "Select a different registered profile to request a change." : null);
         }
 
         private static string FormatExecutionProfile(
@@ -497,8 +593,12 @@ namespace RiceWithoutIce.UnityResDB.Editor
             DrawValue(
                 "Candidate database",
                 FormatExecutionProfileBytes(profile.MaximumCandidateDatabaseBytes));
-            DrawValue("Full-build target", FormatMilliseconds(profile.FullBuildTargetMilliseconds));
-            DrawValue("Hard elapsed limit", FormatMilliseconds(profile.MaximumElapsedMilliseconds));
+            DrawValue(
+                "Performance acceptance target",
+                FormatMilliseconds(600_000));
+            DrawValue(
+                "Profile elapsed observation",
+                FormatMilliseconds(profile.MaximumElapsedMilliseconds) + " (not a stop budget)");
         }
 
         private static bool ConfirmExecutionProfileChange(
@@ -543,9 +643,10 @@ namespace RiceWithoutIce.UnityResDB.Editor
                 "Candidate database: " +
                 FormatExecutionProfileBytes(profile.MaximumCandidateDatabaseBytes) +
                 System.Environment.NewLine +
-                "Full-build target: " + FormatMilliseconds(profile.FullBuildTargetMilliseconds) +
+                "Performance acceptance target: " + FormatMilliseconds(600_000) +
                 System.Environment.NewLine +
-                "Hard elapsed limit: " + FormatMilliseconds(profile.MaximumElapsedMilliseconds);
+                "Profile elapsed observation: " +
+                FormatMilliseconds(profile.MaximumElapsedMilliseconds) + " (not a stop budget)";
         }
 
         private static string FormatExecutionProfileBytes(long value)
@@ -562,85 +663,133 @@ namespace RiceWithoutIce.UnityResDB.Editor
         private void DrawIndex()
         {
             DrawSectionTitle("Index Control");
-            DrawValue("Configuration", GetConfigurationState());
-            DrawValue("Service", serviceStatus == null ? "Unavailable" : serviceStatus.ServiceState);
+            EditorGUILayout.LabelField(GetOperationSummary(), EditorStyles.wordWrappedLabel);
+            EditorGUILayout.LabelField(GetIndexSummary(), EditorStyles.wordWrappedLabel);
+            DrawOperationProgress();
+            fullRebuildStopBudgetSeconds = EditorGUILayout.TextField(
+                "Configured stop budget (s)",
+                fullRebuildStopBudgetSeconds);
+            var hasStopBudget = TryGetFullRebuildStopBudget(out var stopBudgetMilliseconds);
             DrawValue(
-                "Active generation",
-                serviceStatus == null || string.IsNullOrEmpty(serviceStatus.ActiveGeneration)
-                    ? "None"
-                    : serviceStatus.ActiveGeneration);
-            DrawValue(
-                "Index request",
-                indexRequest == null
-                    ? "None"
-                    : UnityResDBExternalCommand.KindToString(indexRequest.Kind));
-            DrawValue(
-                "Run control",
-                runControlRequest == null
-                    ? "None"
-                    : UnityResDBExternalCommand.KindToString(runControlRequest.Kind));
-            DrawValue("Cancellation", cancelRequest == null ? "None" : "Pending");
+                "Configured budget",
+                hasStopBudget
+                    ? stopBudgetMilliseconds.ToString(CultureInfo.InvariantCulture) + " ms finite stop budget"
+                    : "Select a positive finite stop budget before admission");
+            var admitted = indexClaim != null && indexClaim.Matches(configuration)
+                ? indexClaim : null;
+            DrawValue("Admitted budget", admitted != null && admitted.StopBudgetMilliseconds > 0
+                ? FormatMilliseconds(admitted.StopBudgetMilliseconds)
+                : "Unavailable / no matching admitted Full Rebuild claim");
+            // The existing Editor status/claim does not expose the durable lifecycle
+            // claim time or stop deadline. CreatedUtc is submission time, not job origin.
+            DrawValue("Job elapsed", "Unavailable: admitted lifecycle origin is not exposed here");
+            DrawValue("Remaining budget", "Unavailable: authoritative stop deadline is not exposed here");
+            EditorGUILayout.HelpBox(
+                "The configured budget applies at admission. Service uptime and request creation " +
+                "time are not job timing. No whole-job ETA is available.", MessageType.Info);
 
             DrawControlErrors();
             EditorGUILayout.Space(10f);
 
-            var configured = configuration != null && string.IsNullOrEmpty(configurationError);
             var firstFullComplete = serviceStatus != null && serviceStatus.FirstFullComplete;
-            using (new EditorGUILayout.HorizontalScope())
+            var bindingReason = HasFormalConfiguration()
+                ? null : configurationError ?? "Initialize a valid formal project binding on Setup first.";
+            var startReason = bindingReason ??
+                (indexRequest != null ? "An index request already occupies the fixed request slot." :
+                 indexClaim != null ? "An unfinished index claim must finish or be cancelled/recovered first." :
+                 !hasStopBudget ? "Enter a positive finite stop budget (at most 2147483.647 seconds)." : null);
+            var label = firstFullComplete ? "Full Rebuild" : "First Full Index";
+            if (DrawActionButton(label, startReason, 30f))
             {
-                using (new EditorGUI.DisabledScope(!configured || indexRequest != null))
-                {
-                    var label = firstFullComplete ? "Full Rebuild" : "First Full Index";
-                    if (GUILayout.Button(label, GUILayout.Height(30f)))
-                    {
-                        Enqueue(UnityResDBExternalCommandKind.FastFullRebuild);
-                    }
-                }
+                Enqueue(UnityResDBExternalCommandKind.FastFullRebuild, stopBudgetMilliseconds);
+            }
+            var incrementalReason = bindingReason ??
+                (!firstFullComplete ? "Incremental requires a confirmed completed first index." :
+                 indexRequest != null ? "An index request already occupies the fixed request slot." : null);
+            if (DrawActionButton("Incremental", incrementalReason, 26f))
+            {
+                Enqueue(UnityResDBExternalCommandKind.IncrementalIndex);
+            }
 
-                using (new EditorGUI.DisabledScope(
-                    !configured || !firstFullComplete || indexRequest != null))
+            if (HasPublishedCommandCompletionFailure())
+            {
+                EditorGUILayout.HelpBox(
+                    "索引已生效，任务待恢复。" + Environment.NewLine +
+                    serviceStatus.LastError + Environment.NewLine +
+                    "Preserve the generation and complete this command; do not rebuild.",
+                    MessageType.Error);
+                if (GUILayout.Button("Complete Published Command", GUILayout.Height(26f)))
                 {
-                    if (GUILayout.Button("Incremental", GUILayout.Height(30f)))
+                    RunAction(() =>
                     {
-                        Enqueue(UnityResDBExternalCommandKind.IncrementalIndex);
-                    }
+                        UnityResDBProjectServiceSupervisor.RecoverPublishedCommand();
+                        actionMessage =
+                            "Published command completion requested; no rebuild was started.";
+                    });
                 }
             }
 
-            using (new EditorGUILayout.HorizontalScope())
+            var pauseReason = bindingReason ??
+                (serviceStatus == null ? "Pause requires an available matching Service status." :
+                 serviceStatus.Paused ? "Indexing is already paused." :
+                 runControlRequest != null ? "A run-control request is already queued." : null);
+            if (DrawActionButton("Pause", pauseReason, 26f))
             {
-                using (new EditorGUI.DisabledScope(
-                    !configured || serviceStatus == null || serviceStatus.Paused ||
-                    runControlRequest != null))
-                {
-                    if (GUILayout.Button("Pause", GUILayout.Height(26f)))
-                    {
-                        Enqueue(UnityResDBExternalCommandKind.Pause);
-                    }
-                }
-
-                using (new EditorGUI.DisabledScope(
-                    !configured || serviceStatus == null || !serviceStatus.Paused ||
-                    runControlRequest != null))
-                {
-                    if (GUILayout.Button("Resume", GUILayout.Height(26f)))
-                    {
-                        Enqueue(UnityResDBExternalCommandKind.Resume);
-                    }
-                }
-
-                var running = serviceStatus != null &&
-                    (serviceStatus.ServiceState == "running" ||
-                     serviceStatus.ServiceState == "draining");
-                using (new EditorGUI.DisabledScope(
-                    !configured || (!running && indexRequest == null) || cancelRequest != null))
-                {
-                    if (GUILayout.Button("Cancel", GUILayout.Height(26f)))
-                    {
-                        Enqueue(UnityResDBExternalCommandKind.Cancel);
-                    }
-                }
+                Enqueue(UnityResDBExternalCommandKind.Pause);
             }
+            var resumeReason = bindingReason ??
+                (serviceStatus == null ? "Resume requires an available matching Service status." :
+                 !serviceStatus.Paused ? "Indexing is not paused; Resume does not clear Stop." :
+                 runControlRequest != null ? "A run-control request is already queued." : null);
+            if (DrawActionButton("Resume", resumeReason, 26f))
+            {
+                Enqueue(UnityResDBExternalCommandKind.Resume);
+            }
+            var cancelReason = UnityResDBProjectPresentation.CancelReason(
+                HasFormalConfiguration(), IsObservedRunning(), indexRequest != null,
+                indexClaim != null, HasPublishedCommandCompletionFailure(), cancelRequest != null);
+            if (DrawActionButton("Cancel", cancelReason, 30f))
+            {
+                Enqueue(UnityResDBExternalCommandKind.Cancel);
+            }
+            if (cancelRequest != null)
+            {
+                EditorGUILayout.HelpBox("取消请求已提交；等待终态确认。Submission does not prove cancellation completed.", MessageType.Info);
+            }
+        }
+
+        private bool IsObservedRunning()
+        {
+            return serviceStatus != null &&
+                (serviceStatus.ServiceState == "running" || serviceStatus.ServiceState == "draining");
+        }
+
+        private void DrawOperationProgress()
+        {
+            if (serviceStatus == null)
+            {
+                DrawValue("Phase / progress", "Unavailable: no matching Service status observation");
+                return;
+            }
+            var pending = indexClaim ?? indexRequest;
+            if (pending != null && pending.CommandId != serviceStatus.CommandId)
+            {
+                DrawValue("Phase / progress", "Unavailable: status is not attributed to the pending command");
+                return;
+            }
+            DrawValue("Observed phase", serviceStatus.WorkerPhase);
+            var text = UnityResDBProjectPresentation.Progress(serviceStatus);
+            if (serviceStatus.TotalRecords > 0)
+            {
+                EditorGUI.ProgressBar(EditorGUILayout.GetControlRect(false, 20f),
+                    Mathf.Clamp01((float)((double)serviceStatus.ProcessedRecords / serviceStatus.TotalRecords)), text);
+            }
+            else
+            {
+                EditorGUILayout.LabelField(text, EditorStyles.wordWrappedLabel);
+            }
+            DrawValue("Status observed at", serviceStatus.UpdatedUtc);
+            DrawDisabledReason(serviceStatus.LastError, MessageType.Error);
         }
 
         private void DrawStatus()
@@ -679,22 +828,65 @@ namespace RiceWithoutIce.UnityResDB.Editor
                 string.IsNullOrEmpty(serviceStatus.ActiveGeneration)
                     ? "None"
                     : serviceStatus.ActiveGeneration);
+            if (serviceStatus.StatusSchema ==
+                UnityResDBExternalControlProtocol.StatusSchemaV2)
+            {
+                DrawValue("Coverage policy", serviceStatus.CoveragePolicy);
+                DrawValue("Unity updates", serviceStatus.UnityUpdateState);
+                DrawValue(
+                    "Unity watermark",
+                    serviceStatus.UnityObservedWatermark.HasValue
+                        ? serviceStatus.UnityAppliedWatermark.Value.ToString(
+                            CultureInfo.InvariantCulture) + " / " +
+                          serviceStatus.UnityObservedWatermark.Value.ToString(
+                            CultureInfo.InvariantCulture)
+                        : "Unavailable");
+                if (serviceStatus.UnityUpdateState == "pending")
+                {
+                    EditorGUILayout.HelpBox(
+                        "The published baseline remains readable while durable Unity import " +
+                        "updates are pending.",
+                        MessageType.Warning);
+                }
+                else if (serviceStatus.UnityUpdateState == "unavailable")
+                {
+                    EditorGUILayout.HelpBox(
+                        "Unity import update freshness is unavailable; latest-known-import " +
+                        "claims are disabled.",
+                        MessageType.Error);
+                }
+
+                if (serviceStatus.ConflictedMetaSkippedCount > 0)
+                {
+                    EditorGUILayout.HelpBox(
+                        "Completed with conflicts: " +
+                        serviceStatus.ConflictedMetaSkippedCount.ToString(
+                            CultureInfo.InvariantCulture) +
+                        " resources are excluded from relation coverage.",
+                        MessageType.Warning);
+                    foreach (var path in serviceStatus.ConflictedMetaPaths)
+                    {
+                        DrawValue("Excluded conflict", path);
+                    }
+                    if (serviceStatus.ConflictedMetaPathsTruncated)
+                    {
+                        DrawValue("Conflict paths", "Bounded list truncated");
+                    }
+                }
+            }
 
             EditorGUILayout.Space(8f);
-            var progress = serviceStatus.TotalRecords == 0
-                ? 0f
-                : Mathf.Clamp01(
-                    (float)((double)serviceStatus.ProcessedRecords / serviceStatus.TotalRecords));
-            var progressRect = EditorGUILayout.GetControlRect(false, 20f);
-            var progressLabel = serviceStatus.TotalRecords == 0
-                ? "Discovering bounded work..."
-                : serviceStatus.ProcessedRecords.ToString(CultureInfo.InvariantCulture) + " / " +
-                    serviceStatus.TotalRecords.ToString(CultureInfo.InvariantCulture);
-            EditorGUI.ProgressBar(
-                progressRect,
-                progress,
-                progressLabel);
+            DrawOperationProgress();
             EditorGUILayout.Space(4f);
+
+            DrawValue("Index request", indexRequest == null ? "None" : indexRequest.CommandId);
+            DrawValue("Index claim", indexClaim == null ? "None" : indexClaim.CommandId);
+            DrawValue("Command ID", serviceStatus.CommandId ?? "Unavailable");
+            DrawValue("Publication", serviceStatus.CommandPublication ?? "Unavailable");
+            DrawValue("Convergence", serviceStatus.CommandCompletion ?? "Unavailable");
+            DrawValue("Command generation", serviceStatus.CommandGeneration ?? "Unavailable");
+            DrawValue("Run control", runControlRequest == null ? "None" :
+                UnityResDBExternalCommand.KindToString(runControlRequest.Kind));
 
             DrawValue("Assets", serviceStatus.AssetCount.ToString(CultureInfo.InvariantCulture));
             DrawValue("Edges", serviceStatus.EdgeCount.ToString(CultureInfo.InvariantCulture));
@@ -826,16 +1018,31 @@ namespace RiceWithoutIce.UnityResDB.Editor
                     }
                 }
             }
+            DrawDisabledReason(!canMutate
+                ? "Configure / Repair: initialize the project, validate Runtime and resolve registration errors first."
+                : "Configure requires Missing; Repair requires Repair required. Current: " + FormatMcpState(mcpRegistration.State));
+            if (mcpRegistration == null)
+            {
+                DrawDisabledReason("Validate / Remove: no readable registration observation.");
+            }
+            else if (!mcpRegistration.HasServerBlock ||
+                mcpRegistration.State == UnityResDBCodexMcpRegistrationState.Conflict)
+            {
+                DrawDisabledReason("Remove: requires an owned server block without a registration conflict.");
+            }
         }
 
         private void DrawQuery()
         {
             DrawSectionTitle("Read-only Query");
-            DrawValue(
-                "Generation",
-                serviceStatus == null || string.IsNullOrEmpty(serviceStatus.ActiveGeneration)
-                    ? "Unavailable"
-                    : serviceStatus.ActiveGeneration);
+            EditorGUILayout.LabelField(GetIndexSummary(), EditorStyles.wordWrappedLabel);
+            if (serviceStatus == null || string.IsNullOrEmpty(serviceStatus.ActiveGeneration))
+            {
+                EditorGUILayout.HelpBox(
+                    "Queries need a published baseline. An absent baseline requires First Full Index; " +
+                    "an unconfirmed observation requires Service/status diagnosis. Run Batch keeps the " +
+                    "existing read-only Query Manager admission and reports its authoritative reason.", MessageType.Info);
+            }
             DrawValue("Query Manager", queryState);
             DrawValue("Write authority", "None");
 
@@ -870,7 +1077,7 @@ namespace RiceWithoutIce.UnityResDB.Editor
             using (new EditorGUILayout.HorizontalScope())
             {
                 using (new EditorGUI.DisabledScope(
-                    configuration == null || queryTask != null))
+                    !HasFormalConfiguration() || queryTask != null))
                 {
                     if (GUILayout.Button("Run Batch", GUILayout.Height(30f)))
                     {
@@ -889,6 +1096,11 @@ namespace RiceWithoutIce.UnityResDB.Editor
                     }
                 }
             }
+            DrawDisabledReason(!HasFormalConfiguration() ? "Run Batch: initialize a valid formal project binding first." :
+                queryTask != null ? "Run Batch: a query is already running." : null);
+            DrawDisabledReason(queryTask == null || queryCancellation == null
+                ? "Cancel Query: no running query." : queryCancellation.IsCancellationRequested
+                    ? "Cancel Query: cancellation has already been requested." : null);
 
             if (!string.IsNullOrEmpty(queryError))
             {
@@ -946,6 +1158,7 @@ namespace RiceWithoutIce.UnityResDB.Editor
                     configuration,
                     batch,
                     queryCancellation.Token);
+                queryBindingRecordSha256 = configuration.RecordSha256;
                 queryResult = null;
                 queryError = null;
                 queryState = "Running " + batch.OperationName + " batch";
@@ -958,6 +1171,7 @@ namespace RiceWithoutIce.UnityResDB.Editor
                 queryCancellation?.Dispose();
                 queryCancellation = null;
                 queryTask = null;
+                queryBindingRecordSha256 = null;
                 queryState = "Input rejected";
                 queryError = exception.Message;
             }
@@ -974,7 +1188,20 @@ namespace RiceWithoutIce.UnityResDB.Editor
             queryTask = null;
             try
             {
-                queryResult = completed.GetAwaiter().GetResult();
+                var completedResult = completed.GetAwaiter().GetResult();
+                if (!controlStore.TryReadConfiguration(
+                        out var currentConfiguration,
+                        out _) ||
+                    currentConfiguration == null ||
+                    currentConfiguration.RecordSha256 != queryBindingRecordSha256)
+                {
+                    queryResult = null;
+                    queryState = "Discarded";
+                    queryError =
+                        "The completed query belongs to a superseded project binding.";
+                    return;
+                }
+                queryResult = completedResult;
                 queryState = queryResult.Status == "succeeded"
                     ? "Completed"
                     : queryResult.Status == "cancelled" ? "Cancelled" : "Failed";
@@ -990,7 +1217,35 @@ namespace RiceWithoutIce.UnityResDB.Editor
             {
                 queryCancellation?.Dispose();
                 queryCancellation = null;
+                queryBindingRecordSha256 = null;
             }
+        }
+
+        private void InvalidateQueryEvidence()
+        {
+            queryResult = null;
+            queryBindingRecordSha256 = null;
+            if (queryTask == null || queryCancellation == null)
+            {
+                queryState = "Idle";
+                queryError = null;
+                return;
+            }
+            var task = queryTask;
+            var cancellation = queryCancellation;
+            queryTask = null;
+            queryCancellation = null;
+            cancellation.Cancel();
+            task.ContinueWith(completed =>
+            {
+                if (completed.IsFaulted)
+                {
+                    var ignored = completed.Exception;
+                }
+                cancellation.Dispose();
+            }, TaskScheduler.Default);
+            queryState = "Discarded";
+            queryError = null;
         }
 
         private void RefreshParallelSettings()
@@ -1284,14 +1539,40 @@ namespace RiceWithoutIce.UnityResDB.Editor
             });
         }
 
-        private void Enqueue(UnityResDBExternalCommandKind kind)
+        private void Enqueue(
+            UnityResDBExternalCommandKind kind,
+            long stopBudgetMilliseconds = 0)
         {
             RunAction(() =>
             {
-                var command = controlStore.Enqueue(kind, Application.unityVersion, DateTime.UtcNow);
+                var command = controlStore.Enqueue(
+                    kind,
+                    Application.unityVersion,
+                    DateTime.UtcNow,
+                    stopBudgetMilliseconds);
                 actionMessage = UnityResDBExternalCommand.KindToString(command.Kind) +
                     " request queued.";
             });
+        }
+
+        private bool TryGetFullRebuildStopBudget(out long milliseconds)
+        {
+            milliseconds = 0;
+            if (!decimal.TryParse(
+                    fullRebuildStopBudgetSeconds,
+                    NumberStyles.Number,
+                    CultureInfo.InvariantCulture,
+                    out var seconds) || seconds <= 0)
+            {
+                return false;
+            }
+            if (seconds > int.MaxValue / 1000m)
+            {
+                return false;
+            }
+            var raw = decimal.Ceiling(seconds * 1000m);
+            milliseconds = (long)raw;
+            return true;
         }
 
         private void RunAction(Action action)
@@ -1374,6 +1655,11 @@ namespace RiceWithoutIce.UnityResDB.Editor
                 configurationError = "Project configuration does not match this project, package, or Unity version.";
                 configuration = null;
             }
+            else if (configuration != null && configuration.IsFormalBinding &&
+                !TryValidateFormalConfiguration(configuration, out var bindingError))
+            {
+                configurationError = bindingError;
+            }
 
             RefreshParallelSettings();
             RefreshExecutionProfile();
@@ -1382,6 +1668,7 @@ namespace RiceWithoutIce.UnityResDB.Editor
             {
                 serviceStatus = null;
                 indexRequest = null;
+                indexClaim = null;
                 runControlRequest = null;
                 cancelRequest = null;
                 statusError = null;
@@ -1395,6 +1682,10 @@ namespace RiceWithoutIce.UnityResDB.Editor
                 UnityResDBExternalCommandSlot.Index,
                 out indexRequest,
                 out var indexError);
+            controlStore.TryReadClaim(
+                UnityResDBExternalCommandSlot.Index,
+                out indexClaim,
+                out var indexClaimError);
             controlStore.TryReadCommand(
                 UnityResDBExternalCommandSlot.RunControl,
                 out runControlRequest,
@@ -1403,7 +1694,10 @@ namespace RiceWithoutIce.UnityResDB.Editor
                 UnityResDBExternalCommandSlot.Cancel,
                 out cancelRequest,
                 out var cancelError);
-            requestError = JoinErrors(indexError, runError, cancelError);
+            requestError = JoinErrors(
+                JoinErrors(indexError, indexClaimError),
+                runError,
+                cancelError);
 
             if (serviceStatus != null && !serviceStatus.Matches(configuration))
             {
@@ -1412,10 +1706,54 @@ namespace RiceWithoutIce.UnityResDB.Editor
             }
 
             ValidatePending(indexRequest, "index request");
+            ValidatePending(indexClaim, "index claim");
             ValidatePending(runControlRequest, "run-control request");
             ValidatePending(cancelRequest, "cancel request");
 
             nextRefreshAt = EditorApplication.timeSinceStartup + RefreshIntervalSeconds;
+        }
+
+        private bool HasPublishedCommandCompletionFailure()
+        {
+            return serviceStatus != null &&
+                serviceStatus.HasPublishedCommandCompletionFailure;
+        }
+
+        private bool TryValidateFormalConfiguration(
+            UnityResDBExternalProjectConfiguration candidate,
+            out string error)
+        {
+            try
+            {
+                var settings = UnityResDBProjectBindingSettings.Load(
+                    controlStore.Paths.ProjectRoot);
+                settings.RequireFormalProducerProtocol();
+                if (!candidate.MatchesSettings(
+                        settings.ProjectId,
+                        settings.InstanceId,
+                        settings.SettingsHash,
+                        settings.Roots,
+                        settings.Excludes))
+                {
+                    error = "Formal project binding does not match authoritative settings.";
+                    return false;
+                }
+
+                error = null;
+                return true;
+            }
+            catch (Exception exception) when (
+                exception is ArgumentException ||
+                exception is IOException ||
+                exception is UnauthorizedAccessException ||
+                exception is InvalidDataException ||
+                exception is System.Text.DecoderFallbackException ||
+                exception is OverflowException)
+            {
+                error = "Authoritative Unity ResDB settings are unavailable or invalid." +
+                    System.Environment.NewLine + exception.Message;
+                return false;
+            }
         }
 
         private void ValidatePending(UnityResDBExternalCommand command, string description)
@@ -1466,13 +1804,48 @@ namespace RiceWithoutIce.UnityResDB.Editor
                 return "Invalid";
             }
 
-            return configuration == null ? "Not initialized" : "Initialized";
+            if (configuration == null)
+            {
+                return "Not initialized";
+            }
+
+            if (!configuration.IsFormalBinding)
+            {
+                return "Legacy binding; initialization required";
+            }
+
+            return configuration.CaptureEnabled == true
+                ? "Initialized"
+                : "Initialized; capture disabled";
+        }
+
+        private bool HasFormalConfiguration()
+        {
+            return configuration != null &&
+                configuration.IsFormalBinding &&
+                string.IsNullOrEmpty(configurationError);
         }
 
         private static void DrawSectionTitle(string value)
         {
             EditorGUILayout.LabelField(value, EditorStyles.boldLabel);
             EditorGUILayout.Space(5f);
+        }
+
+        private static bool DrawActionButton(string label, string disabledReason, float height)
+        {
+            bool pressed;
+            using (new EditorGUI.DisabledScope(!string.IsNullOrEmpty(disabledReason)))
+            {
+                pressed = GUILayout.Button(label, GUILayout.Height(height));
+            }
+            DrawDisabledReason(disabledReason);
+            return pressed;
+        }
+
+        private static void DrawDisabledReason(string reason, MessageType type = MessageType.Info)
+        {
+            if (!string.IsNullOrEmpty(reason)) EditorGUILayout.HelpBox(reason, type);
         }
 
         private static void DrawValue(string label, string value)
@@ -1482,8 +1855,10 @@ namespace RiceWithoutIce.UnityResDB.Editor
                 EditorGUILayout.LabelField(label, GUILayout.Width(145f));
                 EditorGUILayout.SelectableLabel(
                     value ?? string.Empty,
-                    EditorStyles.label,
-                    GUILayout.Height(EditorGUIUtility.singleLineHeight));
+                    EditorStyles.wordWrappedLabel,
+                    GUILayout.Height(Math.Max(EditorGUIUtility.singleLineHeight,
+                        EditorStyles.wordWrappedLabel.CalcHeight(new GUIContent(value ?? string.Empty),
+                            Math.Max(160f, EditorGUIUtility.currentViewWidth - 185f)))));
             }
         }
 

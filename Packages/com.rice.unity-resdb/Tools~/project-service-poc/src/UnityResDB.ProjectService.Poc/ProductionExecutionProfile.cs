@@ -10,7 +10,9 @@ internal sealed record ProductionExecutionProfileDocument(
     string Schema,
     string ProfileId,
     int ProfileVersion,
-    IndexWorkerLimits Limits)
+    IndexWorkerLimits Limits,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    WorkerMemoryPolicy? MemoryPolicy = null)
 {
     public const string ExpectedSchema = "resdb-production-execution-profile-v1";
     public const int MaximumProfileVersion = 1_000_000;
@@ -19,6 +21,7 @@ internal sealed record ProductionExecutionProfileDocument(
     public void Validate()
     {
         ArgumentNullException.ThrowIfNull(Limits);
+        MemoryPolicy?.Validate();
         if (Schema != ExpectedSchema ||
             !ProductionExecutionProfileProtocol.IsProfileId(ProfileId) ||
             ProfileVersion is < 1 or > MaximumProfileVersion)
@@ -73,7 +76,7 @@ internal sealed record ProductionExecutionProfileDocument(
             ProfileVersion,
             ComputeConfigurationSha256(),
             activationEpoch,
-            Limits);
+            Limits, MemoryPolicy);
         snapshot.Validate();
         return snapshot;
     }
@@ -89,14 +92,16 @@ internal sealed record ProductionExecutionProfileSnapshot(
     int ProfileVersion,
     string ConfigurationSha256,
     long ActivationEpoch,
-    IndexWorkerLimits Limits)
+    IndexWorkerLimits Limits,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    WorkerMemoryPolicy? MemoryPolicy = null)
 {
     [JsonIgnore]
     public ProductionExecutionProfileDocument Document => new(
         ProductionExecutionProfileDocument.ExpectedSchema,
         ProfileId,
         ProfileVersion,
-        Limits);
+        Limits, MemoryPolicy);
 
     public void Validate()
     {
@@ -112,6 +117,7 @@ internal sealed record ProductionExecutionProfileSnapshot(
         }
 
         Limits.Validate();
+        MemoryPolicy?.Validate();
         if (!string.Equals(
                 ConfigurationSha256,
                 ComputeEmbeddedConfigurationSha256(),
@@ -247,6 +253,7 @@ internal sealed class ProductionExecutionProfileRegistry
     public const int BootstrapProfileVersion = 1;
     public const string DevelopmentValidationProfileId = "development_validation";
     public const int DevelopmentValidationProfileVersion = 1;
+    public const int WorkerMemoryProfileVersion = 2;
 
     private readonly IReadOnlyDictionary<(string Id, int Version),
         ProductionExecutionProfileDocument> profiles;
@@ -283,7 +290,12 @@ internal sealed class ProductionExecutionProfileRegistry
         new[]
         {
             CreateBootstrapProfile(),
-            CreateDevelopmentValidationProfile()
+            CreateDevelopmentValidationProfile(),
+            CreateDevelopmentValidationProfile() with
+            {
+                ProfileVersion = WorkerMemoryProfileVersion,
+                MemoryPolicy = WorkerMemoryPolicy.Candidate
+            }
         });
 
     public ProductionExecutionProfileDocument Resolve(string profileId, int profileVersion)
@@ -328,7 +340,7 @@ internal sealed class ProductionExecutionProfileRegistry
                 expected.ConfigurationSha256,
                 snapshot.ConfigurationSha256,
                 StringComparison.Ordinal) ||
-            expected.Limits != snapshot.Limits)
+            expected.Limits != snapshot.Limits || expected.MemoryPolicy != snapshot.MemoryPolicy)
         {
             throw new ProjectServiceContractException(
                 "production_profile_hash_mismatch",

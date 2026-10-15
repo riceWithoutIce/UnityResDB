@@ -294,9 +294,15 @@ Overflow is expected and recoverable because it always triggers reconciliation.
 ### 9.3 Frozen exclusion policy
 
 - YAML parsing is selected by a versioned extension allowlist.
-- User exclusions support project-relative path prefixes and glob rules.
+- User exclusions support bounded project-relative path prefixes and exactly one
+  recursive directory form, `**/<directory-name>/**`. The recursive form matches
+  complete normalized path segments at any depth below configured roots; it does
+  not match substrings or ordinary filenames containing the directory name.
 - Absolute exclusion rules are rejected.
-- `AIWork` is excluded through explicit normalized project-relative rules.
+- `AIWork` is excluded only when the authoritative settings explicitly carry
+  `**/AIWork/**`; there is no implicit global directory-name ban.
+- Settings, formal binding/configuration hashes, Inventory, source/body routes,
+  import callbacks and queue scope preserve the same ordered rule values.
 - Broad name rules such as `**/Library/**` are forbidden because legitimate
   shader, code, or resource libraries may use that folder name.
 

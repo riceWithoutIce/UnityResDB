@@ -5,6 +5,7 @@ using System.Text.Json;
 using Aggregator = Rice.UnityResDB.FactAggregator;
 using QueryTransport = Rice.UnityResDB.QueryTransport;
 using StableReader = Rice.UnityResDB.StableReader;
+using EditorCoverageMatcher = RiceWithoutIce.UnityResDB.Editor.UnityResDBCoverageExclusionMatcher;
 
 namespace Rice.UnityResDB.ProjectService;
 
@@ -18,9 +19,13 @@ public static class ProjectServiceRuntime
 
     public static Task<int> RunHostAsync(
         string projectRoot,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        bool recoverPublishedCommand = false)
     {
-        return ProductionProjectServiceHost.RunAsync(projectRoot, cancellationToken);
+        return ProductionProjectServiceHost.RunAsync(
+            projectRoot,
+            cancellationToken,
+            recoverPublishedCommand: recoverPublishedCommand);
     }
 
     public static Task<int> RunWorkerAsync(
@@ -34,6 +39,10 @@ public static class ProjectServiceRuntime
             : new ProjectServicePaths(
                 projectRoot,
                 runId ?? throw new ArgumentNullException(nameof(runId)));
+        if (production)
+        {
+            _ = new ExternalControlStore(paths).ReadFormalConfiguration();
+        }
         return IndexWorkerProcess.RunAsync(paths, Path.GetFullPath(requestPath));
     }
 
@@ -48,7 +57,161 @@ public static class ProjectServiceRuntime
             : new ProjectServicePaths(
                 projectRoot,
                 runId ?? throw new ArgumentNullException(nameof(runId)));
+        if (production)
+        {
+            _ = new ExternalControlStore(paths).ReadFormalConfiguration();
+        }
         return FastFullRebuildWorkerProcess.RunAsync(paths, Path.GetFullPath(handoffPath));
+    }
+}
+
+internal sealed class ProductionExternalServiceStatusV2Source :
+    IExternalServiceStatusV2Source
+{
+    private readonly object sync = new();
+    private readonly Aggregator.ImmutableGenerationPublisher publisher;
+    private readonly FullRebuildImportQueueV2 queue;
+    private ExternalServiceStatusV2Snapshot? lastV2;
+    private string lastError = "";
+    private int unavailable;
+
+    public ProductionExternalServiceStatusV2Source(
+        Aggregator.ImmutableGenerationPublisher publisher,
+        FullRebuildImportQueueV2 queue)
+    {
+        this.publisher = publisher ?? throw new ArgumentNullException(nameof(publisher));
+        this.queue = queue ?? throw new ArgumentNullException(nameof(queue));
+    }
+
+    public bool IsUnavailable => Volatile.Read(ref unavailable) != 0;
+
+    public void MarkUnavailable() => Volatile.Write(ref unavailable, 1);
+
+    public void MarkUnavailable(Exception exception)
+    {
+        ArgumentNullException.ThrowIfNull(exception);
+        lock (sync)
+        {
+            if (lastError.Length == 0)
+            {
+                lastError = FormatDrainFailure(exception);
+            }
+        }
+        Volatile.Write(ref unavailable, 1);
+    }
+
+    public ExternalServiceStatusV2Snapshot? Observe()
+    {
+        Aggregator.GenerationControlDocument? active;
+        try
+        {
+            active = publisher.ObserveActiveControl();
+        }
+        catch (Exception exception) when (
+            PublishedExternalGenerationQueryBackend.IsExpectedReadFailure(exception))
+        {
+            lock (sync)
+            {
+                return lastV2 == null
+                    ? null
+                    : lastV2 with
+                    {
+                        UnityUpdateState = Unavailable(lastV2.UnityUpdateState)
+                    };
+            }
+        }
+
+        if (active?.CoverageSchema != Aggregator.AggregatorDatabase.MetaCoverageSchema)
+        {
+            lock (sync)
+            {
+                lastV2 = null;
+            }
+            return null;
+        }
+
+        var updateState = queue.ObserveUpdateState();
+        if (IsUnavailable)
+        {
+            updateState = Unavailable(updateState);
+        }
+        string projectedError;
+        lock (sync)
+        {
+            projectedError = lastError;
+        }
+        var snapshot = new ExternalServiceStatusV2Snapshot(
+            active.Generation,
+            active.CoverageSchema,
+            active.ConflictedMetaSkippedCount ?? throw new InvalidDataException(
+                "The active v2 generation has no conflict count."),
+            active.ConflictedMetaPaths ?? throw new InvalidDataException(
+                "The active v2 generation has no bounded conflict paths."),
+            active.ConflictedMetaPathsTruncated ?? throw new InvalidDataException(
+                "The active v2 generation has no conflict truncation state."),
+            updateState,
+            projectedError);
+        lock (sync)
+        {
+            lastV2 = snapshot;
+        }
+        return snapshot;
+    }
+
+    private static ImportQueueUpdateStateV2 Unavailable(
+        ImportQueueUpdateStateV2 prior) => new(
+            ImportQueueUpdateStateV2.Unavailable,
+            prior.ObservedWatermark,
+            prior.AppliedWatermark);
+
+    private static string FormatDrainFailure(Exception exception)
+    {
+        var cause = Describe(exception);
+        var sequence = exception.Data[
+            FullRebuildImportQueueV2.FailureObservationSequenceDataKey];
+        var jobId = exception.Data[
+            ProductionImportQueueIncrementalSinkV2.FailureJobIdDataKey] as string;
+        var cleanup = exception.Data[
+            ProductionImportQueueIncrementalSinkV2.CleanupFailureDataKey] as Exception;
+        (string Code, string Type, string Message) cleanupDescription = cleanup == null
+            ? ("none", "none", "none")
+            : Describe(cleanup);
+        var value = string.Join("; ", new[]
+        {
+            "incremental_drain_failed",
+            "cause_code=" + cause.Code,
+            "cause_type=" + cause.Type,
+            "cause_message=" + cause.Message,
+            "observation_sequence=" + (sequence?.ToString() ?? "unknown"),
+            "job_id=" + BoundDiagnosticPart(jobId ?? "unknown", 128),
+            "cleanup=" + cleanupDescription.Code,
+            "cleanup_type=" + cleanupDescription.Type,
+            "cleanup_message=" + cleanupDescription.Message
+        }).Normalize(System.Text.NormalizationForm.FormC).ReplaceLineEndings(" ");
+        return value.Length <= 4096 ? value : value[..4096];
+    }
+
+    private static (string Code, string Type, string Message) Describe(Exception exception)
+    {
+        var code = exception switch
+        {
+            ProjectServiceContractException contract => contract.Code,
+            Aggregator.AggregatorContractException aggregator => aggregator.Code,
+            _ => exception.GetType().Name
+        };
+        return (
+            BoundDiagnosticPart(code, 128),
+            BoundDiagnosticPart(exception.GetType().Name, 128),
+            BoundDiagnosticPart(exception.Message, 1024));
+    }
+
+    private static string BoundDiagnosticPart(string value, int maximumLength)
+    {
+        var normalized = value.Normalize(System.Text.NormalizationForm.FormC)
+            .ReplaceLineEndings(" ");
+        return normalized.Length <= maximumLength
+            ? normalized
+            : normalized[..maximumLength];
     }
 }
 
@@ -64,14 +227,25 @@ internal static class ProductionProjectServiceHost
 
     public static async Task<int> RunAsync(
         string projectRoot,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        IImportQueueIncrementalSinkV2? v2IncrementalSink = null,
+        bool recoverPublishedCommand = false)
     {
         var paths = ProjectServicePaths.Production(projectRoot);
         var store = new ExternalControlStore(paths);
-        var configuration = store.ReadConfiguration();
+        var configuration = store.ReadFormalConfiguration();
         var publisher = new Aggregator.ImmutableGenerationPublisher(
             paths.RunRoot,
             paths.PublicationRoot);
+        var v2ImportQueue = new FullRebuildImportQueueV2(paths, configuration);
+        var statusV2Source = new ProductionExternalServiceStatusV2Source(
+            publisher,
+            v2ImportQueue);
+        var effectiveV2IncrementalSink = v2IncrementalSink ??
+            new ProductionImportQueueIncrementalSinkV2(
+                paths,
+                configuration,
+                publisher);
         var active = publisher.ObserveActiveControl();
         using var lease = ProjectServiceLease.Acquire(
             paths,
@@ -85,45 +259,51 @@ internal static class ProductionProjectServiceHost
             serviceIdentity: new IndexLifecycleServiceIdentity(
                 lease.Descriptor.LaunchId,
                 lease.Descriptor.ProcessId,
-                lease.Descriptor.ProcessStartUtcTicks));
+                lease.Descriptor.ProcessStartUtcTicks),
+            statusV2Source: statusV2Source,
+            allowKnownPriorAckRetirement: recoverPublishedCommand);
         var identity = new QueryTransport.ExternalQueryWireIdentity(
             configuration.ProjectId,
             configuration.InstanceId,
             configuration.ConfigurationHash);
+        var initialV2Status = statusV2Source.Observe();
         var freshness = new FixedExternalQueryFreshnessSource(
-            active == null ? ExternalQueryFreshness.Offline() : ExternalQueryFreshness.Fresh());
+            active == null
+                ? ExternalQueryFreshness.Offline()
+                : initialV2Status == null
+                    ? ExternalQueryFreshness.Fresh()
+                    : ExternalQueryFreshness.ForV2(initialV2Status.UnityUpdateState));
         await using var manager = new ExternalProjectQueryManager(
             identity,
             paths.RunRoot,
             paths.PublicationRoot,
             freshness);
         await using var broker = new ExternalQueryPipeBroker(identity, manager, listenerCount: 4);
-        var sourceRoots = ProductionSourceRootResolver.Resolve(paths.ProjectRoot, configuration);
-        var registrations = WatcherRegistrationPlanner.Create(
-            paths.ProjectRoot,
-            sourceRoots.Select(value => new WatchRootInput(
-                value.Scope.LogicalRoot,
-                value.Binding.PhysicalRoot)),
-            MaximumWatchers,
-            WatcherBufferBytes);
-        var watcherAccumulator = new BoundedWatcherAccumulator(
-            registrations,
-            MaximumDetailedPaths,
-            MaximumEventsPerWindow,
-            WatcherQuietWindow);
-        using var watchers = new ProjectRootWatcherSet(registrations, watcherAccumulator);
+        var v2Mode = active?.CoverageSchema ==
+            Aggregator.AggregatorDatabase.MetaCoverageSchema;
+        BoundedWatcherAccumulator? watcherAccumulator = null;
+        ProjectRootWatcherSet? watchers = null;
 
         Task<IndexWorkerResult>? indexTask = null;
         Task<FastFullRebuildWorkerResult>? fastIndexTask = null;
         CancellationTokenSource? indexCancellation = null;
+        FirstObservedCancellation? fastCancellationEvidence = null;
+        adapter.CancellationObserved = (source, stage) => fastCancellationEvidence?.Observe(source, stage);
+        using var shutdownObservation = cancellationToken.Register(() =>
+            fastCancellationEvidence?.Observe("service_shutdown", "service_host"));
         ManifestReconcilePlan? activePlan = null;
-        var pendingReasons = new HashSet<ManifestReconcileReason>
+        var pendingReasons = new HashSet<ManifestReconcileReason>();
+        if (active != null && !v2Mode)
         {
-            ManifestReconcileReason.OfflineInterval
-        };
+            watchers = CreateLegacyWatchers(
+                paths,
+                configuration,
+                out watcherAccumulator);
+            pendingReasons.Add(ManifestReconcileReason.OfflineInterval);
+        }
         var pendingTail = false;
         var nextHeartbeat = DateTimeOffset.UtcNow + HeartbeatInterval;
-        watchers.Start();
+        watchers?.Start();
         try
         {
             while (!cancellationToken.IsCancellationRequested)
@@ -132,9 +312,21 @@ internal static class ProductionProjectServiceHost
                 {
                     try
                     {
-                        var claimedIndex = store.PeekCommand(
-                            ExternalCommandSlot.Index,
-                            configuration);
+                        if (!recoverPublishedCommand)
+                        {
+                            RestoreRestartCommandProjection(
+                                store,
+                                adapter,
+                                paths,
+                                configuration);
+                        }
+                        var claimedIndex = recoverPublishedCommand
+                            ? store.ReadClaimForTerminalRecovery(
+                                ExternalCommandSlot.Index,
+                                configuration)
+                            : store.PeekCommand(
+                                ExternalCommandSlot.Index,
+                                configuration);
                         if (claimedIndex != null && File.Exists(
                                 store.Paths.GetClaimPath(ExternalCommandSlot.Index)))
                         {
@@ -174,9 +366,24 @@ internal static class ProductionProjectServiceHost
                 adapter.ProcessOnce();
                 var snapshot = adapter.Snapshot();
                 active = publisher.ObserveActiveControl();
-                freshness.Set(ObserveFreshness(snapshot, active));
+                freshness.Set(ObserveFreshness(
+                    snapshot,
+                    active,
+                    statusV2Source.Observe()?.UnityUpdateState));
 
-                if (watcherAccumulator.TrySeal(DateTimeOffset.UtcNow, out var batch) &&
+                if (!v2Mode && snapshot.ActiveIndexCommand ==
+                    SourceEpochWorkerFastHandoff.MetaCoverageCommandIdentity)
+                {
+                    v2Mode = true;
+                    watchers?.Dispose();
+                    watchers = null;
+                    watcherAccumulator = null;
+                    pendingReasons.Clear();
+                    pendingTail = false;
+                }
+
+                if (!v2Mode && watcherAccumulator != null &&
+                    watcherAccumulator.TrySeal(DateTimeOffset.UtcNow, out var batch) &&
                     batch != null)
                 {
                     pendingReasons.Add(batch.Selection == ReconcileSelection.Full
@@ -190,7 +397,8 @@ internal static class ProductionProjectServiceHost
                     }
                 }
 
-                if (indexTask == null && fastIndexTask == null && pendingReasons.Count != 0 &&
+                if (!v2Mode && indexTask == null && fastIndexTask == null &&
+                    pendingReasons.Count != 0 &&
                     snapshot.Service.Phase == ServicePhase.Idle && !snapshot.Service.Paused)
                 {
                     var started = pendingTail
@@ -217,6 +425,7 @@ internal static class ProductionProjectServiceHost
                         (snapshot.ActiveIndexCommand == null &&
                          snapshot.ActiveIndexCommandId != null))
                     {
+                        fastCancellationEvidence = new FirstObservedCancellation("service:command:" + activeJobId);
                         fastIndexTask = ProductionFastFullRebuildJob.RunAsync(
                             paths,
                             configuration,
@@ -230,7 +439,20 @@ internal static class ProductionProjectServiceHost
                             adapter.GetActiveJobTiming(activeJobId),
                             deferLargeYaml: true,
                             requireCompleteCandidate: true,
-                            commandIdentity: SourceEpochWorkerFastHandoff.CanonicalCommandIdentity);
+                            commandIdentity: snapshot.ActiveIndexCommand ==
+                                SourceEpochWorkerFastHandoff.MetaCoverageCommandIdentity
+                                    ? SourceEpochWorkerFastHandoff.MetaCoverageCommandIdentity
+                                    : SourceEpochWorkerFastHandoff.CanonicalCommandIdentity,
+                            coveragePolicyIdentity: snapshot.ActiveIndexCommand ==
+                                    SourceEpochWorkerFastHandoff.MetaCoverageCommandIdentity ||
+                                snapshot.ActiveIndexCommand == null &&
+                                new Aggregator.ImmutableGenerationPublisher(
+                                    paths.RunRoot, paths.PublicationRoot)
+                                    .ReadActive()?.CoverageSchema ==
+                                    Aggregator.AggregatorDatabase.MetaCoverageSchema
+                                    ? SourceEpochWorkerFastHandoff.MetaCoveragePolicyIdentity
+                                    : SourceEpochWorkerFastHandoff.ScopedCoveragePolicyIdentity,
+                            cancellationEvidence: fastCancellationEvidence);
                     }
                     else
                     {
@@ -252,6 +474,7 @@ internal static class ProductionProjectServiceHost
 
                 if (snapshot.Service.CancellationRequested)
                 {
+                    fastCancellationEvidence?.Observe("unknown", "service_control");
                     indexCancellation?.Cancel();
                 }
 
@@ -267,7 +490,10 @@ internal static class ProductionProjectServiceHost
                     activePlan = null;
                     snapshot = adapter.Snapshot();
                     active = publisher.ObserveActiveControl();
-                    freshness.Set(ObserveFreshness(snapshot, active));
+                    freshness.Set(ObserveFreshness(
+                        snapshot,
+                        active,
+                        statusV2Source.Observe()?.UnityUpdateState));
                 }
 
                 if (fastIndexTask is { IsCompleted: true })
@@ -287,20 +513,77 @@ internal static class ProductionProjectServiceHost
                     indexCancellation?.Dispose();
                     indexCancellation = null;
                     fastIndexTask = null;
+                    fastCancellationEvidence = null;
                     activePlan = null;
                     snapshot = adapter.Snapshot();
                     active = publisher.ObserveActiveControl();
-                    freshness.Set(ObserveFreshness(snapshot, active));
+                    freshness.Set(ObserveFreshness(
+                        snapshot,
+                        active,
+                        statusV2Source.Observe()?.UnityUpdateState));
+                    if (v2Mode && active?.CoverageSchema !=
+                        Aggregator.AggregatorDatabase.MetaCoverageSchema)
+                    {
+                        v2Mode = false;
+                        if (active != null)
+                        {
+                            watchers = CreateLegacyWatchers(
+                                paths,
+                                configuration,
+                                out watcherAccumulator);
+                            watchers.Start();
+                            pendingReasons.Add(ManifestReconcileReason.OfflineInterval);
+                        }
+                    }
+                    else if (!v2Mode && active != null && watchers == null)
+                    {
+                        watchers = CreateLegacyWatchers(
+                            paths,
+                            configuration,
+                            out watcherAccumulator);
+                        watchers.Start();
+                        pendingReasons.Add(ManifestReconcileReason.OfflineInterval);
+                    }
                 }
 
                 var now = DateTimeOffset.UtcNow;
                 if (now >= nextHeartbeat)
                 {
+                    if (v2Mode && active?.CoverageSchema ==
+                        Aggregator.AggregatorDatabase.MetaCoverageSchema)
+                    {
+                        try
+                        {
+                            // Only a durable, publication-bound incremental outcome can
+                            // acknowledge an observation.
+                            if (!statusV2Source.IsUnavailable &&
+                                indexTask == null && fastIndexTask == null)
+                            {
+                                await v2ImportQueue.DrainAfterPublicationAsync(
+                                    publisher, effectiveV2IncrementalSink, cancellationToken)
+                                    .ConfigureAwait(false);
+                            }
+                            else if (!statusV2Source.IsUnavailable)
+                            {
+                                _ = v2ImportQueue.ReadPending();
+                            }
+                        }
+                        catch (OperationCanceledException) when (
+                            cancellationToken.IsCancellationRequested)
+                        {
+                            throw;
+                        }
+                        catch (Exception exception)
+                        {
+                            statusV2Source.MarkUnavailable(exception);
+                        }
+                    }
                     lease.Heartbeat(now);
                     nextHeartbeat = now + HeartbeatInterval;
                 }
 
-                if (snapshot.Service.Phase == ServicePhase.Stopped &&
+                if (snapshot.EditorClosing &&
+                    snapshot.Service.Phase == ServicePhase.Stopped &&
                     indexTask == null && fastIndexTask == null)
                 {
                     return 0;
@@ -342,8 +625,32 @@ internal static class ProductionProjectServiceHost
         }
         finally
         {
+            watchers?.Dispose();
             indexCancellation?.Dispose();
         }
+    }
+
+    private static ProjectRootWatcherSet CreateLegacyWatchers(
+        ProjectServicePaths paths,
+        ExternalProjectConfiguration configuration,
+        out BoundedWatcherAccumulator accumulator)
+    {
+        var sourceRoots = ProductionSourceRootResolver.Resolve(
+            paths.ProjectRoot,
+            configuration);
+        var registrations = WatcherRegistrationPlanner.Create(
+            paths.ProjectRoot,
+            sourceRoots.Select(value => new WatchRootInput(
+                value.Scope.LogicalRoot,
+                value.Binding.PhysicalRoot)),
+            MaximumWatchers,
+            WatcherBufferBytes);
+        accumulator = new BoundedWatcherAccumulator(
+            registrations,
+            MaximumDetailedPaths,
+            MaximumEventsPerWindow,
+            WatcherQuietWindow);
+        return new ProjectRootWatcherSet(registrations, accumulator);
     }
 
     private static ManifestReconcilePlan CreateAutomaticPlan(
@@ -359,36 +666,66 @@ internal static class ProductionProjectServiceHost
 
     private static ExternalQueryFreshness ObserveFreshness(
         ExternalControlAdapterSnapshot snapshot,
-        Aggregator.GenerationControlDocument? active)
+        Aggregator.GenerationControlDocument? active,
+        ImportQueueUpdateStateV2? v2UpdateState)
     {
         if (active == null)
         {
             return ExternalQueryFreshness.Offline();
         }
 
+        string value;
+        var reasons = new List<string>();
         if (active.CandidateStatus == "valid_degraded")
         {
-            return new ExternalQueryFreshness("lagging", new[] { "active_degraded" });
+            value = "lagging";
+            reasons.Add("active_degraded");
         }
-
-        if (snapshot.Service.ActiveWorkers == 1)
+        else if (snapshot.Service.ActiveWorkers == 1)
         {
-            return new ExternalQueryFreshness(
-                "building",
-                new[]
-                {
-                    snapshot.Service.ActiveJobKind == IndexJobKind.FirstFull
-                        ? "service_building"
-                        : "service_reconciling"
-                });
+            value = "building";
+            reasons.Add(snapshot.Service.ActiveJobKind == IndexJobKind.FirstFull
+                ? "service_building"
+                : "service_reconciling");
         }
-
-        if (snapshot.Service.TailPending || snapshot.Service.DirtyAfterDrain)
+        else if (snapshot.Service.TailPending || snapshot.Service.DirtyAfterDrain)
         {
-            return new ExternalQueryFreshness("lagging", new[] { "pending_changes" });
+            value = "lagging";
+            reasons.Add("pending_changes");
+        }
+        else
+        {
+            value = "fresh";
         }
 
-        return ExternalQueryFreshness.Fresh();
+        if (active.CoverageSchema != Aggregator.AggregatorDatabase.MetaCoverageSchema)
+        {
+            return new ExternalQueryFreshness(value, reasons);
+        }
+
+        var update = (v2UpdateState ?? new ImportQueueUpdateStateV2(
+            ImportQueueUpdateStateV2.Unavailable,
+            null,
+            null)).Validate();
+        if (update.Value == ImportQueueUpdateStateV2.Pending &&
+            !reasons.Contains("pending_changes", StringComparer.Ordinal))
+        {
+            reasons.Add("pending_changes");
+        }
+        else if (update.Value == ImportQueueUpdateStateV2.Unavailable)
+        {
+            reasons.Add("unity_updates_unavailable");
+        }
+        if (update.Value != ImportQueueUpdateStateV2.CaughtUp && value == "fresh")
+        {
+            value = "lagging";
+        }
+        return new ExternalQueryFreshness(
+            value,
+            reasons,
+            update.Value,
+            update.ObservedWatermark,
+            update.AppliedWatermark);
     }
 
     private static async Task<IndexWorkerResult> ObserveResultAsync(
@@ -414,7 +751,7 @@ internal static class ProductionProjectServiceHost
         }
     }
 
-    private static void CompleteIndex(
+    internal static void CompleteIndex(
         ExternalProjectServiceAdapter adapter,
         Aggregator.ImmutableGenerationPublisher publisher,
         IndexWorkerResult result)
@@ -454,7 +791,39 @@ internal static class ProductionProjectServiceHost
     private static bool IsFullRebuildCommand(string? command)
     {
         return command is SourceEpochWorkerFastHandoff.ExpectedCommandIdentity or
-            SourceEpochWorkerFastHandoff.CanonicalCommandIdentity;
+            SourceEpochWorkerFastHandoff.CanonicalCommandIdentity or
+            SourceEpochWorkerFastHandoff.MetaCoverageCommandIdentity;
+    }
+
+    private static void RestoreRestartCommandProjection(
+        ExternalControlStore store,
+        ExternalProjectServiceAdapter adapter,
+        ProjectServicePaths paths,
+        ExternalProjectConfiguration configuration)
+    {
+        var claim = store.ReadClaimForTerminalRecovery(
+            ExternalCommandSlot.Index,
+            configuration);
+        if (claim == null || !IsFullRebuildCommand(claim.Command))
+        {
+            return;
+        }
+
+        adapter.RestoreRestartCommandProjection(claim);
+        var fastPaths = new SourceEpochWorkerPaths(
+            paths,
+            "job-" + Guid.Parse(claim.CommandId).ToString("N"));
+        if (!File.Exists(fastPaths.ResultPath))
+        {
+            return;
+        }
+
+        adapter.RestoreRestartCommandProjection(
+            claim,
+            ProductionFastFullRebuildJob.ReadRecoveredResult(
+                paths,
+                configuration,
+                claim.CommandId));
     }
 }
 
@@ -553,6 +922,9 @@ internal static class ProductionIndexJob
         {
             WorkerLaunchId = workerLaunchId
         };
+        request = request with { MemoryBudget = WorkerMemoryBudget.Capture(executionProfile,
+            request.JobId, request.WorkerLaunchId, request.Generation, receipt.PlanHash) };
+        if (request.MemoryBudget != null) request = request with { Schema = IndexWorkerRequest.MemorySchema };
         jobTiming?.EnterWorkerLaunchHandoff();
         return await new IndexWorkerLauncher(paths, assemblyPath)
             .ExecuteAsync(request, cancellationToken, launchObserver, duplicateLaunchRejected)
@@ -581,6 +953,7 @@ internal static class ProductionIndexJob
         var result = IndexWorkerProtocol.ReadResult(paths, workerPaths.ResultPath);
         if (request.JobId != jobId || result.JobId != jobId ||
             result.Generation != request.Generation ||
+            result.MemorySummary?.Budget != request.MemoryBudget ||
             request.AttemptSettings.ProjectId != configuration.ProjectId ||
             result.ManifestRecordCount != request.ManifestReceipt.RecordCount ||
             result.IndexedRecordCount != request.ManifestReceipt.IndexedRecordCount ||
@@ -848,7 +1221,10 @@ internal static partial class ProductionManifestScanner
         ProductionExcludeMatcher excludes,
         CancellationToken cancellationToken,
         bool continueOnInvalidMeta = false,
-        Action<ProductionManifestReadObservation>? readObserver = null)
+        Action<ProductionManifestReadObservation>? readObserver = null,
+        bool excludeMissingAndConflictedMeta = false,
+        Action<string>? conflictedMetaObserver = null,
+        Action<string, string>? policyExclusionObserver = null)
     {
         foreach (var root in roots)
         {
@@ -898,6 +1274,10 @@ internal static partial class ProductionManifestScanner
                 var metaPath = path + ".meta";
                 if (!File.Exists(metaPath))
                 {
+                    if (excludeMissingAndConflictedMeta)
+                    {
+                        continue;
+                    }
                     var source = ObserveSource(path, cancellationToken, readObserver);
                     yield return new ManifestRecord(
                         logicalPath,
@@ -910,9 +1290,19 @@ internal static partial class ProductionManifestScanner
                     continue;
                 }
 
-                var metaIdentity = ReadMeta(metaPath, cancellationToken, readObserver);
+                var metaIdentity = ReadMeta(metaPath, cancellationToken, readObserver, excludeMissingAndConflictedMeta);
                 if (!metaIdentity.Success)
                 {
+                    if (excludeMissingAndConflictedMeta && metaIdentity.RecognizedConflict)
+                    {
+                        conflictedMetaObserver?.Invoke(logicalPath);
+                        continue;
+                    }
+                    if (excludeMissingAndConflictedMeta && metaIdentity.ProjectionOverflow)
+                    {
+                        policyExclusionObserver?.Invoke("meta_projection_overflow", logicalPath);
+                        continue;
+                    }
                     if (!continueOnInvalidMeta)
                     {
                         throw MetaFailure(metaIdentity);
@@ -939,7 +1329,8 @@ internal static partial class ProductionManifestScanner
                     indexedSource.ResourceClass,
                     ManifestRecordState.Indexed,
                     indexedSource.Fingerprint,
-                    Fingerprint(metaPath));
+                    Fingerprint(metaPath),
+                    MetaProjection: metaIdentity.Projection);
             }
         }
     }
@@ -1074,8 +1465,12 @@ internal static partial class ProductionManifestScanner
     private static MetaScanResult ReadMeta(
         string path,
         CancellationToken cancellationToken,
-        Action<ProductionManifestReadObservation>? readObserver)
+        Action<ProductionManifestReadObservation>? readObserver,
+        bool createProjection = false)
     {
+        using var identityLease = createProjection
+            ? new StableReader.StableFileReader().OpenStrongIdentityLease(path, cancellationToken)
+            : null;
         var before = Fingerprint(path);
         if (before.Length > ProductionIndexJob.MaximumMetaBytesForScanner)
         {
@@ -1086,6 +1481,7 @@ internal static partial class ProductionManifestScanner
         }
 
         StableReader.MetaParseResult? parsed = null;
+        byte[]? content = null;
         long bytesRead = 0;
         cancellationToken.ThrowIfCancellationRequested();
         try
@@ -1098,9 +1494,20 @@ internal static partial class ProductionManifestScanner
                 64 * 1024,
                 FileOptions.SequentialScan))
             {
+                content = new byte[checked((int)before.Length)];
                 try
                 {
-                    parsed = new StableReader.MetaYamlAdapter().Parse(stream);
+                    while (bytesRead < content.Length)
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        var read = stream.Read(content, checked((int)bytesRead),
+                            content.Length - checked((int)bytesRead));
+                        if (read == 0)
+                        {
+                            break;
+                        }
+                        bytesRead += read;
+                    }
                 }
                 finally
                 {
@@ -1127,13 +1534,111 @@ internal static partial class ProductionManifestScanner
                 "A .meta file changed while the Manifest was being observed.");
         }
 
+        var captured = content ?? throw new InvalidOperationException(
+            "The .meta scanner returned no bounded content.");
+        if (IsRecognizedMetaConflict(captured))
+        {
+            return new MetaScanResult(
+                Identity: null,
+                FailureCode: SourceEpochWorkerFastHandoff.ConflictedMetaReason,
+                FailureMessage: "A .meta file contains a recognized version-control conflict.",
+                RecognizedConflict: true);
+        }
+        using (var parsedStream = new MemoryStream(captured, writable: false))
+        {
+            parsed = new StableReader.MetaYamlAdapter().Parse(parsedStream);
+        }
         var parsedResult = parsed ?? throw new InvalidOperationException(
             "The .meta parser returned no result.");
+        if (!parsedResult.Success || parsedResult.Identity == null)
+        {
+            return MetaScanResult.Failed(
+                parsedResult.Outcome,
+                parsedResult.Message ?? "A .meta file failed structured parsing.");
+        }
+
+        if (!createProjection) return MetaScanResult.Passed(parsedResult.Identity, null);
+        var capturedIdentity = identityLease!.Validate(cancellationToken);
+        ManifestMetaProjection projection;
+        try
+        {
+            projection = new ManifestMetaProjection(
+                parsedResult.Identity.Guid,
+                Convert.ToHexString(SHA256.HashData(captured)).ToLowerInvariant(),
+                captured.LongLength,
+                parsedResult.Identity.ExternalObjects.Select(value =>
+                    new ManifestExternalObjectProjection(
+                        value.TargetGuid,
+                        value.TargetFileId,
+                        value.SerializedType,
+                        value.FirstType,
+                        value.FirstAssembly,
+                        value.FirstName,
+                        value.SourceLine,
+                        value.SourceColumn)).ToArray(),
+                StableReader.StrongIdentityEvidence.ComputeDigest(capturedIdentity)).Validate();
+        }
+        catch (ProjectServiceContractException exception) when (
+            string.Equals(exception.Code, "meta_projection_overflow", StringComparison.Ordinal))
+        {
+            return MetaScanResult.ProjectionOverflowResult(exception.Message);
+        }
+
         return parsedResult.Success && parsedResult.Identity != null
-            ? MetaScanResult.Passed(parsedResult.Identity)
+            ? MetaScanResult.Passed(parsedResult.Identity, projection)
             : MetaScanResult.Failed(
                 parsedResult.Outcome,
                 parsedResult.Message ?? "A .meta file failed structured parsing.");
+    }
+
+    private static bool IsRecognizedMetaConflict(byte[] content)
+    {
+        string text;
+        try
+        {
+            text = new UTF8Encoding(false, true).GetString(content);
+        }
+        catch (DecoderFallbackException)
+        {
+            return false;
+        }
+
+        var lines = text.Replace("\r\n", "\n", StringComparison.Ordinal)
+            .Replace('\r', '\n').Split('\n');
+        var start = Array.FindIndex(lines, line => line.StartsWith("<<<<<<< ",
+            StringComparison.Ordinal));
+        var separator = start < 0 ? -1 : Array.FindIndex(
+            lines, start + 1, line => line == "=======");
+        var end = separator < 0 ? -1 : Array.FindIndex(
+            lines, separator + 1, line => line.StartsWith(">>>>>>> ",
+                StringComparison.Ordinal));
+        if (start < 0 || separator <= start + 1 || end <= separator + 1)
+        {
+            return false;
+        }
+
+        var left = FindConflictGuid(lines, start + 1, separator);
+        var right = FindConflictGuid(lines, separator + 1, end);
+        return left != null && right != null && !string.Equals(left, right,
+            StringComparison.Ordinal);
+    }
+
+    private static string? FindConflictGuid(string[] lines, int start, int end)
+    {
+        for (var index = start; index < end; index++)
+        {
+            const string prefix = "guid: ";
+            if (lines[index].StartsWith(prefix, StringComparison.Ordinal))
+            {
+                var value = lines[index][prefix.Length..];
+                if (value.Length == 32 && value.All(character =>
+                        character is >= '0' and <= '9' or >= 'a' and <= 'f'))
+                {
+                    return value;
+                }
+            }
+        }
+        return null;
     }
 
     private static ProjectServiceContractException MetaFailure(MetaScanResult result)
@@ -1163,15 +1668,24 @@ internal static partial class ProductionManifestScanner
     private sealed record MetaScanResult(
         StableReader.MetaIdentity? Identity,
         string? FailureCode,
-        string? FailureMessage)
+        string? FailureMessage,
+        bool RecognizedConflict = false,
+        ManifestMetaProjection? Projection = null,
+        bool ProjectionOverflow = false)
     {
         public bool Success => Identity != null;
 
-        public static MetaScanResult Passed(StableReader.MetaIdentity identity) =>
-            new(identity, FailureCode: null, FailureMessage: null);
+        public static MetaScanResult Passed(
+            StableReader.MetaIdentity identity,
+            ManifestMetaProjection? projection) =>
+            new(identity, FailureCode: null, FailureMessage: null, Projection: projection);
 
         public static MetaScanResult Failed(string code, string message) =>
             new(Identity: null, FailureCode: code, FailureMessage: message);
+
+        public static MetaScanResult ProjectionOverflowResult(string message) =>
+            new(Identity: null, FailureCode: "meta_projection_overflow",
+                FailureMessage: message, ProjectionOverflow: true);
     }
 
     private sealed record SourceScanObservation(
@@ -1190,97 +1704,15 @@ internal sealed record RecoveredIndexWorkerResult(
 
 internal sealed class ProductionExcludeMatcher
 {
-    private readonly string[][] globs;
-    private readonly string[] prefixes;
+    private readonly EditorCoverageMatcher matcher;
 
     public ProductionExcludeMatcher(IReadOnlyList<string> rules)
     {
-        prefixes = rules
-            .Where(rule => rule.IndexOfAny(new[] { '*', '?' }) < 0)
-            .Select(LogicalPath.NormalizeRelative)
-            .ToArray();
-        globs = rules
-            .Where(rule => rule.IndexOfAny(new[] { '*', '?' }) >= 0)
-            .Select(rule => rule.Trim('/').Split('/'))
-            .ToArray();
+        matcher = new EditorCoverageMatcher(rules);
     }
 
     public bool IsExcluded(string logicalPath)
     {
-        var normalized = LogicalPath.NormalizeRelative(logicalPath);
-        if (prefixes.Any(prefix =>
-                ManifestInvariant.PathsEqual(prefix, normalized) ||
-                ManifestInvariant.IsUnder(normalized, prefix)))
-        {
-            return true;
-        }
-
-        var segments = normalized.Split('/');
-        return globs.Any(pattern => Match(pattern, segments, 0, 0));
-    }
-
-    private static bool Match(string[] pattern, string[] path, int patternIndex, int pathIndex)
-    {
-        while (patternIndex < pattern.Length)
-        {
-            if (pattern[patternIndex] == "**")
-            {
-                if (patternIndex + 1 == pattern.Length)
-                {
-                    return true;
-                }
-
-                for (var candidate = pathIndex; candidate <= path.Length; candidate++)
-                {
-                    if (Match(pattern, path, patternIndex + 1, candidate))
-                    {
-                        return true;
-                    }
-                }
-
-                return false;
-            }
-
-            if (pathIndex >= path.Length || !MatchSegment(pattern[patternIndex], path[pathIndex]))
-            {
-                return false;
-            }
-
-            patternIndex++;
-            pathIndex++;
-        }
-
-        return pathIndex == path.Length;
-    }
-
-    private static bool MatchSegment(string pattern, string value)
-    {
-        var previous = new bool[value.Length + 1];
-        previous[0] = true;
-        foreach (var token in pattern)
-        {
-            var current = new bool[value.Length + 1];
-            if (token == '*')
-            {
-                current[0] = previous[0];
-                for (var index = 1; index <= value.Length; index++)
-                {
-                    current[index] = previous[index] || current[index - 1];
-                }
-            }
-            else
-            {
-                for (var index = 1; index <= value.Length; index++)
-                {
-                    current[index] = previous[index - 1] &&
-                        (token == '?' || char.ToUpperInvariant(token) ==
-                            char.ToUpperInvariant(value[index - 1]));
-                }
-            }
-
-            previous = current;
-        }
-
-        return previous[value.Length];
+        return matcher.IsExcluded(LogicalPath.NormalizeRelative(logicalPath));
     }
 }

@@ -62,12 +62,32 @@ internal sealed record GenerationControlDocument(
     string CandidateStatus,
     string LogicalContentSha256,
     string DatabaseSha256,
-    long DatabaseBytes)
+    long DatabaseBytes,
+    [property: System.Text.Json.Serialization.JsonIgnore(
+        Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    int? ConflictedMetaSkippedCount = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(
+        Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    IReadOnlyList<string>? ConflictedMetaPaths = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(
+        Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    bool? ConflictedMetaPathsTruncated = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(
+        Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    int? MetaProjectionOverflowSkippedCount = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(
+        Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    IReadOnlyList<string>? MetaProjectionOverflowPaths = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(
+        Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    bool? MetaProjectionOverflowPathsTruncated = null)
 {
     public const string ActiveSchema = "unity-resdb-external-active-v1";
     public const string ManifestSchema = "unity-resdb-external-generation-v1";
     public const string ScopedActiveSchema = "unity-resdb-external-active-v2";
     public const string ScopedManifestSchema = "unity-resdb-external-generation-v2";
+    public const string MetaCoverageActiveSchema = "unity-resdb-external-active-v3";
+    public const string MetaCoverageManifestSchema = "unity-resdb-external-generation-v3";
     public const string ExpectedDatabaseFile = "resdb.sqlite";
 
     private static readonly string[] ExactMembers =
@@ -84,6 +104,16 @@ internal sealed record GenerationControlDocument(
         "database_bytes"
     };
 
+    private static readonly string[] MetaCoverageMembers = ExactMembers.Concat(new[]
+    {
+        "conflicted_meta_skipped_count",
+        "conflicted_meta_paths",
+        "conflicted_meta_paths_truncated",
+        "meta_projection_overflow_skipped_count",
+        "meta_projection_overflow_paths",
+        "meta_projection_overflow_paths_truncated"
+    }).ToArray();
+
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower,
@@ -94,8 +124,10 @@ internal sealed record GenerationControlDocument(
     {
         var validKind = expectedSchema switch
         {
-            ActiveSchema or ScopedActiveSchema => Schema is ActiveSchema or ScopedActiveSchema,
-            ManifestSchema or ScopedManifestSchema => Schema is ManifestSchema or ScopedManifestSchema,
+            ActiveSchema or ScopedActiveSchema or MetaCoverageActiveSchema =>
+                Schema is ActiveSchema or ScopedActiveSchema or MetaCoverageActiveSchema,
+            ManifestSchema or ScopedManifestSchema or MetaCoverageManifestSchema =>
+                Schema is ManifestSchema or ScopedManifestSchema or MetaCoverageManifestSchema,
             _ => false
         };
         if (!validKind)
@@ -114,8 +146,12 @@ internal sealed record GenerationControlDocument(
             StagingSchema == AggregatorDatabase.ScopedSchemaIdentity &&
             CoverageSchema == AggregatorDatabase.ScopedCoverageSchema &&
             CandidateStatus == "valid_complete";
+        var metaCoverage = (Schema is MetaCoverageActiveSchema or MetaCoverageManifestSchema) &&
+            StagingSchema == AggregatorDatabase.MetaCoverageSchemaIdentity &&
+            CoverageSchema == AggregatorDatabase.MetaCoverageSchema &&
+            CandidateStatus == "valid_complete";
         if (DatabaseFile != ExpectedDatabaseFile ||
-            (!legacyCoverage && !scopedCoverage) ||
+            (!legacyCoverage && !scopedCoverage && !metaCoverage) ||
             FactSchema != AggregatorDatabase.FactSchema ||
             CandidateStatus is not ("valid_complete" or "valid_degraded") ||
             DatabaseBytes < 1)
@@ -127,21 +163,106 @@ internal sealed record GenerationControlDocument(
 
         AggregatorValue.RequireSha256(LogicalContentSha256, nameof(LogicalContentSha256));
         AggregatorValue.RequireSha256(DatabaseSha256, nameof(DatabaseSha256));
+        if (metaCoverage)
+        {
+            if (ConflictedMetaSkippedCount is not >= 0 || ConflictedMetaPaths == null ||
+                ConflictedMetaPathsTruncated == null || ConflictedMetaPaths.Count > 32 ||
+                ConflictedMetaPaths.Count > ConflictedMetaSkippedCount ||
+                ConflictedMetaPathsTruncated.Value !=
+                    (ConflictedMetaPaths.Count < ConflictedMetaSkippedCount) ||
+                ConflictedMetaPaths.Distinct(StringComparer.Ordinal).Count() !=
+                    ConflictedMetaPaths.Count ||
+                !ConflictedMetaPaths.SequenceEqual(
+                    ConflictedMetaPaths.OrderBy(value => value, StringComparer.Ordinal)) ||
+                ConflictedMetaPaths.Any(value => Path.IsPathRooted(value) || value.Length > 4096))
+            {
+                throw new PublicationContractException(
+                    "publication_meta_coverage_invalid",
+                    "Publication meta coverage evidence is invalid or unbounded.");
+            }
+            if (!ValidBoundedReason(MetaProjectionOverflowSkippedCount,
+                    MetaProjectionOverflowPaths, MetaProjectionOverflowPathsTruncated))
+            {
+                throw new PublicationContractException(
+                    "publication_meta_projection_coverage_invalid",
+                    "Manifest projection exclusion evidence is invalid or unbounded.");
+            }
+        }
+        else if (ConflictedMetaSkippedCount != null || ConflictedMetaPaths != null ||
+                 ConflictedMetaPathsTruncated != null || MetaProjectionOverflowSkippedCount != null ||
+                 MetaProjectionOverflowPaths != null || MetaProjectionOverflowPathsTruncated != null)
+        {
+            throw new PublicationContractException(
+                "publication_meta_coverage_mixed",
+                "Legacy publication controls cannot carry v2 meta coverage evidence.");
+        }
         return this;
+    }
+
+    private static bool ValidBoundedReason(
+        int? count,
+        IReadOnlyList<string>? paths,
+        bool? truncated)
+    {
+        return count is >= 0 && paths != null && truncated != null && paths.Count <= 32 &&
+            paths.Count <= count && truncated.Value == (paths.Count < count) &&
+            paths.Distinct(StringComparer.Ordinal).Count() == paths.Count &&
+            paths.SequenceEqual(paths.OrderBy(value => value, StringComparer.Ordinal)) &&
+            paths.All(value => !string.IsNullOrWhiteSpace(value) &&
+                !Path.IsPathRooted(value) && value.Length <= 4096);
     }
 
     public GenerationControlDocument WithSchema(string schema)
     {
         var scoped = CoverageSchema == AggregatorDatabase.ScopedCoverageSchema;
+        var metaCoverage = CoverageSchema == AggregatorDatabase.MetaCoverageSchema;
         return this with
         {
             Schema = schema switch
             {
-                ActiveSchema => scoped ? ScopedActiveSchema : ActiveSchema,
-                ManifestSchema => scoped ? ScopedManifestSchema : ManifestSchema,
+                ActiveSchema => metaCoverage ? MetaCoverageActiveSchema :
+                    scoped ? ScopedActiveSchema : ActiveSchema,
+                ManifestSchema => metaCoverage ? MetaCoverageManifestSchema :
+                    scoped ? ScopedManifestSchema : ManifestSchema,
                 _ => schema
             }
         };
+    }
+
+    internal static bool HasSameContent(
+        GenerationControlDocument left,
+        GenerationControlDocument right)
+    {
+        ArgumentNullException.ThrowIfNull(left);
+        ArgumentNullException.ThrowIfNull(right);
+        return left.Schema == right.Schema &&
+            left.Generation == right.Generation &&
+            left.DatabaseFile == right.DatabaseFile &&
+            left.StagingSchema == right.StagingSchema &&
+            left.FactSchema == right.FactSchema &&
+            left.CoverageSchema == right.CoverageSchema &&
+            left.CandidateStatus == right.CandidateStatus &&
+            left.LogicalContentSha256 == right.LogicalContentSha256 &&
+            left.DatabaseSha256 == right.DatabaseSha256 &&
+            left.DatabaseBytes == right.DatabaseBytes &&
+            left.ConflictedMetaSkippedCount == right.ConflictedMetaSkippedCount &&
+            SameOptionalPaths(left.ConflictedMetaPaths, right.ConflictedMetaPaths) &&
+            left.ConflictedMetaPathsTruncated == right.ConflictedMetaPathsTruncated &&
+            left.MetaProjectionOverflowSkippedCount == right.MetaProjectionOverflowSkippedCount &&
+            SameOptionalPaths(left.MetaProjectionOverflowPaths, right.MetaProjectionOverflowPaths) &&
+            left.MetaProjectionOverflowPathsTruncated == right.MetaProjectionOverflowPathsTruncated;
+    }
+
+    private static bool SameOptionalPaths(
+        IReadOnlyList<string>? left,
+        IReadOnlyList<string>? right)
+    {
+        if (left == null || right == null)
+        {
+            return left == null && right == null;
+        }
+
+        return left.SequenceEqual(right, StringComparer.Ordinal);
     }
 
     public byte[] ToCanonicalBytes()
@@ -184,7 +305,11 @@ internal sealed record GenerationControlDocument(
                     description + " must be one JSON object.");
             }
 
-            var expected = new HashSet<string>(ExactMembers, StringComparer.Ordinal);
+            var schema = RequireString(root, "schema", description);
+            var metaCoverage = schema is MetaCoverageActiveSchema or MetaCoverageManifestSchema;
+            var expected = new HashSet<string>(
+                metaCoverage ? MetaCoverageMembers : ExactMembers,
+                StringComparer.Ordinal);
             var seen = new HashSet<string>(StringComparer.Ordinal);
             foreach (var property in root.EnumerateObject())
             {
@@ -204,7 +329,7 @@ internal sealed record GenerationControlDocument(
             }
 
             return new GenerationControlDocument(
-                RequireString(root, "schema", description),
+                schema,
                 RequireString(root, "generation", description),
                 RequireString(root, "database_file", description),
                 RequireString(root, "staging_schema", description),
@@ -213,7 +338,16 @@ internal sealed record GenerationControlDocument(
                 RequireString(root, "candidate_status", description),
                 RequireString(root, "logical_content_sha256", description),
                 RequireString(root, "database_sha256", description),
-                RequireInt64(root, "database_bytes", description))
+                RequireInt64(root, "database_bytes", description),
+                metaCoverage ? checked((int)RequireInt64(
+                    root, "conflicted_meta_skipped_count", description)) : null,
+                metaCoverage ? RequireStringArray(
+                    root, "conflicted_meta_paths", description) : null,
+                metaCoverage ? RequireBoolean(
+                    root, "conflicted_meta_paths_truncated", description) : null,
+                metaCoverage ? checked((int)RequireInt64(root, "meta_projection_overflow_skipped_count", description)) : null,
+                metaCoverage ? RequireStringArray(root, "meta_projection_overflow_paths", description) : null,
+                metaCoverage ? RequireBoolean(root, "meta_projection_overflow_paths_truncated", description) : null)
                 .Validate(expectedSchema);
         }
         catch (JsonException exception)
@@ -269,6 +403,33 @@ internal sealed record GenerationControlDocument(
 
         return result;
     }
+
+    private static bool RequireBoolean(JsonElement root, string name, string description)
+    {
+        var value = root.GetProperty(name);
+        if (value.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+        {
+            throw new PublicationContractException(
+                "publication_control_type", description + "." + name + " must be a boolean.");
+        }
+        return value.GetBoolean();
+    }
+
+    private static IReadOnlyList<string> RequireStringArray(
+        JsonElement root, string name, string description)
+    {
+        var value = root.GetProperty(name);
+        if (value.ValueKind != JsonValueKind.Array)
+        {
+            throw new PublicationContractException(
+                "publication_control_type", description + "." + name + " must be an array.");
+        }
+        return value.EnumerateArray().Select(item => item.ValueKind == JsonValueKind.String
+                ? item.GetString()!
+                : throw new PublicationContractException(
+                    "publication_control_type", description + "." + name + " must contain strings."))
+            .ToArray();
+    }
 }
 
 internal sealed record PublishedGeneration(
@@ -284,7 +445,13 @@ internal sealed record PublishedGeneration(
     string ActivePointerPath,
     bool ReusedGeneration,
     string CoverageSchema = AggregatorDatabase.CoverageSchema,
-    string ControlSchema = GenerationControlDocument.ActiveSchema);
+    string ControlSchema = GenerationControlDocument.ActiveSchema,
+    int ConflictedMetaSkippedCount = 0,
+    IReadOnlyList<string>? ConflictedMetaPaths = null,
+    bool ConflictedMetaPathsTruncated = false,
+    int MetaProjectionOverflowSkippedCount = 0,
+    IReadOnlyList<string>? MetaProjectionOverflowPaths = null,
+    bool MetaProjectionOverflowPathsTruncated = false);
 
 internal sealed class ImmutableGenerationPublisher
 {
@@ -356,7 +523,12 @@ internal sealed class ImmutableGenerationPublisher
             inspectedCandidate.SchemaVersion == AggregatorDatabase.ScopedSchemaVersion &&
             inspectedCandidate.CoverageSchema == AggregatorDatabase.ScopedCoverageSchema &&
             inspectedCandidate.CandidateStatus == "valid_complete";
-        if ((!legacyCandidate && !scopedCandidate) ||
+        var metaCoverageCandidate =
+            inspectedCandidate.SchemaIdentity == AggregatorDatabase.MetaCoverageSchemaIdentity &&
+            inspectedCandidate.SchemaVersion == AggregatorDatabase.MetaCoverageSchemaVersion &&
+            inspectedCandidate.CoverageSchema == AggregatorDatabase.MetaCoverageSchema &&
+            inspectedCandidate.CandidateStatus == "valid_complete";
+        if ((!legacyCandidate && !scopedCandidate && !metaCoverageCandidate) ||
             inspectedCandidate.LogicalContentSha256 != candidate.Database.LogicalContentSha256 ||
             inspectedCandidate.CandidateStatus != candidate.Database.CandidateStatus ||
             inspectedCandidate.CoverageSchema != candidate.Database.CoverageSchema)
@@ -369,8 +541,9 @@ internal sealed class ImmutableGenerationPublisher
         var sourceHash = HashFile(candidatePath, cancellationToken);
         var sourceBytes = new FileInfo(candidatePath).Length;
         var expected = new GenerationControlDocument(
-            scopedCandidate ? GenerationControlDocument.ScopedManifestSchema :
-                GenerationControlDocument.ManifestSchema,
+            metaCoverageCandidate ? GenerationControlDocument.MetaCoverageManifestSchema :
+                scopedCandidate ? GenerationControlDocument.ScopedManifestSchema :
+                    GenerationControlDocument.ManifestSchema,
             generation,
             GenerationControlDocument.ExpectedDatabaseFile,
             inspectedCandidate.SchemaIdentity,
@@ -379,7 +552,14 @@ internal sealed class ImmutableGenerationPublisher
             inspectedCandidate.CandidateStatus,
             inspectedCandidate.LogicalContentSha256,
             sourceHash,
-            sourceBytes).Validate(GenerationControlDocument.ManifestSchema);
+            sourceBytes,
+            metaCoverageCandidate ? inspectedCandidate.ConflictedMetaSkippedCount : null,
+            metaCoverageCandidate ? inspectedCandidate.ConflictedMetaPaths : null,
+            metaCoverageCandidate ? inspectedCandidate.ConflictedMetaPathsTruncated : null,
+            metaCoverageCandidate ? inspectedCandidate.MetaProjectionOverflowSkippedCount : null,
+            metaCoverageCandidate ? inspectedCandidate.MetaProjectionOverflowPaths : null,
+            metaCoverageCandidate ? inspectedCandidate.MetaProjectionOverflowPathsTruncated : null)
+            .Validate(GenerationControlDocument.ManifestSchema);
 
         PublicationPath.RequireNoReparsePoints(publicationRoot, ownedRoot, "publication root");
         Directory.CreateDirectory(publicationRoot);
@@ -401,7 +581,7 @@ internal sealed class ImmutableGenerationPublisher
             if (Directory.Exists(finalDirectory))
             {
                 var existing = ValidateGenerationDirectory(finalDirectory);
-                if (existing != expected)
+                if (!GenerationControlDocument.HasSameContent(existing, expected))
                 {
                     throw new PublicationContractException(
                         "publication_generation_collision",
@@ -526,7 +706,9 @@ internal sealed class ImmutableGenerationPublisher
             "active generation pointer");
         var finalDirectory = GetGenerationDirectory(pointer.Generation);
         var manifest = ValidateGenerationDirectory(finalDirectory);
-        if (manifest != pointer.WithSchema(GenerationControlDocument.ManifestSchema))
+        if (!GenerationControlDocument.HasSameContent(
+                manifest,
+                pointer.WithSchema(GenerationControlDocument.ManifestSchema)))
         {
             throw new PublicationContractException(
                 "publication_pointer_manifest_mismatch",
@@ -562,7 +744,9 @@ internal sealed class ImmutableGenerationPublisher
 
         var finalDirectory = GetGenerationDirectory(pointer.Generation);
         var manifest = ValidateGenerationDirectoryForQuery(finalDirectory, cancellationToken);
-        if (manifest != pointer.WithSchema(GenerationControlDocument.ManifestSchema))
+        if (!GenerationControlDocument.HasSameContent(
+                manifest,
+                pointer.WithSchema(GenerationControlDocument.ManifestSchema)))
         {
             throw new PublicationContractException(
                 "publication_pointer_manifest_mismatch",
@@ -590,7 +774,13 @@ internal sealed class ImmutableGenerationPublisher
             activePointerPath,
             reused,
             manifest.CoverageSchema,
-            manifest.WithSchema(GenerationControlDocument.ActiveSchema).Schema);
+            manifest.WithSchema(GenerationControlDocument.ActiveSchema).Schema,
+            manifest.ConflictedMetaSkippedCount ?? 0,
+            manifest.ConflictedMetaPaths,
+            manifest.ConflictedMetaPathsTruncated ?? false,
+            manifest.MetaProjectionOverflowSkippedCount ?? 0,
+            manifest.MetaProjectionOverflowPaths,
+            manifest.MetaProjectionOverflowPathsTruncated ?? false);
     }
 
     private GenerationControlDocument ValidateGenerationDirectory(
@@ -639,7 +829,8 @@ internal sealed class ImmutableGenerationPublisher
             ReadBoundedFile(manifestPath, "generation manifest"),
             GenerationControlDocument.ManifestSchema,
             "generation manifest");
-        if (expected != null && manifest != expected)
+        if (expected != null &&
+            !GenerationControlDocument.HasSameContent(manifest, expected))
         {
             throw new PublicationContractException(
                 "publication_manifest_mismatch",

@@ -58,11 +58,23 @@ internal sealed record ExternalMcpBridgeProject(
                 configurationPath,
                 fullRoot,
                 "external ResDB project configuration"));
-        if (configuration.InstanceId !=
-            UnityResDBExternalControlProtocol.ComputeInstanceId(fullRoot, configuration.ProjectId))
+        if (!configuration.IsFormalBinding ||
+            !configuration.MatchesProject(fullRoot, configuration.UnityVersion))
         {
             throw new InvalidDataException(
-                "External ResDB project configuration belongs to another checkout.");
+                "External ResDB formal binding is unavailable for this checkout.");
+        }
+        var settings = UnityResDBProjectBindingSettings.Load(fullRoot);
+        settings.RequireFormalProducerProtocol();
+        if (!configuration.MatchesSettings(
+                settings.ProjectId,
+                settings.InstanceId,
+                settings.SettingsHash,
+                settings.Roots,
+                settings.Excludes))
+        {
+            throw new InvalidDataException(
+                "External ResDB formal binding does not match authoritative settings.");
         }
 
         return new ExternalMcpBridgeProject(
@@ -120,11 +132,13 @@ internal sealed class ExternalMcpBridgeClient : IDisposable
     {
         try
         {
-            return await client.CallAsync(
+            var response = await client.CallAsync(
                 operation,
                 requests,
                 requireFresh,
                 cancellationToken).ConfigureAwait(false);
+            ValidateCoverageResponse(response);
+            return response;
         }
         catch (OperationCanceledException)
         {
@@ -148,6 +162,124 @@ internal sealed class ExternalMcpBridgeClient : IDisposable
                 "The query bridge received an invalid project-service response.");
         }
     }
+
+    private static void ValidateCoverageResponse(JsonElement response)
+    {
+        if (response.ValueKind != JsonValueKind.Object ||
+            !response.TryGetProperty("query_schema_version", out var schema) ||
+            !schema.TryGetInt32(out var version) || version is < 1 or > 3)
+        {
+            throw new InvalidDataException("Query response schema is unsupported.");
+        }
+        if (version == 1)
+        {
+            if (response.TryGetProperty("coverage_policy", out _) ||
+                HasUnityUpdateMembers(response))
+            {
+                throw new InvalidDataException(
+                    "Legacy query response carries v2-only state.");
+            }
+            return;
+        }
+
+        var expectedPolicy = version == 2
+            ? "full_rebuild_coverage_v1"
+            : "full_rebuild_coverage_v2";
+        if (!response.TryGetProperty("coverage_policy", out var policy) ||
+            policy.ValueKind != JsonValueKind.String ||
+            policy.GetString() != expectedPolicy)
+        {
+            throw new InvalidDataException("Query response coverage policy is incompatible.");
+        }
+        if (version == 2)
+        {
+            if (HasUnityUpdateMembers(response))
+            {
+                throw new InvalidDataException(
+                    "Query schema 2 carries v2 Unity update state.");
+            }
+        }
+        else
+        {
+            ValidateUnityUpdateState(response);
+        }
+        if (!response.TryGetProperty("results", out var results))
+        {
+            return;
+        }
+        foreach (var member in results.EnumerateArray())
+        {
+            var complete = member.GetProperty("analysis_complete").GetBoolean();
+            var reasons = member.GetProperty("incomplete_reasons").EnumerateArray()
+                .Select(value => value.GetString()).ToArray();
+            if (complete != (reasons.Length == 0) || reasons.Any(reason =>
+                    reason != "large_yaml_policy_disabled" &&
+                    (version != 3 || reason != "conflicted_meta_skipped")))
+            {
+                throw new InvalidDataException("Query response coverage evidence is invalid.");
+            }
+        }
+    }
+
+    private static bool HasUnityUpdateMembers(JsonElement response) =>
+        response.TryGetProperty("unity_update_state", out _) ||
+        response.TryGetProperty("unity_observed_watermark", out _) ||
+        response.TryGetProperty("unity_applied_watermark", out _);
+
+    private static void ValidateUnityUpdateState(JsonElement response)
+    {
+        if (!response.TryGetProperty("unity_update_state", out var stateElement) ||
+            stateElement.ValueKind != JsonValueKind.String ||
+            stateElement.GetString() is not { } state ||
+            !response.TryGetProperty("unity_observed_watermark", out var observedElement) ||
+            !response.TryGetProperty("unity_applied_watermark", out var appliedElement))
+        {
+            throw new InvalidDataException(
+                "Query schema 3 lacks explicit Unity update state.");
+        }
+
+        var observed = ReadOptionalWatermark(observedElement);
+        var applied = ReadOptionalWatermark(appliedElement);
+        var valid = state switch
+        {
+            "caught_up" => observed.HasValue && applied == observed,
+            "pending" => observed.HasValue && applied.HasValue &&
+                applied.Value < observed.Value,
+            "unavailable" => observed.HasValue == applied.HasValue &&
+                (!observed.HasValue ||
+                 applied.GetValueOrDefault() <= observed.GetValueOrDefault()),
+            _ => false
+        };
+        if (!valid || !response.TryGetProperty("freshness", out var freshness) ||
+            freshness.ValueKind != JsonValueKind.String ||
+            state != "caught_up" && freshness.GetString() == "fresh" ||
+            !response.TryGetProperty("freshness_reasons", out var reasons) ||
+            reasons.ValueKind != JsonValueKind.Array ||
+            state == "pending" && !ContainsReason(reasons, "pending_changes") ||
+            state == "unavailable" &&
+                !ContainsReason(reasons, "unity_updates_unavailable"))
+        {
+            throw new InvalidDataException("Query Unity update state is inconsistent.");
+        }
+    }
+
+    private static long? ReadOptionalWatermark(JsonElement value)
+    {
+        if (value.ValueKind == JsonValueKind.Null)
+        {
+            return null;
+        }
+        if (value.ValueKind != JsonValueKind.Number ||
+            !value.TryGetInt64(out var result) || result is < 0 or > 100_000)
+        {
+            throw new InvalidDataException("Query Unity update watermark is invalid.");
+        }
+        return result;
+    }
+
+    private static bool ContainsReason(JsonElement reasons, string expected) =>
+        reasons.EnumerateArray().Any(value =>
+            value.ValueKind == JsonValueKind.String && value.GetString() == expected);
 }
 
 internal static class ResDbMcpBridgeServer

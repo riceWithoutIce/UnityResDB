@@ -1,6 +1,8 @@
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
+. (Join-Path $PSScriptRoot '..\..\common\ToolchainEnvironment.Common.ps1')
+
 $script:ResDBToolRoot = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $script:ResDBRepositoryRoot = [System.IO.Path]::GetFullPath(
     (Join-Path $script:ResDBToolRoot '..\..\..\..'))
@@ -10,6 +12,20 @@ $script:ResDBSidecarProject = Join-Path $script:ResDBToolRoot 'src\UnityResDB.Si
 $script:ResDBTestsProject = Join-Path $script:ResDBToolRoot 'tests\UnityResDB.Sidecar.Tests\UnityResDB.Sidecar.Tests.csproj'
 $script:ResDBOnlineConfig = Join-Path $script:ResDBToolRoot 'NuGet.config'
 $script:ResDBExpectedSdkVersion = '10.0.300'
+
+function Set-ResDBGeneratedRoot {
+    param([Parameter(Mandatory = $true)][string] $GeneratedRoot)
+
+    $repositoryRoot = [System.IO.Path]::GetFullPath($script:ResDBRepositoryRoot).TrimEnd('\', '/')
+    $candidate = [System.IO.Path]::GetFullPath($GeneratedRoot).TrimEnd('\', '/')
+    $ownedRoot = Join-Path $repositoryRoot '.codex-artifacts'
+    $ownedPrefix = [System.IO.Path]::GetFullPath($ownedRoot).TrimEnd('\', '/') +
+        [System.IO.Path]::DirectorySeparatorChar
+    if (-not $candidate.StartsWith($ownedPrefix, [System.StringComparison]::OrdinalIgnoreCase)) {
+        throw "GeneratedRoot must be below the workspace-owned .codex-artifacts directory: $candidate"
+    }
+    $script:ResDBGeneratedRoot = $candidate
+}
 
 function Assert-ResDBCompatibleHost {
     $framework = [System.Runtime.InteropServices.RuntimeInformation]::FrameworkDescription
@@ -200,6 +216,7 @@ function Initialize-ResDBToolchain {
         DOTNET_CLI_HOME = Join-Path $toolchainRoot 'dotnet-home'
         DOTNET_NOLOGO = '1'
         DOTNET_SKIP_FIRST_TIME_EXPERIENCE = '1'
+        DOTNET_ADD_GLOBAL_TOOLS_TO_PATH = 'false'
         DOTNET_CLI_TELEMETRY_OPTOUT = '1'
         NUGET_PACKAGES = $packagesRoot
         NUGET_HTTP_CACHE_PATH = Join-Path $toolchainRoot 'http-cache'
@@ -249,48 +266,11 @@ function Invoke-ResDBDotNet {
         [Parameter(Mandatory = $true)] $ToolchainState
     )
 
-    $previousEnvironment = @{}
-    $pushedLocation = $false
-    try {
-        foreach ($name in $ToolchainState.Environment.Keys) {
-            $previousEnvironment[$name] = [System.Environment]::GetEnvironmentVariable(
-                $name,
-                [System.EnvironmentVariableTarget]::Process)
-            [System.Environment]::SetEnvironmentVariable(
-                $name,
-                [string]$ToolchainState.Environment[$name],
-                [System.EnvironmentVariableTarget]::Process)
-        }
-
-        Push-Location -LiteralPath $script:ResDBToolRoot
-        $pushedLocation = $true
-        $actualSdkVersion = (& dotnet --version)
-        if ($LASTEXITCODE -ne 0 -or
-            -not [string]::Equals(
-                $actualSdkVersion.Trim(),
-                $script:ResDBExpectedSdkVersion,
-                [System.StringComparison]::Ordinal)) {
-            throw "Unity ResDB requires .NET SDK $script:ResDBExpectedSdkVersion; selected '$actualSdkVersion'."
-        }
-
-        & dotnet @Arguments
-        $exitCode = $LASTEXITCODE
-    } finally {
-        if ($pushedLocation) {
-            Pop-Location
-        }
-
-        foreach ($name in $previousEnvironment.Keys) {
-            [System.Environment]::SetEnvironmentVariable(
-                $name,
-                $previousEnvironment[$name],
-                [System.EnvironmentVariableTarget]::Process)
-        }
-    }
-
-    if ($exitCode -ne 0) {
-        throw "dotnet failed with exit code $exitCode."
-    }
+    Invoke-ResDBIsolatedDotNet `
+        -Arguments $Arguments `
+        -EnvironmentVariables $ToolchainState.Environment `
+        -WorkingDirectory $script:ResDBToolRoot `
+        -ExpectedSdk $script:ResDBExpectedSdkVersion
 }
 
 function Assert-ResDBOfflineAssets {

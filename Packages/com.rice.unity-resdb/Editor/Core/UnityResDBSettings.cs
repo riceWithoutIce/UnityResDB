@@ -68,6 +68,7 @@ namespace RiceWithoutIce.UnityResDB.Editor
         private readonly HashSet<string> includedMainTypeSet;
         private readonly HashSet<string> includedTextExtensionSet;
         private readonly HashSet<string> referenceTargetMainTypeSet;
+        private readonly UnityResDBCoverageExclusionMatcher coverageExclusions;
 
         private UnityResDBSettings(
             string projectRoot,
@@ -101,13 +102,10 @@ namespace RiceWithoutIce.UnityResDB.Editor
             referenceTargetMainTypeSet = new HashSet<string>(
                 ReferenceTargetMainTypes,
                 StringComparer.Ordinal);
+            coverageExclusions = new UnityResDBCoverageExclusionMatcher(Excludes);
 
-            NormalizedProjectRoot = NormalizeProjectRoot(projectRoot);
-            InstanceId = UnityResDBJson.Sha256Hex(UnityResDBJson.Serialize(
-                UnityResDBJson.Object(
-                    UnityResDBJson.Member("algorithm", "unity_resdb_instance_v1"),
-                    UnityResDBJson.Member("project_id", ProjectId),
-                    UnityResDBJson.Member("unity_project_root", NormalizedProjectRoot))));
+            NormalizedProjectRoot = UnityResDBProjectBindingIdentity.NormalizeProjectRoot(projectRoot);
+            InstanceId = UnityResDBProjectBindingIdentity.ComputeInstanceId(projectRoot, ProjectId);
             SettingsHash = UnityResDBJson.Sha256Hex(UnityResDBJson.Serialize(CreateSettingsHashObject()));
         }
 
@@ -165,6 +163,38 @@ namespace RiceWithoutIce.UnityResDB.Editor
             }
 
             return Parse(fullProjectRoot, File.ReadAllBytes(settingsPath), validateRootFolders: true);
+        }
+
+        public static UnityResDBSettings LoadOrCreateForAdoption(string projectRoot)
+        {
+            var fullProjectRoot = ValidateProjectRoot(projectRoot);
+            var settingsPath = Path.GetFullPath(
+                Path.Combine(fullProjectRoot, "ProjectSettings", "UnityResDBSettings.json"));
+            UnityResDBAtomicFile.RequireNoReparsePointsBelow(
+                settingsPath,
+                fullProjectRoot,
+                "Unity ResDB settings file");
+            if (File.Exists(UnityResDBAtomicFile.GetFileSystemPath(settingsPath)))
+            {
+                return Load(fullProjectRoot);
+            }
+
+            var bytes = CreateDefaultAdoptionBytes(Guid.NewGuid().ToString("D"));
+            try
+            {
+                UnityResDBAtomicFile.WriteNew(fullProjectRoot, settingsPath, bytes);
+            }
+            catch (IOException) when (File.Exists(
+                UnityResDBAtomicFile.GetFileSystemPath(settingsPath)))
+            {
+                // A concurrent explicit adoption won the create-new boundary.
+            }
+            return Load(fullProjectRoot);
+        }
+
+        internal static byte[] CreateDefaultAdoptionBytes(string projectId)
+        {
+            return UnityResDBProjectBindingSettings.CreateDefaultAdoptionBytes(projectId);
         }
 
         internal static UnityResDBSettings LoadWithoutAssetDatabase(string projectRoot)
@@ -368,7 +398,7 @@ namespace RiceWithoutIce.UnityResDB.Editor
         public bool ContainsPath(string path)
         {
             path = Normalize(path);
-            return IsWithinAny(path, Roots) && !IsWithinAny(path, Excludes);
+            return IsWithinAny(path, Roots) && !coverageExclusions.IsExcluded(path);
         }
 
         internal bool MayAffectIndexPath(string path)
@@ -632,20 +662,19 @@ namespace RiceWithoutIce.UnityResDB.Editor
 
             foreach (var exclude in excludes)
             {
-                ValidateAssetPath(exclude, "exclude");
-                if (!roots.Any(root => IsStrictDescendant(exclude, root)))
-                {
-                    throw new InvalidDataException(
-                        "Coverage exclude must be strictly below a configured root: " + exclude);
-                }
+                UnityResDBCoverageExclusion.RequireRule(exclude, "coverage exclude");
             }
+            UnityResDBCoverageExclusion.RequireRulesWithinRoots(
+                excludes,
+                roots,
+                "settings.coverage.excludes");
 
             for (var left = 0; left < excludes.Length; left++)
             {
                 for (var right = left + 1; right < excludes.Length; right++)
                 {
-                    if (IsSameOrDescendant(excludes[left], excludes[right]) ||
-                        IsSameOrDescendant(excludes[right], excludes[left]))
+                    if (UnityResDBCoverageExclusion.ConcreteRulesOverlap(
+                            excludes[left], excludes[right]))
                     {
                         throw new InvalidDataException("Coverage excludes must not overlap or nest.");
                     }

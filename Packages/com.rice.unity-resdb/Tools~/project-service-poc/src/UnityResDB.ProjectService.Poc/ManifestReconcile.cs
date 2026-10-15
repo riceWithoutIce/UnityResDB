@@ -26,6 +26,81 @@ internal sealed record ManifestFileFingerprint(
     long LastWriteUtcTicks,
     string? StableFileIdentity);
 
+internal sealed record ManifestExternalObjectProjection(
+    string TargetGuid,
+    long? TargetFileId,
+    int? SerializedType,
+    string? FirstType,
+    string? FirstAssembly,
+    string? FirstName,
+    long SourceLine,
+    long SourceColumn);
+
+internal sealed record ManifestMetaProjection(
+    string Guid,
+    string Sha256,
+    long Length,
+    IReadOnlyList<ManifestExternalObjectProjection> ExternalObjects,
+    string? StrongIdentitySha256 = null)
+{
+    public const int MaximumExternalObjects = 1024;
+    public const int MaximumProjectionBytes = 1024 * 1024;
+    public const int MaximumFieldUtf8Bytes = 16 * 1024;
+
+    public ManifestMetaProjection Validate()
+    {
+        if (Guid.Length != 32 || Guid.Any(value => !char.IsAsciiHexDigitLower(value)) ||
+            Sha256.Length != 64 || Sha256.Any(value => !char.IsAsciiHexDigitLower(value)) ||
+            Length < 0 || Length > 4 * 1024 * 1024 ||
+            (StrongIdentitySha256 != null && (StrongIdentitySha256.Length != 64 ||
+                StrongIdentitySha256.Any(value => !char.IsAsciiHexDigitLower(value)))) ||
+            ExternalObjects == null)
+        {
+            throw new ProjectServiceContractException(
+                "meta_projection_invalid",
+                "Manifest .meta projection exceeds its bounded identity shape.");
+        }
+
+        if (ExternalObjects.Count > MaximumExternalObjects)
+        {
+            throw new ProjectServiceContractException(
+                "meta_projection_overflow",
+                "Manifest .meta external-object projection exceeded its bounded edge limit.");
+        }
+
+        // Six bytes per UTF-8 byte conservatively covers JSON escaping; fixed
+        // overhead includes field names, separators and numeric slots.
+        long bytes = 1024;
+        foreach (var edge in ExternalObjects)
+        {
+            ArgumentNullException.ThrowIfNull(edge);
+            if (edge.TargetGuid.Length != 32 ||
+                edge.TargetGuid.Any(value => !char.IsAsciiHexDigitLower(value)) ||
+                edge.SourceLine < 0 || edge.SourceColumn < 0)
+            {
+                throw new ProjectServiceContractException(
+                    "meta_projection_invalid",
+                    "Manifest .meta external-object projection contains an invalid edge.");
+            }
+
+            var fields = new[] { edge.FirstType, edge.FirstAssembly, edge.FirstName };
+            var fieldBytes = fields.Select(value => value == null ? 0 : Encoding.UTF8.GetByteCount(value)).ToArray();
+            if (fieldBytes.Any(value => value > MaximumFieldUtf8Bytes))
+                throw new ProjectServiceContractException("meta_projection_overflow",
+                    "A Manifest projection string exceeded its bounded UTF-8 field limit.");
+            bytes = checked(bytes + (Encoding.UTF8.GetByteCount(edge.TargetGuid) + fieldBytes.Sum()) * 6L + 512);
+            if (bytes > MaximumProjectionBytes)
+            {
+                throw new ProjectServiceContractException(
+                    "meta_projection_overflow",
+                    "Manifest .meta external-object projection exceeded its bounded byte limit.");
+            }
+        }
+
+        return this;
+    }
+}
+
 internal sealed record ManifestRootStamp(
     string LogicalRoot,
     ManifestRootKind Kind,
@@ -44,7 +119,9 @@ internal sealed record ManifestRecord(
     ManifestFileFingerprint? SourceFingerprint,
     ManifestFileFingerprint? MetaFingerprint,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    string? FailureCode = null);
+    string? FailureCode = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    ManifestMetaProjection? MetaProjection = null);
 
 internal sealed record ManifestIdentityRecord(string Guid, string LogicalPath);
 
@@ -190,6 +267,20 @@ internal static class ManifestInvariant
                     record.FailureCode == null,
                     "manifest_indexed_pair_incomplete",
                     "Indexed records require source/meta fingerprints and no failure code.");
+                if (record.MetaProjection != null)
+                {
+                    var metaFingerprint = record.MetaFingerprint ?? throw new ProjectServiceContractException(
+                        "manifest_indexed_pair_incomplete",
+                        "Indexed projection requires its accepted meta fingerprint.");
+                    record.MetaProjection.Validate();
+                    Require(string.Equals(record.MetaProjection.Guid, record.Guid,
+                            StringComparison.Ordinal),
+                        "manifest_projection_guid_mismatch",
+                        "Indexed projection GUID must match the record GUID.");
+                    Require(record.MetaProjection.Length == metaFingerprint.Length,
+                        "manifest_projection_length_mismatch",
+                        "Indexed projection length must match the meta fingerprint.");
+                }
                 break;
             case ManifestRecordState.MissingMeta:
                 Require(record.Guid == null &&
@@ -198,6 +289,9 @@ internal static class ManifestInvariant
                     record.FailureCode == null,
                     "manifest_missing_meta_shape_invalid",
                     "missing_meta requires source-only evidence and no GUID.");
+                Require(record.MetaProjection == null,
+                    "manifest_missing_meta_projection_invalid",
+                    "missing_meta records cannot carry a projection.");
                 break;
             case ManifestRecordState.OrphanMeta:
                 if (record.Guid != null)
@@ -374,8 +468,10 @@ internal static class ReconcileManifestStore
         string snapshotRoot,
         ManifestScopeDescriptor scope,
         IEnumerable<ManifestRecord> records,
-        ManifestStoreOptions options)
+        ManifestStoreOptions options,
+        ManifestPreparationMeasurement? preparation = null)
     {
+        using var preparationScope = preparation?.Begin();
         ArgumentException.ThrowIfNullOrWhiteSpace(snapshotRoot);
         ArgumentNullException.ThrowIfNull(projectPaths);
         ArgumentNullException.ThrowIfNull(records);
@@ -393,7 +489,7 @@ internal static class ReconcileManifestStore
         Directory.CreateDirectory(snapshotRoot);
         var recordsPath = Path.Combine(snapshotRoot, "records-by-path.jsonl");
         var pathMetrics = BoundedExternalJsonlSorter.Sort(
-            records,
+            preparation?.Observe(records) ?? records,
             recordsPath,
             Path.Combine(snapshotRoot, "path-sort"),
             options.Sort,
@@ -432,7 +528,10 @@ internal static class ReconcileManifestStore
                 pathMetrics.MergePasses + identityMetrics.MergePasses));
         var descriptorPath = Path.Combine(snapshotRoot, "manifest.json");
         WriteDescriptor(descriptorPath, descriptor);
-        return Open(projectPaths, descriptorPath, options);
+        preparation?.BeginReadback();
+        var snapshot = Open(projectPaths, descriptorPath, options);
+        preparation?.Complete();
+        return snapshot;
     }
 
     public static ReconcileManifestSnapshot Open(

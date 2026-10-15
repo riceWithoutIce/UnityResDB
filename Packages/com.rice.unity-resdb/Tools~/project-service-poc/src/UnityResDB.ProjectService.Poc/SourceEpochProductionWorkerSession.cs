@@ -44,6 +44,12 @@ internal sealed class SourceEpochProductionWorkerSessionFactory :
     ISourceEpochWorkerSessionFactory
 {
     private readonly ISourceEpochProductionObserver observer;
+    private readonly Action<ProductionManifestReadObservation>? manifestReadObserver;
+    private readonly bool diagnosticsCollectionEnabled;
+    private readonly IWorkerMemoryProbe? memoryProbe;
+    private readonly IIndexJobMonotonicClock? memoryClock;
+    private readonly IIndexWorkerHeartbeatTimerFactory? memoryTimerFactory;
+    private readonly Action<string>? resourceCancellationObserver;
     private readonly object sync = new();
     private GlobalCapacityGovernor? capacityGovernor;
     private int createCount;
@@ -51,10 +57,22 @@ internal sealed class SourceEpochProductionWorkerSessionFactory :
 
     public SourceEpochProductionWorkerSessionFactory(
         ISourceEpochProductionObserver? observer = null,
-        GlobalCapacityGovernor? capacityGovernor = null)
+        GlobalCapacityGovernor? capacityGovernor = null,
+        Action<ProductionManifestReadObservation>? manifestReadObserver = null,
+        bool diagnosticsCollectionEnabled = true,
+        IWorkerMemoryProbe? memoryProbe = null,
+        IIndexJobMonotonicClock? memoryClock = null,
+        IIndexWorkerHeartbeatTimerFactory? memoryTimerFactory = null,
+        Action<string>? resourceCancellationObserver = null)
     {
         this.observer = observer ?? NullSourceEpochProductionObserver.Instance;
         this.capacityGovernor = capacityGovernor;
+        this.manifestReadObserver = manifestReadObserver;
+        this.diagnosticsCollectionEnabled = diagnosticsCollectionEnabled;
+        this.memoryProbe = memoryProbe;
+        this.memoryClock = memoryClock;
+        this.memoryTimerFactory = memoryTimerFactory;
+        this.resourceCancellationObserver = resourceCancellationObserver;
     }
 
     public int CreateCount
@@ -136,19 +154,23 @@ internal sealed class SourceEpochProductionWorkerSessionFactory :
                 handoff,
                 observer,
                 governor,
-                cancellationToken);
+                cancellationToken,
+                manifestReadObserver,
+                diagnosticsCollectionEnabled, memoryProbe, memoryClock, memoryTimerFactory, resourceCancellationObserver);
             lastSession = session;
             return ValueTask.FromResult<ISourceEpochWorkerSession>(session);
         }
     }
 }
 
-internal sealed class SourceEpochProductionWorkerSession : ISourceEpochWorkerSession
+internal sealed class SourceEpochProductionWorkerSession :
+    ISourceEpochWorkerSession, ISourceEpochV2Session
 {
     private readonly ProjectServicePaths paths;
     private readonly SourceEpochWorkerPaths workerPaths;
     private readonly SourceEpochWorkerFastHandoff handoff;
     private readonly ISourceEpochProductionObserver observer;
+    private readonly Action<ProductionManifestReadObservation> manifestReadObserver;
     private readonly GlobalCapacityGovernor capacityGovernor;
     private readonly IReadOnlyList<ProductionSourceRoot> sourceRoots;
     private readonly ProductionExcludeMatcher excludes;
@@ -162,7 +184,7 @@ internal sealed class SourceEpochProductionWorkerSession : ISourceEpochWorkerSes
     private readonly StableReader.MetaYamlAdapter metaAdapter = new();
     private readonly StableReader.MetaFirstCoordinator stableCoordinator;
     private readonly StableReader.IdentityOnlyAssetReader identityOnlyReader;
-    private readonly IndexWorkerRuntimeMetrics metrics = new();
+    private readonly IndexWorkerRuntimeMetrics metrics;
     private readonly SemaphoreSlim v4SessionGate = new(1, 1);
     private readonly IndexWorkerResourceGuard guard;
     private readonly IndexWorkerDocumentRangeV4Executor v4Executor;
@@ -171,9 +193,14 @@ internal sealed class SourceEpochProductionWorkerSession : ISourceEpochWorkerSes
     // Keep only the compact route facts needed by watcher reconciliation. The
     // complete ManifestRecord payload remains in the bounded on-disk snapshot.
     private readonly Dictionary<string, CurrentRoute> currentRoutes;
+    private readonly SortedSet<string> conflictedMetaPaths;
+    private int conflictedMetaCount;
+    private int metaProjectionOverflowCount;
+    private readonly SortedSet<string> metaProjectionOverflowPaths;
     private long indexedRecordCount;
     private Aggregator.SingleWriterFactAggregator? aggregator;
     private ReconcileManifestSnapshot? manifest;
+    private SourceEpochInventoryCapture? initialInventoryV2;
     private IndexWorkerSourceResolver? resolver;
     private IndexWorkerRequest? routeRequest;
     private Aggregator.AggregatorRunResult? candidate;
@@ -182,6 +209,8 @@ internal sealed class SourceEpochProductionWorkerSession : ISourceEpochWorkerSes
     private bool writerDisposeCompleted;
     private bool guardDisposeCompleted;
     private bool v4SessionGateDisposeCompleted;
+    private long manifestSourceBytesRead;
+    private long manifestMetaBytesRead;
 
     public SourceEpochProductionWorkerSession(
         ProjectServicePaths paths,
@@ -189,7 +218,13 @@ internal sealed class SourceEpochProductionWorkerSession : ISourceEpochWorkerSes
         SourceEpochWorkerFastHandoff handoff,
         ISourceEpochProductionObserver observer,
         GlobalCapacityGovernor capacityGovernor,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Action<ProductionManifestReadObservation>? manifestReadObserver = null,
+        bool diagnosticsCollectionEnabled = true,
+        IWorkerMemoryProbe? memoryProbe = null,
+        IIndexJobMonotonicClock? memoryClock = null,
+        IIndexWorkerHeartbeatTimerFactory? memoryTimerFactory = null,
+        Action<string>? resourceCancellationObserver = null)
     {
         this.paths = paths ?? throw new ArgumentNullException(nameof(paths));
         this.workerPaths = workerPaths ?? throw new ArgumentNullException(nameof(workerPaths));
@@ -197,6 +232,7 @@ internal sealed class SourceEpochProductionWorkerSession : ISourceEpochWorkerSes
         this.observer = observer ?? throw new ArgumentNullException(nameof(observer));
         this.capacityGovernor = capacityGovernor ??
             throw new ArgumentNullException(nameof(capacityGovernor));
+        metrics = new IndexWorkerRuntimeMetrics(diagnosticsCollectionEnabled);
         sourceRoots = handoff.SourceRoots.Select(value => new ProductionSourceRoot(
             new ManifestRootStamp(value.LogicalRoot, value.Kind, value.ResolutionToken),
             value)).ToArray();
@@ -215,7 +251,7 @@ internal sealed class SourceEpochProductionWorkerSession : ISourceEpochWorkerSes
         inventory = new SourceEpochProductionInventory(
             sourceRoots,
             excludes,
-            observer);
+            observer, () => guard!.Checkpoint("inventory"));
         routes = new SourceEpochProductionRoutes(this);
         aggregatorLimits = new Aggregator.AggregatorLimits(
             handoff.ExecutionProfile.Limits.AggregatorChannelCapacity,
@@ -237,7 +273,9 @@ internal sealed class SourceEpochProductionWorkerSession : ISourceEpochWorkerSes
         guard = new IndexWorkerResourceGuard(
             handoff.ExecutionProfile.Limits,
             workerPaths.CandidateDatabasePath,
-            cancellationToken);
+            cancellationToken, memoryBudget: handoff.MemoryBudget,
+            memoryProbe: memoryProbe, memoryClock: memoryClock, timerFactory: memoryTimerFactory,
+            cancellationObserver: resourceCancellationObserver);
         v4Executor = new IndexWorkerDocumentRangeV4Executor(v4SessionGate);
         var pinnedSettings = IndexWorkerV4PinnedSettings.FromHandoff(handoff.AttemptSettings);
         v4Receipts = new IndexWorkerV4ReceiptStore(
@@ -249,6 +287,20 @@ internal sealed class SourceEpochProductionWorkerSession : ISourceEpochWorkerSes
                 handoff.JobId + ".v4-attempts"));
         v4EngineBinaryHash = IndexWorkerProcess.ComputeV4EngineBinaryHash();
         currentRoutes = new Dictionary<string, CurrentRoute>(PathComparer(handoff));
+        conflictedMetaPaths = new SortedSet<string>(PathComparer(handoff));
+        metaProjectionOverflowPaths = new SortedSet<string>(PathComparer(handoff));
+        this.manifestReadObserver = observation =>
+        {
+            if (observation.ContentKind == "source")
+            {
+                manifestSourceBytesRead = checked(manifestSourceBytesRead + observation.BytesRead);
+            }
+            else if (observation.ContentKind == "meta")
+            {
+                manifestMetaBytesRead = checked(manifestMetaBytesRead + observation.BytesRead);
+            }
+            manifestReadObserver?.Invoke(observation);
+        };
     }
 
     ISourceEpochBindingProbe ISourceEpochWorkerSession.BindingProbe => binding;
@@ -269,6 +321,10 @@ internal sealed class SourceEpochProductionWorkerSession : ISourceEpochWorkerSes
     internal IndexWorkerV4AttemptSummary V4Summary => v4Receipts.Snapshot();
 
     internal IndexWorkerRuntimeMetricsSnapshot Metrics => metrics.Capture();
+    internal WorkerMemorySummary? MemorySummary => guard.MemorySummary;
+    internal IndexWorkerContractException? MemoryFailure =>
+        guard.TryGetFailure(out var failure) ? failure : null;
+    internal void SampleMemoryCheckpoint() => guard.SampleMemoryCheckpoint();
 
     internal GlobalCapacityTelemetrySnapshot CapacityTelemetry =>
         capacityGovernor.CaptureTelemetry();
@@ -287,18 +343,57 @@ internal sealed class SourceEpochProductionWorkerSession : ISourceEpochWorkerSes
 
     internal bool WatcherStarted => watcher.IsStarted;
 
+
     internal int CurrentRouteCount => currentRoutes.Count;
 
     internal long IndexedRecordCount => indexedRecordCount;
+
+    internal long ManifestSourceBytesRead => manifestSourceBytesRead;
+
+    internal long ManifestMetaBytesRead => manifestMetaBytesRead;
+
+    internal MetaCoverageDiagnostics MetaCoverage => CreateMetaCoverageDiagnostics();
+
+    private FullRebuildFailureDetail? routeFailure;
+    internal FullRebuildFailureDetail? RouteFailure => routeFailure;
+
+    public ValueTask BuildInitialCandidateAsync(
+        SourceEpochInventoryCapture inventoryCapture,
+        SourceEpochFrozenBinding frozenBinding,
+        CancellationToken cancellationToken)
+    {
+        if (handoff.CoveragePolicyIdentity !=
+                SourceEpochWorkerFastHandoff.MetaCoveragePolicyIdentity ||
+            initialInventoryV2 != null || inventoryCapture == null ||
+            frozenBinding.Identity != handoff.BindingIdentity)
+        {
+            throw new ProjectServiceContractException("source_epoch_initial_inventory_invalid",
+                "The v2 candidate requires one matching initial Inventory.");
+        }
+        initialInventoryV2 = inventoryCapture;
+        return BuildInitialCandidateAsync(cancellationToken);
+    }
 
     public async ValueTask<Aggregator.AggregatorRunResult> CompleteCandidateAsync(
         SourceEpochConvergenceProof proof,
         CancellationToken cancellationToken)
     {
+        guard.Checkpoint("before_publication");
         cancellationToken.ThrowIfCancellationRequested();
-        SourceEpochKernel.ValidateProofForIntegration(
-            handoff.ValidateBindingOnly(),
-            proof);
+        metrics.MeasureCorrectness(() =>
+        {
+            if (handoff.CoveragePolicyIdentity ==
+                SourceEpochWorkerFastHandoff.MetaCoveragePolicyIdentity)
+            {
+                SourceEpochKernel.ValidateInitialInventoryProofForIntegration(
+                    handoff.ValidateBindingOnly(), proof);
+            }
+            else
+            {
+                SourceEpochKernel.ValidateProofForIntegration(
+                    handoff.ValidateBindingOnly(), proof);
+            }
+        });
         var writer = RequireAggregator();
         var identityCount = indexedRecordCount;
         await writer.PublishAsync(
@@ -306,9 +401,20 @@ internal sealed class SourceEpochProductionWorkerSession : ISourceEpochWorkerSes
                 identityCount,
                 TargetCatalogBatchCount: 0,
                 TargetCatalogEntryCount: 0,
-                SerializedTargetCatalogBytes: 0),
+                SerializedTargetCatalogBytes: 0)
+            {
+                MetaCoverage = handoff.CoveragePolicyIdentity ==
+                    SourceEpochWorkerFastHandoff.MetaCoveragePolicyIdentity
+                        ? new Aggregator.MetaCoverageEvidence(0, Array.Empty<string>(), false)
+                        {
+                            UseStoredExclusionState = true
+                        }
+                        : null
+            },
             cancellationToken).ConfigureAwait(false);
         candidate = await writer.CompleteAsync().ConfigureAwait(false);
+        guard.Checkpoint("before_publication");
+        metrics.CompleteCandidateBuild();
         observer.Observe(new SourceEpochProductionObservation(
             SourceEpochProductionPhases.AggregatorCompleted));
         CandidateState = SourceEpochWorkerCandidateState.Completed;
@@ -400,21 +506,59 @@ internal sealed class SourceEpochProductionWorkerSession : ISourceEpochWorkerSes
         }
     }
 
+    private Aggregator.AggregatorStoragePolicy FreshCandidateStoragePolicy()
+    {
+        if (handoff.CoveragePolicyIdentity is not
+            (SourceEpochWorkerFastHandoff.MetaCoveragePolicyIdentity or
+             SourceEpochWorkerFastHandoff.ScopedCoveragePolicyIdentity))
+            return Aggregator.AggregatorStoragePolicy.DurableDefault;
+#if RESDB_PROVIDER_VALIDATION_HARNESS
+        if (Aggregator.CandidateWriteCostHarnessControl.StorageOverride.Value is { } selected)
+            return selected;
+#endif
+        return Aggregator.AggregatorStoragePolicy.FreshFullCandidateFast;
+    }
+
     private async ValueTask BuildInitialCandidateAsync(
         CancellationToken cancellationToken)
     {
+        guard.Checkpoint("before_source_read");
+        cancellationToken = guard.CancellationToken;
+        metrics.BeginCandidateBuild();
         if (aggregator != null)
         {
             throw new InvalidOperationException(
                 "The production Fast candidate was initialized more than once.");
         }
+        if (handoff.CoveragePolicyIdentity ==
+                SourceEpochWorkerFastHandoff.MetaCoveragePolicyIdentity &&
+            initialInventoryV2 == null)
+        {
+            throw new ProjectServiceContractException("source_epoch_initial_inventory_missing",
+                "The v2 candidate has no captured initial Inventory.");
+        }
 
+        if (handoff.CoveragePolicyIdentity == SourceEpochWorkerFastHandoff.MetaCoveragePolicyIdentity)
+            InitializeAggregator();
         observer.Observe(new SourceEpochProductionObservation(
             SourceEpochProductionPhases.ManifestScan));
-        var records = ProductionManifestScanner.Enumerate(
-            sourceRoots,
-            excludes,
-            cancellationToken);
+        var records = initialInventoryV2 == null
+            ? ProductionManifestScanner.Enumerate(
+                sourceRoots,
+                excludes,
+                cancellationToken,
+                readObserver: manifestReadObserver,
+                excludeMissingAndConflictedMeta: handoff.CoveragePolicyIdentity ==
+                    SourceEpochWorkerFastHandoff.MetaCoveragePolicyIdentity,
+                policyExclusionObserver: ObservePolicyExclusion)
+            : ProductionManifestScanner.EnumerateFromInventory(
+                initialInventoryV2.Entries,
+                sourceRoots,
+                excludes,
+                cancellationToken,
+                manifestReadObserver,
+                ObserveConflictedMeta,
+                ObservePolicyExclusion);
         manifest = ReconcileManifestStore.Publish(
             paths,
             workerPaths.ManifestRoot,
@@ -422,25 +566,17 @@ internal sealed class SourceEpochProductionWorkerSession : ISourceEpochWorkerSes
                 handoff.ScopeSha256,
                 sourceRoots.Select(value => value.Scope).ToArray()),
             records,
-            IndexWorkerProcess.ManifestOptions);
+            IndexWorkerProcess.ManifestOptions,
+            metrics.ManifestPreparation);
         observer.Observe(new SourceEpochProductionObservation(
             SourceEpochProductionPhases.ManifestReady,
             TotalRecords: manifest.Descriptor.RecordCount));
         resolver = new IndexWorkerSourceResolver(paths, manifest, handoff.SourceRoots);
         routeRequest = CreateRouteRequest(manifest);
-        routeRequest.Validate(paths);
+        // This in-process route view is not another launch request or budget producer.
+        routeRequest.Validate(paths, routeOnly: true);
         v4Receipts.PrepareForRun();
-        aggregator = new Aggregator.SingleWriterFactAggregator(
-            workerPaths.CandidateDatabasePath,
-            aggregatorLimits,
-            cancellationToken: guard.CancellationToken,
-            coverageSchema: handoff.CoveragePolicyIdentity ==
-                SourceEpochWorkerFastHandoff.ScopedCoveragePolicyIdentity
-                    ? Aggregator.AggregatorDatabase.ScopedCoverageSchema
-                    : Aggregator.AggregatorDatabase.CoverageSchema);
-        metrics.AttachAggregator(aggregator);
-        observer.Observe(new SourceEpochProductionObservation(
-            SourceEpochProductionPhases.AggregatorStarted));
+        if (aggregator == null) InitializeAggregator();
         // ReconcileManifestStore has already validated and canonically sorted
         // the snapshot. Stream that bounded representation instead of retaining
         // the full scan result in memory during candidate construction.
@@ -469,6 +605,26 @@ internal sealed class SourceEpochProductionWorkerSession : ISourceEpochWorkerSes
         }
     }
 
+    private void InitializeAggregator()
+    {
+        aggregator = new Aggregator.SingleWriterFactAggregator(
+            workerPaths.CandidateDatabasePath,
+            aggregatorLimits,
+            cancellationToken: guard.CancellationToken,
+            coverageSchema: handoff.CoveragePolicyIdentity switch
+            {
+                SourceEpochWorkerFastHandoff.MetaCoveragePolicyIdentity =>
+                    Aggregator.AggregatorDatabase.MetaCoverageSchema,
+                SourceEpochWorkerFastHandoff.ScopedCoveragePolicyIdentity =>
+                    Aggregator.AggregatorDatabase.ScopedCoverageSchema,
+                _ => Aggregator.AggregatorDatabase.CoverageSchema
+            },
+            storagePolicy: FreshCandidateStoragePolicy());
+        metrics.AttachAggregator(aggregator);
+        observer.Observe(new SourceEpochProductionObservation(
+            SourceEpochProductionPhases.AggregatorStarted));
+    }
+
     private SourceEpochRouteSelection ResolveOwner(
         string logicalPath,
         string? knownClassificationKey)
@@ -490,7 +646,12 @@ internal sealed class SourceEpochProductionWorkerSession : ISourceEpochWorkerSes
             sourceRoots,
             excludes,
             logicalPath,
-            guard.CancellationToken);
+            guard.CancellationToken,
+            readObserver: manifestReadObserver,
+            excludeMissingAndConflictedMeta: handoff.CoveragePolicyIdentity ==
+                SourceEpochWorkerFastHandoff.MetaCoveragePolicyIdentity,
+            conflictedMetaObserver: ObserveConflictedMeta,
+            policyExclusionObserver: ObservePolicyExclusion);
         var classification = record?.ResourceClass ?? knownClassificationKey ??
             throw new ProjectServiceContractException(
                 "source_epoch_route_unowned",
@@ -506,11 +667,19 @@ internal sealed class SourceEpochProductionWorkerSession : ISourceEpochWorkerSes
         SourceEpochRouteDispatch dispatch,
         CancellationToken cancellationToken)
     {
+        if (handoff.CoveragePolicyIdentity == SourceEpochWorkerFastHandoff.MetaCoveragePolicyIdentity)
+            await RequireAggregator().PublishAsync(new Aggregator.MetaPolicyExclusionChanged(
+                dispatch.LogicalPath, null), cancellationToken).ConfigureAwait(false);
         var record = ProductionManifestScanner.ObservePath(
             sourceRoots,
             excludes,
             dispatch.LogicalPath,
-            cancellationToken);
+            cancellationToken,
+            readObserver: manifestReadObserver,
+            excludeMissingAndConflictedMeta: handoff.CoveragePolicyIdentity ==
+                SourceEpochWorkerFastHandoff.MetaCoveragePolicyIdentity,
+            conflictedMetaObserver: ObserveConflictedMeta,
+            policyExclusionObserver: ObservePolicyExclusion);
         if (record != null)
         {
             RequireCompleteSourcePair(record);
@@ -566,10 +735,13 @@ internal sealed class SourceEpochProductionWorkerSession : ISourceEpochWorkerSes
         CancellationToken cancellationToken)
     {
         var ownerHint = PredictOwner(record, record.ResourceClass);
+        try
+        {
         observer.Observe(new SourceEpochProductionObservation(
             SourceEpochProductionPhases.RouteStarting,
             record.LogicalPath,
             ownerHint));
+        guard.Checkpoint("route_start");
         var acquisition = await capacityGovernor.AcquireAsync(
             GlobalCapacityRequest.ForRouteOwner(ownerHint),
             cancellationToken).ConfigureAwait(false);
@@ -616,6 +788,27 @@ internal sealed class SourceEpochProductionWorkerSession : ISourceEpochWorkerSes
             record.LogicalPath,
             route.Owner));
         return route;
+        }
+        catch (Exception exception)
+        {
+            if (exception is OperationCanceledException && guard.TryGetFailure(out var resourceFailure))
+            {
+                FullRebuildFailureDiagnostics.Attach(resourceFailure,
+                    FastFullRebuildStageNames.ParsingProvider, ownerHint, record.LogicalPath);
+                Interlocked.CompareExchange(ref routeFailure,
+                    FullRebuildFailureDiagnostics.Capture(resourceFailure, resourceFailure.Code,
+                        FastFullRebuildStageNames.ParsingProvider), null);
+                throw resourceFailure;
+            }
+            // If the concrete parser attached a more specific owner, preserve it.
+            FullRebuildFailureDiagnostics.Attach(exception,
+                FastFullRebuildStageNames.ParsingProvider, ownerHint, record.LogicalPath);
+            Interlocked.CompareExchange(ref routeFailure,
+                FullRebuildFailureDiagnostics.Capture(exception,
+                    FullRebuildFailureDiagnostics.CodeFor(exception),
+                    FastFullRebuildStageNames.ParsingProvider), null);
+            throw;
+        }
     }
 
     private string PredictOwner(ManifestRecord? record, string classification)
@@ -698,6 +891,43 @@ internal sealed class SourceEpochProductionWorkerSession : ISourceEpochWorkerSes
             : StringComparer.OrdinalIgnoreCase;
     }
 
+    private void ObserveConflictedMeta(string logicalPath) =>
+        ObservePolicyExclusion(SourceEpochWorkerFastHandoff.ConflictedMetaReason, logicalPath);
+
+    private void ObservePolicyExclusion(string reason, string logicalPath)
+    {
+        var normalized = ManifestInvariant.NormalizeResourcePath(logicalPath);
+        var sample = reason switch
+        {
+            SourceEpochWorkerFastHandoff.ConflictedMetaReason => conflictedMetaPaths,
+            "meta_projection_overflow" => metaProjectionOverflowPaths,
+            _ => throw new ProjectServiceContractException("meta_coverage_reason_invalid",
+                "An unknown Manifest policy exclusion was reported.")
+        };
+        if (reason == SourceEpochWorkerFastHandoff.ConflictedMetaReason) conflictedMetaCount++;
+        else metaProjectionOverflowCount++;
+        sample.Add(normalized);
+        if (sample.Count > MetaCoverageDiagnostics.MaximumPaths) sample.Remove(sample.Max!);
+        RequireAggregator().PublishAsync(new Aggregator.MetaPolicyExclusionChanged(normalized, reason),
+            guard.CancellationToken).AsTask().GetAwaiter().GetResult();
+    }
+
+    private MetaCoverageDiagnostics CreateMetaCoverageDiagnostics()
+    {
+        if (handoff.CoveragePolicyIdentity != SourceEpochWorkerFastHandoff.MetaCoveragePolicyIdentity)
+            return MetaCoverageDiagnostics.None;
+        var database = candidate?.Database;
+        return database != null
+            ? new MetaCoverageDiagnostics(database.ConflictedMetaSkippedCount,
+                database.ConflictedMetaPaths, database.ConflictedMetaPathsTruncated,
+                database.MetaProjectionOverflowSkippedCount, database.MetaProjectionOverflowPaths,
+                database.MetaProjectionOverflowPathsTruncated).Validate()
+            : new MetaCoverageDiagnostics(conflictedMetaCount, conflictedMetaPaths.ToArray(),
+                conflictedMetaCount > conflictedMetaPaths.Count,
+                metaProjectionOverflowCount, metaProjectionOverflowPaths.ToArray(),
+                metaProjectionOverflowCount > metaProjectionOverflowPaths.Count).Validate();
+    }
+
     private readonly record struct CurrentRoute(string ResourceClass, string Owner);
 
     private sealed class SourceEpochProductionRoutes : ISourceEpochRouteExecutor
@@ -758,15 +988,17 @@ internal sealed class SourceEpochProductionInventory : ISourceEpochInventory
     private readonly IReadOnlyList<ProductionSourceRoot> roots;
     private readonly ProductionExcludeMatcher excludes;
     private readonly ISourceEpochProductionObserver observer;
+    private readonly Action? checkpoint;
 
     public SourceEpochProductionInventory(
         IReadOnlyList<ProductionSourceRoot> roots,
         ProductionExcludeMatcher excludes,
-        ISourceEpochProductionObserver observer)
+        ISourceEpochProductionObserver observer, Action? checkpoint = null)
     {
         this.roots = roots;
         this.excludes = excludes;
         this.observer = observer;
+        this.checkpoint = checkpoint;
     }
 
     public ValueTask<SourceEpochInventoryCapture> CaptureAsync(
@@ -774,6 +1006,7 @@ internal sealed class SourceEpochProductionInventory : ISourceEpochInventory
         CancellationToken cancellationToken)
     {
         _ = binding;
+        checkpoint?.Invoke();
         observer.Observe(new SourceEpochProductionObservation(
             SourceEpochProductionPhases.InventoryCapture));
         var entries = new List<SourceEpochInventoryEntry>();
@@ -784,6 +1017,7 @@ internal sealed class SourceEpochProductionInventory : ISourceEpochInventory
                          StringComparer.Ordinal))
             {
                 cancellationToken.ThrowIfCancellationRequested();
+                checkpoint?.Invoke();
                 var sourcePresent = File.Exists(resource.PhysicalPath);
                 var metaPath = resource.PhysicalPath + ".meta";
                 var metaPresent = File.Exists(metaPath);
@@ -835,7 +1069,16 @@ internal sealed class SourceEpochProductionInventory : ISourceEpochInventory
 
                 if ((attributes & FileAttributes.Directory) != 0)
                 {
-                    pending.Push(path);
+                    var relativePath = Path.GetRelativePath(
+                            root.Binding.PhysicalRoot,
+                            path)
+                        .Replace('\\', '/');
+                    var logicalPath = ManifestInvariant.NormalizeResourcePath(
+                        root.Scope.LogicalRoot + "/" + relativePath);
+                    if (!excludes.IsExcluded(logicalPath))
+                    {
+                        pending.Push(path);
+                    }
                     continue;
                 }
 

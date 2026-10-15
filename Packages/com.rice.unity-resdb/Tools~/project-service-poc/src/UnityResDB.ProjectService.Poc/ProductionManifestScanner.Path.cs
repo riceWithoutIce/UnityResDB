@@ -4,12 +4,75 @@ namespace Rice.UnityResDB.ProjectService;
 
 internal static partial class ProductionManifestScanner
 {
+    public static IEnumerable<ManifestRecord> EnumerateFromInventory(
+        IReadOnlyList<SourceEpochInventoryEntry> entries,
+        IReadOnlyList<ProductionSourceRoot> roots,
+        ProductionExcludeMatcher excludes,
+        CancellationToken cancellationToken,
+        Action<ProductionManifestReadObservation>? readObserver = null,
+        Action<string>? conflictedMetaObserver = null,
+        Action<string, string>? policyExclusionObserver = null)
+    {
+        foreach (var entry in entries.OrderBy(value => value.LogicalPath, StringComparer.Ordinal))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            ValidateInventoryIdentity(entry, roots);
+            var record = ObservePath(roots, excludes, entry.LogicalPath, cancellationToken,
+                readObserver, excludeMissingAndConflictedMeta: true,
+                conflictedMetaObserver: conflictedMetaObserver,
+                policyExclusionObserver: policyExclusionObserver);
+            ValidateInventoryIdentity(entry, roots);
+            if (record != null)
+            {
+                yield return record;
+            }
+        }
+    }
+
+    private static void ValidateInventoryIdentity(
+        SourceEpochInventoryEntry entry,
+        IReadOnlyList<ProductionSourceRoot> roots)
+    {
+        var root = roots.SingleOrDefault(value =>
+            ManifestInvariant.IsUnder(entry.LogicalPath, value.Scope.LogicalRoot)) ??
+            throw new ProjectServiceContractException("source_epoch_path_unowned",
+                "An Inventory path has no frozen source root.");
+        var relative = entry.LogicalPath[(root.Scope.LogicalRoot.Length + 1)..]
+            .Replace('/', Path.DirectorySeparatorChar);
+        var physicalRoot = Path.GetFullPath(root.Binding.PhysicalRoot).TrimEnd('\\', '/');
+        var sourcePath = Path.GetFullPath(Path.Combine(physicalRoot, relative));
+        if (!sourcePath.StartsWith(physicalRoot + Path.DirectorySeparatorChar,
+                StringComparison.OrdinalIgnoreCase))
+        {
+            throw new ProjectServiceContractException("source_epoch_path_escape",
+                "An Inventory path escaped its source root.");
+        }
+        var metaPath = sourcePath + ".meta";
+        RequireObservedPathNoReparse(physicalRoot, sourcePath);
+        RequireObservedPathNoReparse(physicalRoot, metaPath);
+        if (File.Exists(sourcePath) != entry.SourcePresent ||
+            File.Exists(metaPath) != entry.MetaPresent ||
+            entry.SourcePresent && (entry.SourceIdentity == null ||
+                !entry.SourceIdentity.EquivalentTo(
+                    StableReader.WindowsFileIdentity.CapturePath(sourcePath))) ||
+            entry.MetaPresent && (entry.MetaIdentity == null ||
+                !entry.MetaIdentity.EquivalentTo(
+                    StableReader.WindowsFileIdentity.CapturePath(metaPath))))
+        {
+            throw new ProjectServiceContractException("source_epoch_identity_drift",
+                "A source or meta identity changed after the initial Inventory.");
+        }
+    }
+
     public static ManifestRecord? ObservePath(
         IReadOnlyList<ProductionSourceRoot> roots,
         ProductionExcludeMatcher excludes,
         string logicalPath,
         CancellationToken cancellationToken,
-        Action<ProductionManifestReadObservation>? readObserver = null)
+        Action<ProductionManifestReadObservation>? readObserver = null,
+        bool excludeMissingAndConflictedMeta = false,
+        Action<string>? conflictedMetaObserver = null,
+        Action<string, string>? policyExclusionObserver = null)
     {
         ArgumentNullException.ThrowIfNull(roots);
         ArgumentNullException.ThrowIfNull(excludes);
@@ -68,25 +131,40 @@ internal static partial class ProductionManifestScanner
                 MetaFingerprint: Fingerprint(metaPath));
         }
 
-        var source = ObserveSource(sourcePath, cancellationToken, readObserver);
         if (!metaExists)
         {
+            if (excludeMissingAndConflictedMeta)
+            {
+                return null;
+            }
+            var missingMetaSource = ObserveSource(sourcePath, cancellationToken, readObserver);
             return new ManifestRecord(
                 normalized,
                 root.Scope.LogicalRoot,
                 Guid: null,
-                source.ResourceClass,
+                missingMetaSource.ResourceClass,
                 ManifestRecordState.MissingMeta,
-                source.Fingerprint,
+                missingMetaSource.Fingerprint,
                 MetaFingerprint: null);
         }
 
-        var meta = ReadMeta(metaPath, cancellationToken, readObserver);
+        var meta = ReadMeta(metaPath, cancellationToken, readObserver, excludeMissingAndConflictedMeta);
         if (!meta.Success)
         {
+            if (excludeMissingAndConflictedMeta && meta.RecognizedConflict)
+            {
+                conflictedMetaObserver?.Invoke(normalized);
+                return null;
+            }
+            if (excludeMissingAndConflictedMeta && meta.ProjectionOverflow)
+            {
+                policyExclusionObserver?.Invoke("meta_projection_overflow", normalized);
+                return null;
+            }
             throw MetaFailure(meta);
         }
 
+        var source = ObserveSource(sourcePath, cancellationToken, readObserver);
         return new ManifestRecord(
             normalized,
             root.Scope.LogicalRoot,
@@ -94,7 +172,8 @@ internal static partial class ProductionManifestScanner
             source.ResourceClass,
             ManifestRecordState.Indexed,
             source.Fingerprint,
-            Fingerprint(metaPath));
+            Fingerprint(metaPath),
+            MetaProjection: meta.Projection);
     }
 
     private static void RequireObservedPathNoReparse(string root, string path)

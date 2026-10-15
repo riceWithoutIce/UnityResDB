@@ -123,7 +123,9 @@ internal sealed record FastFullRebuildRunResult(
     IndexWorkerRuntimeMetricsSnapshot? WorkerMetrics,
     GlobalCapacityTelemetrySnapshot? Capacity,
     FastFullRebuildSessionEvidence Session,
-    FastFullRebuildTimingSnapshot Timing);
+    FastFullRebuildTimingSnapshot Timing,
+    FullRebuildFailureAttribution? FailureAttribution = null,
+    WorkerMemorySummary? MemorySummary = null);
 
 /// <summary>
 /// Internal, single-run composition root for the production-shaped Fast Worker.
@@ -139,6 +141,11 @@ internal sealed class FastFullRebuildCoordinator
     private readonly ISourceEpochWorkerCandidateStorage candidateStorage;
     private readonly GlobalCapacityGovernor? capacityGovernor;
     private readonly FastFullRebuildTimingRecorder timing;
+    private readonly bool diagnosticsCollectionEnabled;
+    private readonly IWorkerMemoryProbe? memoryProbe;
+    private readonly IIndexJobMonotonicClock? memoryClock;
+    private readonly IIndexWorkerHeartbeatTimerFactory? memoryTimerFactory;
+    private readonly Action<string>? resourceCancellationObserver;
     private int started;
 
     public FastFullRebuildCoordinator(
@@ -148,7 +155,12 @@ internal sealed class FastFullRebuildCoordinator
         ISourceEpochWorkerPublicationObserver? publicationObserver = null,
         ISourceEpochWorkerCandidateStorage? candidateStorage = null,
         GlobalCapacityGovernor? capacityGovernor = null,
-        IIndexJobMonotonicClock? clock = null)
+        IIndexJobMonotonicClock? clock = null,
+        bool diagnosticsCollectionEnabled = true,
+        IWorkerMemoryProbe? memoryProbe = null,
+        IIndexJobMonotonicClock? memoryClock = null,
+        IIndexWorkerHeartbeatTimerFactory? memoryTimerFactory = null,
+        Action<string>? resourceCancellationObserver = null)
     {
         this.paths = paths ?? throw new ArgumentNullException(nameof(paths));
         this.publisher = publisher ?? throw new ArgumentNullException(nameof(publisher));
@@ -158,6 +170,11 @@ internal sealed class FastFullRebuildCoordinator
             NullSourceEpochWorkerPublicationObserver.Instance;
         this.candidateStorage = candidateStorage ?? new SourceEpochWorkerCandidateStorage();
         this.capacityGovernor = capacityGovernor;
+        this.diagnosticsCollectionEnabled = diagnosticsCollectionEnabled;
+        this.memoryProbe = memoryProbe;
+        this.memoryClock = memoryClock;
+        this.memoryTimerFactory = memoryTimerFactory;
+        this.resourceCancellationObserver = resourceCancellationObserver;
         timing = new FastFullRebuildTimingRecorder(
             clock ?? SystemIndexJobMonotonicClock.Instance);
     }
@@ -184,6 +201,9 @@ internal sealed class FastFullRebuildCoordinator
         string? handoffSha256 = null;
         string? failureOutcome = null;
         string? failureReason = null;
+        FullRebuildFailureDetail? initiatingFailure = null;
+        var secondaryFailures = new List<FullRebuildFailureDetail>();
+        SourceEpochWorkerGate? workerGate = null;
         GlobalCapacityGovernor? runGovernor = null;
         var ownsGovernor = false;
         try
@@ -215,7 +235,10 @@ internal sealed class FastFullRebuildCoordinator
                     productionObserver);
                 SessionFactory = new SourceEpochProductionWorkerSessionFactory(
                     observedProduction,
-                    runGovernor);
+                    runGovernor,
+                    diagnosticsCollectionEnabled: diagnosticsCollectionEnabled,
+                    memoryProbe: memoryProbe, memoryClock: memoryClock,
+                    memoryTimerFactory: memoryTimerFactory, resourceCancellationObserver: resourceCancellationObserver);
                 admission.Complete();
             }
 
@@ -229,37 +252,44 @@ internal sealed class FastFullRebuildCoordinator
             var observedPublication = new FastFullRebuildPublicationObserver(
                 timing,
                 publicationObserver);
-            gateResult = await new SourceEpochWorkerGate(
+            workerGate = new SourceEpochWorkerGate(
                     paths,
                     timedFactory,
                     publisher,
                     observedPublication,
-                    timedStorage)
+                    timedStorage);
+            gateResult = await workerGate
                 .RunBoundAsync(
                     handoffPath,
                     handoffSha256,
                     cancellationToken)
                 .ConfigureAwait(false);
         }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        catch (OperationCanceledException exception) when (cancellationToken.IsCancellationRequested)
         {
             failureOutcome = SourceEpochOutcome.Cancelled;
             failureReason = SourceEpochReason.Cancelled;
+            initiatingFailure = FullRebuildFailureDiagnostics.Capture(exception,
+                failureReason, FastFullRebuildStageNames.AdmissionIdentity);
         }
         catch (Exception exception)
         {
             failureOutcome = SourceEpochOutcome.Failed;
             failureReason = FailureCode(exception);
+            initiatingFailure = FullRebuildFailureDiagnostics.Capture(exception,
+                failureReason, FastFullRebuildStageNames.AdmissionIdentity);
         }
 
         try
         {
             activeAfter = publisher.ReadActive();
         }
-        catch when (gateResult == null)
+        catch (Exception exception) when (gateResult == null)
         {
             failureOutcome ??= SourceEpochOutcome.Blocked;
             failureReason ??= "fast_full_rebuild_active_state_unreadable";
+            secondaryFailures.Add(FullRebuildFailureDiagnostics.Capture(exception,
+                "fast_full_rebuild_active_state_unreadable", FastFullRebuildStageNames.CleanupRecovery));
         }
 
         var session = SessionFactory?.LastSession;
@@ -282,6 +312,15 @@ internal sealed class FastFullRebuildCoordinator
         var outcome = gateResult?.Outcome ?? failureOutcome ?? SourceEpochOutcome.Failed;
         var reason = gateResult?.Reason ?? failureReason ??
             "fast_full_rebuild_terminal_missing";
+        var memoryFailure = session?.MemoryFailure;
+        if (memoryFailure != null && ! (gateResult?.Published ?? false) &&
+            reason is SourceEpochReason.RouteFailure or SourceEpochReason.Cancelled or "source_epoch_worker_failure")
+        {
+            reason = memoryFailure.Code;
+            outcome = SourceEpochOutcome.Failed;
+            initiatingFailure = FullRebuildFailureDiagnostics.Capture(memoryFailure, reason,
+                FastFullRebuildStageNames.ParsingProvider);
+        }
         if (reason == SourceEpochReason.RouteFailure && capacity != null &&
             capacity.LastTerminalReason is
                 GlobalCapacityGovernor.RejectedReason or
@@ -320,7 +359,7 @@ internal sealed class FastFullRebuildCoordinator
                     epoch.SourceInventoryContentBytesRead,
                     epoch.MetaInventoryContentBytesRead,
                     epoch.Proof?.ProofSha256),
-            gateResult?.Cleanup,
+            gateResult?.Cleanup ?? workerGate?.CleanupEvidence,
             session?.Metrics,
             capacity,
             new FastFullRebuildSessionEvidence(
@@ -331,7 +370,26 @@ internal sealed class FastFullRebuildCoordinator
                 session?.WatcherDisposed ?? false,
                 session?.WriterClosed ?? false,
                 session?.RuntimeResourcesClosed ?? false),
-            timingSnapshot);
+            timingSnapshot,
+            MergeFailureAttribution(), session?.MemorySummary);
+
+        FullRebuildFailureAttribution? MergeFailureAttribution()
+        {
+            var gateFailure = gateResult?.FailureAttribution ?? workerGate?.FailureAttribution;
+            // Keep the terminal reason authoritative even when context was captured below the gate.
+            var detail = memoryFailure != null && initiatingFailure?.Code == memoryFailure.Code
+                ? initiatingFailure : gateFailure?.Initiating ?? initiatingFailure;
+            if (detail?.ExceptionType == "absent" &&
+                gateResult?.Reason == SourceEpochReason.RouteFailure && session?.RouteFailure != null)
+                detail = session.RouteFailure;
+            if (detail != null) detail = detail with { Code = reason };
+            else if (outcome != SourceEpochOutcome.Converged)
+                detail = FullRebuildFailureDiagnostics.FromReason(reason,
+                    FastFullRebuildStageNames.SourceEpochConvergence);
+            return FullRebuildFailureDiagnostics.Create(detail,
+                (gateFailure?.Secondary ?? Array.Empty<FullRebuildFailureDetail>())
+                    .Concat(secondaryFailures).ToArray(), handoff);
+        }
     }
 
     private static string FailureCode(Exception exception)
@@ -385,7 +443,8 @@ internal sealed class FastFullRebuildTimedSessionFactory : ISourceEpochWorkerSes
     }
 }
 
-internal sealed class FastFullRebuildTimedSession : ISourceEpochWorkerSession
+internal sealed class FastFullRebuildTimedSession :
+    ISourceEpochWorkerSession, ISourceEpochV2Session
 {
     private readonly ISourceEpochWorkerSession inner;
     private readonly SourceEpochProductionWorkerSessionFactory factory;
@@ -415,6 +474,21 @@ internal sealed class FastFullRebuildTimedSession : ISourceEpochWorkerSession
     public ISourceEpochScheduler Scheduler => inner.Scheduler;
 
     public SourceEpochWorkerCandidateState CandidateState => inner.CandidateState;
+
+    public async ValueTask BuildInitialCandidateAsync(
+        SourceEpochInventoryCapture inventory,
+        SourceEpochFrozenBinding binding,
+        CancellationToken cancellationToken)
+    {
+        if (inner is not ISourceEpochV2Session v2)
+            throw new ProjectServiceContractException(
+                "source_epoch_v2_session_missing",
+                "The timed Worker has no v2 Inventory route.");
+        using var interval = timing.Begin(FastFullRebuildStageNames.ManifestSourceRoutes);
+        await v2.BuildInitialCandidateAsync(inventory, binding, cancellationToken)
+            .ConfigureAwait(false);
+        interval.Complete();
+    }
 
     public async ValueTask<Aggregator.AggregatorRunResult> CompleteCandidateAsync(
         SourceEpochConvergenceProof proof,

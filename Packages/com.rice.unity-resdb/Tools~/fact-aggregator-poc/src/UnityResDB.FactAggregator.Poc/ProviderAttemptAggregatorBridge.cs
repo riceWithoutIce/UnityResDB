@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Provider = Rice.UnityResDB.UnityYamlProvider;
 
 namespace Rice.UnityResDB.FactAggregator;
@@ -7,6 +8,7 @@ internal sealed class ProviderAttemptAggregatorBridge
     private readonly SingleWriterFactAggregator aggregator;
     private readonly FactBatchLimits aggregatorFactLimits;
     private readonly CancellationToken publicationCancellationToken;
+    private readonly ProviderBridgeWaitMeasurement? waitMeasurement;
     private string? attemptId;
     private string? sourcePath;
     private bool started;
@@ -20,12 +22,14 @@ internal sealed class ProviderAttemptAggregatorBridge
     public ProviderAttemptAggregatorBridge(
         SingleWriterFactAggregator aggregator,
         FactBatchLimits aggregatorFactLimits,
-        CancellationToken publicationCancellationToken = default)
+        CancellationToken publicationCancellationToken = default,
+        ProviderBridgeWaitMeasurement? waitMeasurement = null)
     {
         this.aggregator = aggregator ?? throw new ArgumentNullException(nameof(aggregator));
         this.aggregatorFactLimits = (aggregatorFactLimits ??
             throw new ArgumentNullException(nameof(aggregatorFactLimits))).Validate();
         this.publicationCancellationToken = publicationCancellationToken;
+        this.waitMeasurement = waitMeasurement;
     }
 
     public int BatchCount => batchCount;
@@ -197,10 +201,11 @@ internal sealed class ProviderAttemptAggregatorBridge
 
     private void Publish(AggregatorMessage message)
     {
-        aggregator.PublishAsync(message, publicationCancellationToken)
-            .AsTask()
-            .GetAwaiter()
-            .GetResult();
+        var publication = aggregator.PublishAsync(message, publicationCancellationToken);
+        if (waitMeasurement == null)
+            publication.AsTask().GetAwaiter().GetResult();
+        else
+            waitMeasurement.GetResult(publication);
     }
 
     private static ReferenceFactInput ConvertFact(Provider.NormalizedReferenceFact fact)
@@ -249,5 +254,32 @@ internal sealed class ProviderAttemptAggregatorBridge
                 "provider_bridge_relation",
                 "Provider emitted an unsupported reference relation.")
         };
+    }
+}
+
+// Caller-side synchronous wait, including scheduler resumption. This is not the
+// Aggregator's queue-only backpressure interval and must not be added to it.
+internal sealed class ProviderBridgeWaitMeasurement
+{
+    private long count;
+    private long stopwatchTicks;
+    public long Count => Interlocked.Read(ref count);
+    public long StopwatchTicks => Interlocked.Read(ref stopwatchTicks);
+
+    public void GetResult(ValueTask publication)
+    {
+        var task = publication.AsTask();
+        if (task.IsCompleted)
+        {
+            task.GetAwaiter().GetResult();
+            return;
+        }
+        var started = Stopwatch.GetTimestamp();
+        Interlocked.Increment(ref count);
+        try { task.GetAwaiter().GetResult(); }
+        finally
+        {
+            Interlocked.Add(ref stopwatchTicks, Math.Max(0, Stopwatch.GetTimestamp() - started));
+        }
     }
 }

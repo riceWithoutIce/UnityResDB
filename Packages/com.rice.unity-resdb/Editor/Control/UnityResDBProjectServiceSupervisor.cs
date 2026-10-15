@@ -4,6 +4,8 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Threading;
+using System.Threading.Tasks;
 using UnityEditor;
 using UnityEngine;
 
@@ -20,12 +22,19 @@ namespace RiceWithoutIce.UnityResDB.Editor
         private static readonly string ProjectRoot;
         private static readonly UnityResDBExternalControlStore ControlStore;
 
-        private static Process launchedProcess;
+        private static UnityResDBServiceChildProcess launchedProcess;
         private static double nextPollAt;
         private static double nextLaunchAt;
         private static string state = "Not initialized";
         private static string lastError;
         private static string lastLogMessage;
+        private static bool readinessRequested;
+        private static readonly UnityResDBServiceReadinessAttempt ReadinessAttempt =
+            new UnityResDBServiceReadinessAttempt();
+        private static Task<UnityResDBServiceReadinessProbeResult> readinessProbe;
+        private static bool readinessEstablished;
+        private static readonly UnityResDBServiceLaunchDisposition LaunchDisposition =
+            new UnityResDBServiceLaunchDisposition();
 
         static UnityResDBProjectServiceSupervisor()
         {
@@ -40,6 +49,54 @@ namespace RiceWithoutIce.UnityResDB.Editor
         public static string State => state;
 
         public static string LastError => lastError;
+
+        public static void RequestServiceReadiness(bool bindingStateChanged = false)
+        {
+            if (bindingStateChanged)
+            {
+                readinessRequested = false;
+                readinessProbe = null;
+                readinessEstablished = false;
+                ReadinessAttempt.Reset();
+            }
+            BeginReadinessAttempt();
+        }
+
+        public static void RetryService()
+        {
+            BeginReadinessAttempt();
+        }
+
+        public static void RecoverPublishedCommand()
+        {
+            LaunchDisposition.RequestRecovery();
+            BeginReadinessAttempt(restartAttempt: true);
+        }
+
+        public static void NotifyImportObservation()
+        {
+            nextPollAt = 0d;
+        }
+
+        private static void BeginReadinessAttempt(bool restartAttempt = false)
+        {
+            if (readinessRequested && !restartAttempt)
+            {
+                nextPollAt = 0d;
+                return;
+            }
+            readinessRequested = true;
+            ReadinessAttempt.Reset();
+            readinessProbe = null;
+            readinessEstablished = false;
+            nextLaunchAt = 0d;
+            nextPollAt = 0d;
+            SetState(
+                EditorApplication.isCompiling || EditorApplication.isUpdating
+                    ? "Waiting for Editor idle"
+                    : "Service readiness requested",
+                null);
+        }
 
         private static void Poll()
         {
@@ -58,16 +115,47 @@ namespace RiceWithoutIce.UnityResDB.Editor
             if (!ControlStore.TryReadConfiguration(out var configuration, out var configurationError) ||
                 configuration == null)
             {
-                SetState("Not initialized", configurationError);
+                if (readinessRequested)
+                {
+                    FinishReadinessFailure(
+                        "Binding unavailable",
+                        configurationError ?? "Initialize Project must commit a formal binding first.");
+                }
+                else
+                {
+                    SetState("Not initialized", configurationError);
+                }
                 ReleaseExitedProcess();
                 return;
             }
 
-            if (!configuration.MatchesProject(ProjectRoot, Application.unityVersion))
+            if (!configuration.IsFormalBinding ||
+                !configuration.MatchesProject(ProjectRoot, Application.unityVersion))
             {
-                SetState(
-                    "Configuration invalid",
-                    "Project Service configuration does not match this project, package, or Unity version.");
+                readinessEstablished = false;
+                var error = "Project Service formal binding does not match this project, package, or Unity version.";
+                if (readinessRequested)
+                {
+                    FinishReadinessFailure("Binding conflict", error);
+                }
+                else
+                {
+                    SetState("Configuration invalid", error);
+                }
+                return;
+            }
+
+            if (!TryValidateAuthoritativeBinding(configuration, out var bindingError))
+            {
+                readinessEstablished = false;
+                if (readinessRequested)
+                {
+                    FinishReadinessFailure("Binding conflict", bindingError);
+                }
+                else
+                {
+                    SetState("Configuration invalid", bindingError);
+                }
                 return;
             }
 
@@ -78,7 +166,7 @@ namespace RiceWithoutIce.UnityResDB.Editor
             if (!string.IsNullOrEmpty(pendingError) ||
                 (hasPendingIndex && !pendingIndex.Matches(configuration)))
             {
-                SetState(
+                SetStateOrFinishReadiness(
                     "Index request invalid",
                     pendingError ??
                     "Index request does not match the active project configuration.");
@@ -92,7 +180,7 @@ namespace RiceWithoutIce.UnityResDB.Editor
             if (!string.IsNullOrEmpty(claimedError) ||
                 (hasClaimedIndex && !claimedIndex.Matches(configuration)))
             {
-                SetState(
+                SetStateOrFinishReadiness(
                     "Index claim invalid",
                     claimedError ??
                     "Index claim does not match the active project configuration.");
@@ -105,7 +193,7 @@ namespace RiceWithoutIce.UnityResDB.Editor
             if (!string.IsNullOrEmpty(pendingProfileRequestError) ||
                 (hasPendingProfileRequest && !pendingProfileRequest.Matches(configuration)))
             {
-                SetState(
+                SetStateOrFinishReadiness(
                     "Build profile request invalid",
                     pendingProfileRequestError ??
                     "Build profile request does not match the active project configuration.");
@@ -118,7 +206,7 @@ namespace RiceWithoutIce.UnityResDB.Editor
             if (!string.IsNullOrEmpty(pendingProfileClaimError) ||
                 (hasPendingProfileClaim && !pendingProfileClaim.Matches(configuration)))
             {
-                SetState(
+                SetStateOrFinishReadiness(
                     "Build profile claim invalid",
                     pendingProfileClaimError ??
                     "Build profile claim does not match the active project configuration.");
@@ -128,14 +216,36 @@ namespace RiceWithoutIce.UnityResDB.Editor
             var hasPendingProfileActivation =
                 hasPendingProfileRequest || hasPendingProfileClaim;
 
+            UnityResDBExternalServiceStatus serviceStatus = null;
+            var hasServiceStatus = ControlStore.TryReadStatus(
+                out serviceStatus,
+                out var serviceStatusError);
+            var statusMatchesConfiguration = hasServiceStatus && serviceStatus != null &&
+                string.IsNullOrEmpty(serviceStatusError) &&
+                string.Equals(serviceStatus.ProjectId, configuration.ProjectId, StringComparison.Ordinal) &&
+                string.Equals(serviceStatus.InstanceId, configuration.InstanceId, StringComparison.Ordinal) &&
+                string.Equals(
+                    serviceStatus.ConfigurationHash,
+                    configuration.ConfigurationHash,
+                    StringComparison.Ordinal);
+            var publishedRecoveryRequired = statusMatchesConfiguration &&
+                serviceStatus.HasPublishedCommandCompletionFailure;
+            if (statusMatchesConfiguration &&
+                serviceStatus.CommandCompletion == "completed")
+            {
+                LaunchDisposition.ObserveRecoveryCompleted();
+            }
+
             var hasActiveGeneration = File.Exists(
                 UnityResDBAtomicFile.GetFileSystemPath(
                     UnityResDBProjectRuntime.GetActiveGenerationPath(ProjectRoot)));
-            if (!UnityResDBProjectRuntime.ShouldStartService(
+            var shouldStartForProcessing = UnityResDBProjectRuntime.ShouldStartService(
                     hasPendingIndex,
                     hasClaimedIndex,
                     hasPendingProfileActivation,
-                    hasActiveGeneration))
+                    hasActiveGeneration);
+            if (!readinessRequested && !readinessEstablished &&
+                !shouldStartForProcessing)
             {
                 SetState("Waiting for first full index", null);
                 ReleaseExitedProcess();
@@ -147,25 +257,141 @@ namespace RiceWithoutIce.UnityResDB.Editor
                     out var runtime,
                     out var runtimeError))
             {
-                SetState("Runtime unavailable", runtimeError);
+                if (readinessRequested)
+                {
+                    FinishReadinessFailure("Runtime unavailable", runtimeError);
+                }
+                else
+                {
+                    SetState("Runtime unavailable", runtimeError);
+                }
                 return;
             }
 
-            if (TryKeepLaunchedProcess())
+            if (readinessRequested && !ReadinessAttempt.IsAdmitted)
             {
-                return;
+                ReadinessAttempt.Admit(EditorApplication.timeSinceStartup);
             }
+
+            var launchedAlive = TryKeepLaunchedProcess(publishedRecoveryRequired);
 
             var ownerState = ObserveOwner(runtime, configuration, out var ownerError);
             if (ownerState == ServiceOwnerState.Active)
             {
-                SetState("Running", null);
+                if (LaunchDisposition.Evaluate(
+                        publishedRecoveryRequired,
+                        ownerActive: true,
+                        launchedChildActive: launchedAlive,
+                        ordinaryStartEligible: shouldStartForProcessing,
+                        readinessRequested: readinessRequested) ==
+                    UnityResDBServiceLaunchDecision.WaitingForOwnerBeforeRecovery)
+                {
+                    SetState(
+                        "Waiting for recovery owner",
+                        "Published-command recovery is queued until the current matching " +
+                        "Project Service owner exits; no second owner was started.");
+                    return;
+                }
+                if (readinessRequested)
+                {
+                    PollReadinessProbe(configuration);
+                }
+                else if (readinessEstablished && !hasActiveGeneration &&
+                    !shouldStartForProcessing)
+                {
+                    SetState("Service ready; first full index required", null);
+                }
+                else
+                {
+                    SetState("Running", null);
+                }
                 return;
             }
 
             if (ownerState == ServiceOwnerState.Uncertain)
             {
-                SetState("Owner validation failed", ownerError);
+                if (readinessRequested)
+                {
+                    FinishReadinessFailure("Owner conflict", ownerError);
+                }
+                else
+                {
+                    SetState("Owner validation failed", ownerError);
+                }
+                return;
+            }
+
+            var launchDecision = LaunchDisposition.Evaluate(
+                publishedRecoveryRequired,
+                ownerActive: false,
+                launchedChildActive: launchedAlive,
+                ordinaryStartEligible: shouldStartForProcessing,
+                readinessRequested: readinessRequested);
+            if (launchedAlive)
+            {
+                SetState(
+                    launchDecision ==
+                        UnityResDBServiceLaunchDecision.WaitingForOwnerBeforeRecovery
+                        ? "Waiting for recovery owner"
+                        : "Starting",
+                    null);
+                return;
+            }
+            if (launchDecision == UnityResDBServiceLaunchDecision.WaitingForRecovery)
+            {
+                var waitingError = statusMatchesConfiguration &&
+                    !string.IsNullOrEmpty(serviceStatus.LastError)
+                    ? serviceStatus.LastError
+                    : "The published command requires the explicit Complete Published Command action.";
+                if (readinessRequested)
+                {
+                    FinishReadinessFailure("Published command recovery required", waitingError);
+                }
+                else
+                {
+                    SetState("Waiting for published command recovery", waitingError);
+                }
+                return;
+            }
+            if (launchDecision == UnityResDBServiceLaunchDecision.RecoveryFailed)
+            {
+                if (readinessRequested)
+                {
+                    FinishReadinessFailure(
+                        "Published command recovery failed",
+                        LaunchDisposition.RecoveryFailure);
+                }
+                else
+                {
+                    SetState(
+                        "Published command recovery failed",
+                        LaunchDisposition.RecoveryFailure);
+                }
+                return;
+            }
+
+            if (readinessRequested && ReadinessAttempt.LaunchAttempted && !launchedAlive)
+            {
+                FinishReadinessFailure(
+                    "Launch failed",
+                    lastError ?? "Project Service exited before readiness was established.");
+                return;
+            }
+
+            if (!readinessRequested && readinessEstablished &&
+                !shouldStartForProcessing)
+            {
+                readinessEstablished = false;
+                SetState("Waiting for first full index", null);
+                return;
+            }
+
+            if (readinessRequested &&
+                ReadinessAttempt.IsExpired(EditorApplication.timeSinceStartup))
+            {
+                FinishReadinessFailure(
+                    "Readiness timeout",
+                    "Project Service did not establish its matching query transport within 30 seconds.");
                 return;
             }
 
@@ -174,10 +400,243 @@ namespace RiceWithoutIce.UnityResDB.Editor
                 return;
             }
 
-            Launch(runtime);
+            if (readinessRequested)
+            {
+                if (!ReadinessAttempt.TryMarkLaunch())
+                {
+                    FinishReadinessFailure(
+                        "Launch failed",
+                        "The bounded readiness attempt already used its launch admission.");
+                    return;
+                }
+            }
+            var launchRecovery =
+                launchDecision == UnityResDBServiceLaunchDecision.LaunchRecovery;
+            Launch(runtime, launchRecovery);
+            if (readinessRequested && launchedProcess == null)
+            {
+                FinishReadinessFailure(
+                    "Launch failed",
+                    lastError ?? "The Project Service process could not be started.");
+            }
         }
 
-        private static bool TryKeepLaunchedProcess()
+        private static void PollReadinessProbe(
+            UnityResDBExternalProjectConfiguration configuration)
+        {
+            if (ReadinessAttempt.IsExpired(EditorApplication.timeSinceStartup))
+            {
+                FinishReadinessFailure(
+                    "Readiness timeout",
+                    "Project Service ownership was valid, but its matching query transport " +
+                    "did not become ready within 30 seconds.");
+                return;
+            }
+
+            if (readinessProbe == null)
+            {
+                readinessProbe = ProbeReadinessAsync(configuration);
+                SetState("Confirming query transport", null);
+                return;
+            }
+
+            if (!readinessProbe.IsCompleted)
+            {
+                SetState("Confirming query transport", null);
+                return;
+            }
+
+            UnityResDBServiceReadinessProbeResult result;
+            try
+            {
+                result = readinessProbe.GetAwaiter().GetResult();
+            }
+            catch (Exception exception)
+            {
+                result = new UnityResDBServiceReadinessProbeResult(
+                    false,
+                    true,
+                    false,
+                    exception.Message);
+            }
+            readinessProbe = null;
+            if (result.Ready)
+            {
+                readinessRequested = false;
+                ReadinessAttempt.Reset();
+                readinessEstablished = true;
+                SetState(
+                    result.HasBaseline
+                        ? "Service ready"
+                        : "Service ready; first full index required",
+                    null);
+                return;
+            }
+
+            if (result.Retryable &&
+                !ReadinessAttempt.IsExpired(EditorApplication.timeSinceStartup))
+            {
+                SetState("Confirming query transport", null);
+                return;
+            }
+
+            FinishReadinessFailure("Readiness failed", result.Error);
+        }
+
+        private static async Task<UnityResDBServiceReadinessProbeResult> ProbeReadinessAsync(
+            UnityResDBExternalProjectConfiguration configuration)
+        {
+            try
+            {
+                var request = UnityResDBExternalQueryWireProtocol.CreateStatusRequest(
+                    configuration);
+                using (var cancellation = new CancellationTokenSource(
+                    TimeSpan.FromSeconds(3)))
+                {
+                    var responseBytes = await new UnityResDBNamedPipeQueryTransport(2000)
+                        .RoundTripAsync(
+                            request.PipeName,
+                            request.Bytes,
+                            cancellation.Token)
+                        .ConfigureAwait(false);
+                    var response = UnityResDBExternalQueryWireProtocol.ParseResponse(
+                        responseBytes,
+                        request.RequestId);
+                    if (!response.Ok)
+                    {
+                        return new UnityResDBServiceReadinessProbeResult(
+                            false,
+                            false,
+                            false,
+                            "Project Query Manager rejected the formal binding: " +
+                            response.Error.Code + ".");
+                    }
+
+                    var result = response.Result;
+                    RequireProbeIdentity(
+                        result,
+                        "project_id",
+                        configuration.ProjectId);
+                    RequireProbeIdentity(
+                        result,
+                        "instance_id",
+                        configuration.InstanceId);
+                    RequireProbeIdentity(
+                        result,
+                        "config_hash",
+                        configuration.ConfigurationHash);
+                    var hasBaseline = UnityResDBJson.RequireBoolean(
+                        result,
+                        "available",
+                        "query_status");
+                    return new UnityResDBServiceReadinessProbeResult(
+                        true,
+                        false,
+                        hasBaseline,
+                        null);
+                }
+            }
+            catch (Exception exception) when (
+                exception is IOException ||
+                exception is TimeoutException ||
+                exception is OperationCanceledException ||
+                exception is ObjectDisposedException)
+            {
+                return new UnityResDBServiceReadinessProbeResult(
+                    false,
+                    true,
+                    false,
+                    exception.Message);
+            }
+            catch (Exception exception) when (
+                exception is ArgumentException ||
+                exception is InvalidDataException ||
+                exception is OverflowException)
+            {
+                return new UnityResDBServiceReadinessProbeResult(
+                    false,
+                    false,
+                    false,
+                    exception.Message);
+            }
+        }
+
+        private static void RequireProbeIdentity(
+            IDictionary<string, object> result,
+            string name,
+            string expected)
+        {
+            if (!string.Equals(
+                    UnityResDBJson.RequireString(result, name, "query_status"),
+                    expected,
+                    StringComparison.Ordinal))
+            {
+                throw new InvalidDataException(
+                    "Project Query Manager status does not match the formal binding.");
+            }
+        }
+
+        private static void FinishReadinessFailure(string failedState, string error)
+        {
+            readinessRequested = false;
+            ReadinessAttempt.Reset();
+            readinessProbe = null;
+            readinessEstablished = false;
+            SetState(failedState, string.IsNullOrEmpty(error)
+                ? "Project Service readiness failed without a diagnostic."
+                : error);
+        }
+
+        private static void SetStateOrFinishReadiness(string failedState, string error)
+        {
+            if (readinessRequested)
+            {
+                FinishReadinessFailure(failedState, error);
+            }
+            else
+            {
+                SetState(failedState, error);
+            }
+        }
+
+        private static bool TryValidateAuthoritativeBinding(
+            UnityResDBExternalProjectConfiguration configuration,
+            out string error)
+        {
+            try
+            {
+                var settings = UnityResDBProjectBindingSettings.Load(ProjectRoot);
+                settings.RequireFormalProducerProtocol();
+                if (!configuration.MatchesSettings(
+                        settings.ProjectId,
+                        settings.InstanceId,
+                        settings.SettingsHash,
+                        settings.Roots,
+                        settings.Excludes))
+                {
+                    error =
+                        "Project Service formal binding does not match authoritative settings.";
+                    return false;
+                }
+
+                error = null;
+                return true;
+            }
+            catch (Exception exception) when (
+                exception is ArgumentException ||
+                exception is IOException ||
+                exception is UnauthorizedAccessException ||
+                exception is InvalidDataException ||
+                exception is System.Text.DecoderFallbackException ||
+                exception is OverflowException)
+            {
+                error = "Authoritative Unity ResDB settings are unavailable or invalid. " +
+                    exception.Message;
+                return false;
+            }
+        }
+
+        private static bool TryKeepLaunchedProcess(bool publishedRecoveryRequired)
         {
             if (launchedProcess == null)
             {
@@ -186,21 +645,33 @@ namespace RiceWithoutIce.UnityResDB.Editor
 
             try
             {
-                if (!launchedProcess.HasExited)
+                if (launchedProcess.IsRunning)
                 {
                     SetState("Starting", null);
                     return true;
                 }
 
-                var exitCode = launchedProcess.ExitCode;
+                if (!launchedProcess.TryObserveCompletion(out var completion))
+                {
+                    SetState("Collecting exit diagnostics", null);
+                    return true;
+                }
+
+                var wasRecovery = launchedProcess.IsRecovery;
                 launchedProcess.Dispose();
                 launchedProcess = null;
                 nextLaunchAt = EditorApplication.timeSinceStartup + LaunchRetrySeconds;
+                if (wasRecovery && publishedRecoveryRequired)
+                {
+                    LaunchDisposition.RecordRecoveryFailure(completion.Diagnostic);
+                }
                 SetState(
-                    "Stopped",
-                    exitCode == 0
+                    wasRecovery && publishedRecoveryRequired
+                        ? "Published command recovery failed"
+                        : "Stopped",
+                    completion.ExitCode == 0 && !publishedRecoveryRequired
                         ? null
-                        : "Project Service exited with code " + exitCode + ".");
+                        : completion.Diagnostic);
                 return false;
             }
             catch (Exception exception) when (
@@ -377,30 +848,29 @@ namespace RiceWithoutIce.UnityResDB.Editor
             return bytes;
         }
 
-        private static void Launch(UnityResDBProjectRuntime runtime)
+        private static void Launch(
+            UnityResDBProjectRuntime runtime,
+            bool recoverPublishedCommand)
         {
             nextLaunchAt = EditorApplication.timeSinceStartup + LaunchRetrySeconds;
             try
             {
-                var startInfo = new ProcessStartInfo
+                var options = UnityResDBServiceCommandOptions.Create(
+                    ProjectRoot,
+                    recoverPublishedCommand);
+                launchedProcess = UnityResDBServiceChildProcess.Start(
+                    runtime.EntryPointPath,
+                    options,
+                    ProjectRoot);
+                if (recoverPublishedCommand)
                 {
-                    FileName = runtime.EntryPointPath,
-                    Arguments = "service --project-root " + QuoteArgument(ProjectRoot),
-                    WorkingDirectory = ProjectRoot,
-                    UseShellExecute = false,
-                    CreateNoWindow = true,
-                    WindowStyle = ProcessWindowStyle.Hidden
-                };
-                launchedProcess = Process.Start(startInfo);
-                if (launchedProcess == null)
-                {
-                    throw new InvalidOperationException(
-                        "The project-local Project Service process was not created.");
+                    LaunchDisposition.MarkRecoveryLaunchStarted();
                 }
 
                 SetState("Starting", null);
                 AppendLog(
-                    "Started project-local Project Service PID " + launchedProcess.Id + ".");
+                    "Started project-local Project Service PID " + launchedProcess.ProcessId +
+                    (recoverPublishedCommand ? " for published-command recovery." : "."));
             }
             catch (Exception exception) when (
                 exception is IOException ||
@@ -410,6 +880,10 @@ namespace RiceWithoutIce.UnityResDB.Editor
             {
                 launchedProcess?.Dispose();
                 launchedProcess = null;
+                if (recoverPublishedCommand)
+                {
+                    LaunchDisposition.RecordRecoveryFailure(exception.Message);
+                }
                 SetState("Launch failed", exception.Message);
             }
         }
@@ -438,9 +912,17 @@ namespace RiceWithoutIce.UnityResDB.Editor
 
             try
             {
-                if (!launchedProcess.HasExited)
+                if (launchedProcess.IsRunning)
                 {
                     return;
+                }
+                if (!launchedProcess.TryObserveCompletion(out var completion))
+                {
+                    return;
+                }
+                if (completion.ExitCode != 0)
+                {
+                    SetState("Stopped", completion.Diagnostic);
                 }
             }
             catch
@@ -455,11 +937,6 @@ namespace RiceWithoutIce.UnityResDB.Editor
         {
             launchedProcess?.Dispose();
             launchedProcess = null;
-        }
-
-        private static string QuoteArgument(string value)
-        {
-            return "\"" + value.Replace("\"", "\\\"") + "\"";
         }
 
         private static void SetState(string value, string error)
@@ -499,6 +976,29 @@ namespace RiceWithoutIce.UnityResDB.Editor
             Absent,
             Active,
             Uncertain
+        }
+
+        private sealed class UnityResDBServiceReadinessProbeResult
+        {
+            public UnityResDBServiceReadinessProbeResult(
+                bool ready,
+                bool retryable,
+                bool hasBaseline,
+                string error)
+            {
+                Ready = ready;
+                Retryable = retryable;
+                HasBaseline = hasBaseline;
+                Error = error;
+            }
+
+            public bool Ready { get; }
+
+            public bool Retryable { get; }
+
+            public bool HasBaseline { get; }
+
+            public string Error { get; }
         }
     }
 }

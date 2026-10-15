@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Security.Cryptography;
@@ -182,6 +183,7 @@ internal sealed class LockedSourceTextSession : IDisposable
                 stream,
                 request.Path,
                 request.Probe,
+                request.ObserveWorkingSet,
                 cancellationToken);
             reader = new StreamReader(
                 hashingStream,
@@ -224,13 +226,49 @@ internal sealed class LockedSourceTextSession : IDisposable
             }
 
             var reader = replayReader ?? Reader;
-            var buffer = new char[StableFileReader.BufferSize];
-            while (true)
+            char[]? buffer = null;
+            try
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                if (reader.Read(buffer, 0, buffer.Length) == 0)
+                if (YamlResourceCostExperiment.LegacyCompletionBuffer)
                 {
-                    break;
+                    buffer = new char[StableFileReader.BufferSize];
+                    while (true)
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        var count = reader.Read(buffer, 0, buffer.Length);
+                        if (count == 0)
+                        {
+                            break;
+                        }
+                    }
+                }
+                else
+                {
+                    var firstCharacter = reader.Read();
+                    if (firstCharacter >= 0)
+                    {
+                        buffer = ArrayPool<char>.Shared.Rent(StableFileReader.BufferSize);
+                        while (true)
+                        {
+                            cancellationToken.ThrowIfCancellationRequested();
+                            var count = reader.Read(buffer, 0, buffer.Length);
+                            if (count == 0)
+                            {
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+            finally
+            {
+                if (buffer != null)
+                {
+                    if (!YamlResourceCostExperiment.LegacyCompletionBuffer)
+                    {
+                        ArrayPool<char>.Shared.Return(buffer, clearArray: true);
+                    }
                 }
             }
             cancellationToken.ThrowIfCancellationRequested();
@@ -287,7 +325,8 @@ internal sealed class LockedSourceTextSession : IDisposable
                 pathBefore,
                 pathAfter,
                 ToMicroseconds(stopwatch.ElapsedTicks),
-                hashingStream.PeakWorkingSetBytes);
+                hashingStream.PeakWorkingSetBytes,
+                hashingStream.PeakWorkingSetAvailable);
             return completion;
         }
         catch (OperationCanceledException exception)
@@ -337,7 +376,8 @@ internal sealed class LockedSourceTextSession : IDisposable
             pathBefore,
             TryCapturePath(request.Path),
             ToMicroseconds(stopwatch.ElapsedTicks),
-            hashingStream.PeakWorkingSetBytes);
+            hashingStream.PeakWorkingSetBytes,
+            hashingStream.PeakWorkingSetAvailable);
     }
 
     private LockedSourceTextCompletion CacheException(string outcome, Exception exception)
@@ -355,7 +395,8 @@ internal sealed class LockedSourceTextSession : IDisposable
             pathBefore,
             TryCapturePath(request.Path),
             ToMicroseconds(stopwatch.ElapsedTicks),
-            hashingStream.PeakWorkingSetBytes);
+            hashingStream.PeakWorkingSetBytes,
+            hashingStream.PeakWorkingSetAvailable);
         return completion;
     }
 
@@ -378,7 +419,8 @@ internal sealed class LockedSourceTextSession : IDisposable
             pathBefore,
             pathAfter,
             ToMicroseconds(stopwatch.ElapsedTicks),
-            hashingStream.PeakWorkingSetBytes);
+            hashingStream.PeakWorkingSetBytes,
+            hashingStream.PeakWorkingSetAvailable);
         return completion;
     }
 
@@ -514,6 +556,7 @@ internal sealed class LockedSourceTextSession : IDisposable
         private readonly FileStream inner;
         private readonly string path;
         private readonly IReadProgressProbe? probe;
+        private readonly bool observeWorkingSet;
         private readonly CancellationToken cancellationToken;
         private readonly IncrementalHash hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         private readonly byte[] prefix = new byte[4];
@@ -526,18 +569,22 @@ internal sealed class LockedSourceTextSession : IDisposable
             FileStream inner,
             string path,
             IReadProgressProbe? probe,
+            bool observeWorkingSet,
             CancellationToken cancellationToken)
         {
             this.inner = inner;
             this.path = path;
             this.probe = probe;
+            this.observeWorkingSet = observeWorkingSet;
             this.cancellationToken = cancellationToken;
-            PeakWorkingSetBytes = SampleWorkingSet();
+            PeakWorkingSetBytes = observeWorkingSet ? SampleWorkingSet() : 0;
         }
 
         public long BytesRead { get; private set; }
 
         public long PeakWorkingSetBytes { get; private set; }
+
+        public bool PeakWorkingSetAvailable => observeWorkingSet;
 
         public long ReadMicroseconds => checked(
             readStopwatchTicks * 1_000_000L / Stopwatch.Frequency);
@@ -647,7 +694,10 @@ internal sealed class LockedSourceTextSession : IDisposable
         {
             if (bytes.Length == 0)
             {
-                PeakWorkingSetBytes = Math.Max(PeakWorkingSetBytes, SampleWorkingSet());
+                if (observeWorkingSet)
+                {
+                    PeakWorkingSetBytes = Math.Max(PeakWorkingSetBytes, SampleWorkingSet());
+                }
                 return;
             }
 
@@ -670,7 +720,10 @@ internal sealed class LockedSourceTextSession : IDisposable
             reads++;
             if ((reads & 15) == 0)
             {
-                PeakWorkingSetBytes = Math.Max(PeakWorkingSetBytes, SampleWorkingSet());
+                if (observeWorkingSet)
+                {
+                    PeakWorkingSetBytes = Math.Max(PeakWorkingSetBytes, SampleWorkingSet());
+                }
             }
         }
 

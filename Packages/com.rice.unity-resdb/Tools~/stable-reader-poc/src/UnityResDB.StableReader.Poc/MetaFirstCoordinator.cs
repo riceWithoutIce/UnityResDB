@@ -83,7 +83,8 @@ internal sealed record ReadPassMeasurement(
     long BytesRead,
     string? Sha256,
     long ReadHashMicroseconds,
-    long PeakWorkingSetBytes);
+    long PeakWorkingSetBytes,
+    bool PeakWorkingSetAvailable = true);
 
 internal sealed record ReadTelemetrySnapshot(
     int MetaReadCalls,
@@ -96,7 +97,10 @@ internal sealed record ReadTelemetrySnapshot(
     long PeakWorkingSetBytes,
     IReadOnlyList<string> IdentityModes,
     IReadOnlyList<string> IdentityReasons,
-    IReadOnlyList<ReadPassMeasurement> Passes);
+    IReadOnlyList<ReadPassMeasurement> Passes)
+{
+    public bool PeakWorkingSetAvailable => Passes.Any(value => value.PeakWorkingSetAvailable);
+}
 
 internal sealed record AssetReadOutcome(
     string Scenario,
@@ -118,7 +122,8 @@ internal sealed record AssetReadScenario(
     Func<int, IReadProgressProbe?>? MetaProbeFactory = null,
     Func<int, IReadProgressProbe?>? SourceProbeFactory = null,
     Action<int>? BeforePairSeal = null,
-    int? MaxRetries = null);
+    int? MaxRetries = null,
+    bool ObserveWorkingSet = true);
 
 internal sealed record GenerationEvaluation(
     string Status,
@@ -168,7 +173,8 @@ internal sealed class MetaFirstCoordinator
                     ForceWeakIdentity: scenario.ForceWeakIdentity,
                     QuietWindowMilliseconds: quietWindow,
                     MaximumCapturedBytes: MaximumMetaBytes,
-                    Probe: scenario.MetaProbeFactory?.Invoke(attempt)),
+                    Probe: scenario.MetaProbeFactory?.Invoke(attempt),
+                    ObserveWorkingSet: scenario.ObserveWorkingSet),
                 cancellationToken).ConfigureAwait(false);
             telemetry.AddRead("meta", attempt, metaRead, isMeta: true, isSource: false);
             if (!metaRead.Success || metaRead.Seal == null || metaRead.Content == null)
@@ -226,7 +232,8 @@ internal sealed class MetaFirstCoordinator
                     QuietWindowMilliseconds: quietWindow,
                     MaximumCapturedBytes: 0,
                     Probe: scenario.SourceProbeFactory?.Invoke(attempt),
-                    MaximumPrefixBytes: StableResourceClassPolicy.BinaryEvidencePrefixBytes),
+                    MaximumPrefixBytes: StableResourceClassPolicy.BinaryEvidencePrefixBytes,
+                    ObserveWorkingSet: scenario.ObserveWorkingSet),
                 cancellationToken).ConfigureAwait(false);
             telemetry.AddRead("source", attempt, sourceRead, isMeta: false, isSource: true);
             if (!sourceRead.Success || sourceRead.Seal == null)
@@ -269,6 +276,7 @@ internal sealed class MetaFirstCoordinator
                 metaRead.Seal,
                 sourceRead.Seal,
                 scenario.ForceWeakIdentity,
+                scenario.ObserveWorkingSet,
                 quietWindow,
                 attempt,
                 telemetry,
@@ -402,6 +410,7 @@ internal sealed class MetaFirstCoordinator
         FileSeal metaSeal,
         FileSeal sourceSeal,
         bool forceWeakIdentity,
+        bool observeWorkingSet,
         int quietWindow,
         int attempt,
         ReadTelemetryAccumulator telemetry,
@@ -447,7 +456,7 @@ internal sealed class MetaFirstCoordinator
         }
         else
         {
-            var metaValidation = await reader.ValidateSealAsync(metaSeal, cancellationToken)
+        var metaValidation = await reader.ValidateSealAsync(metaSeal, cancellationToken, observeWorkingSet)
                 .ConfigureAwait(false);
             telemetry.AddValidation("pair_meta", attempt, metaValidation);
             if (!metaValidation.Success)
@@ -458,7 +467,7 @@ internal sealed class MetaFirstCoordinator
                     metaValidation.Message);
             }
 
-            var sourceValidation = await reader.ValidateSealAsync(sourceSeal, cancellationToken)
+        var sourceValidation = await reader.ValidateSealAsync(sourceSeal, cancellationToken, observeWorkingSet)
                 .ConfigureAwait(false);
             telemetry.AddValidation("pair_source", attempt, sourceValidation);
             if (!sourceValidation.Success)
@@ -470,7 +479,7 @@ internal sealed class MetaFirstCoordinator
             }
         }
 
-        var metaSandwich = await reader.ValidateSealAsync(finalMetaSeal, cancellationToken)
+        var metaSandwich = await reader.ValidateSealAsync(finalMetaSeal, cancellationToken, observeWorkingSet)
             .ConfigureAwait(false);
         telemetry.AddValidation("pair_meta_final", attempt, metaSandwich);
         return metaSandwich.Success
@@ -656,7 +665,8 @@ internal sealed class ReadTelemetryAccumulator
                 pass.BytesRead,
                 pass.Sha256,
                 pass.ElapsedMicroseconds,
-                pass.PeakWorkingSetBytes));
+                pass.PeakWorkingSetBytes,
+                pass.PeakWorkingSetAvailable));
         }
     }
 }

@@ -7,6 +7,58 @@ using Aggregator = Rice.UnityResDB.FactAggregator;
 
 namespace Rice.UnityResDB.ProjectService;
 
+internal sealed record MetaCoverageDiagnostics(
+    int ConflictedMetaSkippedCount,
+    IReadOnlyList<string> ConflictedMetaPaths,
+    bool ConflictedMetaPathsTruncated,
+    int MetaProjectionOverflowSkippedCount = 0,
+    IReadOnlyList<string>? MetaProjectionOverflowPaths = null,
+    bool MetaProjectionOverflowPathsTruncated = false)
+{
+    public const int MaximumPaths = 32;
+
+    public static MetaCoverageDiagnostics None { get; } =
+        new(0, Array.Empty<string>(), false);
+
+    public MetaCoverageDiagnostics Validate()
+    {
+        ArgumentNullException.ThrowIfNull(ConflictedMetaPaths);
+        var overflow = MetaProjectionOverflowPaths ?? Array.Empty<string>();
+        if (ConflictedMetaSkippedCount < 0 || ConflictedMetaPaths.Count > MaximumPaths ||
+            ConflictedMetaPaths.Count > ConflictedMetaSkippedCount ||
+            ConflictedMetaPathsTruncated !=
+                (ConflictedMetaPaths.Count < ConflictedMetaSkippedCount) ||
+            ConflictedMetaPaths.Distinct(StringComparer.Ordinal).Count() !=
+                ConflictedMetaPaths.Count ||
+            !ConflictedMetaPaths.SequenceEqual(
+                ConflictedMetaPaths.OrderBy(value => value, StringComparer.Ordinal)) ||
+            ConflictedMetaPaths.Any(value =>
+                value.Length > 4096 || Path.IsPathRooted(value) ||
+                ManifestInvariant.NormalizeResourcePath(value) != value) ||
+            !ValidateReason(MetaProjectionOverflowSkippedCount, overflow,
+                MetaProjectionOverflowPathsTruncated))
+        {
+            throw new ProjectServiceContractException(
+                "meta_coverage_diagnostics_invalid",
+                "Meta coverage diagnostics are not bounded canonical project-relative paths.");
+        }
+        return this;
+    }
+
+    private static bool ValidateReason(
+        int count,
+        IReadOnlyList<string> paths,
+        bool truncated)
+    {
+        return count >= 0 && paths.Count <= MaximumPaths && paths.Count <= count &&
+            truncated == (paths.Count < count) &&
+            paths.Distinct(StringComparer.Ordinal).Count() == paths.Count &&
+            paths.SequenceEqual(paths.OrderBy(value => value, StringComparer.Ordinal)) &&
+            paths.All(value => value.Length <= 4096 && !Path.IsPathRooted(value) &&
+                ManifestInvariant.NormalizeResourcePath(value) == value);
+    }
+}
+
 internal sealed record SourceEpochWorkerFastHandoff(
     [property: JsonRequired] string Schema,
     [property: JsonRequired] string CommandIdentity,
@@ -32,17 +84,29 @@ internal sealed record SourceEpochWorkerFastHandoff(
     [property: JsonRequired] bool RequireCompleteCandidate,
     bool DeferLargeYaml = false,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    string? CoveragePolicyIdentity = null)
+    string? CoveragePolicyIdentity = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    string? ImportQueueFenceSha256 = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    FullRebuildRunBudget? RunBudget = null)
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public WorkerMemoryBudget? MemoryBudget { get; init; }
+    public const string MemorySchema = "resdb-index-worker-fast-handoff-v4";
     public const string ExpectedSchema = "resdb-index-worker-fast-handoff-v1";
     public const string ScopedSchema = "resdb-index-worker-fast-handoff-v2";
+    public const string MetaCoverageSchema = "resdb-index-worker-fast-handoff-v3";
     public const string ExpectedCommandIdentity = "fast_full_rebuild_v1";
     public const string ExpectedProfileIdentity = "fast_full_rebuild_profile_v1";
     public const string ExpectedResultIdentity = "fast_full_rebuild_result_v1";
     public const string ScopedResultIdentity = "full_rebuild_result_v1";
     public const string ScopedCoveragePolicyIdentity = "full_rebuild_coverage_v1";
+    public const string MetaCoverageResultIdentity = "full_rebuild_result_v2";
+    public const string MetaCoveragePolicyIdentity = "full_rebuild_coverage_v2";
     public const string CanonicalCommandIdentity = "full_rebuild_v1";
+    public const string MetaCoverageCommandIdentity = "full_rebuild_v2";
     public const string DeferredLargeYamlReason = "large_yaml_policy_disabled";
+    public const string ConflictedMetaReason = "conflicted_meta_skipped";
     public const string ExpectedClassificationPolicyIdentity =
         "stable-resource-class-policy-v1";
 
@@ -62,7 +126,11 @@ internal sealed record SourceEpochWorkerFastHandoff(
         int roundDeadlineMilliseconds,
         bool requireCompleteCandidate = true,
         bool deferLargeYaml = false,
-        string? commandIdentity = null)
+        string? commandIdentity = null,
+        string? coveragePolicyIdentity = null,
+        string? importQueueFenceSha256 = null,
+        FullRebuildRunBudget? runBudget = null,
+        IWorkerMemoryProbe? launchMemoryProbe = null)
     {
         ArgumentNullException.ThrowIfNull(paths);
         ArgumentNullException.ThrowIfNull(sourceRoots);
@@ -73,6 +141,14 @@ internal sealed record SourceEpochWorkerFastHandoff(
             paths.ProjectRoot,
             projectId);
         var executionIdentity = ComputeExecutionProfileIdentity(executionProfile);
+        var coveragePolicy = coveragePolicyIdentity ??
+            (deferLargeYaml ? ScopedCoveragePolicyIdentity : null);
+        if (coveragePolicy is not (null or ScopedCoveragePolicyIdentity or
+                MetaCoveragePolicyIdentity) ||
+            coveragePolicy == MetaCoveragePolicyIdentity && !deferLargeYaml)
+        {
+            throw Invalid("Fast Worker coverage policy identity is unsupported.");
+        }
         var scopeIdentity = ComputeScopeSha256(
             projectIdentity,
             configurationSha256,
@@ -81,7 +157,8 @@ internal sealed record SourceEpochWorkerFastHandoff(
             pathComparison,
             ExpectedClassificationPolicyIdentity,
             executionIdentity,
-            deferLargeYaml ? ScopedCoveragePolicyIdentity : null);
+            coveragePolicy,
+            importQueueFenceSha256);
         var binding = SourceEpochKernel.FreezeBindingForIntegration(
             CreateBindingInput(
                 roots,
@@ -90,10 +167,22 @@ internal sealed record SourceEpochWorkerFastHandoff(
                 executionIdentity,
                 scopeIdentity));
         var handoff = new SourceEpochWorkerFastHandoff(
-            deferLargeYaml ? ScopedSchema : ExpectedSchema,
-            commandIdentity ?? ExpectedCommandIdentity,
+            coveragePolicy switch
+            {
+                MetaCoveragePolicyIdentity => MetaCoverageSchema,
+                ScopedCoveragePolicyIdentity => ScopedSchema,
+                _ => ExpectedSchema
+            },
+            commandIdentity ?? (coveragePolicy == MetaCoveragePolicyIdentity
+                ? MetaCoverageCommandIdentity
+                : ExpectedCommandIdentity),
             ExpectedProfileIdentity,
-            deferLargeYaml ? ScopedResultIdentity : ExpectedResultIdentity,
+            coveragePolicy switch
+            {
+                MetaCoveragePolicyIdentity => MetaCoverageResultIdentity,
+                ScopedCoveragePolicyIdentity => ScopedResultIdentity,
+                _ => ExpectedResultIdentity
+            },
             jobId,
             workerLaunchId,
             generation,
@@ -113,7 +202,18 @@ internal sealed record SourceEpochWorkerFastHandoff(
             roundDeadlineMilliseconds,
             requireCompleteCandidate,
             deferLargeYaml,
-            deferLargeYaml ? ScopedCoveragePolicyIdentity : null);
+            coveragePolicy,
+            importQueueFenceSha256,
+            runBudget);
+        if (executionProfile.MemoryPolicy != null)
+        {
+            handoff = handoff with
+            {
+                Schema = MemorySchema,
+                MemoryBudget = WorkerMemoryBudget.Capture(executionProfile, jobId,
+                    workerLaunchId, generation, binding.Identity, launchMemoryProbe)
+            };
+        }
         handoff.Validate(paths);
         return handoff;
     }
@@ -121,19 +221,35 @@ internal sealed record SourceEpochWorkerFastHandoff(
     public SourceEpochFrozenBinding Validate(ProjectServicePaths paths)
     {
         ArgumentNullException.ThrowIfNull(paths);
-        var scoped = Schema == ScopedSchema && DeferLargeYaml && RequireCompleteCandidate &&
+        var memory = Schema == MemorySchema && ExecutionProfile.MemoryPolicy != null;
+        var scoped = (Schema == ScopedSchema || memory) && DeferLargeYaml && RequireCompleteCandidate &&
             ResultIdentity == ScopedResultIdentity &&
             CoveragePolicyIdentity == ScopedCoveragePolicyIdentity;
-        var legacy = Schema == ExpectedSchema && !DeferLargeYaml &&
+        var metaCoverage = (Schema == MetaCoverageSchema || memory) && DeferLargeYaml &&
+            RequireCompleteCandidate && ResultIdentity == MetaCoverageResultIdentity &&
+            CoveragePolicyIdentity == MetaCoveragePolicyIdentity;
+        var legacy = (Schema == ExpectedSchema || memory) && !DeferLargeYaml &&
             ResultIdentity == ExpectedResultIdentity && CoveragePolicyIdentity == null;
-        if ((!scoped && !legacy) ||
-            (scoped
-                ? CommandIdentity is not (ExpectedCommandIdentity or CanonicalCommandIdentity)
-                : CommandIdentity != ExpectedCommandIdentity) ||
+        if ((!metaCoverage && !scoped && !legacy) ||
+            (metaCoverage
+                ? CommandIdentity != MetaCoverageCommandIdentity
+                : scoped
+                    ? CommandIdentity is not (ExpectedCommandIdentity or CanonicalCommandIdentity)
+                    : CommandIdentity != ExpectedCommandIdentity) ||
             ProfileIdentity != ExpectedProfileIdentity ||
             !IndexWorkerProtocol.IsJobId(JobId))
         {
             throw Invalid("Fast Worker handoff identity is unsupported.");
+        }
+        if (metaCoverage)
+        {
+            ExternalControlProtocol.RequireSha256(
+                ImportQueueFenceSha256 ?? string.Empty,
+                "fast_handoff.import_queue_fence_sha256");
+        }
+        else if (ImportQueueFenceSha256 != null)
+        {
+            throw Invalid("Legacy Fast handoff cannot carry a v2 import queue fence.");
         }
 
         ExternalControlProtocol.RequireUuidV4(WorkerLaunchId, "fast_handoff.worker_launch_id");
@@ -157,9 +273,14 @@ internal sealed record SourceEpochWorkerFastHandoff(
         ArgumentNullException.ThrowIfNull(Excludes);
         ArgumentNullException.ThrowIfNull(AttemptSettings);
         ArgumentNullException.ThrowIfNull(ExecutionProfile);
+        RunBudget?.Validate();
+        if (paths.IsProduction && RunBudget == null)
+        {
+            throw Invalid("Production Full Rebuild handoff has no explicit finite run budget.");
+        }
         if (SourceRoots.Count is < 1 or > 256 || Excludes.Count > 4096 ||
             QuietWindowMilliseconds is < 1 or > 60_000 ||
-            RoundDeadlineMilliseconds is < 1 or > 600_000 ||
+            RoundDeadlineMilliseconds is < 1 ||
             QuietWindowMilliseconds > RoundDeadlineMilliseconds ||
             PathComparison is not (
                 SourceEpochPathComparison.Ordinal or SourceEpochPathComparison.OrdinalIgnoreCase) ||
@@ -170,6 +291,10 @@ internal sealed record SourceEpochWorkerFastHandoff(
 
         AttemptSettings.Validate();
         ExecutionProfile.Validate();
+        if (paths.IsProduction) ProductionExecutionProfileRegistry.Package.RequireRegistered(ExecutionProfile);
+        if (memory != (MemoryBudget != null) || memory != (ExecutionProfile.MemoryPolicy != null))
+            throw WorkerMemoryPolicy.Invalid("Handoff schema/policy/budget presence differs.");
+        MemoryBudget?.Validate(ExecutionProfile, JobId, WorkerLaunchId, Generation, BindingIdentity);
         if (!string.Equals(AttemptSettings.ProjectId, ProjectId, StringComparison.Ordinal) ||
             !string.Equals(
                 ExecutionProfileIdentity,
@@ -225,7 +350,8 @@ internal sealed record SourceEpochWorkerFastHandoff(
             PathComparison,
             ClassificationPolicyIdentity,
             ExecutionProfileIdentity,
-            CoveragePolicyIdentity);
+            CoveragePolicyIdentity,
+            ImportQueueFenceSha256);
         if (!string.Equals(ScopeSha256, expectedScope, StringComparison.Ordinal))
         {
             throw Invalid("Fast Worker scope digest does not match its frozen inputs.");
@@ -267,21 +393,9 @@ internal sealed record SourceEpochWorkerFastHandoff(
         string scopeSha256)
     {
         var logicalRoots = sourceRoots.Select(value => value.LogicalRoot).ToArray();
-        var comparison = pathComparison == SourceEpochPathComparison.Ordinal
-            ? StringComparison.Ordinal
-            : StringComparison.OrdinalIgnoreCase;
-        // Glob rules stay in the handoff for the production matcher; the kernel
-        // accepts only concrete, root-scoped prefixes in its path binding.
-        var prefixExcludes = configuredExcludes
-            .Where(value => value.IndexOfAny(new[] { '*', '?' }) < 0)
-            .Select(LogicalPath.NormalizeRelative)
-            .Where(exclude => logicalRoots.Any(root =>
-                string.Equals(exclude, root, comparison) ||
-                exclude.StartsWith(root + "/", comparison)))
-            .ToArray();
         return new SourceEpochBindingInput(
             logicalRoots,
-            prefixExcludes,
+            configuredExcludes.ToArray(),
             pathComparison,
             ExpectedClassificationPolicyIdentity,
             executionProfileIdentity,
@@ -311,7 +425,8 @@ internal sealed record SourceEpochWorkerFastHandoff(
         SourceEpochPathComparison pathComparison,
         string classificationPolicyIdentity,
         string executionProfileIdentity,
-        string? coveragePolicyIdentity)
+        string? coveragePolicyIdentity,
+        string? importQueueFenceSha256)
     {
         var lines = new List<string>
         {
@@ -325,6 +440,17 @@ internal sealed record SourceEpochWorkerFastHandoff(
         if (coveragePolicyIdentity != null)
         {
             lines.Add(coveragePolicyIdentity);
+        }
+        if (coveragePolicyIdentity == MetaCoveragePolicyIdentity)
+        {
+            ExternalControlProtocol.RequireSha256(
+                importQueueFenceSha256 ?? string.Empty,
+                "fast_handoff.import_queue_fence_sha256");
+            lines.Add("import_queue_fence_sha256=" + importQueueFenceSha256);
+        }
+        else if (importQueueFenceSha256 != null)
+        {
+            throw Invalid("Legacy Fast scope cannot carry a v2 import queue fence.");
         }
         foreach (var root in sourceRoots)
         {
@@ -374,7 +500,8 @@ internal sealed record SourceEpochWorkerReceipt(
     [property: JsonRequired] string BindingIdentity,
     [property: JsonRequired] string ProofSchema,
     [property: JsonRequired] string ProofSha256,
-    [property: JsonRequired] string FinalInventoryIdentity,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    string? FinalInventoryIdentity,
     [property: JsonRequired] string Outcome,
     [property: JsonRequired] string Reason,
     [property: JsonRequired] int RoundCount,
@@ -391,10 +518,27 @@ internal sealed record SourceEpochWorkerReceipt(
     [property: JsonRequired] string CandidateDatabaseSha256,
     [property: JsonRequired] long CandidateDatabaseBytes,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    string? CoveragePolicyIdentity = null)
+    string? CoveragePolicyIdentity = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    int? ConflictedMetaSkippedCount = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    IReadOnlyList<string>? ConflictedMetaPaths = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    bool? ConflictedMetaPathsTruncated = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    string? InitialInventoryIdentity = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    string? ImportQueueFenceSha256 = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    int? MetaProjectionOverflowSkippedCount = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    IReadOnlyList<string>? MetaProjectionOverflowPaths = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    bool? MetaProjectionOverflowPathsTruncated = null)
 {
     public const string ExpectedSchema = "resdb-source-epoch-worker-receipt-v1";
     public const string ScopedSchema = "resdb-source-epoch-worker-receipt-v2";
+    public const string MetaCoverageSchema = "resdb-source-epoch-worker-receipt-v3";
 
     public static SourceEpochWorkerReceipt Create(
         SourceEpochWorkerFastHandoff handoff,
@@ -405,9 +549,16 @@ internal sealed record SourceEpochWorkerReceipt(
         ArgumentNullException.ThrowIfNull(epoch);
         ArgumentNullException.ThrowIfNull(candidate);
         var proof = epoch.Proof ?? throw Invalid(
-            "A Source Epoch Worker receipt requires a convergence proof.");
+            "A Source Epoch Worker receipt requires a matching inventory proof.");
+        var v2 = handoff.CoveragePolicyIdentity ==
+            SourceEpochWorkerFastHandoff.MetaCoveragePolicyIdentity;
         var receipt = new SourceEpochWorkerReceipt(
-            handoff.CoveragePolicyIdentity == null ? ExpectedSchema : ScopedSchema,
+            handoff.CoveragePolicyIdentity switch
+            {
+                SourceEpochWorkerFastHandoff.MetaCoveragePolicyIdentity => MetaCoverageSchema,
+                SourceEpochWorkerFastHandoff.ScopedCoveragePolicyIdentity => ScopedSchema,
+                _ => ExpectedSchema
+            },
             handoffSha256,
             handoff.JobId,
             handoff.WorkerLaunchId,
@@ -415,7 +566,7 @@ internal sealed record SourceEpochWorkerReceipt(
             handoff.BindingIdentity,
             proof.Schema,
             proof.ProofSha256,
-            proof.FinalInventoryIdentity,
+            v2 ? null : proof.FinalInventoryIdentity,
             epoch.Outcome,
             epoch.Reason,
             epoch.RoundCount,
@@ -431,7 +582,18 @@ internal sealed record SourceEpochWorkerReceipt(
             candidate.Database.LogicalContentSha256,
             IndexWorkerProtocol.ComputeSha256(candidate.DatabasePath),
             new FileInfo(candidate.DatabasePath).Length,
-            handoff.CoveragePolicyIdentity);
+            handoff.CoveragePolicyIdentity,
+            handoff.CoveragePolicyIdentity == SourceEpochWorkerFastHandoff.MetaCoveragePolicyIdentity
+                ? candidate.Database.ConflictedMetaSkippedCount : null,
+            handoff.CoveragePolicyIdentity == SourceEpochWorkerFastHandoff.MetaCoveragePolicyIdentity
+                ? candidate.Database.ConflictedMetaPaths : null,
+            handoff.CoveragePolicyIdentity == SourceEpochWorkerFastHandoff.MetaCoveragePolicyIdentity
+                ? candidate.Database.ConflictedMetaPathsTruncated : null,
+            v2 ? proof.FinalInventoryIdentity : null,
+            v2 ? handoff.ImportQueueFenceSha256 : null,
+            v2 ? candidate.Database.MetaProjectionOverflowSkippedCount : null,
+            v2 ? candidate.Database.MetaProjectionOverflowPaths : null,
+            v2 ? candidate.Database.MetaProjectionOverflowPathsTruncated : null);
         receipt.Validate(handoff, handoffSha256);
         return receipt;
     }
@@ -443,30 +605,67 @@ internal sealed record SourceEpochWorkerReceipt(
         ArgumentNullException.ThrowIfNull(handoff);
         ExternalControlProtocol.RequireSha256(HandoffSha256, "epoch_receipt.handoff_sha256");
         ExternalControlProtocol.RequireSha256(ProofSha256, "epoch_receipt.proof_sha256");
+        var v2 = handoff.CoveragePolicyIdentity ==
+            SourceEpochWorkerFastHandoff.MetaCoveragePolicyIdentity;
         ExternalControlProtocol.RequireSha256(
-            FinalInventoryIdentity,
-            "epoch_receipt.final_inventory_identity");
+            v2 ? InitialInventoryIdentity ?? string.Empty : FinalInventoryIdentity ?? string.Empty,
+            v2 ? "epoch_receipt.initial_inventory_identity" :
+                "epoch_receipt.final_inventory_identity");
         ExternalControlProtocol.RequireSha256(
             CandidateLogicalContentSha256,
             "epoch_receipt.candidate_logical_content_sha256");
         ExternalControlProtocol.RequireSha256(
             CandidateDatabaseSha256,
             "epoch_receipt.candidate_database_sha256");
-        if (Schema != (handoff.CoveragePolicyIdentity == null ? ExpectedSchema : ScopedSchema) ||
+        var expectedSchema = handoff.CoveragePolicyIdentity switch
+        {
+            SourceEpochWorkerFastHandoff.MetaCoveragePolicyIdentity => MetaCoverageSchema,
+            SourceEpochWorkerFastHandoff.ScopedCoveragePolicyIdentity => ScopedSchema,
+            _ => ExpectedSchema
+        };
+        var metaCoverage = v2;
+        if (metaCoverage)
+        {
+            ExternalControlProtocol.RequireSha256(
+                ImportQueueFenceSha256 ?? string.Empty,
+                "epoch_receipt.import_queue_fence_sha256");
+            _ = new MetaCoverageDiagnostics(
+                ConflictedMetaSkippedCount ?? -1,
+                ConflictedMetaPaths ?? Array.Empty<string>(),
+                ConflictedMetaPathsTruncated ?? false,
+                MetaProjectionOverflowSkippedCount ?? -1,
+                MetaProjectionOverflowPaths ?? Array.Empty<string>(),
+                MetaProjectionOverflowPathsTruncated ?? false).Validate();
+        }
+        if (!metaCoverage && (MetaProjectionOverflowSkippedCount != null ||
+            MetaProjectionOverflowPaths != null || MetaProjectionOverflowPathsTruncated != null))
+            throw Invalid("Legacy receipts cannot carry projection exclusion evidence.");
+        if (Schema != expectedSchema ||
             CoveragePolicyIdentity != handoff.CoveragePolicyIdentity ||
             HandoffSha256 != expectedHandoffSha256 ||
             JobId != handoff.JobId || WorkerLaunchId != handoff.WorkerLaunchId ||
             Generation != handoff.Generation || BindingIdentity != handoff.BindingIdentity ||
-            ProofSchema != SourceEpochKernel.ProofSchema ||
+            ProofSchema != (v2 ? SourceEpochKernel.InitialInventoryProofSchema :
+                SourceEpochKernel.ProofSchema) ||
             Outcome != SourceEpochOutcome.Converged ||
             !string.Equals(Reason, string.Empty, StringComparison.Ordinal) ||
-            RoundCount is < 1 or > 3 || InventoryCaptureCount < 2 ||
+            (v2 ? RoundCount != 1 || InventoryCaptureCount != 1 ||
+                FinalInventoryIdentity != null ||
+                InitialInventoryIdentity == null ||
+                ImportQueueFenceSha256 != handoff.ImportQueueFenceSha256 ||
+                ObservedWatcherEventCount != 0 || CoalescedWatcherPathCount != 0 ||
+                DirtyPathCount != 0 || RouteDispatchCount != 0 ||
+                QuietWaitMicroseconds != 0
+                : RoundCount is < 1 or > 3 || InventoryCaptureCount < 2 ||
+                  InitialInventoryIdentity != null || ImportQueueFenceSha256 != null) ||
             ObservedWatcherEventCount < 0 || CoalescedWatcherPathCount < 0 ||
             DirtyPathCount < 0 || RouteDispatchCount < 0 || QuietWaitMicroseconds < 0 ||
             SourceInventoryContentBytesRead != 0 || MetaInventoryContentBytesRead != 0 ||
             CandidateStatus is not ("valid_complete" or "valid_degraded") ||
             handoff.RequireCompleteCandidate && CandidateStatus != "valid_complete" ||
-            CandidateDatabaseBytes <= 0)
+            CandidateDatabaseBytes <= 0 ||
+            !metaCoverage && (ConflictedMetaSkippedCount != null ||
+                ConflictedMetaPaths != null || ConflictedMetaPathsTruncated != null))
         {
             throw Invalid("Source Epoch Worker receipt does not match its frozen job evidence.");
         }
@@ -475,10 +674,13 @@ internal sealed record SourceEpochWorkerReceipt(
         var proof = new SourceEpochConvergenceProof(
             ProofSchema,
             BindingIdentity,
-            FinalInventoryIdentity,
+            v2 ? InitialInventoryIdentity! : FinalInventoryIdentity!,
             RoundCount,
             ProofSha256);
-        SourceEpochKernel.ValidateProofForIntegration(binding, proof);
+        if (v2)
+            SourceEpochKernel.ValidateInitialInventoryProofForIntegration(binding, proof);
+        else
+            SourceEpochKernel.ValidateProofForIntegration(binding, proof);
         return proof;
     }
 
@@ -524,6 +726,7 @@ internal sealed class SourceEpochWorkerPaths
         HandoffPath = Path.Combine(controlRoot, jobId + ".fast-handoff.json");
         ReceiptPath = Path.Combine(controlRoot, jobId + ".source-epoch-receipt.json");
         ResultPath = Path.Combine(controlRoot, jobId + ".fast-result.json");
+        CostDiagnosticsPath = Path.Combine(controlRoot, jobId + ".candidate-cost-diagnostics.json");
         CandidateRoot = Path.Combine(paths.RunRoot, "worker", "fast-staging", jobId);
         CandidateMarkerPath = Path.Combine(CandidateRoot, CandidateMarkerName);
         ManifestRoot = Path.Combine(CandidateRoot, "manifest");
@@ -534,6 +737,7 @@ internal sealed class SourceEpochWorkerPaths
             HandoffPath,
             ReceiptPath,
             ResultPath,
+            CostDiagnosticsPath,
             CandidateRoot,
             CandidateMarkerPath,
             ManifestRoot,
@@ -549,6 +753,8 @@ internal sealed class SourceEpochWorkerPaths
     public string ReceiptPath { get; }
 
     public string ResultPath { get; }
+
+    public string CostDiagnosticsPath { get; }
 
     public string CandidateRoot { get; }
 
@@ -643,6 +849,14 @@ internal interface ISourceEpochWorkerSession : IAsyncDisposable
     void MarkPublicationCommitted();
 }
 
+internal interface ISourceEpochV2Session
+{
+    ValueTask BuildInitialCandidateAsync(
+        SourceEpochInventoryCapture inventory,
+        SourceEpochFrozenBinding binding,
+        CancellationToken cancellationToken);
+}
+
 internal interface ISourceEpochWorkerSessionFactory
 {
     ValueTask<ISourceEpochWorkerSession> CreateAsync(
@@ -689,7 +903,9 @@ internal sealed record SourceEpochWorkerGateResult(
     string? ReceiptSha256,
     SourceEpochResult? Epoch,
     Aggregator.PublishedGeneration? Publication,
-    SourceEpochWorkerCleanupEvidence? Cleanup = null);
+    SourceEpochWorkerCleanupEvidence? Cleanup = null,
+    MetaCoverageDiagnostics? MetaCoverage = null,
+    FullRebuildFailureAttribution? FailureAttribution = null);
 
 internal sealed record SourceEpochWorkerCleanupEvidence(
     bool SessionDisposeAttempted,
@@ -761,13 +977,32 @@ internal sealed class SourceEpochWorkerPublicationGate
 
         var currentBinding = SourceEpochKernel.FreezeBindingForIntegration(
             admission.BindingProbe.Capture());
-        SourceEpochKernel.ValidateProofForIntegration(admission.Binding, admission.Proof);
+        var v2 = admission.Handoff.CoveragePolicyIdentity ==
+            SourceEpochWorkerFastHandoff.MetaCoveragePolicyIdentity;
+        if (v2)
+        {
+            SourceEpochKernel.ValidateInitialInventoryProofForIntegration(
+                admission.Binding, admission.Proof);
+            var configuration = new ExternalControlStore(paths).ReadFormalConfiguration();
+            if (configuration.ConfigurationHash != admission.Handoff.ConfigurationSha256)
+                throw Invalid("Fast Worker configuration changed before publication.");
+            new FullRebuildImportQueueV2(paths, configuration).VerifyFence(
+                admission.Handoff.JobId,
+                admission.Handoff.ImportQueueFenceSha256!);
+        }
+        else
+        {
+            SourceEpochKernel.ValidateProofForIntegration(admission.Binding, admission.Proof);
+        }
         if (!string.Equals(currentBinding.Identity, admission.Binding.Identity, StringComparison.Ordinal) ||
             !string.Equals(admission.Receipt.ProofSha256, admission.Proof.ProofSha256, StringComparison.Ordinal) ||
             !string.Equals(
-                admission.Receipt.FinalInventoryIdentity,
+                v2 ? admission.Receipt.InitialInventoryIdentity :
+                    admission.Receipt.FinalInventoryIdentity,
                 admission.Proof.FinalInventoryIdentity,
                 StringComparison.Ordinal) ||
+            (v2 && admission.Receipt.ImportQueueFenceSha256 !=
+                admission.Handoff.ImportQueueFenceSha256) ||
             !string.Equals(
                 admission.Receipt.CandidateStatus,
                 admission.Candidate.Database.CandidateStatus,
@@ -783,9 +1018,7 @@ internal sealed class SourceEpochWorkerPublicationGate
             admission.Receipt.CoveragePolicyIdentity !=
                 admission.Handoff.CoveragePolicyIdentity ||
             admission.Candidate.Database.CoverageSchema !=
-                (admission.Handoff.CoveragePolicyIdentity == null
-                    ? Aggregator.AggregatorDatabase.CoverageSchema
-                    : Aggregator.AggregatorDatabase.ScopedCoverageSchema) ||
+                CoverageSchemaFor(admission.Handoff.CoveragePolicyIdentity) ||
             admission.Receipt.CandidateDatabaseBytes !=
                 new FileInfo(admission.Candidate.DatabasePath).Length)
         {
@@ -822,11 +1055,16 @@ internal sealed class SourceEpochWorkerPublicationGate
             receiptPath,
             handoff,
             handoffSha256);
+        if (handoff.CoveragePolicyIdentity ==
+            SourceEpochWorkerFastHandoff.MetaCoveragePolicyIdentity)
+        {
+            var configuration = new ExternalControlStore(paths).ReadFormalConfiguration();
+            new FullRebuildImportQueueV2(paths, configuration).VerifyFence(
+                handoff.JobId, handoff.ImportQueueFenceSha256!);
+        }
         var active = publisher.ReadActive();
         if (active == null || active.Generation != handoff.Generation ||
-            active.CoverageSchema != (handoff.CoveragePolicyIdentity == null
-                ? Aggregator.AggregatorDatabase.CoverageSchema
-                : Aggregator.AggregatorDatabase.ScopedCoverageSchema) ||
+            active.CoverageSchema != CoverageSchemaFor(handoff.CoveragePolicyIdentity) ||
             active.CandidateStatus != evidence.Receipt.CandidateStatus ||
             active.LogicalContentSha256 != evidence.Receipt.CandidateLogicalContentSha256 ||
             active.DatabaseSha256 != evidence.Receipt.CandidateDatabaseSha256 ||
@@ -846,6 +1084,15 @@ internal sealed class SourceEpochWorkerPublicationGate
             left?.LogicalContentSha256 == right?.LogicalContentSha256;
     }
 
+    private static string CoverageSchemaFor(string? policy) => policy switch
+    {
+        SourceEpochWorkerFastHandoff.MetaCoveragePolicyIdentity =>
+            Aggregator.AggregatorDatabase.MetaCoverageSchema,
+        SourceEpochWorkerFastHandoff.ScopedCoveragePolicyIdentity =>
+            Aggregator.AggregatorDatabase.ScopedCoverageSchema,
+        _ => Aggregator.AggregatorDatabase.CoverageSchema
+    };
+
     private static ProjectServiceContractException Invalid(string message)
     {
         return new ProjectServiceContractException(
@@ -861,6 +1108,9 @@ internal sealed class SourceEpochWorkerGate
     private readonly SourceEpochWorkerPublicationGate publication;
     private readonly ISourceEpochWorkerPublicationObserver observer;
     private readonly ISourceEpochWorkerCandidateStorage candidateStorage;
+
+    internal FullRebuildFailureAttribution? FailureAttribution { get; private set; }
+    internal SourceEpochWorkerCleanupEvidence? CleanupEvidence { get; private set; }
 
     public SourceEpochWorkerGate(
         ProjectServicePaths paths,
@@ -964,6 +1214,9 @@ internal sealed class SourceEpochWorkerGate
         var candidateDeleteCompleted = false;
         string? sessionDisposeFailureCode = null;
         string? candidateCleanupFailureCode = null;
+        var failureStage = FastFullRebuildStageNames.AdmissionIdentity;
+        FullRebuildFailureDetail? initiatingFailure = null;
+        var secondaryFailures = new List<FullRebuildFailureDetail>();
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -982,19 +1235,59 @@ internal sealed class SourceEpochWorkerGate
             }
 
             var binding = handoff.Validate(paths);
-            epoch = await new SourceEpochKernel(
-                session.BindingProbe,
-                session.Inventory,
-                session.Watcher,
-                session.Routes,
-                session.Scheduler,
-                new SourceEpochOptions(
-                    TimeSpan.FromMilliseconds(handoff.QuietWindowMilliseconds),
-                    TimeSpan.FromMilliseconds(handoff.RoundDeadlineMilliseconds)))
-                .RunAsync(cancellationToken).ConfigureAwait(false);
+            if (handoff.CoveragePolicyIdentity ==
+                SourceEpochWorkerFastHandoff.MetaCoveragePolicyIdentity)
+            {
+                var configuration = new ExternalControlStore(paths).ReadFormalConfiguration();
+                if (configuration.ConfigurationHash != handoff.ConfigurationSha256)
+                    throw new ProjectServiceContractException(
+                        "source_epoch_v2_configuration_drift",
+                        "The v2 configuration changed before Inventory.");
+                new FullRebuildImportQueueV2(paths, configuration).VerifyFence(
+                    handoff.JobId, handoff.ImportQueueFenceSha256!);
+                if (session is not ISourceEpochV2Session v2Session)
+                    throw new ProjectServiceContractException(
+                        "source_epoch_v2_session_missing",
+                        "The v2 Worker has no single-Inventory route.");
+                failureStage = FastFullRebuildStageNames.ZeroContentInventory;
+                var capture = await session.Inventory.CaptureAsync(binding, cancellationToken)
+                    .ConfigureAwait(false);
+                var proof = SourceEpochKernel.CreateInitialInventoryProofForIntegration(
+                    binding, capture);
+                cancellationToken.ThrowIfCancellationRequested();
+                failureStage = FastFullRebuildStageNames.ManifestSourceRoutes;
+                await v2Session.BuildInitialCandidateAsync(capture, binding, cancellationToken)
+                    .ConfigureAwait(false);
+                epoch = new SourceEpochResult(
+                    SourceEpochOutcome.Converged, SourceEpochReason.None, binding,
+                    RoundCount: 1, InventoryCaptureCount: 1,
+                    InitialInventoryEntryCount: capture.Entries.Count,
+                    FinalInventoryEntryCount: capture.Entries.Count,
+                    ObservedWatcherEventCount: 0, CoalescedWatcherPathCount: 0,
+                    DirtyPathCounts: Array.Empty<int>(), RouteDispatchCount: 0,
+                    QuietWaitMicroseconds: 0,
+                    SourceInventoryContentBytesRead: capture.SourceContentBytesRead,
+                    MetaInventoryContentBytesRead: capture.MetaContentBytesRead,
+                    Rounds: Array.Empty<SourceEpochRoundObservation>(), Proof: proof);
+            }
+            else
+            {
+                failureStage = FastFullRebuildStageNames.SourceEpochConvergence;
+                epoch = await new SourceEpochKernel(
+                    session.BindingProbe,
+                    session.Inventory,
+                    session.Watcher,
+                    session.Routes,
+                    session.Scheduler,
+                    new SourceEpochOptions(
+                        TimeSpan.FromMilliseconds(handoff.QuietWindowMilliseconds),
+                        TimeSpan.FromMilliseconds(handoff.RoundDeadlineMilliseconds)))
+                    .RunAsync(cancellationToken).ConfigureAwait(false);
+            }
             if (epoch.Outcome != SourceEpochOutcome.Converged || epoch.Proof == null)
             {
                 terminal = Failed(epoch, handoff, activeBefore);
+                initiatingFailure = FullRebuildFailureDiagnostics.FromReason(epoch.Reason, failureStage);
             }
             else
             {
@@ -1006,8 +1299,14 @@ internal sealed class SourceEpochWorkerGate
                         "Fast Worker Inventory read source or meta content.");
                 }
 
-                SourceEpochKernel.ValidateProofForIntegration(binding, epoch.Proof);
+                if (handoff.CoveragePolicyIdentity ==
+                    SourceEpochWorkerFastHandoff.MetaCoveragePolicyIdentity)
+                    SourceEpochKernel.ValidateInitialInventoryProofForIntegration(
+                        binding, epoch.Proof);
+                else
+                    SourceEpochKernel.ValidateProofForIntegration(binding, epoch.Proof);
                 cancellationToken.ThrowIfCancellationRequested();
+                failureStage = FastFullRebuildStageNames.IntegrityReduction;
                 var candidate = await session.CompleteCandidateAsync(
                     epoch.Proof,
                     cancellationToken).ConfigureAwait(false);
@@ -1022,6 +1321,7 @@ internal sealed class SourceEpochWorkerGate
                         "Fast Worker candidate did not complete under its publication policy.");
                 }
 
+                failureStage = FastFullRebuildStageNames.CleanupRecovery;
                 sessionDisposeAttempted = true;
                 try
                 {
@@ -1038,6 +1338,8 @@ internal sealed class SourceEpochWorkerGate
                         activeBefore,
                         epoch,
                         "source_epoch_worker_termination_unproven");
+                    initiatingFailure = FullRebuildFailureDiagnostics.Capture(exception,
+                        terminal.Reason, failureStage);
                 }
 
                 if (terminal == null)
@@ -1058,11 +1360,14 @@ internal sealed class SourceEpochWorkerGate
                             activeBefore,
                             epoch,
                             "source_epoch_candidate_ownership_unproven");
+                        initiatingFailure = FullRebuildFailureDiagnostics.Capture(exception,
+                            terminal.Reason, failureStage);
                     }
                 }
 
                 if (terminal == null)
                 {
+                    failureStage = FastFullRebuildStageNames.AggregatorSqlitePublication;
                     cancellationToken.ThrowIfCancellationRequested();
                     var receipt = SourceEpochWorkerReceipt.Create(
                         handoff,
@@ -1080,7 +1385,12 @@ internal sealed class SourceEpochWorkerGate
                         workerPaths.ReceiptPath,
                         handoff,
                         handoffEvidence.Sha256);
-                    if (receiptEvidence.Receipt != receipt)
+                    if (receiptEvidence.Receipt with { ConflictedMetaPaths = null, MetaProjectionOverflowPaths = null } !=
+                            receipt with { ConflictedMetaPaths = null, MetaProjectionOverflowPaths = null } ||
+                        !(receiptEvidence.Receipt.ConflictedMetaPaths ?? Array.Empty<string>())
+                            .SequenceEqual(receipt.ConflictedMetaPaths ?? Array.Empty<string>(), StringComparer.Ordinal) ||
+                        !(receiptEvidence.Receipt.MetaProjectionOverflowPaths ?? Array.Empty<string>())
+                            .SequenceEqual(receipt.MetaProjectionOverflowPaths ?? Array.Empty<string>(), StringComparer.Ordinal))
                     {
                         throw new ProjectServiceContractException(
                             "source_epoch_worker_receipt_replaced",
@@ -1121,9 +1431,11 @@ internal sealed class SourceEpochWorkerGate
                 }
             }
         }
-        catch (OperationCanceledException) when (
+        catch (OperationCanceledException exception) when (
             !publicationCommitted && cancellationToken.IsCancellationRequested)
         {
+            initiatingFailure = FullRebuildFailureDiagnostics.Capture(exception,
+                SourceEpochReason.Cancelled, failureStage);
             terminal = new SourceEpochWorkerGateResult(
                 SourceEpochOutcome.Cancelled,
                 SourceEpochReason.Cancelled,
@@ -1140,6 +1452,8 @@ internal sealed class SourceEpochWorkerGate
         catch (Exception exception) when (
             !publicationCommitted && IsExpectedFailure(exception))
         {
+            initiatingFailure = FullRebuildFailureDiagnostics.Capture(exception,
+                FailureCode(exception), failureStage);
             terminal = new SourceEpochWorkerGateResult(
                 SourceEpochOutcome.Failed,
                 FailureCode(exception),
@@ -1156,12 +1470,19 @@ internal sealed class SourceEpochWorkerGate
         catch (Exception exception)
         {
             pendingException = exception;
+            initiatingFailure = FullRebuildFailureDiagnostics.Capture(exception,
+                FullRebuildFailureDiagnostics.CodeFor(exception), failureStage);
         }
         finally
         {
             if (!publicationCommitted && session != null)
             {
-                session.AbortCandidate();
+                try { session.AbortCandidate(); }
+                catch (Exception exception)
+                {
+                    secondaryFailures.Add(FullRebuildFailureDiagnostics.Capture(exception,
+                        "source_epoch_candidate_abort_failed", FastFullRebuildStageNames.CleanupRecovery));
+                }
             }
 
             if (!sessionDisposeAttempted && session != null)
@@ -1177,6 +1498,8 @@ internal sealed class SourceEpochWorkerGate
                     sessionDisposeFailureCode = CleanupFailureCode(
                         exception,
                         "source_epoch_worker_dispose_failed");
+                    secondaryFailures.Add(FullRebuildFailureDiagnostics.Capture(exception,
+                        sessionDisposeFailureCode, FastFullRebuildStageNames.CleanupRecovery));
                 }
             }
 
@@ -1195,6 +1518,8 @@ internal sealed class SourceEpochWorkerGate
                         candidateCleanupFailureCode ??= CleanupFailureCode(
                             exception,
                             "source_epoch_candidate_ownership_unproven");
+                        secondaryFailures.Add(FullRebuildFailureDiagnostics.Capture(exception,
+                            candidateCleanupFailureCode, FastFullRebuildStageNames.CleanupRecovery));
                     }
                 }
 
@@ -1211,11 +1536,20 @@ internal sealed class SourceEpochWorkerGate
                         candidateCleanupFailureCode ??= CleanupFailureCode(
                             exception,
                             "source_epoch_candidate_cleanup_failed");
+                        secondaryFailures.Add(FullRebuildFailureDiagnostics.Capture(exception,
+                            candidateCleanupFailureCode, FastFullRebuildStageNames.CleanupRecovery));
                     }
                 }
             }
         }
 
+        CleanupEvidence = new SourceEpochWorkerCleanupEvidence(
+            sessionDisposeAttempted, sessionDisposeCompleted,
+            candidateOwnershipChecked, candidateOwnershipVerified,
+            candidateDeleteAttempted, candidateDeleteCompleted,
+            sessionDisposeFailureCode, candidateCleanupFailureCode);
+        FailureAttribution = FullRebuildFailureDiagnostics.Create(
+            initiatingFailure, secondaryFailures, handoff);
         if (pendingException != null)
         {
             ExceptionDispatchInfo.Capture(pendingException).Throw();
@@ -1235,15 +1569,8 @@ internal sealed class SourceEpochWorkerGate
             Publication: null);
         return terminal with
         {
-            Cleanup = new SourceEpochWorkerCleanupEvidence(
-                sessionDisposeAttempted,
-                sessionDisposeCompleted,
-                candidateOwnershipChecked,
-                candidateOwnershipVerified,
-                candidateDeleteAttempted,
-                candidateDeleteCompleted,
-                sessionDisposeFailureCode,
-                candidateCleanupFailureCode)
+            Cleanup = CleanupEvidence,
+            FailureAttribution = FailureAttribution
         };
     }
 

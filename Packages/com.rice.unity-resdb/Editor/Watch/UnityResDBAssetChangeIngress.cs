@@ -17,10 +17,16 @@ namespace RiceWithoutIce.UnityResDB.Editor
     internal sealed class UnityResDBChangeIngressResult
     {
         private UnityResDBChangeIngressResult(
+            UnityResDBCaptureOutcome outcome,
+            string reason,
+            long? observationSequence,
             bool ignored,
             UnityResDBCommittedChangeBatch committedBatch,
             long pendingCount)
         {
+            Outcome = outcome;
+            Reason = reason;
+            ObservationSequence = observationSequence;
             Ignored = ignored;
             CommittedBatch = committedBatch;
             PendingCount = pendingCount;
@@ -28,25 +34,97 @@ namespace RiceWithoutIce.UnityResDB.Editor
 
         public bool Ignored { get; }
 
+        public UnityResDBCaptureOutcome Outcome { get; }
+
+        public string Reason { get; }
+
+        public long? ObservationSequence { get; }
+
         public UnityResDBCommittedChangeBatch CommittedBatch { get; }
 
         public long PendingCount { get; }
 
         public static UnityResDBChangeIngressResult CreateIgnored()
         {
-            return new UnityResDBChangeIngressResult(true, null, 0);
+            return new UnityResDBChangeIngressResult(
+                UnityResDBCaptureOutcome.Ignored,
+                "legacy_no_change",
+                null,
+                true,
+                null,
+                0);
         }
 
         public static UnityResDBChangeIngressResult CreateCommitted(
             UnityResDBCommittedChangeBatch batch,
             long pendingCount)
         {
-            return new UnityResDBChangeIngressResult(false, batch, pendingCount);
+            return new UnityResDBChangeIngressResult(
+                UnityResDBCaptureOutcome.Recorded,
+                "legacy_change_batch_recorded",
+                null,
+                false,
+                batch,
+                pendingCount);
         }
 
         public static UnityResDBChangeIngressResult CreateBulkInvalidation(long pendingCount)
         {
-            return new UnityResDBChangeIngressResult(false, null, pendingCount);
+            return new UnityResDBChangeIngressResult(
+                UnityResDBCaptureOutcome.Recorded,
+                "legacy_bulk_invalidation_recorded",
+                null,
+                false,
+                null,
+                pendingCount);
+        }
+
+        public static UnityResDBChangeIngressResult CreateRecorded(long sequence)
+        {
+            if (sequence <= 0)
+            {
+                throw new ArgumentOutOfRangeException(nameof(sequence));
+            }
+            return new UnityResDBChangeIngressResult(
+                UnityResDBCaptureOutcome.Recorded,
+                "observation_committed",
+                sequence,
+                false,
+                null,
+                0);
+        }
+
+        public static UnityResDBChangeIngressResult CreateFormalIgnored(string reason)
+        {
+            return new UnityResDBChangeIngressResult(
+                UnityResDBCaptureOutcome.Ignored,
+                reason,
+                null,
+                true,
+                null,
+                0);
+        }
+
+        public static UnityResDBChangeIngressResult CreateNotEnabled(string reason)
+        {
+            return new UnityResDBChangeIngressResult(
+                UnityResDBCaptureOutcome.NotEnabled,
+                reason,
+                null,
+                false,
+                null,
+                0);
+        }
+
+        public static UnityResDBChangeIngressResult CreateFailed(string reason)
+        {
+            return new UnityResDBChangeIngressResult(
+                UnityResDBCaptureOutcome.Failed,
+                reason,
+                null,
+                false,
+                null,
+                0);
         }
     }
 
@@ -58,6 +136,7 @@ namespace RiceWithoutIce.UnityResDB.Editor
         private readonly Func<Guid> guidFactory;
         private readonly Action pendingNotifier;
         private readonly UnityResDBChangeQueueStore queueStore;
+        private readonly string importQueueRootOverride;
         private readonly UnityResDBSettings settings;
         private readonly UnityResDBProducerStateStore stateStore;
 
@@ -71,8 +150,12 @@ namespace RiceWithoutIce.UnityResDB.Editor
             this.settings = settings ?? throw new ArgumentNullException(nameof(settings));
             this.guidFactory = guidFactory ?? Guid.NewGuid;
             this.faultInjector = faultInjector;
-            this.pendingNotifier = pendingNotifier ?? UnityResDBEditorBootstrap.NotifyPendingChanges;
+            this.pendingNotifier = pendingNotifier ??
+                (settings.ProtocolSchemaVersion == UnityResDBProtocol.ReferenceTargetSchemaVersion
+                    ? (Action)UnityResDBProjectServiceSupervisor.NotifyImportObservation
+                    : UnityResDBEditorBootstrap.NotifyPendingChanges);
             queueStore = new UnityResDBChangeQueueStore(settings, resDbRootOverride);
+            importQueueRootOverride = resDbRootOverride;
             stateStore = new UnityResDBProducerStateStore(settings, queueStore.ResDbRoot);
         }
 
@@ -82,19 +165,14 @@ namespace RiceWithoutIce.UnityResDB.Editor
             string[] movedAssets,
             string[] movedFromAssetPaths)
         {
+            if (settings.ProtocolSchemaVersion == UnityResDBProtocol.ReferenceTargetSchemaVersion)
+            {
+                return RecordImportObservation(
+                    importedAssets, deletedAssets, movedAssets, movedFromAssetPaths);
+            }
             if (!stateStore.TryLoadExisting(out var previous) || previous.Active == null)
             {
                 return UnityResDBChangeIngressResult.CreateIgnored();
-            }
-
-            if (settings.ProtocolSchemaVersion == UnityResDBProtocol.ReferenceTargetSchemaVersion)
-            {
-                return RecordBulkInvalidation(
-                    previous,
-                    importedAssets,
-                    deletedAssets,
-                    movedAssets,
-                    movedFromAssetPaths);
             }
 
             var reasons = new HashSet<string>(StringComparer.Ordinal);
@@ -212,6 +290,40 @@ namespace RiceWithoutIce.UnityResDB.Editor
             {
                 pendingNotifier();
                 throw;
+            }
+        }
+
+        private UnityResDBChangeIngressResult RecordImportObservation(
+            string[] importedAssets,
+            string[] deletedAssets,
+            string[] movedAssets,
+            string[] movedFromAssetPaths)
+        {
+            var result = UnityResDBFormalImportCapture.Record(
+                new UnityResDBFormalCaptureBinding(
+                    settings.ProjectRoot,
+                    settings.ProjectId,
+                    settings.InstanceId,
+                    settings.SettingsHash,
+                    settings.Roots,
+                    settings.Excludes),
+                importedAssets,
+                deletedAssets,
+                movedAssets,
+                movedFromAssetPaths,
+                importQueueRootOverride,
+                pendingNotifier);
+            switch (result.Outcome)
+            {
+                case UnityResDBCaptureOutcome.Recorded:
+                    return UnityResDBChangeIngressResult.CreateRecorded(
+                        result.ObservationSequence.Value);
+                case UnityResDBCaptureOutcome.Ignored:
+                    return UnityResDBChangeIngressResult.CreateFormalIgnored(result.Reason);
+                case UnityResDBCaptureOutcome.NotEnabled:
+                    return UnityResDBChangeIngressResult.CreateNotEnabled(result.Reason);
+                default:
+                    return UnityResDBChangeIngressResult.CreateFailed(result.Reason);
             }
         }
 
@@ -415,4 +527,5 @@ namespace RiceWithoutIce.UnityResDB.Editor
             faultInjector?.Invoke(point);
         }
     }
+
 }

@@ -1,5 +1,12 @@
 namespace Rice.UnityResDB.StableReader;
 
+internal static class YamlResourceCostExperiment
+{
+    public static bool LegacyReaderWorkingSetSampling { get; set; }
+
+    public static bool LegacyCompletionBuffer { get; set; }
+}
+
 internal enum FileIdentityStrength
 {
     Strong,
@@ -49,7 +56,8 @@ internal sealed record ReadPassRecord(
     FileSignature? CurrentPathBefore,
     FileSignature? CurrentPathAfter,
     long ElapsedMicroseconds,
-    long PeakWorkingSetBytes);
+    long PeakWorkingSetBytes,
+    bool PeakWorkingSetAvailable = true);
 
 internal sealed record StableReadResult(
     bool Success,
@@ -71,6 +79,8 @@ internal sealed record StableReadResult(
     public long PeakWorkingSetBytes => Passes.Count == 0
         ? 0
         : Passes.Max(value => value.PeakWorkingSetBytes);
+
+    public bool PeakWorkingSetAvailable => Passes.Any(value => value.PeakWorkingSetAvailable);
 }
 
 internal sealed record SealValidationResult(
@@ -86,6 +96,8 @@ internal sealed record SealValidationResult(
     public long PeakWorkingSetBytes => Passes.Count == 0
         ? 0
         : Passes.Max(value => value.PeakWorkingSetBytes);
+
+    public bool PeakWorkingSetAvailable => Passes.Any(value => value.PeakWorkingSetAvailable);
 }
 
 internal sealed record LockedSourceTextRequest(
@@ -93,7 +105,8 @@ internal sealed record LockedSourceTextRequest(
     long ExpectedLength,
     string? ExpectedSha256,
     bool ForceWeakIdentity,
-    IReadProgressProbe? Probe);
+    IReadProgressProbe? Probe,
+    bool ObserveWorkingSet = true);
 
 internal sealed record LockedSourceTextCompletion(
     bool Success,
@@ -107,7 +120,8 @@ internal sealed record LockedSourceTextCompletion(
     FileSignature? PathBefore,
     FileSignature? PathAfter,
     long ElapsedMicroseconds,
-    long PeakWorkingSetBytes);
+    long PeakWorkingSetBytes,
+    bool PeakWorkingSetAvailable = true);
 
 internal interface IReadProgressProbe
 {
@@ -177,7 +191,8 @@ internal sealed record StableReadRequest(
     int QuietWindowMilliseconds,
     int MaximumCapturedBytes,
     IReadProgressProbe? Probe,
-    int MaximumPrefixBytes = 0);
+    int MaximumPrefixBytes = 0,
+    bool ObserveWorkingSet = true);
 
 internal sealed class StableReaderException : Exception
 {

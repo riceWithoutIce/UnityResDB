@@ -61,7 +61,7 @@ internal sealed record IndexLifecycleReceipt(
         ArgumentNullException.ThrowIfNull(configuration);
         if (Schema != ExpectedSchema || !IndexWorkerProtocol.IsJobId(JobId) ||
             Origin is not ("external" or "internal") ||
-            JobKind is not ("fast_full_rebuild_v1" or "full_rebuild_v1" or "full_index" or "incremental_index" or "FirstFull" or
+            JobKind is not ("fast_full_rebuild_v1" or "full_rebuild_v1" or "full_rebuild_v2" or "full_index" or "incremental_index" or "FirstFull" or
                 "ManualFull" or "Incremental" or "TailReconcile") ||
             Stage is not ("request_validated" or "claimed" or "worker_launched" or "terminal") ||
             PackageVersion != configuration.PackageVersion ||
@@ -92,7 +92,7 @@ internal sealed record IndexLifecycleReceipt(
             ExternalControlProtocol.RequireCanonicalText(Command, "lifecycle.command", 64, false);
             ExternalControlProtocol.RequireCanonicalText(Authority, "lifecycle.authority", 64, false);
             if (Authority != ExternalControlProtocol.CommandAuthority ||
-                Command is not ("fast_full_rebuild_v1" or "full_rebuild_v1" or "full_index" or "incremental_index") ||
+                Command is not ("fast_full_rebuild_v1" or "full_rebuild_v1" or "full_rebuild_v2" or "full_index" or "incremental_index") ||
                 JobKind != Command ||
                 JobId != "job-" + Guid.Parse(CommandId).ToString("N"))
             {
@@ -152,16 +152,25 @@ internal sealed record IndexLifecycleReceipt(
             if (TerminalState is not ("published" or "failed" or "cancelled" or "blocked") ||
                 ResultSchema is not (FastFullRebuildWorkerResult.ExpectedSchema or
                     FastFullRebuildWorkerResult.ScopedSchema or
+                    FastFullRebuildWorkerResult.MetaCoverageSchema or
+                    FastFullRebuildWorkerResult.MemorySchema or IndexWorkerResult.MemorySchema or
                     IndexWorkerResult.ExpectedSchema or
                     IndexLifecycleServiceTerminal.ExpectedSchema) ||
                 (TerminalState == "blocked" &&
-                    (Command is not ("fast_full_rebuild_v1" or "full_rebuild_v1") ||
-                     ResultSchema != (Command == "full_rebuild_v1"
-                         ? FastFullRebuildWorkerResult.ScopedSchema
-                         : FastFullRebuildWorkerResult.ExpectedSchema))) ||
+                    (Command is not ("fast_full_rebuild_v1" or "full_rebuild_v1" or
+                            "full_rebuild_v2") ||
+                     ResultSchema != FastFullRebuildWorkerResult.MemorySchema && ResultSchema != (Command switch
+                     {
+                         "full_rebuild_v2" => FastFullRebuildWorkerResult.MetaCoverageSchema,
+                         "full_rebuild_v1" => FastFullRebuildWorkerResult.ScopedSchema,
+                         _ => FastFullRebuildWorkerResult.ExpectedSchema
+                     }))) ||
                 (TerminalState == "published" && ResultSchema is not (
                     FastFullRebuildWorkerResult.ExpectedSchema or
-                    FastFullRebuildWorkerResult.ScopedSchema or IndexWorkerResult.ExpectedSchema)))
+                    FastFullRebuildWorkerResult.ScopedSchema or
+                    FastFullRebuildWorkerResult.MetaCoverageSchema or
+                    FastFullRebuildWorkerResult.MemorySchema or IndexWorkerResult.MemorySchema or
+                    IndexWorkerResult.ExpectedSchema)))
             {
                 throw Invalid("Terminal lifecycle receipt has an invalid result identity.");
             }

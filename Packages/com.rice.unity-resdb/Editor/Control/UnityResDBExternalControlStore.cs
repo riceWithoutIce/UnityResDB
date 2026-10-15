@@ -137,6 +137,29 @@ namespace RiceWithoutIce.UnityResDB.Editor
             }
         }
 
+        public string GetAckPath(UnityResDBExternalCommandSlot slot)
+        {
+            switch (slot)
+            {
+                case UnityResDBExternalCommandSlot.Index:
+                    return UnityResDBAtomicFile.RequireUnder(
+                        ResDbRoot,
+                        Path.Combine(AcksRoot, "index.ack.json"),
+                        "external index acknowledgement");
+                case UnityResDBExternalCommandSlot.RunControl:
+                    return UnityResDBAtomicFile.RequireUnder(
+                        ResDbRoot,
+                        Path.Combine(AcksRoot, "run-control.ack.json"),
+                        "external run-control acknowledgement");
+                case UnityResDBExternalCommandSlot.Cancel:
+                    return UnityResDBAtomicFile.RequireUnder(
+                        ResDbRoot,
+                        Path.Combine(AcksRoot, "cancel.ack.json"),
+                        "external cancel acknowledgement");
+                default: throw new ArgumentOutOfRangeException(nameof(slot));
+            }
+        }
+
         public void RequireSafe(string path, string description)
         {
             UnityResDBAtomicFile.RequireUnder(ResDbRoot, path, description);
@@ -146,6 +169,9 @@ namespace RiceWithoutIce.UnityResDB.Editor
 
     internal sealed class UnityResDBExternalControlStore
     {
+#if RESDB_PROVIDER_VALIDATION_HARNESS
+        internal static Action<string> OptionalReadAfterExistsForValidation { get; set; }
+#endif
         private readonly UnityResDBExternalControlPaths paths;
 
         public UnityResDBExternalControlStore(
@@ -170,33 +196,88 @@ namespace RiceWithoutIce.UnityResDB.Editor
             string unityVersion,
             DateTime initializedUtc)
         {
+            return InitializeDefaultWithOutcome(unityVersion, initializedUtc)
+                .Configuration;
+        }
+
+        public UnityResDBProjectBindingTransitionResult InitializeDefaultWithOutcome(
+            string unityVersion,
+            DateTime initializedUtc)
+        {
             UnityResDBProtocol.RequireVersion(unityVersion, nameof(unityVersion));
+#if RESDB_PROVIDER_VALIDATION_HARNESS
+            var settings = UnityResDBProjectBindingSettings.Load(paths.ProjectRoot);
+            settings.RequireFormalProducerProtocol();
+#else
+            var settings = UnityResDBSettings.LoadOrCreateForAdoption(paths.ProjectRoot);
+            settings.RequireBoundedProducerProtocol();
+#endif
+            var target = UnityResDBExternalProjectConfiguration.CreateFormal(
+                settings.ProjectId,
+                settings.InstanceId,
+                settings.SettingsHash,
+                settings.Roots,
+                settings.Excludes,
+                unityVersion,
+                initializedUtc,
+                captureEnabled: true);
             if (HasConfigurationFile)
             {
-                var existing = ReadConfigurationOrThrow();
+                var currentBytes = ReadConfigurationBytesOrThrow();
+                var existing = UnityResDBExternalProjectConfiguration.ParseCanonical(currentBytes);
                 RequireCurrentProject(existing, unityVersion);
-                return existing;
+                if (existing.IsFormalBinding)
+                {
+                    if (!existing.MatchesSettings(
+                            settings.ProjectId,
+                            settings.InstanceId,
+                            settings.SettingsHash,
+                            settings.Roots,
+                            settings.Excludes))
+                    {
+                        throw new InvalidDataException(
+                            "The formal project binding conflicts with authoritative settings. " +
+                            "Use an explicit reviewed transition instead of changing identity.");
+                    }
+                    if (existing.CaptureEnabled == true)
+                    {
+                        target = existing;
+                    }
+                    else
+                    {
+                        target = existing.WithCaptureEnabled(true);
+                    }
+                }
+
+                return new UnityResDBProjectBindingTransition(paths).Complete(
+                    currentBytes,
+                    target);
             }
 
-            var configuration = UnityResDBExternalProjectConfiguration.CreateDefault(
-                paths.ProjectRoot,
-                unityVersion,
-                initializedUtc);
-            paths.RequireSafe(paths.ConfigurationPath, "external project configuration");
             try
             {
-                UnityResDBAtomicFile.WriteNew(
-                    paths.ResDbRoot,
-                    paths.ConfigurationPath,
-                    configuration.ToCanonicalBytes());
-                return configuration;
+                return new UnityResDBProjectBindingTransition(paths).Complete(null, target);
             }
             catch (IOException) when (File.Exists(
                 UnityResDBAtomicFile.GetFileSystemPath(paths.ConfigurationPath)))
             {
                 var existing = ReadConfigurationOrThrow();
                 RequireCurrentProject(existing, unityVersion);
-                return existing;
+                if (!existing.IsFormalBinding || !existing.MatchesSettings(
+                        settings.ProjectId,
+                        settings.InstanceId,
+                        settings.SettingsHash,
+                        settings.Roots,
+                        settings.Excludes) ||
+                    existing.CaptureEnabled != true)
+                {
+                    throw new InvalidDataException(
+                        "A concurrent project binding does not match authoritative settings.");
+                }
+                return new UnityResDBProjectBindingTransitionResult(
+                    existing,
+                    bindingCommitted: false,
+                    auxiliaryStateChanged: false);
             }
         }
 
@@ -215,7 +296,8 @@ namespace RiceWithoutIce.UnityResDB.Editor
         public UnityResDBExternalCommand Enqueue(
             UnityResDBExternalCommandKind kind,
             string unityVersion,
-            DateTime createdUtc)
+            DateTime createdUtc,
+            long stopBudgetMilliseconds = 0)
         {
             UnityResDBProtocol.RequireVersion(unityVersion, nameof(unityVersion));
             var configuration = ReadConfigurationOrThrow();
@@ -228,7 +310,8 @@ namespace RiceWithoutIce.UnityResDB.Editor
                 configuration.InstanceId,
                 configuration.ConfigurationHash,
                 configuration.PackageVersion,
-                UnityResDBExternalControlProtocol.CommandAuthority);
+                UnityResDBExternalControlProtocol.CommandAuthority,
+                stopBudgetMilliseconds);
             var requestPath = paths.GetRequestPath(command.Slot);
             paths.RequireSafe(requestPath, "external editor command");
             if (File.Exists(UnityResDBAtomicFile.GetFileSystemPath(requestPath)))
@@ -373,6 +456,30 @@ namespace RiceWithoutIce.UnityResDB.Editor
             return false;
         }
 
+        public bool TryReadAck(
+            UnityResDBExternalCommandSlot slot,
+            out UnityResDBExternalCommandAck ack,
+            out string error)
+        {
+            var found = TryRead(
+                paths.GetAckPath(slot),
+                "external " + slot + " acknowledgement",
+                UnityResDBExternalCommandAck.ParseCanonical,
+                out ack,
+                out error);
+            if (!found || ack == null || !string.IsNullOrEmpty(error))
+            {
+                return found;
+            }
+            if (ack.Slot == slot)
+            {
+                return true;
+            }
+            ack = null;
+            error = "External " + slot + " acknowledgement is stored in a different fixed slot.";
+            return false;
+        }
+
         public bool TryReadProfileActivationClaim(
             out UnityResDBProductionExecutionProfileActivationRequest claim,
             out string error)
@@ -473,6 +580,22 @@ namespace RiceWithoutIce.UnityResDB.Editor
             throw new InvalidDataException(error);
         }
 
+        private byte[] ReadConfigurationBytesOrThrow()
+        {
+            paths.RequireSafe(paths.ConfigurationPath, "external project configuration");
+            var fileSystemPath = UnityResDBAtomicFile.GetFileSystemPath(paths.ConfigurationPath);
+            if (!File.Exists(fileSystemPath))
+            {
+                throw new FileNotFoundException(
+                    "External project configuration was not found.",
+                    paths.ConfigurationPath);
+            }
+            return UnityResDBExternalControlProtocol.ReadBoundedCanonicalFile(
+                paths.ConfigurationPath,
+                paths.ProjectRoot,
+                "external project configuration");
+        }
+
         private UnityResDBExternalCommand ReadCommandOrThrow(
             UnityResDBExternalCommandSlot slot)
         {
@@ -503,7 +626,23 @@ namespace RiceWithoutIce.UnityResDB.Editor
             out string error)
             where T : class
         {
-            paths.RequireSafe(path, description);
+            try
+            {
+                paths.RequireSafe(path, description);
+            }
+            catch (FileNotFoundException)
+            {
+                value = null;
+                error = null;
+                return false;
+            }
+            catch (DirectoryNotFoundException)
+            {
+                value = null;
+                error = null;
+                return false;
+            }
+
             var fileSystemPath = UnityResDBAtomicFile.GetFileSystemPath(path);
             if (!File.Exists(fileSystemPath))
             {
@@ -511,6 +650,10 @@ namespace RiceWithoutIce.UnityResDB.Editor
                 error = null;
                 return false;
             }
+
+#if RESDB_PROVIDER_VALIDATION_HARNESS
+            OptionalReadAfterExistsForValidation?.Invoke(fileSystemPath);
+#endif
 
             try
             {
@@ -520,6 +663,18 @@ namespace RiceWithoutIce.UnityResDB.Editor
                     description));
                 error = null;
                 return true;
+            }
+            catch (FileNotFoundException)
+            {
+                value = null;
+                error = null;
+                return false;
+            }
+            catch (DirectoryNotFoundException)
+            {
+                value = null;
+                error = null;
+                return false;
             }
             catch (Exception exception) when (IsControlledFailure(exception))
             {

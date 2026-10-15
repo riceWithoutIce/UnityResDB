@@ -44,9 +44,17 @@ internal static partial class IndexWorkerProcess
             return null;
         }
 
+        string? failureRoute = null;
+        try
+        {
         var resolved = resolver.Resolve(record);
         if (IsIdentityOnlyResourceClass(record.ResourceClass))
         {
+            failureRoute = IndexWorkerProductionRouteOwners.IdentityOnly;
+            using var identityRouteCost = metrics.BeginRoute(
+                IndexWorkerProductionRouteOwners.IdentityOnly,
+                0,
+                record.MetaFingerprint!.Length);
             guard.AdmitInput(
                 sourceBytes: 0,
                 metaBytes: record.MetaFingerprint!.Length);
@@ -76,6 +84,7 @@ internal static partial class IndexWorkerProcess
                     cancellationToken).ConfigureAwait(false);
             }
 
+            identityRouteCost.Complete();
             return new IndexWorkerProductionRouteResult(
                 IndexWorkerProductionRouteOwners.IdentityOnly,
                 record.ResourceClass);
@@ -92,6 +101,11 @@ internal static partial class IndexWorkerProcess
             : IndexWorkerProductionRouteOwners.OrdinaryYaml;
         if (ownerHint == IndexWorkerProductionRouteOwners.DeferredLargeYaml)
         {
+            failureRoute = IndexWorkerProductionRouteOwners.DeferredLargeYaml;
+            using var deferredRouteCost = metrics.BeginRoute(
+                IndexWorkerProductionRouteOwners.DeferredLargeYaml,
+                record.SourceFingerprint!.Length,
+                record.MetaFingerprint!.Length);
             guard.AdmitInput(
                 sourceBytes: 0,
                 metaBytes: record.MetaFingerprint!.Length);
@@ -142,6 +156,7 @@ internal static partial class IndexWorkerProcess
                 ProvisionalFactCount: 0,
                 new Aggregator.ProviderAttemptEvidence(0, 0, 0)),
                 cancellationToken).ConfigureAwait(false);
+            deferredRouteCost.Complete();
             return new IndexWorkerProductionRouteResult(
                 IndexWorkerProductionRouteOwners.DeferredLargeYaml,
                 record.ResourceClass);
@@ -161,6 +176,11 @@ internal static partial class IndexWorkerProcess
             cancellationToken).ConfigureAwait(false);
         if (preparation.Route.ParallelAttemptAdmitted)
         {
+            failureRoute = IndexWorkerProductionRouteOwners.LargeYamlV4;
+            using var largeRouteCost = metrics.BeginRoute(
+                IndexWorkerProductionRouteOwners.LargeYamlV4,
+                record.SourceFingerprint.Length,
+                record.MetaFingerprint.Length);
             preparation.Dispose();
             metrics.ParserStarted();
             try
@@ -218,11 +238,17 @@ internal static partial class IndexWorkerProcess
                 metrics.ParserStopped();
             }
 
+            largeRouteCost.Complete();
             return new IndexWorkerProductionRouteResult(
                 IndexWorkerProductionRouteOwners.LargeYamlV4,
                 record.ResourceClass);
         }
 
+        failureRoute = IndexWorkerProductionRouteOwners.OrdinaryYaml;
+        using var routeCost = metrics.BeginRoute(
+            IndexWorkerProductionRouteOwners.OrdinaryYaml,
+            record.SourceFingerprint.Length,
+            record.MetaFingerprint.Length);
         using var readMeasurement = new OrdinaryProviderReadMeasurement(
             preparation.SourceSession,
             metrics);
@@ -264,8 +290,16 @@ internal static partial class IndexWorkerProcess
             metrics.ParserStopped();
         }
 
+        routeCost.Complete();
         return new IndexWorkerProductionRouteResult(
             IndexWorkerProductionRouteOwners.OrdinaryYaml,
             record.ResourceClass);
+        }
+        catch (Exception exception)
+        {
+            FullRebuildFailureDiagnostics.Attach(exception,
+                FastFullRebuildStageNames.ParsingProvider, failureRoute, record.LogicalPath);
+            throw;
+        }
     }
 }

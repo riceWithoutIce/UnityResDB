@@ -12,6 +12,12 @@
     <DefineConstants Condition="'$(ResDBValidationHarness)' == 'true'">$(DefineConstants);RESDB_PROVIDER_VALIDATION_HARNESS</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="..\..\..\..\Editor\Core\UnityResDBProtocol.cs" Link="Shared\UnityResDBProtocol.cs" />
+    <Compile Include="..\..\..\..\Editor\Core\UnityResDBJson.cs" Link="Shared\UnityResDBJson.cs" />
+    <Compile Include="..\..\..\..\Editor\Core\UnityResDBProjectBindingIdentity.cs" Link="Shared\UnityResDBProjectBindingIdentity.cs" />
+    <Compile Include="..\..\..\..\Editor\Core\UnityResDBCommandSlotOwnershipPolicy.cs" Link="Shared\UnityResDBCommandSlotOwnershipPolicy.cs" />
+    <Compile Include="..\..\..\..\Editor\Core\UnityResDBServiceCommandOptions.cs" Link="Shared\UnityResDBServiceCommandOptions.cs" />
+    <Compile Include="..\..\..\..\Editor\Core\UnityResDBServiceLaunch.cs" Link="Shared\UnityResDBServiceLaunch.cs" />
     <Compile Include="..\..\..\query-transport\ExternalQueryWireProtocol.cs" Link="Shared\ExternalQueryWireProtocol.cs" />
     <ProjectReference
       Include="..\..\..\stable-reader-poc\src\UnityResDB.StableReader.Poc\UnityResDB.StableReader.Poc.csproj" />
@@ -19,9 +25,41 @@
       Include="..\..\..\fact-aggregator-poc\src\UnityResDB.FactAggregator.Poc\UnityResDB.FactAggregator.Poc.csproj" />
   </ItemGroup>
   <ItemGroup Condition="'$(ResDBValidationHarness)' == 'true'">
+    <Compile
+      Include="..\..\..\..\Editor\Export\UnityResDBAtomicFile.cs"
+      Link="EditorProduction\UnityResDBAtomicFile.cs" />
+    <Compile
+      Include="..\..\..\..\Editor\Control\UnityResDBExternalControlProtocol.cs"
+      Link="EditorProduction\UnityResDBExternalControlProtocol.cs" />
+    <Compile
+      Include="..\..\..\..\Editor\Control\UnityResDBExternalControlStore.cs"
+      Link="EditorProduction\UnityResDBExternalControlStore.cs" />
+    <Compile
+      Include="..\..\..\..\Editor\Control\UnityResDBParallelSettings.cs"
+      Link="EditorProduction\UnityResDBParallelSettings.cs" />
+    <Compile
+      Include="..\..\..\..\Editor\Control\UnityResDBProductionExecutionProfileControl.cs"
+      Link="EditorProduction\UnityResDBProductionExecutionProfileControl.cs" />
+    <Compile
+      Include="..\..\..\..\Editor\Control\UnityResDBProjectBindingTransition.cs"
+      Link="EditorProduction\UnityResDBProjectBindingTransition.cs" />
+    <Compile
+      Include="..\..\..\..\Editor\Watch\UnityResDBImportQueueV2.cs"
+      Link="EditorProduction\UnityResDBImportQueueV2.cs" />
     <ProjectReference
       Include="..\..\..\unity-yaml-provider-poc\src\UnityResDB.UnityYamlProvider.Harness\UnityResDB.UnityYamlProvider.Harness.csproj"
       GlobalPropertiesToRemove="RuntimeIdentifier;SelfContained" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(ResDBValidationHarness)' != 'true'">
+    <Compile Remove="AggregatorBatchWindowContractTests.cs" />
+    <Compile Remove="AggregatorProducerBatchContractTests.cs" />
+    <Compile Remove="CandidateCostDiagnosticsContractTests.cs" />
+    <Compile Remove="CandidatePhaseAttributionContractTests.cs" />
+    <Compile Remove="ManifestPreparationCostContractTests.cs" />
+    <Compile Remove="AggregatorTimeoutDiagnosticsContractTests.cs" />
+    <Compile Remove="CandidateWriteCostContractTests.cs" />
+    <Compile Remove="WorkerMemoryPolicyContractTests.cs" />
+    <Compile Remove="MemoryIncidentEvidenceContractTests.cs" />
   </ItemGroup>
   <ItemGroup>
     <None

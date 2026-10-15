@@ -5,6 +5,8 @@ using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
+using Aggregator = Rice.UnityResDB.FactAggregator;
+using RiceWithoutIce.UnityResDB.Editor;
 
 namespace Rice.UnityResDB.ProjectService;
 
@@ -41,13 +43,25 @@ internal enum ExternalCommandSlot
     Cancel
 }
 
+internal enum ExternalCommandRetirementPoint
+{
+    AfterPriorAckDiscarded,
+    BeforeClaimRetired
+}
+
 internal static partial class ExternalControlProtocol
 {
     public const string PackageVersion = "0.3.0-preview.1";
-    public const string ConfigurationSchema = "resdb-project-config-v1";
+    public const string LegacyConfigurationSchema = "resdb-project-config-v1";
+    public const string ConfigurationSchema = "resdb-project-config-v2";
+    public const string ConfigurationCompatibilitySchema = "resdb-index-configuration-v2";
+    public const string InstanceRuleVersion =
+        UnityResDBProjectBindingIdentity.InstanceRuleVersion;
     public const string CommandSchema = "resdb-editor-command-v1";
     public const string EditorSessionSchema = "resdb-editor-session-v1";
     public const string StatusSchema = "resdb-project-service-status-v1";
+    public const string StatusSchemaV2 = "resdb-project-service-status-v2";
+    public const string StatusSchemaV3 = UnityResDBPublishedCommandRecovery.ExpectedStatusSchema;
     public const string AckSchema = "resdb-editor-command-ack-v1";
     public const string CommandAuthority = "unity_window";
     public const string LimitsProfile = "acceptance_pending";
@@ -239,6 +253,11 @@ internal static partial class ExternalControlProtocol
         return Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
     }
 
+    public static string ComputeBindingInstanceId(string projectRoot, string projectId)
+    {
+        return UnityResDBProjectBindingIdentity.ComputeInstanceId(projectRoot, projectId);
+    }
+
     public static string ComputeSha256(ReadOnlySpan<byte> bytes)
     {
         return Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
@@ -339,7 +358,8 @@ internal static partial class ExternalControlProtocol
     {
         return command switch
         {
-            "fast_full_rebuild_v1" or "full_rebuild_v1" or "full_index" or "incremental_index" =>
+            "fast_full_rebuild_v1" or "full_rebuild_v1" or "full_rebuild_v2" or
+                "full_index" or "incremental_index" =>
                 ExternalCommandSlot.Index,
             "pause" or "resume" => ExternalCommandSlot.RunControl,
             "cancel" => ExternalCommandSlot.Cancel,
@@ -403,22 +423,59 @@ internal static partial class ExternalControlProtocol
 }
 
 internal sealed record ExternalProjectConfiguration(
-    string ConfigSchema,
-    IReadOnlyList<string> Excludes,
-    string InitializedUtc,
-    string InstanceId,
-    string LimitsProfile,
-    string PackageVersion,
-    string ProjectId,
-    IReadOnlyList<string> Providers,
-    IReadOnlyList<string> Roots,
-    string UnityVersion)
+    [property: JsonPropertyOrder(1)] string ConfigSchema,
+    [property: JsonPropertyOrder(2)] IReadOnlyList<string> Excludes,
+    [property: JsonPropertyOrder(3)] string InitializedUtc,
+    [property: JsonPropertyOrder(4)] string InstanceId,
+    [property: JsonPropertyOrder(6)] string LimitsProfile,
+    [property: JsonPropertyOrder(7)] string PackageVersion,
+    [property: JsonPropertyOrder(8)] string ProjectId,
+    [property: JsonPropertyOrder(9)] IReadOnlyList<string> Providers,
+    [property: JsonPropertyOrder(10)] IReadOnlyList<string> Roots,
+    [property: JsonPropertyOrder(12)] string UnityVersion,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull), JsonPropertyOrder(0)]
+        bool? CaptureEnabled = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull), JsonPropertyOrder(5)]
+        string? InstanceRuleVersion = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull), JsonPropertyOrder(11)]
+        string? SettingsHash = null)
 {
     [JsonIgnore]
-    public string ConfigurationHash =>
-        ExternalControlProtocol.ComputeSha256(ToCanonicalBytes());
+    public bool IsFormalBinding => ConfigSchema == ExternalControlProtocol.ConfigurationSchema;
+
+    [JsonIgnore]
+    public string ConfigurationHash => IsFormalBinding
+        ? ExternalControlProtocol.ComputeSha256(ToCompatibilityProjectionBytes())
+        : ExternalControlProtocol.ComputeSha256(ToCanonicalBytes());
+
+    [JsonIgnore]
+    public string RecordSha256 => ExternalControlProtocol.ComputeSha256(ToCanonicalBytes());
 
     public byte[] ToCanonicalBytes() => ExternalControlProtocol.SerializeCanonical(this);
+
+    public byte[] ToCompatibilityProjectionBytes()
+    {
+        if (!IsFormalBinding)
+        {
+            throw new ProjectServiceContractException(
+                "external_configuration_legacy_projection",
+                "Legacy project configuration has no v2 compatibility projection.");
+        }
+
+        return ExternalControlProtocol.SerializeCanonical(
+            new ExternalProjectConfigurationCompatibility(
+                ExternalControlProtocol.ConfigurationCompatibilitySchema,
+                Excludes,
+                InstanceId,
+                InstanceRuleVersion!,
+                LimitsProfile,
+                PackageVersion,
+                ProjectId,
+                Providers,
+                Roots,
+                SettingsHash!,
+                UnityVersion));
+    }
 
     public void Validate(string projectRoot)
     {
@@ -427,7 +484,8 @@ internal sealed record ExternalProjectConfiguration(
             "unity_version",
             128,
             allowEmpty: false);
-        if (ConfigSchema != ExternalControlProtocol.ConfigurationSchema ||
+        var isLegacy = ConfigSchema == ExternalControlProtocol.LegacyConfigurationSchema;
+        if (!isLegacy && !IsFormalBinding ||
             LimitsProfile != ExternalControlProtocol.LimitsProfile ||
             PackageVersion != ExternalControlProtocol.PackageVersion)
         {
@@ -436,10 +494,34 @@ internal sealed record ExternalProjectConfiguration(
                 "External project configuration is incompatible with this preview contract.");
         }
 
+        if (isLegacy)
+        {
+            if (CaptureEnabled.HasValue || InstanceRuleVersion != null || SettingsHash != null)
+            {
+                throw new ProjectServiceContractException(
+                    "external_configuration_legacy_fields",
+                    "Legacy project configuration contains v2 binding fields.");
+            }
+        }
+        else
+        {
+            if (!CaptureEnabled.HasValue ||
+                InstanceRuleVersion != ExternalControlProtocol.InstanceRuleVersion)
+            {
+                throw new ProjectServiceContractException(
+                    "external_configuration_binding_invalid",
+                    "External project configuration has an invalid v2 binding contract.");
+            }
+            ExternalControlProtocol.RequireSha256(SettingsHash, "settings_hash");
+        }
+
         ExternalControlProtocol.RequireUuidV4(ProjectId, "project_id");
         ExternalControlProtocol.RequireSha256(InstanceId, "instance_id");
         ExternalControlProtocol.RequireUtc(InitializedUtc, "initialized_utc");
-        if (InstanceId != ExternalControlProtocol.ComputeInstanceId(projectRoot, ProjectId))
+        var expectedInstance = IsFormalBinding
+            ? ExternalControlProtocol.ComputeBindingInstanceId(projectRoot, ProjectId)
+            : ExternalControlProtocol.ComputeInstanceId(projectRoot, ProjectId);
+        if (InstanceId != expectedInstance)
         {
             throw new ProjectServiceContractException(
                 "external_configuration_project_mismatch",
@@ -455,7 +537,75 @@ internal sealed record ExternalProjectConfiguration(
                 "external_configuration_contract_mismatch",
                 "External project configuration does not contain the frozen roots/providers contract.");
         }
+        try
+        {
+            UnityResDBCoverageExclusion.RequireRulesWithinRoots(
+                Excludes,
+                Roots,
+                "external project configuration excludes");
+        }
+        catch (InvalidDataException exception)
+        {
+            throw new ProjectServiceContractException(
+                "external_configuration_exclude_invalid",
+                "External project configuration exclusions are invalid.",
+                exception);
+        }
     }
+
+    public void ValidateFormalAdmission(string projectRoot)
+    {
+        Validate(projectRoot);
+        if (!IsFormalBinding)
+        {
+            throw new ProjectServiceContractException(
+                "external_configuration_legacy_unavailable",
+                "Legacy project bindings are unavailable to the formal Project Service.");
+        }
+
+        UnityResDBProjectBindingSettings settings;
+        try
+        {
+            settings = UnityResDBProjectBindingSettings.Load(projectRoot);
+            settings.RequireFormalProducerProtocol();
+        }
+        catch (Exception exception) when (
+            exception is ArgumentException or
+            IOException or
+            UnauthorizedAccessException or
+            InvalidDataException or
+            OverflowException)
+        {
+            throw new ProjectServiceContractException(
+                "external_configuration_settings_unavailable",
+                "Authoritative Unity ResDB settings are unavailable or invalid.",
+                exception);
+        }
+
+        if (ProjectId != settings.ProjectId ||
+            InstanceId != settings.InstanceId ||
+            SettingsHash != settings.SettingsHash ||
+            !Roots.SequenceEqual(settings.Roots, StringComparer.Ordinal) ||
+            !Excludes.SequenceEqual(settings.Excludes, StringComparer.Ordinal))
+        {
+            throw new ProjectServiceContractException(
+                "external_configuration_settings_mismatch",
+                "Formal project binding does not match authoritative Unity ResDB settings.");
+        }
+    }
+
+    private sealed record ExternalProjectConfigurationCompatibility(
+        [property: JsonPropertyOrder(0)] string ConfigSchema,
+        [property: JsonPropertyOrder(1)] IReadOnlyList<string> Excludes,
+        [property: JsonPropertyOrder(2)] string InstanceId,
+        [property: JsonPropertyOrder(3)] string InstanceRuleVersion,
+        [property: JsonPropertyOrder(4)] string LimitsProfile,
+        [property: JsonPropertyOrder(5)] string PackageVersion,
+        [property: JsonPropertyOrder(6)] string ProjectId,
+        [property: JsonPropertyOrder(7)] IReadOnlyList<string> Providers,
+        [property: JsonPropertyOrder(8)] IReadOnlyList<string> Roots,
+        [property: JsonPropertyOrder(9)] string SettingsHash,
+        [property: JsonPropertyOrder(10)] string UnityVersion);
 
     private static void RequireSorted(
         IReadOnlyList<string>? values,
@@ -503,14 +653,16 @@ internal sealed record ExternalProjectConfiguration(
 
     private static void RequireExclude(string value, string context)
     {
-        ExternalControlProtocol.RequireCanonicalText(value, context, 512, allowEmpty: false);
-        if (value[0] == '/' ||
-            value.Contains('\\') || value.Contains(':') || value.Contains('\0') ||
-            value.Split('/').Any(segment => segment is "." or ".."))
+        try
+        {
+            UnityResDBCoverageExclusion.RequireRule(value, context);
+        }
+        catch (InvalidDataException exception)
         {
             throw new ProjectServiceContractException(
                 "external_configuration_exclude_invalid",
-                context + " is not a bounded project-relative exclude.");
+                context + " is not a supported bounded coverage exclusion.",
+                exception);
         }
     }
 
@@ -537,7 +689,8 @@ internal sealed record ExternalEditorCommand(
     string CreatedUtc,
     string InstanceId,
     string PackageVersion,
-    string ProjectId)
+    string ProjectId,
+    long StopBudgetMilliseconds = 0)
 {
     [JsonIgnore]
     public ExternalCommandSlot Slot => ExternalControlProtocol.GetSlot(Command);
@@ -562,6 +715,20 @@ internal sealed record ExternalEditorCommand(
         ExternalControlProtocol.RequireUtc(CreatedUtc, "created_utc");
         ExternalControlProtocol.RequireSha256(InstanceId, "instance_id");
         ExternalControlProtocol.RequireUuidV4(ProjectId, "project_id");
+        ExternalControlProtocol.RequireSafe(
+            StopBudgetMilliseconds,
+            "stop_budget_milliseconds");
+        var fullRebuild = Command is "fast_full_rebuild_v1" or "full_rebuild_v1" or
+            "full_rebuild_v2";
+        if (fullRebuild != (StopBudgetMilliseconds > 0) ||
+            StopBudgetMilliseconds > int.MaxValue)
+        {
+            throw new ProjectServiceContractException(
+                "full_rebuild_stop_budget_invalid",
+                fullRebuild
+                    ? "Full Rebuild requires one explicit finite stop budget in milliseconds."
+                    : "Only Full Rebuild commands may carry a stop budget.");
+        }
         if (ProjectId != configuration.ProjectId ||
             InstanceId != configuration.InstanceId ||
             ConfigHash != configuration.ConfigurationHash ||
@@ -710,6 +877,291 @@ internal sealed record ExternalServiceStatus(
                 "External Project Service status does not match the active configuration.");
         }
     }
+
+}
+
+internal sealed record ExternalServiceStatusV2(
+    string ActiveGeneration,
+    long AssetCount,
+    string ConfigHash,
+    IReadOnlyList<string> ConflictedMetaPaths,
+    bool ConflictedMetaPathsTruncated,
+    int ConflictedMetaSkippedCount,
+    string CoveragePolicy,
+    long CpuMs,
+    long DatabaseBytes,
+    bool Dirty,
+    long EdgeCount,
+    long ElapsedMs,
+    bool FirstFullComplete,
+    string InstanceId,
+    string LastError,
+    string PackageVersion,
+    bool Paused,
+    long ProcessedRecords,
+    string ProjectId,
+    string ServiceState,
+    string StatusSchema,
+    long TotalRecords,
+    long? UnityAppliedWatermark,
+    long? UnityObservedWatermark,
+    string UnityUpdateState,
+    string UpdatedUtc,
+    string WorkerPhase,
+    long WorkingSetBytes)
+{
+    public byte[] ToCanonicalBytes() => ExternalControlProtocol.SerializeCanonical(this);
+
+    public void Validate(ExternalProjectConfiguration configuration)
+    {
+        ArgumentNullException.ThrowIfNull(configuration);
+        ArgumentNullException.ThrowIfNull(ConflictedMetaPaths);
+        ExternalControlProtocol.RequireCanonicalText(
+            ActiveGeneration,
+            "active_generation",
+            36,
+            allowEmpty: false);
+        ExternalControlProtocol.RequireCanonicalText(
+            LastError,
+            "last_error",
+            4096,
+            allowEmpty: true);
+        if (StatusSchema != ExternalControlProtocol.StatusSchemaV2 ||
+            PackageVersion != ExternalControlProtocol.PackageVersion ||
+            CoveragePolicy != Aggregator.AggregatorDatabase.MetaCoverageSchema ||
+            ServiceState is not ("stopped" or "idle" or "running" or "draining" or
+                "failed" or "blocked") ||
+            WorkerPhase is not ("none" or "recovering" or "reconciling" or
+                "validating_manifest" or "building_candidate" or "publishing" or
+                "complete" or "cancelled" or "failed" or "blocked") ||
+            !FirstFullComplete || ConflictedMetaSkippedCount < 0 ||
+            ConflictedMetaPaths.Count > 32 ||
+            ConflictedMetaPaths.Count > ConflictedMetaSkippedCount ||
+            ConflictedMetaPathsTruncated !=
+                (ConflictedMetaPaths.Count < ConflictedMetaSkippedCount) ||
+            ConflictedMetaPaths.Distinct(StringComparer.Ordinal).Count() !=
+                ConflictedMetaPaths.Count ||
+            !ConflictedMetaPaths.SequenceEqual(
+                ConflictedMetaPaths.OrderBy(value => value, StringComparer.Ordinal)))
+        {
+            throw Invalid();
+        }
+
+        foreach (var path in ConflictedMetaPaths)
+        {
+            try
+            {
+                if (path.Length > 4096 ||
+                    ManifestInvariant.NormalizeResourcePath(path) != path)
+                {
+                    throw Invalid();
+                }
+            }
+            catch (ProjectServiceContractException)
+            {
+                throw Invalid();
+            }
+        }
+
+        ExternalControlProtocol.RequireUuidV4(ActiveGeneration, "active_generation");
+        foreach (var value in new[]
+        {
+            AssetCount, CpuMs, DatabaseBytes, EdgeCount, ElapsedMs, ProcessedRecords,
+            TotalRecords, WorkingSetBytes
+        })
+        {
+            ExternalControlProtocol.RequireSafe(value, "service status count");
+        }
+        if (ProcessedRecords > TotalRecords)
+        {
+            throw Invalid();
+        }
+
+        _ = new ImportQueueUpdateStateV2(
+            UnityUpdateState,
+            UnityObservedWatermark,
+            UnityAppliedWatermark).Validate();
+        ExternalControlProtocol.RequireUtc(UpdatedUtc, "updated_utc");
+        ExternalControlProtocol.RequireSha256(ConfigHash, "config_hash");
+        ExternalControlProtocol.RequireSha256(InstanceId, "instance_id");
+        ExternalControlProtocol.RequireUuidV4(ProjectId, "project_id");
+        if (ProjectId != configuration.ProjectId ||
+            InstanceId != configuration.InstanceId ||
+            ConfigHash != configuration.ConfigurationHash ||
+            PackageVersion != configuration.PackageVersion)
+        {
+            throw new ProjectServiceContractException(
+                "external_service_status_project_mismatch",
+                "External Project Service status does not match the active configuration.");
+        }
+    }
+
+    private static ProjectServiceContractException Invalid() => new(
+        "external_service_status_v2_invalid",
+        "External Project Service v2 status is inconsistent.");
+}
+
+internal sealed record ExternalServiceStatusV3(
+    string ActiveGeneration,
+    long AssetCount,
+    string Command,
+    string CommandCompletion,
+    string CommandGeneration,
+    string CommandId,
+    string CommandPublication,
+    string ConfigHash,
+    IReadOnlyList<string> ConflictedMetaPaths,
+    bool ConflictedMetaPathsTruncated,
+    int ConflictedMetaSkippedCount,
+    string CoveragePolicy,
+    long CpuMs,
+    long DatabaseBytes,
+    bool Dirty,
+    long EdgeCount,
+    long ElapsedMs,
+    bool FirstFullComplete,
+    string InstanceId,
+    string LastError,
+    string PackageVersion,
+    bool Paused,
+    long ProcessedRecords,
+    string ProjectId,
+    string ServiceState,
+    string StatusSchema,
+    long TotalRecords,
+    long? UnityAppliedWatermark,
+    long? UnityObservedWatermark,
+    string UnityUpdateState,
+    string UpdatedUtc,
+    string WorkerPhase,
+    long WorkingSetBytes)
+{
+    public byte[] ToCanonicalBytes() => ExternalControlProtocol.SerializeCanonical(this);
+
+    public void Validate(ExternalProjectConfiguration configuration)
+    {
+        ArgumentNullException.ThrowIfNull(configuration);
+        ArgumentNullException.ThrowIfNull(ConflictedMetaPaths);
+        if (StatusSchema != ExternalControlProtocol.StatusSchemaV3)
+        {
+            throw Invalid();
+        }
+
+        var common = new ExternalServiceStatus(
+            ActiveGeneration,
+            AssetCount,
+            ConfigHash,
+            CpuMs,
+            DatabaseBytes,
+            Dirty,
+            EdgeCount,
+            ElapsedMs,
+            FirstFullComplete,
+            InstanceId,
+            LastError,
+            PackageVersion,
+            Paused,
+            ProcessedRecords,
+            ProjectId,
+            ServiceState,
+            ExternalControlProtocol.StatusSchema,
+            TotalRecords,
+            UpdatedUtc,
+            WorkerPhase,
+            WorkingSetBytes);
+        common.Validate(configuration);
+
+        if (CoveragePolicy == Aggregator.AggregatorDatabase.MetaCoverageSchema)
+        {
+            var coverage = new ExternalServiceStatusV2(
+                ActiveGeneration,
+                AssetCount,
+                ConfigHash,
+                ConflictedMetaPaths,
+                ConflictedMetaPathsTruncated,
+                ConflictedMetaSkippedCount,
+                CoveragePolicy,
+                CpuMs,
+                DatabaseBytes,
+                Dirty,
+                EdgeCount,
+                ElapsedMs,
+                FirstFullComplete,
+                InstanceId,
+                LastError,
+                PackageVersion,
+                Paused,
+                ProcessedRecords,
+                ProjectId,
+                ServiceState,
+                ExternalControlProtocol.StatusSchemaV2,
+                TotalRecords,
+                UnityAppliedWatermark,
+                UnityObservedWatermark,
+                UnityUpdateState,
+                UpdatedUtc,
+                WorkerPhase,
+                WorkingSetBytes);
+            coverage.Validate(configuration);
+        }
+        else if (CoveragePolicy.Length != 0 || ConflictedMetaSkippedCount != 0 ||
+                 ConflictedMetaPaths.Count != 0 || ConflictedMetaPathsTruncated ||
+                 UnityUpdateState != ImportQueueUpdateStateV2.Unavailable ||
+                 UnityAppliedWatermark.HasValue || UnityObservedWatermark.HasValue)
+        {
+            throw Invalid();
+        }
+
+        foreach (var value in new[]
+        {
+            Command, CommandCompletion, CommandGeneration, CommandId, CommandPublication
+        })
+        {
+            ExternalControlProtocol.RequireCanonicalText(
+                value,
+                "command status projection",
+                128,
+                allowEmpty: true);
+        }
+        if (CommandId.Length == 0)
+        {
+            if (Command.Length != 0 || CommandPublication != "none" ||
+                CommandCompletion != "none" || CommandGeneration.Length != 0)
+            {
+                throw Invalid();
+            }
+            return;
+        }
+
+        ExternalControlProtocol.RequireUuidV4(CommandId, "command_id");
+        _ = ExternalControlProtocol.GetSlot(Command);
+        if (CommandCompletion is not ("pending" or "completed") ||
+            CommandPublication is not ("unproven" or "not_published" or "published"))
+        {
+            throw Invalid();
+        }
+        if (CommandPublication == "published")
+        {
+            ExternalControlProtocol.RequireUuidV4(CommandGeneration, "command_generation");
+            if (CommandGeneration != ActiveGeneration)
+            {
+                throw Invalid();
+            }
+        }
+        else if (CommandGeneration.Length != 0)
+        {
+            throw Invalid();
+        }
+        if (CommandCompletion == "pending" && CommandPublication == "published" &&
+            (ServiceState is not ("failed" or "blocked") || LastError.Length == 0))
+        {
+            throw Invalid();
+        }
+    }
+
+    private static ProjectServiceContractException Invalid() => new(
+        "external_service_status_v3_invalid",
+        "External Project Service v3 status is inconsistent.");
 }
 
 internal sealed record ExternalCommandAck(
@@ -725,11 +1177,28 @@ internal sealed record ExternalCommandAck(
     string PackageVersion,
     string ProjectId)
 {
+    [JsonIgnore]
+    public ExternalCommandSlot Slot => ExternalControlProtocol.GetSlot(Command);
+
     public byte[] ToCanonicalBytes() => ExternalControlProtocol.SerializeCanonical(this);
 
     public void Validate(ExternalProjectConfiguration configuration)
     {
         ArgumentNullException.ThrowIfNull(configuration);
+        ValidateContract();
+        if (ProjectId != configuration.ProjectId ||
+            InstanceId != configuration.InstanceId ||
+            ConfigHash != configuration.ConfigurationHash ||
+            PackageVersion != configuration.PackageVersion)
+        {
+            throw new ProjectServiceContractException(
+                "external_command_ack_project_mismatch",
+                "External command acknowledgement does not match the active configuration.");
+        }
+    }
+
+    public void ValidateContract()
+    {
         ExternalControlProtocol.RequireCanonicalText(
             ErrorCode,
             "error_code",
@@ -747,7 +1216,8 @@ internal sealed record ExternalCommandAck(
             ((Disposition is "failed" or "rejected" or "blocked") != (ErrorCode.Length != 0)) ||
             (Disposition == "blocked" && Command is not
                 (SourceEpochWorkerFastHandoff.ExpectedCommandIdentity or
-                 SourceEpochWorkerFastHandoff.CanonicalCommandIdentity)) ||
+                 SourceEpochWorkerFastHandoff.CanonicalCommandIdentity or
+                 SourceEpochWorkerFastHandoff.MetaCoverageCommandIdentity)) ||
             (ErrorCode.Length == 0) != (ErrorMessage.Length == 0))
         {
             throw new ProjectServiceContractException(
@@ -761,15 +1231,6 @@ internal sealed record ExternalCommandAck(
         ExternalControlProtocol.RequireSha256(ConfigHash, "config_hash");
         ExternalControlProtocol.RequireSha256(InstanceId, "instance_id");
         ExternalControlProtocol.RequireUuidV4(ProjectId, "project_id");
-        if (ProjectId != configuration.ProjectId ||
-            InstanceId != configuration.InstanceId ||
-            ConfigHash != configuration.ConfigurationHash ||
-            PackageVersion != configuration.PackageVersion)
-        {
-            throw new ProjectServiceContractException(
-                "external_command_ack_project_mismatch",
-                "External command acknowledgement does not match the active configuration.");
-        }
     }
 }
 
@@ -791,6 +1252,8 @@ internal sealed class ExternalControlPaths
         RequestsRoot = Path.Combine(ControlRoot, "requests");
         ClaimsRoot = Path.Combine(ControlRoot, "claims");
         AcksRoot = Path.Combine(ControlRoot, "acks");
+        BindingHistoryRoot = Path.Combine(ControlRoot, "binding-history");
+        CommandHistoryRoot = Path.Combine(ControlRoot, "command-history");
         StatusRoot = Path.Combine(ControlRoot, "status");
         ServiceStateRoot = controlRootOverride == null
             ? Path.Combine(projectPaths.GeneratedRoot, "service", "external-v1")
@@ -810,7 +1273,8 @@ internal sealed class ExternalControlPaths
         ServiceStatusPath = Path.Combine(StatusRoot, "project-service.json");
         foreach (var path in new[]
         {
-            ControlRoot, RequestsRoot, ClaimsRoot, AcksRoot, StatusRoot, ServiceStateRoot,
+            ControlRoot, RequestsRoot, ClaimsRoot, AcksRoot, BindingHistoryRoot,
+            CommandHistoryRoot, StatusRoot, ServiceStateRoot,
             ConfigurationPath, EditorSessionPath, ParallelSettingsPath,
             ProfileActivationRequestPath, ProfileActivationClaimPath,
             ProfileActivationAckPath, ServiceStatusPath
@@ -824,6 +1288,8 @@ internal sealed class ExternalControlPaths
     public string RequestsRoot { get; }
     public string ClaimsRoot { get; }
     public string AcksRoot { get; }
+    public string BindingHistoryRoot { get; }
+    public string CommandHistoryRoot { get; }
     public string StatusRoot { get; }
     public string ServiceStateRoot { get; }
     public string ConfigurationPath { get; }

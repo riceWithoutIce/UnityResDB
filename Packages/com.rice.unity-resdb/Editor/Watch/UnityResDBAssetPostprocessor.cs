@@ -34,44 +34,34 @@ namespace RiceWithoutIce.UnityResDB.Editor
             UnityResDBSettings settings = null;
             try
             {
-                var activationStore = new UnityResDBActivationStore(projectRoot);
-                if (!activationStore.HasActivationFile)
-                {
-                    return;
-                }
-
                 settings = UnityResDBSettings.LoadWithoutAssetDatabase(projectRoot);
                 if (settings.ProtocolSchemaVersion !=
                     UnityResDBProtocol.ReferenceTargetSchemaVersion)
                 {
                     return;
                 }
-
-                if (!activationStore.TryValidate(
-                    settings,
-                    Application.unityVersion,
-                    out _))
-                {
-                    return;
-                }
             }
             catch (Exception exception)
             {
-                Debug.LogError("Unity ResDB activation check failed.\n" + exception);
+                Debug.LogError("Unity ResDB formal capture admission failed.\n" + exception);
                 return;
             }
 
             try
             {
-                new UnityResDBAssetChangeIngress(settings).Record(
+                var result = new UnityResDBAssetChangeIngress(settings).Record(
                     importedAssets,
                     deletedAssets,
                     movedAssets,
                     movedFromAssetPaths);
+                if (result.Outcome == UnityResDBCaptureOutcome.Failed)
+                {
+                    Debug.LogError(
+                        "Unity ResDB import observation capture failed: " + result.Reason);
+                }
             }
             catch (Exception exception)
             {
-                UnityResDBEditorBootstrap.NotifyPendingChanges();
                 Debug.LogError("Unity ResDB asset change ingress failed.\n" + exception);
             }
         }

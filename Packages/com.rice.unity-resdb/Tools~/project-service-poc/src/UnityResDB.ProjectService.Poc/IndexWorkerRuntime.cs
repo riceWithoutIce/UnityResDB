@@ -7,6 +7,11 @@ using YamlProvider = Rice.UnityResDB.UnityYamlProvider;
 
 namespace Rice.UnityResDB.ProjectService;
 
+internal static class YamlResourceCostExperiment
+{
+    public static bool LegacyCheckpointSampling { get; set; }
+}
+
 internal static class IndexWorkerSourceEvidence
 {
     public const string FullRebuildRequired = "source_evidence_full_rebuild_required";
@@ -132,7 +137,7 @@ internal sealed class IndexWorkerLauncher
                     request.JobId);
                 if (cancellationDeadline.Observe(
                     cancellationToken.IsCancellationRequested || workerCancellationRequested,
-                    elapsed >= request.Limits.MaximumElapsedMilliseconds,
+                    elapsedLimitReached: false,
                     elapsed))
                 {
                     WriteCancellationSignal(paths.CancelPath);
@@ -192,7 +197,8 @@ internal sealed class IndexWorkerLauncher
 
             var result = IndexWorkerProtocol.ReadResult(projectPaths, paths.ResultPath);
             if (!string.Equals(result.JobId, request.JobId, StringComparison.Ordinal) ||
-                !string.Equals(result.Generation, request.Generation, StringComparison.Ordinal))
+                !string.Equals(result.Generation, request.Generation, StringComparison.Ordinal) ||
+                result.MemorySummary?.Budget != request.MemoryBudget)
             {
                 throw new IndexWorkerContractException(
                     "index_worker_result_identity_mismatch",
@@ -300,8 +306,28 @@ internal sealed record IndexWorkerRuntimeMetricsSnapshot(
     long OrdinaryProviderAttemptCount,
     long OrdinaryProviderExecutionMicroseconds,
     long OrdinaryProviderBridgePublicationMicroseconds,
-    Aggregator.AggregatorRuntimeMetrics Aggregator)
+    Aggregator.AggregatorRuntimeMetrics Aggregator,
+    long CorrectnessCheckCount,
+    long CorrectnessCheckMicroseconds,
+    bool CollectionEnabled,
+    long StableReaderSourceReadCount,
+    long StableReaderMetaReadCount,
+    long CandidateBuildElapsedTicks,
+    long CandidateBuildInclusiveMicroseconds,
+    IReadOnlyList<CandidateCostRoute> Routes)
 {
+    public CandidatePhaseAttribution? PhaseAttribution { get; init; }
+    public ManifestPreparationCost? ManifestPreparation { get; init; }
+    public long SourceReadCount => StableReaderSourceReadCount + OrdinaryProviderAttemptCount;
+    public long MetaReadCount => StableReaderMetaReadCount;
+
+    public static IndexWorkerRuntimeMetricsSnapshot Empty() => new(
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        new Aggregator.AggregatorRuntimeMetrics(
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0),
+        0, 0,
+        false, 0, 0, 0, 0, Array.Empty<CandidateCostRoute>());
+
     public IndexWorkerPerformanceMetrics ToPerformance(
         IndexWorkerHeartbeatMetrics heartbeat)
     {
@@ -327,6 +353,8 @@ internal sealed record IndexWorkerRuntimeMetricsSnapshot(
 
 internal sealed class IndexWorkerRuntimeMetrics
 {
+    public CandidatePhaseAttributionMetrics PhaseAttribution { get; }
+    public ManifestPreparationMeasurement ManifestPreparation { get; }
     private long processedRecordCount;
     private long identityCount;
     private long providerAttemptCount;
@@ -341,7 +369,29 @@ internal sealed class IndexWorkerRuntimeMetrics
     private long ordinaryProviderAttemptCount;
     private long ordinaryProviderExecutionMicroseconds;
     private long ordinaryProviderBridgePublicationMicroseconds;
+    private long correctnessCheckCount;
+    private long correctnessCheckStopwatchTicks;
+    private long stableReaderSourceReadCount;
+    private long stableReaderMetaReadCount;
+    private readonly bool collectionEnabled;
+    private long candidateBuildStarted;
+    private long candidateBuildElapsedTicks;
+    private long candidateBuildInclusiveMicroseconds;
+    private readonly RouteAccumulator[] routeAccumulators =
+    {
+        new(IndexWorkerProductionRouteOwners.IdentityOnly),
+        new(IndexWorkerProductionRouteOwners.OrdinaryYaml),
+        new(IndexWorkerProductionRouteOwners.LargeYamlV4),
+        new(IndexWorkerProductionRouteOwners.DeferredLargeYaml)
+    };
     private Aggregator.SingleWriterFactAggregator? aggregator;
+
+    public IndexWorkerRuntimeMetrics(bool collectionEnabled = true)
+    {
+        PhaseAttribution = new CandidatePhaseAttributionMetrics(collectionEnabled);
+        ManifestPreparation = new ManifestPreparationMeasurement(collectionEnabled);
+        this.collectionEnabled = collectionEnabled;
+    }
 
     public long IdentityCount => Interlocked.Read(ref identityCount);
 
@@ -394,12 +444,14 @@ internal sealed class IndexWorkerRuntimeMetrics
             {
                 sourceBytes = checked(sourceBytes + pass.BytesRead);
                 sourceMicroseconds = checked(sourceMicroseconds + pass.ReadHashMicroseconds);
+                Interlocked.Increment(ref stableReaderSourceReadCount);
             }
             else if (pass.Stage == "meta" ||
                 pass.Stage.StartsWith("pair_meta", StringComparison.Ordinal))
             {
                 metaBytes = checked(metaBytes + pass.BytesRead);
                 metaMicroseconds = checked(metaMicroseconds + pass.ReadHashMicroseconds);
+                Interlocked.Increment(ref stableReaderMetaReadCount);
             }
         }
 
@@ -418,6 +470,7 @@ internal sealed class IndexWorkerRuntimeMetrics
         {
             bytes = checked(bytes + pass.BytesRead);
             microseconds = checked(microseconds + pass.ElapsedMicroseconds);
+            Interlocked.Increment(ref stableReaderMetaReadCount);
         }
 
         Interlocked.Add(ref stableReaderMetaReadBytes, bytes);
@@ -465,11 +518,43 @@ internal sealed class IndexWorkerRuntimeMetrics
         Interlocked.Add(ref ordinaryProviderBridgePublicationMicroseconds, microseconds);
     }
 
+    public void MeasureCorrectness(Action action)
+    {
+        ArgumentNullException.ThrowIfNull(action);
+        if (!collectionEnabled)
+        {
+            action();
+            return;
+        }
+
+        var started = Stopwatch.GetTimestamp();
+        try
+        {
+            action();
+        }
+        finally
+        {
+            Interlocked.Increment(ref correctnessCheckCount);
+            Interlocked.Add(
+                ref correctnessCheckStopwatchTicks,
+                Stopwatch.GetTimestamp() - started);
+        }
+    }
+
     public IndexWorkerRuntimeMetricsSnapshot Capture()
     {
         var attached = Volatile.Read(ref aggregator);
         var aggregatorMetrics = attached?.CaptureMetrics() ?? new Aggregator.AggregatorRuntimeMetrics(
-            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+        var candidateTicks = Interlocked.Read(ref candidateBuildElapsedTicks);
+        var candidateMicroseconds = Interlocked.Read(ref candidateBuildInclusiveMicroseconds);
+        var candidateStarted = Interlocked.Read(ref candidateBuildStarted);
+        if (collectionEnabled && candidateStarted != 0)
+        {
+            candidateTicks = Math.Max(0, Stopwatch.GetTimestamp() - candidateStarted);
+            candidateMicroseconds = checked(candidateTicks * 1_000_000L / Stopwatch.Frequency);
+        }
+
         return new IndexWorkerRuntimeMetricsSnapshot(
             Interlocked.Read(ref processedRecordCount),
             Interlocked.Read(ref identityCount),
@@ -484,8 +569,120 @@ internal sealed class IndexWorkerRuntimeMetrics
             Interlocked.Read(ref ordinaryProviderAttemptCount),
             Interlocked.Read(ref ordinaryProviderExecutionMicroseconds),
             Interlocked.Read(ref ordinaryProviderBridgePublicationMicroseconds),
-            aggregatorMetrics);
+            aggregatorMetrics,
+            checked(Interlocked.Read(ref correctnessCheckCount) +
+                aggregatorMetrics.ValidationCount),
+            checked(ToMicroseconds(Interlocked.Read(ref correctnessCheckStopwatchTicks)) +
+                aggregatorMetrics.ValidationMicroseconds),
+            collectionEnabled,
+            Interlocked.Read(ref stableReaderSourceReadCount),
+            Interlocked.Read(ref stableReaderMetaReadCount),
+            candidateTicks,
+            candidateMicroseconds,
+            collectionEnabled
+                ? routeAccumulators.Select(value => value.Capture()).ToArray()
+                : Array.Empty<CandidateCostRoute>())
+        {
+            PhaseAttribution = PhaseAttribution.Capture(),
+            ManifestPreparation = ManifestPreparation.Capture()
+        };
     }
+
+    public RouteScope BeginRoute(string owner, long sourceBytes, long metaBytes)
+    {
+        if (!collectionEnabled)
+        {
+            return new RouteScope(null, 0, 0);
+        }
+
+        var accumulator = routeAccumulators.Single(value =>
+            string.Equals(value.Owner, owner, StringComparison.Ordinal));
+        return new RouteScope(accumulator, sourceBytes, metaBytes);
+    }
+
+    internal sealed class RouteScope : IDisposable
+    {
+        private readonly RouteAccumulator? accumulator;
+        private readonly long sourceBytes;
+        private readonly long metaBytes;
+        private readonly long started;
+        private int disposed;
+        private bool completed;
+
+        internal RouteScope(RouteAccumulator? accumulator, long sourceBytes, long metaBytes)
+        {
+            this.accumulator = accumulator;
+            this.sourceBytes = sourceBytes;
+            this.metaBytes = metaBytes;
+            started = accumulator == null ? 0 : Stopwatch.GetTimestamp();
+        }
+
+        public void Complete() => completed = true;
+
+        public void Dispose()
+        {
+            if (accumulator != null && Interlocked.Exchange(ref disposed, 1) == 0)
+            {
+                accumulator.Record(sourceBytes, metaBytes,
+                    checked((Stopwatch.GetTimestamp() - started) * 1_000_000L /
+                        Stopwatch.Frequency), completed);
+            }
+        }
+    }
+
+    internal sealed class RouteAccumulator
+    {
+        public RouteAccumulator(string owner) => Owner = owner;
+        public string Owner { get; }
+        private long count;
+        private long completed;
+        private long sourceBytes;
+        private long metaBytes;
+        private long inclusiveMicroseconds;
+        public void Record(long source, long meta, long duration, bool wasCompleted)
+        {
+            Interlocked.Increment(ref count);
+            if (wasCompleted) Interlocked.Increment(ref completed);
+            Interlocked.Add(ref sourceBytes, Math.Max(0, source));
+            Interlocked.Add(ref metaBytes, Math.Max(0, meta));
+            Interlocked.Add(ref inclusiveMicroseconds, Math.Max(0, duration));
+        }
+        public CandidateCostRoute Capture()
+        {
+            var observedCount = Interlocked.Read(ref count);
+            var duration = Interlocked.Read(ref inclusiveMicroseconds);
+            return new CandidateCostRoute(Owner, observedCount,
+                Interlocked.Read(ref completed), Interlocked.Read(ref sourceBytes),
+                Interlocked.Read(ref metaBytes), duration,
+                observedCount == 0 ? 0 : duration / observedCount, "measured");
+        }
+    }
+
+    public void BeginCandidateBuild()
+    {
+        if (collectionEnabled)
+        {
+            Interlocked.CompareExchange(ref candidateBuildStarted, Stopwatch.GetTimestamp(), 0);
+        }
+    }
+
+    public void CompleteCandidateBuild()
+    {
+        if (collectionEnabled)
+        {
+            var started = Interlocked.Exchange(ref candidateBuildStarted, 0);
+            if (started != 0)
+            {
+                var elapsedTicks = Math.Max(0, Stopwatch.GetTimestamp() - started);
+                Interlocked.Exchange(ref candidateBuildElapsedTicks, elapsedTicks);
+                Interlocked.Exchange(ref candidateBuildInclusiveMicroseconds,
+                    checked(elapsedTicks * 1_000_000L / Stopwatch.Frequency));
+            }
+        }
+    }
+
+    private static long ToMicroseconds(long stopwatchTicks) => Math.Max(0,
+        checked(stopwatchTicks * 1_000_000L / Stopwatch.Frequency));
 
     private static void UpdateMaximum(ref int location, int value)
     {
@@ -517,7 +714,10 @@ internal static partial class IndexWorkerProcess
     public static async Task<int> RunAsync(
         ProjectServicePaths projectPaths,
         string requestPath,
-        IIndexJobMonotonicClock? timingClock = null)
+        IIndexJobMonotonicClock? timingClock = null,
+        IWorkerMemoryProbe? memoryProbe = null,
+        IIndexJobMonotonicClock? memoryClock = null,
+        IIndexWorkerHeartbeatTimerFactory? memoryTimerFactory = null)
     {
         var phaseTimer = IndexJobPhaseTimer.TryStart(
             IndexJobPhaseTimingContract.WorkerPhases,
@@ -590,7 +790,11 @@ internal static partial class IndexWorkerProcess
             request.Limits,
             paths.CandidateDatabasePath,
             cancellation.Token,
-            heartbeat.MarkCancellationRequested);
+            heartbeat.MarkCancellationRequested,
+            memoryBudget: request.MemoryBudget,
+            memoryProbe: memoryProbe,
+            memoryClock: memoryClock,
+            timerFactory: memoryTimerFactory);
         var activeAtStart = TryReadActiveGeneration(projectPaths, paths);
         var recoveredStagingCount = 0;
         IndexWorkerResult result;
@@ -700,6 +904,8 @@ internal static partial class IndexWorkerProcess
         var heartbeatMetrics = heartbeat.CaptureMetrics();
         result = result with
         {
+            MemorySummary = guard.MemorySummary,
+            Schema = request.MemoryBudget == null ? IndexWorkerResult.ExpectedSchema : IndexWorkerResult.MemorySchema,
             HeartbeatSequence = heartbeatMetrics.Sequence,
             Performance = result.Performance with
             {
@@ -854,14 +1060,17 @@ internal static partial class IndexWorkerProcess
             metrics.Capture().ProcessedRecordCount,
             cancellationToken.IsCancellationRequested);
         guard.Checkpoint("candidate_validated");
-        ValidateCandidateDegradationPolicy(candidate.Database, request);
-        if (request.RequireCompleteCandidate &&
-            !string.Equals(candidate.Database.CandidateStatus, "valid_complete", StringComparison.Ordinal))
+        metrics.MeasureCorrectness(() =>
         {
-            throw new IndexWorkerContractException(
-                "candidate_not_complete",
-                "This job requires a valid_complete candidate before publication.");
-        }
+            ValidateCandidateDegradationPolicy(candidate.Database, request);
+            if (request.RequireCompleteCandidate &&
+                !string.Equals(candidate.Database.CandidateStatus, "valid_complete", StringComparison.Ordinal))
+            {
+                throw new IndexWorkerContractException(
+                    "candidate_not_complete",
+                    "This job requires a valid_complete candidate before publication.");
+            }
+        });
 
         phaseTimer?.MoveTo("publication");
         heartbeat.Update(
@@ -913,10 +1122,13 @@ internal static partial class IndexWorkerProcess
         IndexWorkerRuntimeMetrics metrics,
         CancellationToken cancellationToken)
     {
-        ValidateFingerprint(physicalPath, record.SourceFingerprint!, "source");
-        ValidateFingerprint(physicalPath + ".meta", record.MetaFingerprint!, "meta");
+        ValidateFingerprint(metrics, physicalPath, record.SourceFingerprint!, "source");
+        ValidateFingerprint(metrics, physicalPath + ".meta", record.MetaFingerprint!, "meta");
         var outcome = await coordinator.ProcessAsync(
-            new StableReader.AssetReadScenario(record.LogicalPath, physicalPath),
+            new StableReader.AssetReadScenario(
+                record.LogicalPath,
+                physicalPath,
+                ObserveWorkingSet: StableReader.YamlResourceCostExperiment.LegacyReaderWorkingSetSampling),
             cancellationToken).ConfigureAwait(false);
         metrics.RecordStableReader(outcome.Telemetry);
         if (!outcome.Success || outcome.Node == null ||
@@ -938,8 +1150,8 @@ internal static partial class IndexWorkerProcess
                 "Stable source evidence did not match the Manifest resource class.");
         }
 
-        ValidateFingerprint(physicalPath, record.SourceFingerprint!, "source");
-        ValidateFingerprint(physicalPath + ".meta", record.MetaFingerprint!, "meta");
+        ValidateFingerprint(metrics, physicalPath, record.SourceFingerprint!, "source");
+        ValidateFingerprint(metrics, physicalPath + ".meta", record.MetaFingerprint!, "meta");
         return outcome;
     }
 
@@ -960,13 +1172,17 @@ internal static partial class IndexWorkerProcess
         IndexWorkerRuntimeMetrics metrics,
         CancellationToken cancellationToken)
     {
-        ValidateFingerprint(physicalPath, record.SourceFingerprint!, "source");
-        ValidateFingerprint(physicalPath + ".meta", record.MetaFingerprint!, "meta");
+        ValidateFingerprint(metrics, physicalPath, record.SourceFingerprint!, "source");
+        ValidateFingerprint(metrics, physicalPath + ".meta", record.MetaFingerprint!, "meta");
         var outcome = await reader.ProcessAsync(
             new StableReader.IdentityOnlyReadScenario(
                 record.LogicalPath,
                 physicalPath,
-                record.ResourceClass),
+                record.ResourceClass,
+                ObserveWorkingSet: StableReader.YamlResourceCostExperiment.LegacyReaderWorkingSetSampling,
+                AcceptedMetaIdentity: CreateProjectedMetaIdentity(record.MetaProjection),
+                AcceptedMetaSha256: record.MetaProjection?.Sha256,
+                AcceptedMetaStrongIdentitySha256: record.MetaProjection?.StrongIdentitySha256),
             cancellationToken).ConfigureAwait(false);
         metrics.RecordStableReader(outcome.Telemetry);
         if (!outcome.Success || outcome.Node == null || outcome.SourceSignature == null ||
@@ -992,8 +1208,8 @@ internal static partial class IndexWorkerProcess
                 "Strong source identity length did not match the accepted Manifest fingerprint.");
         }
 
-        ValidateFingerprint(physicalPath, record.SourceFingerprint, "source");
-        ValidateFingerprint(physicalPath + ".meta", record.MetaFingerprint!, "meta");
+        ValidateFingerprint(metrics, physicalPath, record.SourceFingerprint, "source");
+        ValidateFingerprint(metrics, physicalPath + ".meta", record.MetaFingerprint!, "meta");
         return outcome;
     }
 
@@ -1007,47 +1223,75 @@ internal static partial class IndexWorkerProcess
         IndexWorkerRuntimeMetrics metrics,
         CancellationToken cancellationToken)
     {
-        ValidateFingerprint(physicalPath, record.SourceFingerprint!, "source");
-        ValidateFingerprint(physicalPath + ".meta", record.MetaFingerprint!, "meta");
-        var metaRead = await stableFileReader.ReadStrongAsync(
-            physicalPath + ".meta",
-            new StableReader.StableReadRequest(
-                CaptureContent: true,
-                ForceWeakIdentity: false,
-                QuietWindowMilliseconds: 1,
-                MaximumCapturedBytes: 4 * 1024 * 1024,
-                Probe: null),
-            cancellationToken).ConfigureAwait(false);
-        metrics.RecordStableReaderMeta(metaRead);
-        if (!metaRead.Success || metaRead.Seal == null || metaRead.Content == null)
+        ValidateFingerprint(metrics, physicalPath, record.SourceFingerprint!, "source");
+        ValidateFingerprint(metrics, physicalPath + ".meta", record.MetaFingerprint!, "meta");
+        StableReader.StableReadResult? metaRead = null;
+        StableReader.MetaIdentity? parsedIdentity = CreateProjectedMetaIdentity(record.MetaProjection);
+        StableReader.FileSeal metaSeal;
+        StableReader.StrongFileIdentityLease? metaLease = null;
+        if (parsedIdentity == null)
         {
-            throw new IndexWorkerContractException(
-                metaRead.Outcome,
-                metaRead.Message ?? "The ordinary YAML meta read failed.");
-        }
+            metaRead = await stableFileReader.ReadStrongAsync(
+                physicalPath + ".meta",
+                new StableReader.StableReadRequest(
+                    CaptureContent: true,
+                    ForceWeakIdentity: false,
+                    QuietWindowMilliseconds: 1,
+                    MaximumCapturedBytes: 4 * 1024 * 1024,
+                    Probe: null,
+                    ObserveWorkingSet: StableReader.YamlResourceCostExperiment.LegacyReaderWorkingSetSampling),
+                cancellationToken).ConfigureAwait(false);
+            metrics.RecordStableReaderMeta(metaRead);
+            if (!metaRead.Success || metaRead.Seal == null || metaRead.Content == null)
+            {
+                throw new IndexWorkerContractException(
+                    metaRead.Outcome,
+                    metaRead.Message ?? "The ordinary YAML meta read failed.");
+            }
 
-        var parsed = metaAdapter.Parse(metaRead.Content);
-        if (!parsed.Success || parsed.Identity == null)
-        {
-            throw new IndexWorkerContractException(
-                parsed.Outcome,
-                parsed.Message ?? "The ordinary YAML meta parse failed.");
+            var parsed = metaAdapter.Parse(metaRead.Content);
+            if (!parsed.Success || parsed.Identity == null)
+            {
+                throw new IndexWorkerContractException(
+                    parsed.Outcome,
+                    parsed.Message ?? "The ordinary YAML meta parse failed.");
+            }
+            parsedIdentity = parsed.Identity;
+            metaSeal = metaRead.Seal;
         }
-        if (!string.Equals(parsed.Identity.Guid, record.Guid, StringComparison.Ordinal))
+        else
         {
+            metaLease = stableFileReader.OpenStrongIdentityLease(
+                physicalPath + ".meta",
+                cancellationToken);
+            var signature = metaLease.Validate(cancellationToken);
+            if (record.MetaProjection!.StrongIdentitySha256 != StableReader.StrongIdentityEvidence.ComputeDigest(signature))
+            {
+                metaLease.Dispose();
+                throw new IndexWorkerContractException("manifest_meta_identity_drift",
+                    "The accepted Manifest meta projection no longer matches its strong identity.");
+            }
+            metaSeal = new StableReader.FileSeal(
+                physicalPath + ".meta",
+                signature,
+                record.MetaProjection!.Sha256,
+                signature.Length);
+        }
+        if (!string.Equals(parsedIdentity.Guid, record.Guid, StringComparison.Ordinal))
+        {
+            metaLease?.Dispose();
             throw new IndexWorkerContractException(
                 "manifest_guid_drift",
                 "The ordinary YAML meta GUID did not match the Manifest.");
         }
 
-        StableReader.StrongFileIdentityLease? metaLease = null;
         StableReader.LockedSourceTextSession? sourceSession = null;
         try
         {
-            metaLease = stableFileReader.OpenStrongIdentityLease(
+            metaLease ??= stableFileReader.OpenStrongIdentityLease(
                 physicalPath + ".meta",
                 cancellationToken);
-            if (!metaRead.Seal.Signature.EquivalentTo(metaLease.Signature))
+            if (!metaSeal.Signature.EquivalentTo(metaLease.Signature))
             {
                 throw new IndexWorkerContractException(
                     "changed_during_read",
@@ -1060,7 +1304,8 @@ internal static partial class IndexWorkerProcess
                     record.SourceFingerprint!.Length,
                     ExpectedSha256: null,
                     ForceWeakIdentity: false,
-                    Probe: null),
+                    Probe: null,
+                    ObserveWorkingSet: StableReader.YamlResourceCostExperiment.LegacyReaderWorkingSetSampling),
                 cancellationToken);
             var prefix = sourceSession.ReadPrefix(
                 YamlProvider.DocumentRangeV4UnityYamlPrefixClassifier.MaximumPrefixProbeBytes);
@@ -1070,9 +1315,9 @@ internal static partial class IndexWorkerProcess
                 metaLease.Signature,
                 settings,
                 prefix);
-            var edges = parsed.Identity.ExternalObjects.Select(value =>
+            var edges = parsedIdentity.ExternalObjects.Select(value =>
                 new StableReader.MetaExternalObjectEdge(
-                    parsed.Identity.Guid,
+                    parsedIdentity.Guid,
                     value.TargetGuid,
                     "meta_external_object",
                     value.TargetFileId,
@@ -1085,7 +1330,7 @@ internal static partial class IndexWorkerProcess
             var preparation = new OrdinaryYamlPreparation(
                 sourceSession,
                 metaLease,
-                metaRead.Seal,
+                metaSeal,
                 edges,
                 prefix,
                 route);
@@ -1102,6 +1347,28 @@ internal static partial class IndexWorkerProcess
             sourceSession?.Dispose();
             metaLease?.Dispose();
         }
+    }
+
+    private static StableReader.MetaIdentity? CreateProjectedMetaIdentity(
+        ManifestMetaProjection? projection)
+    {
+        if (projection == null)
+        {
+            return null;
+        }
+
+        projection.Validate();
+        return new StableReader.MetaIdentity(
+            projection.Guid,
+            projection.ExternalObjects.Select(value => new StableReader.MetaExternalObject(
+                value.TargetGuid,
+                value.TargetFileId,
+                value.SerializedType,
+                value.FirstType,
+                value.FirstAssembly,
+                value.FirstName,
+                value.SourceLine,
+                value.SourceColumn)).ToArray());
     }
 
     private static Aggregator.AssetIdentityInput CreateIdentity(
@@ -1328,7 +1595,8 @@ internal static partial class IndexWorkerProcess
         var bridge = new Aggregator.ProviderAttemptAggregatorBridge(
             aggregator,
             aggregatorLimits,
-            fileToken);
+            fileToken,
+            attemptMeasurement.BridgeWait);
         YamlProvider.ProviderFileMessage? deferredTerminal = null;
         Aggregator.AssetIdentityInput? finalizedIdentity = null;
         var identityPublished = false;
@@ -1353,7 +1621,7 @@ internal static partial class IndexWorkerProcess
         void PublishTimeoutFailure(YamlProvider.FileFailed timeout)
         {
             attemptMeasurement.MeasureBridgePublication(() =>
-                aggregator.PublishAsync(
+                attemptMeasurement.CompleteBridgePublication(aggregator.PublishAsync(
                     new Aggregator.ProviderFileFailed(
                         timeout.AttemptId,
                         timeout.SourcePath,
@@ -1363,7 +1631,7 @@ internal static partial class IndexWorkerProcess
                         bridge.BatchCount,
                         bridge.FactCount,
                         Evidence()),
-                    cancellationToken).AsTask().GetAwaiter().GetResult());
+                    cancellationToken)));
         }
 
         bool IsLocalTimeout()
@@ -1401,11 +1669,13 @@ internal static partial class IndexWorkerProcess
 
         async Task FinalizeIdentityAndMetaAsync(CancellationToken finalizationToken)
         {
+            using var phase = attemptMeasurement.Phases.BeginIdentityMetaFinalization();
             finalizationToken.ThrowIfCancellationRequested();
             finalizedIdentity ??= CompleteOrdinaryIdentity(
                 record,
                 physicalPath,
                 preparation,
+                metrics,
                 finalizationToken);
             finalizationToken.ThrowIfCancellationRequested();
             if (!identityPublished)
@@ -1457,6 +1727,7 @@ internal static partial class IndexWorkerProcess
         YamlProvider.UnityYamlProviderRunResult run;
         try
         {
+            using var phase = attemptMeasurement.Phases.BeginProviderCore();
             run = new YamlProvider.UnityYamlReferenceProvider().Execute(
                 reader,
                 attemptId,
@@ -1553,6 +1824,7 @@ internal static partial class IndexWorkerProcess
         ManifestRecord record,
         string physicalPath,
         OrdinaryYamlPreparation preparation,
+        IndexWorkerRuntimeMetrics metrics,
         CancellationToken cancellationToken)
     {
         var completion = preparation.SourceSession.Complete(cancellationToken);
@@ -1570,8 +1842,8 @@ internal static partial class IndexWorkerProcess
             cancellationToken.ThrowIfCancellationRequested();
             var metaIdentity = preparation.MetaLease.Validate(cancellationToken);
             var sourceFingerprint = record.SourceFingerprint!;
-            ValidateFingerprint(physicalPath, sourceFingerprint, "source");
-            ValidateFingerprint(physicalPath + ".meta", record.MetaFingerprint!, "meta");
+            ValidateFingerprint(metrics, physicalPath, sourceFingerprint, "source");
+            ValidateFingerprint(metrics, physicalPath + ".meta", record.MetaFingerprint!, "meta");
             if (!preparation.MetaSeal.Signature.EquivalentTo(metaIdentity) ||
                 completion.BytesRead != sourceFingerprint.Length ||
                 completion.Seal.Length != sourceFingerprint.Length ||
@@ -1941,6 +2213,8 @@ internal static partial class IndexWorkerProcess
 
     private sealed class OrdinaryProviderAttemptMeasurement : IDisposable
     {
+        public OrdinaryYamlPhaseMeasurement Phases { get; }
+        public Aggregator.ProviderBridgeWaitMeasurement? BridgeWait { get; }
         private readonly IndexWorkerRuntimeMetrics metrics;
         private readonly long priorExecutionMicroseconds;
         private readonly long started = Stopwatch.GetTimestamp();
@@ -1951,6 +2225,9 @@ internal static partial class IndexWorkerProcess
             long priorExecutionMicroseconds)
         {
             this.metrics = metrics ?? throw new ArgumentNullException(nameof(metrics));
+            Phases = new OrdinaryYamlPhaseMeasurement(metrics.PhaseAttribution);
+            BridgeWait = metrics.PhaseAttribution.Enabled
+                ? new Aggregator.ProviderBridgeWaitMeasurement() : null;
             this.priorExecutionMicroseconds = priorExecutionMicroseconds >= 0
                 ? priorExecutionMicroseconds
                 : throw new ArgumentOutOfRangeException(nameof(priorExecutionMicroseconds));
@@ -1960,6 +2237,7 @@ internal static partial class IndexWorkerProcess
         public void MeasureBridgePublication(Action publication)
         {
             ArgumentNullException.ThrowIfNull(publication);
+            using var phase = Phases.BeginBridgePublication();
             var publicationStarted = Stopwatch.GetTimestamp();
             try
             {
@@ -1972,6 +2250,12 @@ internal static partial class IndexWorkerProcess
             }
         }
 
+        public void CompleteBridgePublication(ValueTask publication)
+        {
+            if (BridgeWait == null) publication.AsTask().GetAwaiter().GetResult();
+            else BridgeWait.GetResult(publication);
+        }
+
         public void Dispose()
         {
             if (disposed)
@@ -1980,6 +2264,8 @@ internal static partial class IndexWorkerProcess
             }
 
             disposed = true;
+            if (BridgeWait != null)
+                metrics.PhaseAttribution.Record(2, BridgeWait.StopwatchTicks, BridgeWait.Count);
             metrics.RecordOrdinaryProviderExecution(
                 checked(
                     priorExecutionMicroseconds +
@@ -1993,18 +2279,22 @@ internal static partial class IndexWorkerProcess
     }
 
     private static void ValidateFingerprint(
+        IndexWorkerRuntimeMetrics metrics,
         string path,
         ManifestFileFingerprint expected,
         string label)
     {
-        var info = new FileInfo(path);
-        if (!info.Exists || info.Length != expected.Length ||
-            info.LastWriteTimeUtc.Ticks != expected.LastWriteUtcTicks)
+        metrics.MeasureCorrectness(() =>
         {
-            throw new IndexWorkerContractException(
-                "manifest_" + label + "_drift",
-                "Source pair no longer matches the accepted Manifest fingerprint.");
-        }
+            var info = new FileInfo(path);
+            if (!info.Exists || info.Length != expected.Length ||
+                info.LastWriteTimeUtc.Ticks != expected.LastWriteUtcTicks)
+            {
+                throw new IndexWorkerContractException(
+                    "manifest_" + label + "_drift",
+                    "Source pair no longer matches the accepted Manifest fingerprint.");
+            }
+        });
     }
 
     private static void ValidateManifestReceipt(
@@ -2601,9 +2891,15 @@ internal sealed class IndexWorkerResourceGuard : IDisposable
     private readonly Stopwatch stopwatch = Stopwatch.StartNew();
     private readonly Process process = Process.GetCurrentProcess();
     private readonly IndexWorkerCpuWindow cpuWindow;
-    private readonly Timer timer;
+    private readonly IDisposable timer;
+    private readonly IWorkerMemoryProbe memoryProbe;
+    private readonly IIndexJobMonotonicClock memoryClock;
+    private readonly long memoryClockStart;
+    private readonly WorkerMemoryPressureTracker? memoryTracker;
+    private readonly Action<string>? cancellationObserver;
     private long inputBytes;
     private long peakWorkingSetBytes;
+    private long nextCheckpointSampleMilliseconds;
     private IndexWorkerContractException? failure;
     private int failureNotificationSignalled;
     private bool disposed;
@@ -2612,27 +2908,39 @@ internal sealed class IndexWorkerResourceGuard : IDisposable
         IndexWorkerLimits limits,
         string candidateDatabasePath,
         CancellationToken cancellationToken,
-        Action? failureSignalled = null)
+        Action? failureSignalled = null,
+        WorkerMemoryBudget? memoryBudget = null,
+        IWorkerMemoryProbe? memoryProbe = null,
+        IIndexJobMonotonicClock? memoryClock = null,
+        IIndexWorkerHeartbeatTimerFactory? timerFactory = null,
+        Action<string>? cancellationObserver = null)
     {
         this.limits = limits ?? throw new ArgumentNullException(nameof(limits));
         ArgumentException.ThrowIfNullOrWhiteSpace(candidateDatabasePath);
         this.candidateDatabasePath = Path.GetFullPath(candidateDatabasePath);
         this.failureSignalled = failureSignalled;
+        this.cancellationObserver = cancellationObserver;
+        memoryBudget?.Validate();
+        this.memoryProbe = memoryProbe ?? SystemWorkerMemoryProbe.Instance;
+        this.memoryClock = memoryClock ?? SystemIndexJobMonotonicClock.Instance;
+        if (this.memoryClock.Frequency < 1) throw WorkerMemoryPolicy.Invalid("Memory clock frequency is invalid.");
+        memoryClockStart = this.memoryClock.GetTimestamp();
+        memoryTracker = memoryBudget == null ? null : new WorkerMemoryPressureTracker(memoryBudget);
         cancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         cpuWindow = new IndexWorkerCpuWindow(
             limits.CpuSampleWindowMilliseconds,
             limits.MaximumWorkerCpuMilliCores);
         Sample("startup");
-        timer = new Timer(
-            _ => SamplePeriodic(),
-            null,
-            limits.HeartbeatIntervalMilliseconds,
-            limits.HeartbeatIntervalMilliseconds);
+        nextCheckpointSampleMilliseconds = limits.HeartbeatIntervalMilliseconds;
+        timer = (timerFactory ?? SystemIndexWorkerHeartbeatTimerFactory.Instance)
+            .CreatePeriodicTimer(SamplePeriodic, limits.HeartbeatIntervalMilliseconds);
     }
 
     public long ElapsedMilliseconds => stopwatch.ElapsedMilliseconds;
 
     public long PeakWorkingSetBytes => Volatile.Read(ref peakWorkingSetBytes);
+    public WorkerMemorySummary? MemorySummary { get { lock (sync) return memoryTracker?.Capture(); } }
+    internal void SampleMemoryCheckpoint() => Sample("memory_checkpoint", force: true);
 
     public CancellationToken CancellationToken => cancellation.Token;
 
@@ -2696,7 +3004,22 @@ internal sealed class IndexWorkerResourceGuard : IDisposable
 
     public void Checkpoint(string stage)
     {
-        Sample(stage);
+        lock (sync)
+        {
+            ThrowIfDisposed();
+            if (failure != null)
+            {
+                throw failure;
+            }
+        }
+
+        cancellation.Token.ThrowIfCancellationRequested();
+        if (stage == "before_publication" ||
+            YamlResourceCostExperiment.LegacyCheckpointSampling ||
+            stopwatch.ElapsedMilliseconds >= Volatile.Read(ref nextCheckpointSampleMilliseconds))
+        {
+            Sample(stage, force: stage == "before_publication");
+        }
         if (TryGetFailure(out var guardFailure))
         {
             throw guardFailure;
@@ -2716,7 +3039,7 @@ internal sealed class IndexWorkerResourceGuard : IDisposable
 
     public void ObserveAfterCommit()
     {
-        Sample("after_commit", enforce: false);
+        Sample("after_commit", enforce: false, force: true);
     }
 
     public void Dispose()
@@ -2751,7 +3074,7 @@ internal sealed class IndexWorkerResourceGuard : IDisposable
         }
     }
 
-    private void Sample(string stage, bool enforce = true)
+    private void Sample(string stage, bool enforce = true, bool force = false)
     {
         IndexWorkerContractException? detected = null;
         lock (sync)
@@ -2765,12 +3088,26 @@ internal sealed class IndexWorkerResourceGuard : IDisposable
             {
                 process.Refresh();
                 var elapsed = stopwatch.ElapsedMilliseconds;
-                peakWorkingSetBytes = Math.Max(peakWorkingSetBytes, process.WorkingSet64);
-                if (enforce && elapsed >= limits.MaximumElapsedMilliseconds)
+                if (!force && elapsed < nextCheckpointSampleMilliseconds &&
+                    !string.Equals(stage, "periodic", StringComparison.Ordinal) &&
+                    !string.Equals(stage, "startup", StringComparison.Ordinal))
                 {
-                    detected = Failure(
-                        "resource_elapsed_time",
-                        "Index Worker elapsed-time budget was exceeded at " + stage + ".");
+                    return;
+                }
+                nextCheckpointSampleMilliseconds = checked(
+                    elapsed + limits.HeartbeatIntervalMilliseconds);
+                var workingSet = memoryProbe.WorkingSetBytes;
+                peakWorkingSetBytes = Math.Max(peakWorkingSetBytes, workingSet);
+                if (enforce && memoryTracker != null)
+                {
+                    var timestamp = memoryClock.GetTimestamp();
+                    var milliseconds = checked((long)((decimal)(timestamp - memoryClockStart) * 1000 /
+                        memoryClock.Frequency));
+                    var readable = memoryProbe.TryAvailablePhysicalBytes(out var available);
+                    var memoryReason = memoryTracker.Observe(milliseconds, workingSet,
+                        readable ? available : null, stage == "startup");
+                    if (memoryReason != null) detected = Failure(memoryReason,
+                        "Index Worker memory policy stopped execution at " + stage + ".");
                 }
                 else if (enforce && peakWorkingSetBytes > limits.MaximumWorkingSetBytes)
                 {
@@ -2778,7 +3115,7 @@ internal sealed class IndexWorkerResourceGuard : IDisposable
                         "resource_working_set",
                         "Index Worker Working Set budget was exceeded at " + stage + ".");
                 }
-                else if (enforce && limits.MinimumAvailableMemoryBytes != 0)
+                else if (enforce && memoryTracker == null && limits.MinimumAvailableMemoryBytes != 0)
                 {
                     if (!StableReader.SystemMemory.TryCapture(out var memory) || memory == null)
                     {
@@ -2867,6 +3204,7 @@ internal sealed class IndexWorkerResourceGuard : IDisposable
 
     private void CancelForFailure()
     {
+        try { cancellationObserver?.Invoke(failure?.Code ?? "unknown"); } catch { }
         if (Interlocked.Exchange(ref failureNotificationSignalled, 1) == 0)
         {
             try

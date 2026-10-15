@@ -193,6 +193,46 @@ namespace RiceWithoutIce.UnityResDB.Editor
                 document);
         }
 
+        public static UnityResDBExternalQueryWireRequest CreateStatusRequest(
+            UnityResDBExternalProjectConfiguration configuration,
+            string requestId = null)
+        {
+            if (configuration == null)
+            {
+                throw new ArgumentNullException(nameof(configuration));
+            }
+
+            requestId = UnityResDBProtocol.RequireUuidV4(
+                requestId ?? Guid.NewGuid().ToString("D"),
+                "query status request ID");
+            if (!configuration.IsFormalBinding ||
+                !UnityResDBExternalQueryBatch.IsLowerHex(configuration.InstanceId, 64) ||
+                !UnityResDBExternalQueryBatch.IsLowerHex(
+                    configuration.ConfigurationHash,
+                    64))
+            {
+                throw new InvalidDataException(
+                    "Query status requires a valid formal project binding.");
+            }
+
+            var document = UnityResDBJson.Object(
+                UnityResDBJson.Member("config_hash", configuration.ConfigurationHash),
+                UnityResDBJson.Member("instance_id", configuration.InstanceId),
+                UnityResDBJson.Member("operation", "status"),
+                UnityResDBJson.Member("project_id", configuration.ProjectId),
+                UnityResDBJson.Member("request_id", requestId),
+                UnityResDBJson.Member("requests", new List<object>()),
+                UnityResDBJson.Member("require_fresh", false),
+                UnityResDBJson.Member("schema", RequestSchema));
+            var bytes = UnityResDBJson.Serialize(document);
+            RequireBounded(bytes, MaximumRequestBytes, "query status request");
+            return new UnityResDBExternalQueryWireRequest(
+                requestId,
+                GetPipeName(configuration.InstanceId),
+                bytes,
+                document);
+        }
+
         public static UnityResDBExternalQueryWireResponse ParseResponse(
             byte[] bytes,
             string expectedRequestId)

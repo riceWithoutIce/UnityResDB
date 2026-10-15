@@ -67,6 +67,91 @@ its root host executable while embedding the other production projects as
 DLLs. This avoids duplicate apphosts, `.deps.json`, and `.runtimeconfig.json`
 files without disabling duplicate-output errors.
 
+### 2.1 Workspace-local release layout - 2026-10-08
+
+Status: accepted release/install design. `TASK-072` implements the workspace
+publisher, versioned release manifest and standalone packaged installer; its
+generated-filesystem acceptance remains distinct from Unity/consumer acceptance.
+Existing project-local publication results remain historical evidence, not proof
+of this distribution flow.
+
+Build and verify a release once under the development checkout, then install
+that same release into each authorized consuming Unity project. Use a relative
+workspace root, never a committed machine-specific absolute path.
+
+```text
+<workspace>/
+  Packages/                         development source
+  FixtureProject/                   existing test project
+  dist/
+    <version>-<release-id>/
+      release.json
+      package/
+        com.rice.unity-resdb/
+          package.json
+          Editor/
+          README.md
+          ...                       required package files and their .meta files
+      runtime/
+        win-x64/
+          runtime-manifest.json
+          UnityResDB.Sidecar.exe
+          ...                       production dependencies, including SQLite
+```
+
+- `dist/` contains generated release artifacts and is excluded from source
+  control. Each completed release directory is immutable; changed contents get
+  a new release identifier. No `latest` duplicate or archive format is required
+  for the initial local stage.
+- `release.json` binds release identity, Unity Package version, matching Runtime
+  version/RID and artifact digests. Reuse the Runtime manifest for its file
+  inventory. Exact manifest codec is an implementation-task decision; this
+  agreement does not assert that such a manifest already exists.
+- The implemented release codec is `release_manifest_schema_version: 1` with
+  exact top-level fields `release_id`, `package`, and `runtime`. `package` binds
+  exact `name`, `version`, relative `root`, and an ordinally sorted complete
+  `files` inventory whose entries are exact `path`, `length`, and lowercase
+  `sha256`. `runtime` binds exact `version`, `runtime_identifier`, relative
+  `root`, `manifest_file`, and lowercase `manifest_sha256`. Relative paths reject
+  roots, empty/dot segments, parent traversal and colon-bearing segments. The
+  installer rejects unknown fields, missing/unmanifested files, ordering or
+  identity drift, length/hash mismatch and Package/Runtime version disagreement
+  before activation.
+- The package is a release snapshot, with installation-required files and stable
+  `.meta` identities. Source-build projects, validation fixtures, caches,
+  temporary output, test logs and consumer-specific configuration are not
+  installation requirements and do not enter the release payload. Final file
+  inclusion is validated against the actual package/runtime installer needs.
+- Local acceptance installs the snapshot through a local UPM package path (or
+  a package file when packaging is later introduced), not the changing source
+  tree. Runtime installation consumes the validated prebuilt payload, copies it
+  into the target's `Library/ResDB/runtime/releases/`, verifies it and activates
+  the project-local pointer. Installer/launcher support must be distributable
+  with the release; installation must not depend on development checkout paths,
+  .NET SDK, build caches or rebuilding the Runtime in the consuming project.
+- Consumer databases, queues and runtime logs remain inside that consumer's
+  `Library/ResDB`; they are not release artifacts. Installation and upgrade do
+  not initiate a Full Rebuild.
+- Future Git URL installation pins the UPM package to a tag or commit and uses
+  the same package/Runtime release binding. UPM acquisition alone is not Runtime
+  installation. Bundled Runtime versus a matching release download remains a
+  later distribution decision; no remote publication or downloader is implied.
+- Local acceptance covers package install, corresponding Runtime install,
+  explicit Initialize, Service readiness, separately authorized indexing or
+  recovery, and query. Version-update acceptance checks package/Runtime agreement.
+  Existing Fixture source-linked/live incident state is not switched by this
+  documentation change.
+
+`Publish.ps1 -ReleaseId <id>` writes only the workspace `dist/` release and its
+owned `.codex-artifacts/` build state. The packaged
+`Tools~/RuntimeInstall/Install-ClientRuntime.ps1 -ReleaseRoot <release>
+-ProjectRoot <consumer> -Activate` validates `release.json`, the complete Package
+inventory and Runtime manifest before it copies or selects consumer Runtime
+bytes. The installer requires PowerShell Core on .NET 10 but does not require the
+.NET SDK, a source checkout, restore, or compilation. Publisher output and a
+filesystem-only installation do not establish Unity UPM or live Runtime
+acceptance.
+
 ## 3. Unity lifecycle boundary
 
 Project initialization and the first full index remain explicit Unity Window
@@ -113,6 +198,14 @@ immutable generation only after the complete result validates. Failure,
 cancellation, hard pressure, or a duplicate GUID preserves the previous active
 generation.
 
+For Full Rebuild, the unpublished candidate is disposable scratch state under
+[Full Rebuild v2, section 5.1](fast-full-rebuild-v2.md#51-disposable-candidate-and-durable-publication---2026-10-13).
+It does not promise per-batch durable recovery or checkpoint resume. Candidate
+transactional correctness remains mandatory; complete durable generation
+materialization precedes active-pointer publication. The 2026-10-13 policy is
+accepted design pending implementation/validation and does not silently change
+the shared database policy for incremental work or weaken lifecycle/queue data.
+
 If a terminal result was atomically published before acknowledgement completed,
 host restart reuses that same result and never starts another Worker. Recovery
 requires the deterministic command/job mapping, request/result generation,
@@ -136,6 +229,44 @@ with canonical absence for external command fields. Missing, conflicting, or
 noncanonical evidence fails closed and preserves the claim and prior active
 generation. Terminal convergence remains ordered as acknowledgement and service
 status, terminal receipt, then matching claim retirement.
+
+Full Rebuild admission additionally requires an explicit finite command stop
+budget. Its authoritative origin is the durable lifecycle claim time, not the
+Editor click or request-file creation time. The Worker handoff binds the same
+origin and deadline, and recovery recomputes remaining duration from that
+deadline so Service downtime counts. Each process converts the remaining
+duration once to its own monotonic clock; process-local ticks never cross the
+wire. Performance targets are observations only and do not impose hidden
+elapsed limits.
+
+A Cancel request may target a matching unfinished index claim even when Project
+Service status is absent or stale. The host validates lifecycle, process ID,
+process start, launch ID and heartbeat evidence before adopting the original
+job, then delivers cancellation through the existing task/token and Worker
+signal path. It never creates a second Worker for cancellation. Terminal result
+evidence rejects repeat cancellation and stays on the existing recovery path;
+published-but-unclosed work preserves its active generation.
+
+Launch/service failures retain bounded operation code, owned project-relative
+path when available, exception type/chain, stack and native/HResult fields.
+Diagnostic capture is secondary and cannot replace the initiating error. A
+generic historical `Access denied` message does not establish its operation,
+path, ACL cause or a source repair.
+
+For a validated active generation, Project Control status projects
+`asset_count` from `assets` and `edge_count` from the distinct
+`reference_edges` relation rows. The Fast Worker terminal `fact_count` remains
+the accepted input-Fact/evidence metric and is not relabelled as a distinct edge
+count. Project status and query status therefore compare `edge_count` only for
+the same generation; query `evidence_count` is a separate evidence-row unit.
+Failure to refresh these diagnostic counters does not change the terminal
+result, acknowledgement, lifecycle receipt, active generation, or recovery.
+Failed and cancelled terminal paths retain the last accumulated record counters
+and phase timing that were already observed. These counters keep their named
+units: record counts are not file throughput, byte totals are bytes, and timing
+totals are microseconds or schema-bound clock ticks. Nested Provider read/bridge
+measurements may overlap their containing execution interval and are not summed
+as independent wall time.
 
 After the explicit first full index exists, the host creates at most 16
 recursive root Watchers with 16 KiB buffers. Their callbacks retain at most 128

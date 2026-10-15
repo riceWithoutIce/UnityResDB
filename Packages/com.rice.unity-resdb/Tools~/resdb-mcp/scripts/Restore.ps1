@@ -2,10 +2,14 @@
 param(
     [switch] $Initial,
     [switch] $Offline,
-    [string] $ProjectRoot
+    [string] $ProjectRoot,
+    [string] $GeneratedRoot
 )
 
 . (Join-Path $PSScriptRoot 'Toolchain.Common.ps1')
+if (-not [string]::IsNullOrWhiteSpace($GeneratedRoot)) {
+    Set-ResDBGeneratedRoot -GeneratedRoot $GeneratedRoot
+}
 if (-not [string]::IsNullOrWhiteSpace($ProjectRoot)) {
     Set-ResDBUnityProject -ProjectRoot $ProjectRoot
 }

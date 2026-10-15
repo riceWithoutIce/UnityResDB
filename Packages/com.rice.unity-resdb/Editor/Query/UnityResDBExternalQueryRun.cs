@@ -51,6 +51,9 @@ namespace RiceWithoutIce.UnityResDB.Editor
             bool analysisComplete,
             string freshness,
             string[] freshnessReasons,
+            string unityUpdateState,
+            long? unityObservedWatermark,
+            long? unityAppliedWatermark,
             UnityResDBExternalQueryMemberResult[] results,
             IDictionary<string, object> document)
         {
@@ -61,6 +64,9 @@ namespace RiceWithoutIce.UnityResDB.Editor
             AnalysisComplete = analysisComplete;
             Freshness = freshness;
             FreshnessReasons = freshnessReasons;
+            UnityUpdateState = unityUpdateState;
+            UnityObservedWatermark = unityObservedWatermark;
+            UnityAppliedWatermark = unityAppliedWatermark;
             Results = results;
             Document = document;
         }
@@ -72,6 +78,9 @@ namespace RiceWithoutIce.UnityResDB.Editor
         public bool AnalysisComplete { get; }
         public string Freshness { get; }
         public string[] FreshnessReasons { get; }
+        public string UnityUpdateState { get; }
+        public long? UnityObservedWatermark { get; }
+        public long? UnityAppliedWatermark { get; }
         public UnityResDBExternalQueryMemberResult[] Results { get; }
         public IDictionary<string, object> Document { get; }
 
@@ -157,7 +166,9 @@ namespace RiceWithoutIce.UnityResDB.Editor
     internal static class UnityResDBExternalQueryEnvelopeParser
     {
         private const string ScopedCoveragePolicy = "full_rebuild_coverage_v1";
+        private const string MetaCoveragePolicy = "full_rebuild_coverage_v2";
         private const string DeferredReason = "large_yaml_policy_disabled";
+        private const string ConflictedMetaReason = "conflicted_meta_skipped";
         private static readonly string[] FreshnessValues =
         {
             "fresh", "building", "lagging", "offline_snapshot"
@@ -199,6 +210,18 @@ namespace RiceWithoutIce.UnityResDB.Editor
                     "generation", "instance_id", "project_id", "query_schema_version",
                     "results");
             }
+            else if (querySchemaVersion == 3)
+            {
+                UnityResDBJson.RequireExactMembers(
+                    value, "query_result", "analysis_complete", "candidate_status",
+                    "config_hash", "coverage_policy", "freshness", "freshness_reasons",
+                    "generation", "instance_id", "project_id", "query_schema_version",
+                    "results", "unity_applied_watermark", "unity_observed_watermark",
+                    "unity_update_state", "conflicted_meta_skipped_count",
+                    "conflicted_meta_paths", "conflicted_meta_paths_truncated",
+                    "meta_projection_overflow_skipped_count", "meta_projection_overflow_paths",
+                    "meta_projection_overflow_paths_truncated");
+            }
             else
             {
                 throw new InvalidDataException("Query result schema version is invalid.");
@@ -216,11 +239,13 @@ namespace RiceWithoutIce.UnityResDB.Editor
                 configuration.ConfigurationHash,
                 "config hash");
             string coveragePolicy = null;
-            if (querySchemaVersion == 2)
+            if (querySchemaVersion == 2 || querySchemaVersion == 3)
             {
                 coveragePolicy = RequireBoundedString(
                     value, "coverage_policy", 64, "query_result");
-                if (coveragePolicy != ScopedCoveragePolicy)
+                if (coveragePolicy != (querySchemaVersion == 3
+                        ? MetaCoveragePolicy
+                        : ScopedCoveragePolicy))
                 {
                     throw new InvalidDataException("Query result coverage policy is invalid.");
                 }
@@ -244,7 +269,7 @@ namespace RiceWithoutIce.UnityResDB.Editor
                 "query_result");
             if (querySchemaVersion == 1 &&
                 analysisComplete != (candidateStatus == "valid_complete") ||
-                querySchemaVersion == 2 && candidateStatus != "valid_complete")
+                querySchemaVersion is 2 or 3 && candidateStatus != "valid_complete")
             {
                 throw new InvalidDataException("Query result completeness is inconsistent.");
             }
@@ -264,9 +289,34 @@ namespace RiceWithoutIce.UnityResDB.Editor
                 freshnessReasons.Distinct(StringComparer.Ordinal).Count() !=
                     freshnessReasons.Length ||
                 freshnessReasons.Any(reason =>
-                    Array.IndexOf(FreshnessReasonValues, reason) < 0))
+                    Array.IndexOf(FreshnessReasonValues, reason) < 0 &&
+                    (querySchemaVersion != 3 ||
+                     reason != "unity_updates_unavailable")))
             {
                 throw new InvalidDataException("Query result freshness reasons are invalid.");
+            }
+
+            string unityUpdateState = null;
+            long? unityObservedWatermark = null;
+            long? unityAppliedWatermark = null;
+            if (querySchemaVersion == 3)
+            {
+                ValidateExclusionSummary(value, "conflicted_meta_skipped_count",
+                    "conflicted_meta_paths", "conflicted_meta_paths_truncated", analysisComplete);
+                ValidateExclusionSummary(value, "meta_projection_overflow_skipped_count",
+                    "meta_projection_overflow_paths", "meta_projection_overflow_paths_truncated", analysisComplete);
+                unityUpdateState = RequireBoundedString(
+                    value, "unity_update_state", 32, "query_result");
+                unityObservedWatermark = RequireOptionalWatermark(
+                    value, "unity_observed_watermark", "query_result");
+                unityAppliedWatermark = RequireOptionalWatermark(
+                    value, "unity_applied_watermark", "query_result");
+                ValidateUnityUpdateState(
+                    unityUpdateState,
+                    unityObservedWatermark,
+                    unityAppliedWatermark,
+                    freshness,
+                    freshnessReasons);
             }
 
             var rawResults = UnityResDBJson.RequireArray(
@@ -300,8 +350,26 @@ namespace RiceWithoutIce.UnityResDB.Editor
                 analysisComplete,
                 freshness,
                 freshnessReasons,
+                unityUpdateState,
+                unityObservedWatermark,
+                unityAppliedWatermark,
                 results,
                 value);
+        }
+
+        private static void ValidateExclusionSummary(IDictionary<string, object> value,
+            string countName, string pathsName, string truncatedName, bool analysisComplete)
+        {
+            var count = UnityResDBJson.RequireInteger(value, countName, "query_result");
+            var paths = UnityResDBJson.RequireStringArray(value, pathsName, "query_result");
+            var truncated = UnityResDBJson.RequireBoolean(value, truncatedName, "query_result");
+            if (count < 0 || count > int.MaxValue || paths.Length != Math.Min(count, 32) ||
+                truncated != (count > paths.Length) || (analysisComplete && count != 0) ||
+                !paths.SequenceEqual(paths.Distinct(StringComparer.Ordinal).OrderBy(path => path, StringComparer.Ordinal)) ||
+                paths.Any(path => string.IsNullOrEmpty(path) || path.Length > 4096 ||
+                    Path.IsPathRooted(path) || path.Contains("\\") || path.Contains(":") ||
+                    path.Split('/').Any(part => part.Length == 0 || part == "." || part == "..")))
+                throw new InvalidDataException("Query exclusion summary is invalid.");
         }
 
         private static UnityResDBExternalQueryMemberResult ParseMember(
@@ -329,18 +397,24 @@ namespace RiceWithoutIce.UnityResDB.Editor
             }
             bool? memberAnalysisComplete = null;
             var incompleteReasons = new string[0];
-            if (querySchemaVersion == 2)
+            if (querySchemaVersion is 2 or 3)
             {
                 memberAnalysisComplete = UnityResDBJson.RequireBoolean(
                     member, "analysis_complete", "query_result member");
                 incompleteReasons = UnityResDBJson.RequireStringArray(
                     member, "incomplete_reasons", "query_result member");
+                var knownReasons = incompleteReasons.Length >= 1 &&
+                    incompleteReasons.Length <= (querySchemaVersion == 3 ? 3 : 2) &&
+                    incompleteReasons.Distinct(StringComparer.Ordinal).Count() ==
+                        incompleteReasons.Length &&
+                    incompleteReasons.All(reason => reason == DeferredReason ||
+                        querySchemaVersion == 3 &&
+                        (reason == ConflictedMetaReason || reason == "meta_projection_overflow"));
                 if (memberAnalysisComplete.Value != (incompleteReasons.Length == 0) ||
-                    !memberAnalysisComplete.Value &&
-                        (incompleteReasons.Length != 1 ||
-                         incompleteReasons[0] != DeferredReason) ||
+                    !memberAnalysisComplete.Value && !knownReasons ||
                     envelopeAnalysisComplete && !memberAnalysisComplete.Value ||
-                    !UnityResDBExternalQueryOperations.IsGraph(batch.Operation) &&
+                    querySchemaVersion == 2 &&
+                        !UnityResDBExternalQueryOperations.IsGraph(batch.Operation) &&
                         !memberAnalysisComplete.Value)
                 {
                     throw new InvalidDataException("Query result member coverage is invalid.");
@@ -560,6 +634,51 @@ namespace RiceWithoutIce.UnityResDB.Editor
             return result.Normalize(NormalizationForm.FormC);
         }
 
+        private static long? RequireOptionalWatermark(
+            IDictionary<string, object> value,
+            string name,
+            string context)
+        {
+            if (UnityResDBJson.RequireMember(value, name, context) == null)
+            {
+                return null;
+            }
+
+            var result = UnityResDBJson.RequireInteger(value, name, context);
+            if (result < 0 || result > 100000)
+            {
+                throw new InvalidDataException(context + "." + name + " is invalid.");
+            }
+            return result;
+        }
+
+        private static void ValidateUnityUpdateState(
+            string state,
+            long? observed,
+            long? applied,
+            string freshness,
+            string[] freshnessReasons)
+        {
+            var valid = state == "caught_up"
+                ? observed.HasValue && applied == observed
+                : state == "pending"
+                    ? observed.HasValue && applied.HasValue &&
+                        applied.Value < observed.Value
+                    : state == "unavailable" &&
+                        observed.HasValue == applied.HasValue &&
+                        (!observed.HasValue || applied.Value <= observed.Value);
+            if (!valid ||
+                state != "caught_up" && freshness == "fresh" ||
+                state == "pending" &&
+                    Array.IndexOf(freshnessReasons, "pending_changes") < 0 ||
+                state == "unavailable" &&
+                    Array.IndexOf(freshnessReasons, "unity_updates_unavailable") < 0)
+            {
+                throw new InvalidDataException(
+                    "Query result Unity update state is inconsistent.");
+            }
+        }
+
         private static void RequireEqual(string actual, string expected, string description)
         {
             if (!string.Equals(actual, expected, StringComparison.Ordinal))
@@ -602,15 +721,11 @@ namespace RiceWithoutIce.UnityResDB.Editor
             var fullProjectRoot = Path.GetFullPath(projectRoot).TrimEnd(
                 Path.DirectorySeparatorChar,
                 Path.AltDirectorySeparatorChar);
-            if (!string.Equals(
-                    configuration.InstanceId,
-                    UnityResDBExternalControlProtocol.ComputeInstanceId(
-                        fullProjectRoot,
-                        configuration.ProjectId),
-                    StringComparison.Ordinal))
+            if (!configuration.IsFormalBinding ||
+                !configuration.MatchesProject(fullProjectRoot, configuration.UnityVersion))
             {
                 throw new InvalidDataException(
-                    "Query configuration does not belong to this checkout.");
+                    "Query configuration is not the formal binding for this checkout.");
             }
 
             var request = UnityResDBExternalQueryWireProtocol.CreateRequest(

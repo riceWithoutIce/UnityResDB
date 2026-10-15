@@ -43,7 +43,11 @@ internal sealed record IdentityOnlyReadScenario(
     string ExpectedResourceClass,
     bool ForceWeakSourceIdentity = false,
     IReadProgressProbe? MetaProbe = null,
-    Action? BeforeFinalValidation = null);
+    Action? BeforeFinalValidation = null,
+    bool ObserveWorkingSet = true,
+    MetaIdentity? AcceptedMetaIdentity = null,
+    string? AcceptedMetaSha256 = null,
+    string? AcceptedMetaStrongIdentitySha256 = null);
 
 internal sealed record IdentityOnlyReadOutcome(
     bool Success,
@@ -96,28 +100,56 @@ internal sealed class IdentityOnlyAssetReader
             using var sourceLease = reader.OpenStrongIdentityLease(
                 scenario.SourcePath,
                 cancellationToken);
-            var metaRead = await reader.ReadStrongAsync(
-                scenario.SourcePath + ".meta",
-                new StableReadRequest(
-                    CaptureContent: true,
-                    ForceWeakIdentity: false,
-                    QuietWindowMilliseconds: 0,
-                    MaximumCapturedBytes: MaximumMetaBytes,
-                    Probe: scenario.MetaProbe),
-                cancellationToken).ConfigureAwait(false);
-            telemetry.AddRead("meta", 0, metaRead, isMeta: true, isSource: false);
-            if (!metaRead.Success || metaRead.Seal == null || metaRead.Content == null)
+            StableReadResult? metaRead = null;
+            FileSeal metaSeal;
+            MetaIdentity identity;
+            if (scenario.AcceptedMetaIdentity != null)
             {
-                return Failed(
-                    metaRead.Outcome == "missing" ? "missing_meta" : metaRead.Outcome,
-                    metaRead.Message,
-                    telemetry);
+                using var projectedMetaLease = reader.OpenStrongIdentityLease(
+                    scenario.SourcePath + ".meta",
+                    cancellationToken);
+                var projectedSignature = projectedMetaLease.Validate(cancellationToken);
+                if (scenario.AcceptedMetaSha256 == null ||
+                    projectedSignature.Length < 0 ||
+                    scenario.AcceptedMetaStrongIdentitySha256 != StrongIdentityEvidence.ComputeDigest(projectedSignature))
+                {
+                    return Failed("meta_projection_invalid", "The accepted Manifest meta projection is incomplete.", telemetry);
+                }
+                metaSeal = new FileSeal(
+                    scenario.SourcePath + ".meta",
+                    projectedSignature,
+                    scenario.AcceptedMetaSha256,
+                    projectedSignature.Length);
+                identity = scenario.AcceptedMetaIdentity;
             }
-
-            var metaParse = metaAdapter.Parse(metaRead.Content);
-            if (!metaParse.Success || metaParse.Identity == null)
+            else
             {
-                return Failed("invalid_meta", metaParse.Message, telemetry);
+                metaRead = await reader.ReadStrongAsync(
+                    scenario.SourcePath + ".meta",
+                    new StableReadRequest(
+                        CaptureContent: true,
+                        ForceWeakIdentity: false,
+                        QuietWindowMilliseconds: 0,
+                        MaximumCapturedBytes: MaximumMetaBytes,
+                        Probe: scenario.MetaProbe,
+                        ObserveWorkingSet: scenario.ObserveWorkingSet),
+                    cancellationToken).ConfigureAwait(false);
+                telemetry.AddRead("meta", 0, metaRead, isMeta: true, isSource: false);
+                if (!metaRead.Success || metaRead.Seal == null || metaRead.Content == null)
+                {
+                    return Failed(
+                        metaRead.Outcome == "missing" ? "missing_meta" : metaRead.Outcome,
+                        metaRead.Message,
+                        telemetry);
+                }
+
+                var metaParse = metaAdapter.Parse(metaRead.Content);
+                if (!metaParse.Success || metaParse.Identity == null)
+                {
+                    return Failed("invalid_meta", metaParse.Message, telemetry);
+                }
+                metaSeal = metaRead.Seal;
+                identity = metaParse.Identity;
             }
 
             scenario.BeforeFinalValidation?.Invoke();
@@ -128,7 +160,7 @@ internal sealed class IdentityOnlyAssetReader
                 cancellationToken);
             var finalMeta = finalMetaLease.Validate(cancellationToken);
             if (!sourceLease.Signature.EquivalentTo(finalSource) ||
-                !metaRead.Seal.Signature.EquivalentTo(finalMeta))
+                !metaSeal.Signature.EquivalentTo(finalMeta))
             {
                 return Failed(
                     "changed_during_identity_capture",
@@ -136,7 +168,6 @@ internal sealed class IdentityOnlyAssetReader
                     telemetry);
             }
 
-            var identity = metaParse.Identity;
             var edges = identity.ExternalObjects.Select(value => new MetaExternalObjectEdge(
                 identity.Guid,
                 value.TargetGuid,
@@ -157,7 +188,7 @@ internal sealed class IdentityOnlyAssetReader
                 scenario.SourcePath,
                 scenario.ExpectedResourceClass,
                 coverage,
-                metaRead.Seal.Sha256,
+                metaSeal.Sha256,
                 digest,
                 "strong_identity_v1",
                 digest,
@@ -169,7 +200,7 @@ internal sealed class IdentityOnlyAssetReader
                 null,
                 node,
                 sourceLease.Signature,
-                metaRead.Seal,
+                metaSeal,
                 telemetry.Snapshot());
         }
         catch (OperationCanceledException)

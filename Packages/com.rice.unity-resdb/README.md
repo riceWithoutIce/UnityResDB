@@ -66,14 +66,28 @@ below `Library/ResDB/reports`.
 
 ## Consumer project setup
 
-Install the package through a local, registry, Git, or embedded UPM dependency.
-Publish the verified self-contained Sidecar into that same checkout by passing
-the Unity project explicitly:
+Create one immutable workspace-local release from the development checkout:
 
 ```powershell
 & '<package-root>\Tools~\resdb-mcp\scripts\Publish.ps1' `
-  -ProjectRoot '<unity-project-root>'
+  -ReleaseId '<safe-release-id>'
 ```
+
+Install the published package through the local UPM path
+`<release-root>/package/com.rice.unity-resdb`. Install and optionally select the
+matching prebuilt Runtime without an SDK, restore, build, or source checkout:
+
+```powershell
+& '<release-root>\package\com.rice.unity-resdb\Tools~\RuntimeInstall\Install-ClientRuntime.ps1' `
+  -ReleaseRoot '<release-root>' `
+  -ProjectRoot '<unity-project-root>' `
+  -Activate
+```
+
+Publication never selects or mutates a consumer. Runtime installation validates
+the complete release and copies only immutable Runtime bytes below the explicit
+consumer's `Library/ResDB/runtime`; it does not initialize the project, start the
+Service, or index assets.
 
 Then:
 

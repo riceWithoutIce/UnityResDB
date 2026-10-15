@@ -107,6 +107,7 @@ internal sealed class StableFileReader
                 request.MaximumCapturedBytes,
                 request.MaximumPrefixBytes,
                 request.Probe,
+                request.ObserveWorkingSet,
                 cancellationToken).ConfigureAwait(false);
             if (!pass.Success || pass.Record.HandleAfter == null || pass.Sha256 == null)
             {
@@ -167,7 +168,8 @@ internal sealed class StableFileReader
 
     public async Task<SealValidationResult> ValidateSealAsync(
         FileSeal seal,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool observeWorkingSet = true)
     {
         if (seal.Signature.Strength == FileIdentityStrength.Strong)
         {
@@ -180,6 +182,7 @@ internal sealed class StableFileReader
                     maximumCapturedBytes: 0,
                     maximumPrefixBytes: 0,
                     probe: null,
+                    observeWorkingSet,
                     cancellationToken).ConfigureAwait(false);
                 var matches = pass.Success &&
                     pass.Record.HandleAfter != null &&
@@ -237,6 +240,7 @@ internal sealed class StableFileReader
                 maximumCapturedBytes: 0,
                 maximumPrefixBytes: 0,
                 probe: null,
+                observeWorkingSet,
                 cancellationToken).ConfigureAwait(false);
             if (!pass.Success)
             {
@@ -298,6 +302,7 @@ internal sealed class StableFileReader
                 maximumCapturedBytes: 0,
                 maximumPrefixBytes: 0,
                 request.Probe,
+                request.ObserveWorkingSet,
                 cancellationToken).ConfigureAwait(false);
             passes.Add(first.Record);
             if (!first.Success)
@@ -318,6 +323,7 @@ internal sealed class StableFileReader
                 request.MaximumCapturedBytes,
                 request.MaximumPrefixBytes,
                 request.Probe,
+                request.ObserveWorkingSet,
                 cancellationToken).ConfigureAwait(false);
             passes.Add(second.Record);
             if (!second.Success || second.Sha256 == null || second.Record.CurrentPathAfter == null)
@@ -389,6 +395,7 @@ internal sealed class StableFileReader
         int maximumCapturedBytes,
         int maximumPrefixBytes,
         IReadProgressProbe? probe,
+        bool observeWorkingSet,
         CancellationToken cancellationToken)
     {
         using var stream = OpenSharedRead(path);
@@ -406,7 +413,8 @@ internal sealed class StableFileReader
                 null,
                 0,
                 0,
-                SampleWorkingSet());
+                observeWorkingSet ? SampleWorkingSet() : 0,
+                peakWorkingSetAvailable: observeWorkingSet);
         }
 
         var streamResult = await HashStreamAsync(
@@ -417,6 +425,7 @@ internal sealed class StableFileReader
             maximumCapturedBytes,
             maximumPrefixBytes,
             probe,
+            observeWorkingSet,
             cancellationToken).ConfigureAwait(false);
         var handleAfter = TryCaptureHandle(stream.SafeFileHandle);
         var pathAfter = TryCaptureStrongPath(path);
@@ -477,6 +486,7 @@ internal sealed class StableFileReader
         int maximumCapturedBytes,
         int maximumPrefixBytes,
         IReadProgressProbe? probe,
+        bool observeWorkingSet,
         CancellationToken cancellationToken)
     {
         using var stream = OpenSharedRead(path);
@@ -489,6 +499,7 @@ internal sealed class StableFileReader
             maximumCapturedBytes,
             maximumPrefixBytes,
             probe,
+            observeWorkingSet,
             cancellationToken).ConfigureAwait(false);
         var pathAfter = TryCaptureWeakPath(path);
         if (!streamResult.Success)
@@ -561,6 +572,7 @@ internal sealed class StableFileReader
         int maximumCapturedBytes,
         int maximumPrefixBytes,
         IReadProgressProbe? probe,
+        bool observeWorkingSet,
         CancellationToken cancellationToken)
     {
         var buffer = ArrayPool<byte>.Shared.Rent(BufferSize);
@@ -573,7 +585,7 @@ internal sealed class StableFileReader
         var prefixBytes = 0;
         var bytesRead = 0L;
         var reads = 0;
-        var peakWorkingSet = SampleWorkingSet();
+        var peakWorkingSet = observeWorkingSet ? SampleWorkingSet() : 0;
         var stopwatch = Stopwatch.StartNew();
         try
         {
@@ -624,11 +636,17 @@ internal sealed class StableFileReader
                 reads++;
                 if ((reads & 15) == 0)
                 {
-                    peakWorkingSet = Math.Max(peakWorkingSet, SampleWorkingSet());
+                    if (observeWorkingSet)
+                    {
+                        peakWorkingSet = Math.Max(peakWorkingSet, SampleWorkingSet());
+                    }
                 }
             }
 
-            peakWorkingSet = Math.Max(peakWorkingSet, SampleWorkingSet());
+            if (observeWorkingSet)
+            {
+                peakWorkingSet = Math.Max(peakWorkingSet, SampleWorkingSet());
+            }
             stopwatch.Stop();
             return StreamHashResult.Passed(
                 bytesRead,
@@ -636,7 +654,8 @@ internal sealed class StableFileReader
                 content?.ToArray(),
                 prefix,
                 ToMicroseconds(stopwatch.ElapsedTicks),
-                peakWorkingSet);
+                peakWorkingSet,
+                observeWorkingSet);
         }
         catch (OperationCanceledException exception)
         {
@@ -646,7 +665,8 @@ internal sealed class StableFileReader
                 exception.Message,
                 bytesRead,
                 ToMicroseconds(stopwatch.ElapsedTicks),
-                peakWorkingSet);
+                peakWorkingSet,
+                observeWorkingSet);
         }
         catch (StableReaderException exception)
         {
@@ -656,7 +676,8 @@ internal sealed class StableFileReader
                 exception.Message,
                 bytesRead,
                 ToMicroseconds(stopwatch.ElapsedTicks),
-                peakWorkingSet);
+                peakWorkingSet,
+                observeWorkingSet);
         }
         catch (IOException exception)
         {
@@ -666,7 +687,8 @@ internal sealed class StableFileReader
                 exception.Message,
                 bytesRead,
                 ToMicroseconds(stopwatch.ElapsedTicks),
-                peakWorkingSet);
+                peakWorkingSet,
+                observeWorkingSet);
         }
         finally
         {
@@ -816,7 +838,8 @@ internal sealed class StableFileReader
             FileSignature? pathBefore,
             FileSignature? pathAfter,
             long elapsedMicroseconds,
-            long peakWorkingSetBytes)
+            long peakWorkingSetBytes,
+            bool peakWorkingSetAvailable = true)
         {
             return new PassExecution(
                 true,
@@ -835,7 +858,8 @@ internal sealed class StableFileReader
                     pathBefore,
                     pathAfter,
                     elapsedMicroseconds,
-                    peakWorkingSetBytes));
+                    peakWorkingSetBytes,
+                    peakWorkingSetAvailable));
         }
 
         public static PassExecution Failed(
@@ -849,7 +873,8 @@ internal sealed class StableFileReader
             long bytesRead,
             long elapsedMicroseconds,
             long peakWorkingSetBytes,
-            string? sha256 = null)
+            string? sha256 = null,
+            bool peakWorkingSetAvailable = true)
         {
             return new PassExecution(
                 false,
@@ -868,7 +893,8 @@ internal sealed class StableFileReader
                     pathBefore,
                     pathAfter,
                     elapsedMicroseconds,
-                    peakWorkingSetBytes));
+                    peakWorkingSetBytes,
+                    peakWorkingSetAvailable));
         }
     }
 
@@ -881,7 +907,8 @@ internal sealed class StableFileReader
         byte[]? Content,
         byte[]? Prefix,
         long ElapsedMicroseconds,
-        long PeakWorkingSetBytes)
+        long PeakWorkingSetBytes,
+        bool PeakWorkingSetAvailable)
     {
         public static StreamHashResult Passed(
             long bytesRead,
@@ -889,7 +916,8 @@ internal sealed class StableFileReader
             byte[]? content,
             byte[]? prefix,
             long elapsedMicroseconds,
-            long peakWorkingSetBytes)
+            long peakWorkingSetBytes,
+            bool peakWorkingSetAvailable)
         {
             return new StreamHashResult(
                 true,
@@ -900,7 +928,8 @@ internal sealed class StableFileReader
                 content,
                 prefix,
                 elapsedMicroseconds,
-                peakWorkingSetBytes);
+                peakWorkingSetBytes,
+                peakWorkingSetAvailable);
         }
 
         public static StreamHashResult Failed(
@@ -908,7 +937,8 @@ internal sealed class StableFileReader
             string message,
             long bytesRead,
             long elapsedMicroseconds,
-            long peakWorkingSetBytes)
+            long peakWorkingSetBytes,
+            bool peakWorkingSetAvailable)
         {
             return new StreamHashResult(
                 false,
@@ -919,7 +949,8 @@ internal sealed class StableFileReader
                 null,
                 null,
                 elapsedMicroseconds,
-                peakWorkingSetBytes);
+                peakWorkingSetBytes,
+                peakWorkingSetAvailable);
         }
     }
 }

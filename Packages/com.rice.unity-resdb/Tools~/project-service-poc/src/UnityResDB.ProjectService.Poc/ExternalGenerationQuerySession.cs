@@ -34,7 +34,12 @@ internal sealed class ExternalQueryException : Exception
     public string PublicMessage { get; }
 }
 
-internal sealed record ExternalQueryFreshness(string Value, IReadOnlyList<string> Reasons)
+internal sealed record ExternalQueryFreshness(
+    string Value,
+    IReadOnlyList<string> Reasons,
+    string? UnityUpdateState = null,
+    long? UnityObservedWatermark = null,
+    long? UnityAppliedWatermark = null)
 {
     private static readonly string[] KnownValues =
     {
@@ -42,10 +47,12 @@ internal sealed record ExternalQueryFreshness(string Value, IReadOnlyList<string
         "service_building",
         "service_reconciling",
         "pending_changes",
-        "active_degraded"
+        "active_degraded",
+        "unity_updates_unavailable"
     };
 
-    public bool IsFresh => Value == "fresh";
+    public bool IsFresh => Value == "fresh" &&
+        UnityUpdateState is null or ImportQueueUpdateStateV2.CaughtUp;
 
     public ExternalQueryFreshness Validate()
     {
@@ -53,7 +60,8 @@ internal sealed record ExternalQueryFreshness(string Value, IReadOnlyList<string
             IsFresh != (Reasons.Count == 0) ||
             Reasons.Count > KnownValues.Length ||
             Reasons.Distinct(StringComparer.Ordinal).Count() != Reasons.Count ||
-            Reasons.Any(reason => !KnownValues.Contains(reason, StringComparer.Ordinal)))
+            Reasons.Any(reason => !KnownValues.Contains(reason, StringComparer.Ordinal)) ||
+            !ValidateUnityUpdateState())
         {
             throw new InvalidDataException("External query freshness is invalid.");
         }
@@ -65,6 +73,50 @@ internal sealed record ExternalQueryFreshness(string Value, IReadOnlyList<string
 
     public static ExternalQueryFreshness Offline() =>
         new("offline_snapshot", new[] { "service_offline" });
+
+    public static ExternalQueryFreshness ForV2(ImportQueueUpdateStateV2 state)
+    {
+        state = (state ?? throw new ArgumentNullException(nameof(state))).Validate();
+        return state.Value switch
+        {
+            ImportQueueUpdateStateV2.CaughtUp => new ExternalQueryFreshness(
+                "fresh",
+                Array.Empty<string>(),
+                state.Value,
+                state.ObservedWatermark,
+                state.AppliedWatermark),
+            ImportQueueUpdateStateV2.Pending => new ExternalQueryFreshness(
+                "lagging",
+                new[] { "pending_changes" },
+                state.Value,
+                state.ObservedWatermark,
+                state.AppliedWatermark),
+            _ => new ExternalQueryFreshness(
+                "lagging",
+                new[] { "unity_updates_unavailable" },
+                state.Value,
+                state.ObservedWatermark,
+                state.AppliedWatermark)
+        };
+    }
+
+    private bool ValidateUnityUpdateState()
+    {
+        if (UnityUpdateState == null)
+            return UnityObservedWatermark == null && UnityAppliedWatermark == null;
+        try
+        {
+            _ = new ImportQueueUpdateStateV2(
+                UnityUpdateState,
+                UnityObservedWatermark,
+                UnityAppliedWatermark).Validate();
+            return UnityUpdateState == ImportQueueUpdateStateV2.CaughtUp || Value != "fresh";
+        }
+        catch (ProjectServiceContractException)
+        {
+            return false;
+        }
+    }
 }
 
 internal interface IExternalQueryFreshnessSource
@@ -110,7 +162,24 @@ internal sealed record ExternalQueryContext(
     long EvidenceCount,
     long EdgeCount,
     string CoveragePolicyIdentity = Aggregator.AggregatorDatabase.CoverageSchema,
-    long DeferredAssetCount = 0);
+    long DeferredAssetCount = 0,
+    int ConflictedMetaSkippedCount = 0,
+    int MetaProjectionOverflowSkippedCount = 0,
+    IReadOnlyList<string>? ConflictedMetaPaths = null,
+    bool ConflictedMetaPathsTruncated = false,
+    IReadOnlyList<string>? MetaProjectionOverflowPaths = null,
+    bool MetaProjectionOverflowPathsTruncated = false)
+{
+    public IReadOnlyList<string> PolicyExclusionReasons => new[]
+    {
+        ConflictedMetaSkippedCount > 0 ? SourceEpochWorkerFastHandoff.ConflictedMetaReason : null,
+        MetaProjectionOverflowSkippedCount > 0 ? "meta_projection_overflow" : null
+    }.Where(value => value != null).Select(value => value!).OrderBy(value => value, StringComparer.Ordinal).ToArray();
+
+    public IReadOnlyList<string> IncompleteReasons => PolicyExclusionReasons
+        .Concat(DeferredAssetCount > 0 ? new[] { SourceEpochWorkerFastHandoff.DeferredLargeYamlReason } : Array.Empty<string>())
+        .OrderBy(value => value, StringComparer.Ordinal).ToArray();
+}
 
 internal sealed record ExternalQueryAsset(
     string Guid,
@@ -234,11 +303,47 @@ internal sealed class ExternalGenerationQuerySession : IDisposable
             {
                 throw new InvalidDataException("External query generation metadata is invalid.");
             }
+            reader.Close();
+            var conflictCount = 0;
+            var overflowCount = 0;
+            IReadOnlyList<string> conflictPaths = Array.Empty<string>();
+            IReadOnlyList<string> overflowPaths = Array.Empty<string>();
+            var conflictTruncated = false;
+            var overflowTruncated = false;
+            if (coverageSchema == Aggregator.AggregatorDatabase.MetaCoverageSchema)
+            {
+                using var coverage = connection.CreateCommand();
+                coverage.CommandText = """
+                    SELECT conflicted_meta_skipped_count
+                    FROM meta_coverage_summary WHERE singleton = 1;
+                    """;
+                conflictCount = checked(Convert.ToInt32(coverage.ExecuteScalar(),
+                    CultureInfo.InvariantCulture));
+                coverage.CommandText = "SELECT skipped_count FROM meta_projection_overflow_summary WHERE singleton = 1;";
+                overflowCount = checked(Convert.ToInt32(coverage.ExecuteScalar(), CultureInfo.InvariantCulture));
+                if (conflictCount < 0 || overflowCount < 0)
+                {
+                    throw new InvalidDataException("External query meta coverage is invalid.");
+                }
+                (conflictPaths, conflictTruncated) = ReadExclusionSummary(connection,
+                    "meta_coverage_summary", "conflicted_meta_paths", conflictCount,
+                    generation.ConflictedMetaSkippedCount, generation.ConflictedMetaPaths,
+                    generation.ConflictedMetaPathsTruncated, cancellationToken);
+                (overflowPaths, overflowTruncated) = ReadExclusionSummary(connection,
+                    "meta_projection_overflow_summary", "meta_projection_overflow_paths", overflowCount,
+                    generation.MetaProjectionOverflowSkippedCount, generation.MetaProjectionOverflowPaths,
+                    generation.MetaProjectionOverflowPathsTruncated, cancellationToken);
+            }
 
             return new ExternalGenerationQuerySession(
                 connection,
                 new ExternalQueryContext(
-                    coverageSchema == Aggregator.AggregatorDatabase.ScopedCoverageSchema ? 2 : 1,
+                    coverageSchema switch
+                    {
+                        Aggregator.AggregatorDatabase.MetaCoverageSchema => 3,
+                        Aggregator.AggregatorDatabase.ScopedCoverageSchema => 2,
+                        _ => 1
+                    },
                     identity.ProjectId,
                     identity.InstanceId,
                     identity.ConfigHash,
@@ -246,12 +351,18 @@ internal sealed class ExternalGenerationQuerySession : IDisposable
                     generation.CandidateStatus,
                     generation.CandidateStatus == "valid_complete" &&
                         (coverageSchema == Aggregator.AggregatorDatabase.CoverageSchema ||
-                         deferredCount == 0),
+                         deferredCount == 0 && conflictCount == 0 && overflowCount == 0),
                     assetCount,
                     evidenceCount,
                     edgeCount,
                     coverageSchema,
-                    deferredCount),
+                    deferredCount,
+                    conflictCount,
+                    overflowCount,
+                    conflictPaths,
+                    conflictTruncated,
+                    overflowPaths,
+                    overflowTruncated),
                 new ExternalQueryRevision(
                     generation.Generation,
                     generation.CandidateStatus,
@@ -264,6 +375,34 @@ internal sealed class ExternalGenerationQuerySession : IDisposable
             connection.Dispose();
             throw;
         }
+    }
+
+    private static (IReadOnlyList<string> Paths, bool Truncated) ReadExclusionSummary(
+        SqliteConnection connection, string summaryTable, string pathsTable, int count,
+        int expectedCount, IReadOnlyList<string>? expectedPaths, bool expectedTruncated,
+        CancellationToken cancellationToken)
+    {
+        using var command = connection.CreateCommand();
+        command.CommandTimeout = 10;
+        using var registration = RegisterCancellation(command, cancellationToken);
+        // Table identifiers are internal constants, never request input.
+        command.CommandText = $"SELECT paths_truncated, (SELECT count(*) FROM {pathsTable}) FROM {summaryTable} WHERE singleton = 1;";
+        using var reader = command.ExecuteReader();
+        if (!reader.Read() || reader.GetInt64(1) != count)
+            throw new InvalidDataException("External query exclusion summary is missing or inconsistent.");
+        var truncated = reader.GetInt64(0) == 1;
+        if (reader.GetInt64(0) is not (0 or 1) || reader.Read())
+            throw new InvalidDataException("External query exclusion truncation is invalid.");
+        reader.Close();
+        command.CommandText = $"SELECT source_path FROM {pathsTable} ORDER BY source_path COLLATE RESDB_ORDINAL_V1 LIMIT 32;";
+        using var pathsReader = command.ExecuteReader();
+        var paths = new List<string>(32);
+        while (pathsReader.Read()) paths.Add(pathsReader.GetString(0));
+        if (paths.Count != Math.Min(count, 32) || truncated != (count > paths.Count) ||
+            expectedCount != count || expectedTruncated != truncated || expectedPaths == null ||
+            !paths.SequenceEqual(expectedPaths, StringComparer.Ordinal))
+            throw new InvalidDataException("External query exclusion evidence does not match its generation.");
+        return (paths.ToArray(), truncated);
     }
 
     public ExternalQueryPage<ExternalQueryAsset> Search(
@@ -411,9 +550,15 @@ internal sealed class ExternalGenerationQuerySession : IDisposable
 
         if (operation == ExternalQueryOperations.References)
         {
-            return Context.DeferredAssetCount == 0;
+            return Context.DeferredAssetCount == 0 &&
+                Context.PolicyExclusionReasons.Count == 0;
         }
 
+        return DependencyIncompleteReasons(guid, maxDepth).Count == 0;
+    }
+
+    private IReadOnlyList<string> DependencyIncompleteReasons(string guid, int maxDepth)
+    {
         guid = RequireGuid(guid);
         ValidateDepth(maxDepth);
         lock (sync)
@@ -430,17 +575,52 @@ internal sealed class ExternalGenerationQuerySession : IDisposable
                   JOIN reference_edges edges ON edges.source_guid = reachable.guid
                   WHERE reachable.depth < $max_depth - 1
                 )
-                SELECT 1 FROM reachable
-                JOIN assets ON assets.guid = reachable.guid
-                WHERE reachable.depth < $max_depth AND
-                  assets.completeness = 'unknown' AND
-                  assets.last_failure_code = 'large_yaml_policy_disabled'
-                LIMIT 1;
+                SELECT
+                  coalesce(max(assets.completeness = 'unknown' AND
+                    assets.last_failure_code = 'large_yaml_policy_disabled'), 0),
+                  coalesce(max(assets.guid IS NULL AND
+                    reachable.guid NOT IN ($builtin0, $builtin1, $builtin2) AND
+                    (target_catalog.target_state IS NULL OR
+                     target_catalog.target_state = 'missing_target')), 0)
+                FROM reachable
+                LEFT JOIN assets ON assets.guid = reachable.guid
+                LEFT JOIN target_catalog ON target_catalog.guid = reachable.guid;
                 """;
             command.Parameters.AddWithValue("$guid", guid);
             command.Parameters.AddWithValue("$max_depth", maxDepth);
-            return command.ExecuteScalar() == null;
+            for (var index = 0; index < Aggregator.AggregatorValue.BuiltInGuids.Count; index++)
+                command.Parameters.AddWithValue("$builtin" + index.ToString(CultureInfo.InvariantCulture),
+                    Aggregator.AggregatorValue.BuiltInGuids[index]);
+            using var reader = command.ExecuteReader();
+            if (!reader.Read()) throw new InvalidDataException("Dependency coverage observation is missing.");
+            var reasons = new List<string>(3);
+            if (reader.GetInt64(0) != 0) reasons.Add(SourceEpochWorkerFastHandoff.DeferredLargeYamlReason);
+            // Excluded paths have no retained GUID. A missing intermediate cannot be
+            // distinguished from an excluded node; only required outgoing coverage
+            // is affected, so a terminal edge at maxDepth remains independently provable.
+            if (reader.GetInt64(1) != 0) reasons.AddRange(Context.PolicyExclusionReasons);
+            return reasons.OrderBy(value => value, StringComparer.Ordinal).ToArray();
         }
+    }
+
+    public IReadOnlyList<string> GraphIncompleteReasons(
+        string operation,
+        string guid,
+        int maxDepth)
+    {
+        if (Context.QuerySchemaVersion != 1 && operation == ExternalQueryOperations.Dependencies)
+            return DependencyIncompleteReasons(guid, maxDepth);
+        var reasons = new List<string>(2);
+        if (Context.QuerySchemaVersion == 3 && operation == ExternalQueryOperations.References)
+            reasons.AddRange(Context.PolicyExclusionReasons);
+        if (!IsGraphAnalysisComplete(operation, guid, maxDepth) &&
+            (operation == ExternalQueryOperations.Dependencies ||
+             Context.DeferredAssetCount > 0))
+        {
+            reasons.Add(SourceEpochWorkerFastHandoff.DeferredLargeYamlReason);
+        }
+        return reasons.Distinct(StringComparer.Ordinal).OrderBy(value => value,
+            StringComparer.Ordinal).ToArray();
     }
 
     public void Dispose()

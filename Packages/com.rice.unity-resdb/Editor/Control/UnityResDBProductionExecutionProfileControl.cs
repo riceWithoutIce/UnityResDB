@@ -327,6 +327,16 @@ namespace RiceWithoutIce.UnityResDB.Editor
                     2L * 1024 * 1024 * 1024,
                     8L * 1024 * 1024 * 1024,
                     30L * 60 * 1000,
+                    2L * 60 * 60 * 1000),
+                new UnityResDBProductionExecutionProfileDescriptor(
+                    "Development memory policy (launch ceiling)",
+                    DevelopmentValidationProfileId, 2,
+                    "7d7a44a8ba6229dbd13f5dec9556aaae76d19609e2e9981e06e7b647a5f5f180",
+                    128L * 1024 * 1024 * 1024,
+                    4L * 1024 * 1024 * 1024,
+                    2L * 1024 * 1024 * 1024,
+                    8L * 1024 * 1024 * 1024,
+                    30L * 60 * 1000,
                     2L * 60 * 60 * 1000)
             });
 

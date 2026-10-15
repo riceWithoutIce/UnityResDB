@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
@@ -91,6 +92,12 @@ internal sealed record StagingDatabaseSnapshot(
     IReadOnlyList<string> IntegrityResults)
 {
     public string CoverageSchema { get; init; } = AggregatorDatabase.CoverageSchema;
+    public int ConflictedMetaSkippedCount { get; init; }
+    public IReadOnlyList<string> ConflictedMetaPaths { get; init; } = Array.Empty<string>();
+    public bool ConflictedMetaPathsTruncated { get; init; }
+    public int MetaProjectionOverflowSkippedCount { get; init; }
+    public IReadOnlyList<string> MetaProjectionOverflowPaths { get; init; } = Array.Empty<string>();
+    public bool MetaProjectionOverflowPathsTruncated { get; init; }
 }
 
 internal sealed record PublishedDatabaseQuerySnapshot(
@@ -102,6 +109,8 @@ internal sealed record PublishedDatabaseQuerySnapshot(
     long EdgeCount)
 {
     public string CoverageSchema { get; init; } = AggregatorDatabase.CoverageSchema;
+    public int ConflictedMetaSkippedCount { get; init; }
+    public int MetaProjectionOverflowSkippedCount { get; init; }
 }
 
 internal sealed record AssetContributionMutation(
@@ -140,7 +149,11 @@ internal sealed class AggregatorDatabase : IDisposable
     public const int ScopedSchemaVersion = 6;
     public const string ScopedSchemaIdentity = "external-fact-staging-v6";
     public const string ScopedCoverageSchema = "full_rebuild_coverage_v1";
+    public const int MetaCoverageSchemaVersion = 7;
+    public const string MetaCoverageSchemaIdentity = "external-fact-staging-v7";
+    public const string MetaCoverageSchema = "full_rebuild_coverage_v2";
     public const string DeferredLargeYamlReason = "large_yaml_policy_disabled";
+    public const string ConflictedMetaReason = "conflicted_meta_skipped";
     public const string TempStoreMode = "file";
     public const int PageCacheKiB = 8192;
     public const long MemoryMapBytes = 0;
@@ -301,32 +314,82 @@ internal sealed class AggregatorDatabase : IDisposable
         .Replace("external-fact-staging-v5", ScopedSchemaIdentity, StringComparison.Ordinal)
         .Replace("external-source-coverage-v1", ScopedCoverageSchema, StringComparison.Ordinal);
 
+    private static readonly string MetaCoverageSchemaSql = ScopedSchemaSql
+        .Replace("PRAGMA user_version = 6;", "PRAGMA user_version = 7;", StringComparison.Ordinal)
+        .Replace(ScopedSchemaIdentity, MetaCoverageSchemaIdentity, StringComparison.Ordinal)
+        .Replace(ScopedCoverageSchema, MetaCoverageSchema, StringComparison.Ordinal);
+
+    private const string MetaCoverageEvidenceSql = """
+        CREATE TABLE meta_coverage_summary (
+          singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+          conflicted_meta_skipped_count INTEGER NOT NULL CHECK (conflicted_meta_skipped_count >= 0),
+          paths_truncated INTEGER NOT NULL CHECK (paths_truncated IN (0, 1))
+        ) STRICT;
+        INSERT INTO meta_coverage_summary(singleton, conflicted_meta_skipped_count, paths_truncated)
+        VALUES (1, 0, 0);
+        CREATE TABLE conflicted_meta_paths (
+          source_path TEXT PRIMARY KEY,
+          reason TEXT NOT NULL CHECK (reason = 'conflicted_meta_skipped')
+        ) STRICT, WITHOUT ROWID;
+        CREATE TABLE meta_projection_overflow_summary (
+          singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+          skipped_count INTEGER NOT NULL CHECK (skipped_count >= 0),
+          paths_truncated INTEGER NOT NULL CHECK (paths_truncated IN (0, 1))
+        ) STRICT;
+        INSERT INTO meta_projection_overflow_summary(singleton, skipped_count, paths_truncated)
+        VALUES (1, 0, 0);
+        CREATE TABLE meta_projection_overflow_paths (
+          source_path TEXT PRIMARY KEY,
+          reason TEXT NOT NULL CHECK (reason = 'meta_projection_overflow')
+        ) STRICT, WITHOUT ROWID;
+        """;
+
     private readonly string databasePath;
     private readonly string coverageSchema;
+    private readonly AggregatorStoragePolicy storagePolicy;
     private readonly SqliteConnection connection;
+    private readonly SqliteCommand provisionalInsertCommand;
     private SqliteConnection? baselineConnection;
     private SqliteTransaction? ambientWriterTransaction;
     private long transactionCount;
     private long commitCount;
+    private long transactionStopwatchTicks;
+    private long commitStopwatchTicks;
     private bool baselineAttached;
     private bool validated;
     private bool disposed;
+    private bool rollbackFailed;
 
     public AggregatorDatabase(
         string databasePath,
         BaselineGenerationInput? baseline = null,
-        string coverageSchema = CoverageSchema)
+        string coverageSchema = CoverageSchema,
+        AggregatorStoragePolicy storagePolicy = AggregatorStoragePolicy.DurableDefault)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(databasePath);
-        if (coverageSchema is not (CoverageSchema or ScopedCoverageSchema) ||
-            coverageSchema == ScopedCoverageSchema && baseline != null)
+        var preserveBaseline = baseline?.PreserveUnchangedContributions == true;
+        if (!Enum.IsDefined(storagePolicy))
+            throw new ArgumentOutOfRangeException(nameof(storagePolicy));
+        if (storagePolicy == AggregatorStoragePolicy.FreshFullCandidateFast &&
+            (baseline != null || coverageSchema is not (ScopedCoverageSchema or MetaCoverageSchema)))
+        {
+            throw new AggregatorContractException(
+                "storage_policy_invalid",
+                "Fast candidate storage is only valid for an explicitly fresh Full candidate.");
+        }
+        if (coverageSchema is not (CoverageSchema or ScopedCoverageSchema or MetaCoverageSchema) ||
+            coverageSchema == ScopedCoverageSchema && baseline != null ||
+            coverageSchema == MetaCoverageSchema && baseline != null && !preserveBaseline ||
+            preserveBaseline && coverageSchema != MetaCoverageSchema)
         {
             throw new AggregatorContractException(
                 "coverage_policy_invalid",
-                "Scoped Full Rebuild coverage requires a fresh full candidate.");
+                "Scoped Full Rebuild coverage requires a fresh full candidate; only an " +
+                "explicit v2 incremental successor may preserve unchanged contributions.");
         }
 
         this.coverageSchema = coverageSchema;
+        this.storagePolicy = storagePolicy;
         this.databasePath = Path.GetFullPath(databasePath);
         if (File.Exists(this.databasePath))
         {
@@ -335,6 +398,13 @@ internal sealed class AggregatorDatabase : IDisposable
 
         Directory.CreateDirectory(Path.GetDirectoryName(this.databasePath) ??
             throw new InvalidOperationException("Staging database has no parent directory."));
+        if (preserveBaseline)
+        {
+            PreparePreservedBaselineCopy(
+                baseline ?? throw new InvalidOperationException(
+                    "A preserved baseline input is required."),
+                this.databasePath);
+        }
         SqliteRuntime.Initialize();
         connection = new SqliteConnection(new SqliteConnectionStringBuilder
         {
@@ -344,10 +414,25 @@ internal sealed class AggregatorDatabase : IDisposable
             Pooling = false,
             DefaultTimeout = 30
         }.ToString());
+        try
+        {
         connection.Open();
         ExecuteNonQuery("PRAGMA foreign_keys=ON;");
         ExecuteNonQuery("PRAGMA journal_mode=DELETE;");
-        ExecuteNonQuery("PRAGMA synchronous=FULL;");
+        ExecuteNonQuery(storagePolicy == AggregatorStoragePolicy.FreshFullCandidateFast
+            ? "PRAGMA synchronous=OFF;"
+            : "PRAGMA synchronous=FULL;");
+        var effectiveJournal = ScalarText("PRAGMA journal_mode;");
+        var effectiveSync = ScalarLong("PRAGMA synchronous;");
+        if (!string.Equals(effectiveJournal, "delete", StringComparison.OrdinalIgnoreCase) ||
+            effectiveSync != (storagePolicy == AggregatorStoragePolicy.FreshFullCandidateFast ? 0 : 2))
+        {
+            throw new InvalidOperationException("SQLite candidate storage policy readback failed.");
+        }
+#if RESDB_PROVIDER_VALIDATION_HARNESS
+        CandidateWriteCostHarnessControl.SettingsObserved.Value?.Invoke(
+            effectiveJournal, checked((int)effectiveSync));
+#endif
         ExecuteNonQuery("PRAGMA temp_store=FILE;");
         ExecuteNonQuery($"PRAGMA cache_size=-{PageCacheKiB};");
         ExecuteNonQuery($"PRAGMA mmap_size={MemoryMapBytes};");
@@ -358,22 +443,61 @@ internal sealed class AggregatorDatabase : IDisposable
             throw new InvalidOperationException("SQLite bounded-memory configuration was not applied.");
         }
 
-        ExecuteNonQuery(coverageSchema == CoverageSchema ? SchemaSql : ScopedSchemaSql);
-        using var command = connection.CreateCommand();
-        command.CommandText = """
-            INSERT INTO staging_metadata(
-              singleton, schema_identity, fact_schema, coverage_schema, state,
-              candidate_status, baseline_logical_sha256, baseline_asset_count,
-              removed_baseline_asset_count)
-            VALUES (
-              1, $schema, $fact, $coverage, 'building',
-              'pending', NULL, 0, 0);
-            """;
-        command.Parameters.AddWithValue("$schema", coverageSchema == CoverageSchema
-            ? SchemaIdentity : ScopedSchemaIdentity);
-        command.Parameters.AddWithValue("$fact", FactSchema);
-        command.Parameters.AddWithValue("$coverage", coverageSchema);
-        RequireOne(command.ExecuteNonQuery(), "insert staging metadata");
+        if (!preserveBaseline)
+        {
+            ExecuteNonQuery(coverageSchema switch
+            {
+                CoverageSchema => SchemaSql,
+                ScopedCoverageSchema => ScopedSchemaSql,
+                _ => MetaCoverageSchemaSql
+            });
+            if (coverageSchema == MetaCoverageSchema)
+            {
+                ExecuteNonQuery(MetaCoverageEvidenceSql);
+            }
+            using var command = connection.CreateCommand();
+            command.CommandText = """
+                INSERT INTO staging_metadata(
+                  singleton, schema_identity, fact_schema, coverage_schema, state,
+                  candidate_status, baseline_logical_sha256, baseline_asset_count,
+                  removed_baseline_asset_count)
+                VALUES (
+                  1, $schema, $fact, $coverage, 'building',
+                  'pending', NULL, 0, 0);
+                """;
+            command.Parameters.AddWithValue("$schema", coverageSchema switch
+            {
+                CoverageSchema => SchemaIdentity,
+                ScopedCoverageSchema => ScopedSchemaIdentity,
+                _ => MetaCoverageSchemaIdentity
+            });
+            command.Parameters.AddWithValue("$fact", FactSchema);
+            command.Parameters.AddWithValue("$coverage", coverageSchema);
+            RequireOne(command.ExecuteNonQuery(), "insert staging metadata");
+        }
+        else
+        {
+            var copied = RequireValidatedMetadata(connection, allowLegacyV4: false);
+            if (copied.SchemaVersion != MetaCoverageSchemaVersion ||
+                copied.SchemaIdentity != MetaCoverageSchemaIdentity ||
+                copied.CoverageSchema != MetaCoverageSchema)
+            {
+                throw new AggregatorContractException(
+                    "incremental_baseline_schema_mismatch",
+                    "A v2 incremental successor requires a validated v2 baseline.");
+            }
+            using var reset = connection.CreateCommand();
+            reset.CommandText = """
+                UPDATE staging_metadata
+                SET state = 'building', candidate_status = 'pending',
+                    baseline_logical_sha256 = $digest,
+                    baseline_asset_count = (SELECT count(*) FROM assets),
+                    removed_baseline_asset_count = 0
+                WHERE singleton = 1 AND state = 'validated';
+                """;
+            reset.Parameters.AddWithValue("$digest", baseline!.LogicalContentSha256);
+            RequireOne(reset.ExecuteNonQuery(), "reopen preserved v2 baseline");
+        }
         if (baseline != null)
         {
             try
@@ -387,18 +511,82 @@ internal sealed class AggregatorDatabase : IDisposable
                 throw;
             }
         }
+        else if (coverageSchema is ScopedCoverageSchema or MetaCoverageSchema)
+        {
+            CreateBaselineAssetTable();
+        }
+
+        InitialIdentityCount = preserveBaseline
+            ? ScalarLong("SELECT count(*) FROM assets;")
+            : 0;
 
         Interlocked.Exchange(ref transactionCount, 0);
         Interlocked.Exchange(ref commitCount, 0);
+        Interlocked.Exchange(ref transactionStopwatchTicks, 0);
+        Interlocked.Exchange(ref commitStopwatchTicks, 0);
+
+        provisionalInsertCommand = connection.CreateCommand();
+        provisionalInsertCommand.CommandText = """
+            INSERT INTO provisional_reference_facts(
+              attempt_id, batch_sequence, fact_ordinal,
+              source_guid, target_guid, relation, target_state,
+              source_path, provider,
+              document_index, document_class_id, document_anchor,
+              document_stripped, field_path, source_line, source_column,
+              target_file_id, serialized_type,
+              meta_first_type, meta_first_assembly, meta_first_name)
+            VALUES (
+              $attempt, $batch, $ordinal,
+              $source, $target, $relation, $state,
+              $path, $provider,
+              $document_index, $document_class, $document_anchor,
+              $document_stripped, $field, $line, $column,
+              $file_id, $serialized_type,
+              $meta_type, $meta_assembly, $meta_name);
+            """;
+        foreach (var name in new[]
+        {
+            "$attempt", "$batch", "$ordinal", "$source", "$target", "$relation", "$state",
+            "$path", "$provider", "$document_index", "$document_class", "$document_anchor",
+            "$document_stripped", "$field", "$line", "$column", "$file_id",
+            "$serialized_type", "$meta_type", "$meta_assembly", "$meta_name"
+        })
+        {
+            var type = name is "$batch" or "$ordinal" or "$document_index" or
+                "$document_class" or "$document_anchor" or "$document_stripped" or
+                "$line" or "$column" or "$file_id" or "$serialized_type"
+                    ? SqliteType.Integer : SqliteType.Text;
+            provisionalInsertCommand.Parameters.Add(name, type);
+        }
+        }
+        catch
+        {
+            connection.Dispose();
+            throw;
+        }
     }
 
     public string DatabasePath => databasePath;
 
     public int BaselineReaderConnectionCount => baselineConnection == null ? 0 : 1;
 
+    public long InitialIdentityCount { get; }
+
     public long TransactionCount => Interlocked.Read(ref transactionCount);
 
     public long CommitCount => Interlocked.Read(ref commitCount);
+
+    public long TransactionMicroseconds => ToMicroseconds(
+        Interlocked.Read(ref transactionStopwatchTicks));
+
+    public long CommitMicroseconds => ToMicroseconds(
+        Interlocked.Read(ref commitStopwatchTicks));
+
+    public AggregatorStoragePolicy StoragePolicy => storagePolicy;
+
+    public string EffectiveJournalMode => ScalarText("PRAGMA journal_mode;");
+
+    public int EffectiveSynchronous => checked((int)ScalarLong("PRAGMA synchronous;"));
 
     public WriterBatch BeginWriterBatch()
     {
@@ -606,6 +794,42 @@ internal sealed class AggregatorDatabase : IDisposable
         scope.Commit();
     }
 
+    private static void PreparePreservedBaselineCopy(
+        BaselineGenerationInput baseline,
+        string candidatePath)
+    {
+        if (!baseline.PreserveUnchangedContributions)
+        {
+            throw new AggregatorContractException(
+                "incremental_baseline_mode_invalid",
+                "A preserved v2 candidate requires explicit baseline preservation.");
+        }
+        if (string.Equals(
+                Path.GetFullPath(candidatePath),
+                baseline.DatabasePath,
+                StringComparison.OrdinalIgnoreCase))
+        {
+            throw new AggregatorContractException(
+                "baseline_is_candidate",
+                "A replacement candidate cannot use itself as its baseline generation.");
+        }
+
+        var inspected = Inspect(baseline.DatabasePath);
+        if (inspected.SchemaVersion != MetaCoverageSchemaVersion ||
+            inspected.SchemaIdentity != MetaCoverageSchemaIdentity ||
+            inspected.CoverageSchema != MetaCoverageSchema ||
+            inspected.CandidateStatus != "valid_complete" ||
+            inspected.LogicalContentSha256 != baseline.LogicalContentSha256)
+        {
+            throw new AggregatorContractException(
+                "incremental_baseline_invalid",
+                "The preserved v2 baseline is incompatible, degraded, or changed.");
+        }
+
+        File.Copy(baseline.DatabasePath, candidatePath, overwrite: false);
+        File.SetAttributes(candidatePath, FileAttributes.Normal);
+    }
+
     private void AttachBaseline(BaselineGenerationInput baseline)
     {
         EnsureWritable();
@@ -634,11 +858,20 @@ internal sealed class AggregatorDatabase : IDisposable
             var baselineSchema = RequireValidatedMetadata(
                 readerConnection,
                 allowLegacyV4: true);
-            if (baselineSchema.SchemaVersion is LegacySchemaVersion or ScopedSchemaVersion)
+            var validBaseline = baseline.PreserveUnchangedContributions
+                ? coverageSchema == MetaCoverageSchema &&
+                  baselineSchema.SchemaVersion == MetaCoverageSchemaVersion &&
+                  baselineSchema.SchemaIdentity == MetaCoverageSchemaIdentity &&
+                  baselineSchema.CoverageSchema == MetaCoverageSchema
+                : coverageSchema == CoverageSchema &&
+                  baselineSchema.SchemaVersion == SchemaVersion &&
+                  baselineSchema.SchemaIdentity == SchemaIdentity &&
+                  baselineSchema.CoverageSchema == CoverageSchema;
+            if (!validBaseline)
             {
                 throw new AggregatorContractException(
                     "source_evidence_full_rebuild_required",
-                    "This generation requires a fresh full candidate before changing coverage policy.");
+                    "The selected baseline cannot cross or weaken its coverage policy.");
             }
 
             using (var begin = readerConnection.CreateCommand())
@@ -668,14 +901,7 @@ internal sealed class AggregatorDatabase : IDisposable
                     "The selected baseline generation does not match its expected logical digest.");
             }
 
-            ExecuteNonQuery("""
-                CREATE TEMP TABLE baseline_assets (
-                  guid TEXT PRIMARY KEY,
-                  fact_meta_sha256 TEXT,
-                  fact_source_sha256 TEXT,
-                  CHECK ((fact_meta_sha256 IS NULL) = (fact_source_sha256 IS NULL))
-                ) STRICT, WITHOUT ROWID;
-                """);
+            CreateBaselineAssetTable();
             using (var transaction = BeginWriterTransaction())
             using (var select = readerConnection.CreateCommand())
             using (var insert = connection.CreateCommand())
@@ -732,6 +958,18 @@ internal sealed class AggregatorDatabase : IDisposable
         {
             readerConnection?.Dispose();
         }
+    }
+
+    private void CreateBaselineAssetTable()
+    {
+        ExecuteNonQuery("""
+            CREATE TEMP TABLE baseline_assets (
+              guid TEXT PRIMARY KEY,
+              fact_meta_sha256 TEXT,
+              fact_source_sha256 TEXT,
+              CHECK ((fact_meta_sha256 IS NULL) = (fact_source_sha256 IS NULL))
+            ) STRICT, WITHOUT ROWID;
+            """);
     }
 
     public void StartAttempt(ProviderFileStarted message)
@@ -905,6 +1143,90 @@ internal sealed class AggregatorDatabase : IDisposable
         scope.Commit();
     }
 
+    public void ChangeMetaPolicyExclusion(string sourcePath, string? reason)
+    {
+        EnsureWritable();
+        AggregatorValue.RequireLogicalPath(sourcePath, nameof(sourcePath));
+        if (coverageSchema != MetaCoverageSchema || sourcePath.Length > 4096 ||
+            reason is not (null or ConflictedMetaReason or "meta_projection_overflow"))
+            throw new AggregatorContractException("meta_coverage_evidence_invalid",
+                "An exclusion mutation must use a v2 owning path and known reason.");
+        using var scope = BeginOperationTransaction();
+        using var command = connection.CreateCommand();
+        command.Transaction = scope.Transaction;
+        command.CommandText = """
+            DELETE FROM conflicted_meta_paths WHERE source_path = $path;
+            DELETE FROM meta_projection_overflow_paths WHERE source_path = $path;
+            """;
+        command.Parameters.AddWithValue("$path", sourcePath);
+        command.ExecuteNonQuery();
+        if (reason != null)
+        {
+            command.CommandText = reason == ConflictedMetaReason
+                ? "INSERT INTO conflicted_meta_paths(source_path, reason) VALUES ($path, $reason);"
+                : "INSERT INTO meta_projection_overflow_paths(source_path, reason) VALUES ($path, $reason);";
+            command.Parameters.AddWithValue("$reason", reason);
+            RequireOne(command.ExecuteNonQuery(), "replace meta exclusion state");
+        }
+        scope.Commit();
+    }
+
+    public void SetMetaCoverageEvidence(MetaCoverageEvidence evidence)
+    {
+        EnsureWritable();
+        ArgumentNullException.ThrowIfNull(evidence);
+        if (coverageSchema != MetaCoverageSchema)
+            throw new AggregatorContractException("meta_coverage_evidence_invalid",
+                "Meta exclusions require the v2 coverage schema.");
+        if (!evidence.UseStoredExclusionState)
+        {
+            var conflict = evidence.CompleteConflictedMetaPaths ?? evidence.ConflictedMetaPaths;
+            var overflow = evidence.MetaProjectionOverflowPaths ?? Array.Empty<string>();
+            if (conflict == null ||
+                conflict.Count != evidence.ConflictedMetaSkippedCount ||
+                !ValidBoundedEvidence(evidence.ConflictedMetaSkippedCount,
+                    evidence.ConflictedMetaPaths, evidence.ConflictedMetaPathsTruncated) ||
+                !evidence.ConflictedMetaPaths.SequenceEqual(conflict.Take(32), StringComparer.Ordinal) ||
+                overflow.Count != evidence.MetaProjectionOverflowSkippedCount ||
+                !ValidBoundedEvidence(evidence.MetaProjectionOverflowSkippedCount,
+                    overflow, evidence.MetaProjectionOverflowPathsTruncated))
+                throw new AggregatorContractException("meta_coverage_evidence_invalid",
+                    "Summary-only exclusions cannot replace exact owning-path state.");
+            using (var clear = connection.CreateCommand())
+            {
+                clear.Transaction = ambientWriterTransaction;
+                clear.CommandText = "DELETE FROM conflicted_meta_paths; DELETE FROM meta_projection_overflow_paths;";
+                clear.ExecuteNonQuery();
+            }
+            foreach (var path in conflict) ChangeMetaPolicyExclusion(path, ConflictedMetaReason);
+            foreach (var path in overflow) ChangeMetaPolicyExclusion(path, "meta_projection_overflow");
+        }
+        using var scope = BeginOperationTransaction();
+        using var summary = connection.CreateCommand();
+        summary.Transaction = scope.Transaction;
+        summary.CommandText = """
+            UPDATE meta_coverage_summary SET
+                conflicted_meta_skipped_count = (SELECT count(*) FROM conflicted_meta_paths),
+                paths_truncated = (SELECT count(*) > 32 FROM conflicted_meta_paths)
+            WHERE singleton = 1;
+            UPDATE meta_projection_overflow_summary SET
+                skipped_count = (SELECT count(*) FROM meta_projection_overflow_paths),
+                paths_truncated = (SELECT count(*) > 32 FROM meta_projection_overflow_paths)
+            WHERE singleton = 1;
+            """;
+        summary.ExecuteNonQuery();
+        scope.Commit();
+    }
+
+    private static bool ValidBoundedEvidence(int count, IReadOnlyList<string> paths, bool truncated)
+    {
+        return count >= 0 && paths.Count <= 32 && paths.Count <= count &&
+            truncated == (paths.Count < count) &&
+            paths.Distinct(StringComparer.Ordinal).Count() == paths.Count &&
+            paths.SequenceEqual(paths.OrderBy(value => value, StringComparer.Ordinal)) &&
+            paths.All(value => !string.IsNullOrWhiteSpace(value) && value.Length <= 4096 && !Path.IsPathRooted(value));
+    }
+
     public StagingDatabaseSnapshot ValidateAndSnapshot()
     {
         EnsureWritable();
@@ -979,6 +1301,7 @@ internal sealed class AggregatorDatabase : IDisposable
 
         validated = true;
         CloseBaselineReader();
+        provisionalInsertCommand.Dispose();
         connection.Close();
         return Inspect(databasePath, integrity);
     }
@@ -986,7 +1309,7 @@ internal sealed class AggregatorDatabase : IDisposable
     private void FinalizeCandidateState()
     {
         using var command = connection.CreateCommand();
-        command.CommandText = coverageSchema == ScopedCoverageSchema
+        command.CommandText = coverageSchema is ScopedCoverageSchema or MetaCoverageSchema
             ? """
                 UPDATE staging_metadata
                 SET candidate_status = CASE
@@ -1024,7 +1347,9 @@ internal sealed class AggregatorDatabase : IDisposable
                         THEN 'valid_degraded'
                       ELSE 'valid_complete'
                     END,
-                    removed_baseline_asset_count = 0
+                    removed_baseline_asset_count = (
+                      SELECT count(*) FROM temp.baseline_assets b
+                      WHERE NOT EXISTS (SELECT 1 FROM assets a WHERE a.guid = b.guid))
                 WHERE singleton = 1 AND state = 'building';
                 """
             : baselineAttached
@@ -1131,6 +1456,7 @@ internal sealed class AggregatorDatabase : IDisposable
             }
             finally
             {
+                provisionalInsertCommand.Dispose();
                 connection.Dispose();
             }
         }
@@ -1148,15 +1474,35 @@ internal sealed class AggregatorDatabase : IDisposable
 
     private SqliteTransaction BeginWriterTransaction()
     {
-        var transaction = connection.BeginTransaction();
-        Interlocked.Increment(ref transactionCount);
-        return transaction;
+        var started = Stopwatch.GetTimestamp();
+        try
+        {
+            var transaction = connection.BeginTransaction();
+            Interlocked.Increment(ref transactionCount);
+            return transaction;
+        }
+        finally
+        {
+            Interlocked.Add(
+                ref transactionStopwatchTicks,
+                Stopwatch.GetTimestamp() - started);
+        }
     }
 
     private void CommitWriterTransaction(SqliteTransaction transaction)
     {
-        transaction.Commit();
-        Interlocked.Increment(ref commitCount);
+        var started = Stopwatch.GetTimestamp();
+        try
+        {
+            transaction.Commit();
+            Interlocked.Increment(ref commitCount);
+        }
+        finally
+        {
+            Interlocked.Add(
+                ref commitStopwatchTicks,
+                Stopwatch.GetTimestamp() - started);
+        }
     }
 
     private void CommitWriterBatch(SqliteTransaction transaction)
@@ -1181,6 +1527,11 @@ internal sealed class AggregatorDatabase : IDisposable
         {
             transaction.Rollback();
         }
+        catch
+        {
+            rollbackFailed = true;
+            throw;
+        }
         finally
         {
             ambientWriterTransaction = null;
@@ -1189,11 +1540,24 @@ internal sealed class AggregatorDatabase : IDisposable
 
     private int ExecuteAutocommit(SqliteCommand command)
     {
+        var started = Stopwatch.GetTimestamp();
         Interlocked.Increment(ref transactionCount);
-        var affected = command.ExecuteNonQuery();
-        Interlocked.Increment(ref commitCount);
-        return affected;
+        try
+        {
+            var affected = command.ExecuteNonQuery();
+            Interlocked.Increment(ref commitCount);
+            return affected;
+        }
+        finally
+        {
+            var elapsed = Stopwatch.GetTimestamp() - started;
+            Interlocked.Add(ref transactionStopwatchTicks, elapsed);
+            Interlocked.Add(ref commitStopwatchTicks, elapsed);
+        }
     }
+
+    private static long ToMicroseconds(long stopwatchTicks) => Math.Max(0,
+        checked(stopwatchTicks * 1_000_000L / Stopwatch.Frequency));
 
     private void ExecuteConstrainedInCurrentBoundary(
         SqliteCommand command,
@@ -1290,7 +1654,20 @@ internal sealed class AggregatorDatabase : IDisposable
         {
             if (ownsTransaction)
             {
-                Transaction.Dispose();
+                try
+                {
+                    if (!committed)
+                        Transaction.Rollback();
+                }
+                catch
+                {
+                    owner.rollbackFailed = true;
+                    throw;
+                }
+                finally
+                {
+                    Transaction.Dispose();
+                }
             }
         }
     }
@@ -1357,13 +1734,26 @@ internal sealed class AggregatorDatabase : IDisposable
             throw new InvalidDataException("Published SQLite metadata is missing.");
         }
 
+        var conflictCount = schema.CoverageSchema == MetaCoverageSchema
+            ? checked((int)ScalarLong(connection,
+                "SELECT conflicted_meta_skipped_count FROM meta_coverage_summary WHERE singleton = 1;"))
+            : 0;
+        var overflowCount = schema.CoverageSchema == MetaCoverageSchema
+            ? checked((int)ScalarLong(connection,
+                "SELECT skipped_count FROM meta_projection_overflow_summary WHERE singleton = 1;"))
+            : 0;
         var snapshot = new PublishedDatabaseQuerySnapshot(
             schema.SchemaIdentity,
             schema.SchemaVersion,
             reader.GetString(0),
             reader.GetInt64(1),
             reader.GetInt64(2),
-            reader.GetInt64(3)) { CoverageSchema = schema.CoverageSchema };
+            reader.GetInt64(3))
+        {
+            CoverageSchema = schema.CoverageSchema,
+            ConflictedMetaSkippedCount = conflictCount,
+            MetaProjectionOverflowSkippedCount = overflowCount
+        };
         if (reader.Read() ||
             snapshot.CandidateStatus is not ("valid_complete" or "valid_degraded") ||
             snapshot.AssetCount < 0 || snapshot.EvidenceCount < 0 || snapshot.EdgeCount < 0)
@@ -1559,6 +1949,39 @@ internal sealed class AggregatorDatabase : IDisposable
             }
         }
 
+        var completeConflictPaths = schema.CoverageSchema == MetaCoverageSchema
+            ? ReadSingleColumn(connection,
+                "SELECT source_path FROM conflicted_meta_paths ORDER BY source_path LIMIT 32;")
+            : Array.Empty<string>();
+        var conflictCount = schema.CoverageSchema == MetaCoverageSchema
+            ? checked((int)ScalarLong(connection,
+                "SELECT conflicted_meta_skipped_count FROM meta_coverage_summary WHERE singleton = 1;"))
+            : 0;
+        var conflictPathsTruncated = schema.CoverageSchema == MetaCoverageSchema &&
+            ScalarLong(connection,
+                "SELECT paths_truncated FROM meta_coverage_summary WHERE singleton = 1;") != 0;
+        if (schema.CoverageSchema == MetaCoverageSchema &&
+            (ScalarLong(connection, "SELECT count(*) FROM conflicted_meta_paths;") != conflictCount ||
+             conflictPathsTruncated != (conflictCount > 32)))
+        {
+            throw new AggregatorContractException(
+                "meta_coverage_state_invalid",
+                "The complete conflicted-meta state does not match its bounded summary.");
+        }
+        var conflictPaths = completeConflictPaths.Take(32).ToArray();
+        var completeOverflowPaths = schema.CoverageSchema == MetaCoverageSchema
+            ? ReadSingleColumn(connection, "SELECT source_path FROM meta_projection_overflow_paths ORDER BY source_path LIMIT 32;")
+            : Array.Empty<string>();
+        var overflowCount = schema.CoverageSchema == MetaCoverageSchema
+            ? checked((int)ScalarLong(connection, "SELECT skipped_count FROM meta_projection_overflow_summary WHERE singleton = 1;"))
+            : 0;
+        var overflowTruncated = schema.CoverageSchema == MetaCoverageSchema &&
+            ScalarLong(connection, "SELECT paths_truncated FROM meta_projection_overflow_summary WHERE singleton = 1;") != 0;
+        if (schema.CoverageSchema == MetaCoverageSchema &&
+            (ScalarLong(connection, "SELECT count(*) FROM meta_projection_overflow_paths;") != overflowCount ||
+             overflowTruncated != (overflowCount > 32)))
+            throw new AggregatorContractException("meta_coverage_state_invalid",
+                "Projection exclusion state does not match its bounded summary.");
         return new StagingDatabaseSnapshot(
             schema.SchemaIdentity,
             schema.SchemaVersion,
@@ -1591,7 +2014,16 @@ internal sealed class AggregatorDatabase : IDisposable
             attempts,
             evidence,
             edges,
-            integrityResults) { CoverageSchema = schema.CoverageSchema };
+            integrityResults)
+        {
+            CoverageSchema = schema.CoverageSchema,
+            ConflictedMetaSkippedCount = conflictCount,
+            ConflictedMetaPaths = conflictPaths,
+            ConflictedMetaPathsTruncated = conflictPathsTruncated,
+            MetaProjectionOverflowSkippedCount = overflowCount,
+            MetaProjectionOverflowPaths = completeOverflowPaths.Take(32).ToArray(),
+            MetaProjectionOverflowPathsTruncated = overflowTruncated
+        };
     }
 
     private void InsertProvisional(
@@ -1601,50 +2033,46 @@ internal sealed class AggregatorDatabase : IDisposable
         int factOrdinal,
         ReferenceFactInput fact)
     {
+#if RESDB_PROVIDER_VALIDATION_HARNESS
+        if (CandidateWriteCostHarnessControl.OriginalInsert.Value is { } original)
+        {
+            original(connection, transaction, started, batchSequence, factOrdinal, fact);
+            return;
+        }
+#endif
         var document = fact.Evidence.SourceDocument;
         var meta = fact.Evidence.MetaFirst;
-        using var command = connection.CreateCommand();
+        var command = provisionalInsertCommand;
         command.Transaction = transaction;
-        command.CommandText = """
-            INSERT INTO provisional_reference_facts(
-              attempt_id, batch_sequence, fact_ordinal,
-              source_guid, target_guid, relation, target_state,
-              source_path, provider,
-              document_index, document_class_id, document_anchor,
-              document_stripped, field_path, source_line, source_column,
-              target_file_id, serialized_type,
-              meta_first_type, meta_first_assembly, meta_first_name)
-            VALUES (
-              $attempt, $batch, $ordinal,
-              $source, $target, $relation, $state,
-              $path, $provider,
-              $document_index, $document_class, $document_anchor,
-              $document_stripped, $field, $line, $column,
-              $file_id, $serialized_type,
-              $meta_type, $meta_assembly, $meta_name);
-            """;
-        command.Parameters.AddWithValue("$attempt", started.AttemptId);
-        command.Parameters.AddWithValue("$batch", batchSequence);
-        command.Parameters.AddWithValue("$ordinal", factOrdinal);
-        command.Parameters.AddWithValue("$source", fact.SourceGuid);
-        command.Parameters.AddWithValue("$target", fact.TargetGuid);
-        command.Parameters.AddWithValue("$relation", EnumText(fact.Relation));
-        command.Parameters.AddWithValue("$state", EnumText(fact.TargetState));
-        command.Parameters.AddWithValue("$path", fact.Evidence.SourcePath);
-        command.Parameters.AddWithValue("$provider", fact.Evidence.Provider);
-        AddNullable(command, "$document_index", document?.DocumentIndex);
-        AddNullable(command, "$document_class", document?.ClassId);
-        AddNullable(command, "$document_anchor", document?.Anchor);
-        AddNullable(command, "$document_stripped", document == null ? null : document.Stripped ? 1 : 0);
-        command.Parameters.AddWithValue("$field", fact.Evidence.FieldPath);
-        command.Parameters.AddWithValue("$line", fact.Evidence.SourceLine);
-        command.Parameters.AddWithValue("$column", fact.Evidence.SourceColumn);
-        AddNullable(command, "$file_id", fact.Evidence.TargetFileId);
-        AddNullable(command, "$serialized_type", fact.Evidence.SerializedType);
-        AddNullable(command, "$meta_type", meta?.Type);
-        AddNullable(command, "$meta_assembly", meta?.Assembly);
-        AddNullable(command, "$meta_name", meta?.Name);
-        ExecuteConstrained(command, "insert provisional reference fact");
+        SetParameter(command, "$attempt", started.AttemptId);
+        SetParameter(command, "$batch", batchSequence);
+        SetParameter(command, "$ordinal", factOrdinal);
+        SetParameter(command, "$source", fact.SourceGuid);
+        SetParameter(command, "$target", fact.TargetGuid);
+        SetParameter(command, "$relation", EnumText(fact.Relation));
+        SetParameter(command, "$state", EnumText(fact.TargetState));
+        SetParameter(command, "$path", fact.Evidence.SourcePath);
+        SetParameter(command, "$provider", fact.Evidence.Provider);
+        SetNullableParameter(command, "$document_index", document?.DocumentIndex);
+        SetNullableParameter(command, "$document_class", document?.ClassId);
+        SetNullableParameter(command, "$document_anchor", document?.Anchor);
+        SetNullableParameter(command, "$document_stripped", document == null ? null : document.Stripped ? 1 : 0);
+        SetParameter(command, "$field", fact.Evidence.FieldPath);
+        SetParameter(command, "$line", fact.Evidence.SourceLine);
+        SetParameter(command, "$column", fact.Evidence.SourceColumn);
+        SetNullableParameter(command, "$file_id", fact.Evidence.TargetFileId);
+        SetNullableParameter(command, "$serialized_type", fact.Evidence.SerializedType);
+        SetNullableParameter(command, "$meta_type", meta?.Type);
+        SetNullableParameter(command, "$meta_assembly", meta?.Assembly);
+        SetNullableParameter(command, "$meta_name", meta?.Name);
+        try
+        {
+            ExecuteConstrained(command, "insert provisional reference fact");
+        }
+        finally
+        {
+            command.Transaction = null;
+        }
     }
 
     private void RequireAttemptCounts(
@@ -1939,6 +2367,8 @@ internal sealed class AggregatorDatabase : IDisposable
     private void EnsureWritable()
     {
         ObjectDisposedException.ThrowIf(disposed, this);
+        if (rollbackFailed)
+            throw new InvalidOperationException("A failed rollback invalidated this candidate.");
         if (validated)
         {
             throw new InvalidOperationException("Validated staging is immutable.");
@@ -2040,15 +2470,18 @@ internal sealed class AggregatorDatabase : IDisposable
         var scoped = schemaVersion == ScopedSchemaVersion &&
             string.Equals(schemaIdentity, ScopedSchemaIdentity, StringComparison.Ordinal) &&
             coverageSchema == ScopedCoverageSchema;
+        var metaCoverage = schemaVersion == MetaCoverageSchemaVersion &&
+            string.Equals(schemaIdentity, MetaCoverageSchemaIdentity, StringComparison.Ordinal) &&
+            coverageSchema == MetaCoverageSchema;
         var legacy = allowLegacyV4 && schemaVersion == LegacySchemaVersion &&
             string.Equals(schemaIdentity, LegacySchemaIdentity, StringComparison.Ordinal) &&
             coverageSchema == CoverageSchema;
-        if (!current && !scoped && !legacy)
+        if (!current && !scoped && !metaCoverage && !legacy)
         {
             throw new InvalidDataException("SQLite staging schema identity is unsupported.");
         }
 
-        if (scoped && candidateStatus == "valid_complete" &&
+        if ((scoped || metaCoverage) && candidateStatus == "valid_complete" &&
             (ScalarLong(connection, """
                 SELECT count(*) FROM assets a
                 WHERE a.validity <> 'valid' OR a.freshness <> 'candidate' OR
@@ -2086,7 +2519,7 @@ internal sealed class AggregatorDatabase : IDisposable
                 "Scoped complete coverage contains an unproven Provider or resource state.");
         }
 
-        if ((current || scoped) && ScalarLong(
+        if ((current || scoped || metaCoverage) && ScalarLong(
                 connection,
                 """
                 SELECT count(*) FROM assets
@@ -2098,6 +2531,24 @@ internal sealed class AggregatorDatabase : IDisposable
                 """) != 0)
         {
             throw new InvalidDataException("SQLite Source Evidence is invalid.");
+        }
+
+        if (metaCoverage)
+        {
+            var count = ScalarLong(connection,
+                "SELECT conflicted_meta_skipped_count FROM meta_coverage_summary WHERE singleton = 1;");
+            var truncated = ScalarLong(connection,
+                "SELECT paths_truncated FROM meta_coverage_summary WHERE singleton = 1;") != 0;
+            var paths = ScalarLong(connection, "SELECT count(*) FROM conflicted_meta_paths;");
+            var overflowCount = ScalarLong(connection, "SELECT skipped_count FROM meta_projection_overflow_summary WHERE singleton = 1;");
+            var overflowTruncated = ScalarLong(connection, "SELECT paths_truncated FROM meta_projection_overflow_summary WHERE singleton = 1;") != 0;
+            var overflowPaths = ScalarLong(connection, "SELECT count(*) FROM meta_projection_overflow_paths;");
+            if (overflowCount != overflowPaths || overflowTruncated != (overflowPaths > 32))
+                throw new InvalidDataException("SQLite projection coverage evidence is invalid.");
+            if (count != paths || truncated != (paths > 32))
+            {
+                throw new InvalidDataException("SQLite meta coverage evidence is invalid.");
+            }
         }
 
         return new DatabaseSchemaDescriptor(schemaIdentity, schemaVersion, coverageSchema);
@@ -2168,9 +2619,29 @@ internal sealed class AggregatorDatabase : IDisposable
         var schema = RequireValidatedMetadata(connection, allowLegacyV4: true);
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         AppendValue(hash, "staging_metadata");
-        if (schema.CoverageSchema == ScopedCoverageSchema)
+        if (schema.CoverageSchema is ScopedCoverageSchema or MetaCoverageSchema)
         {
             AppendValue(hash, schema.CoverageSchema);
+        }
+        if (schema.CoverageSchema == MetaCoverageSchema)
+        {
+            AppendValue(hash, "meta_coverage_summary");
+            AppendQuery(hash: hash, connection: connection, sql: """
+                SELECT conflicted_meta_skipped_count, paths_truncated
+                FROM meta_coverage_summary WHERE singleton = 1;
+                """);
+            AppendValue(hash, "conflicted_meta_paths");
+            AppendQuery(hash: hash, connection: connection, sql: """
+                SELECT source_path, reason FROM conflicted_meta_paths ORDER BY source_path;
+                """);
+            AppendValue(hash, "meta_projection_overflow_summary");
+            AppendQuery(hash: hash, connection: connection, sql: """
+                SELECT skipped_count, paths_truncated FROM meta_projection_overflow_summary WHERE singleton = 1;
+                """);
+            AppendValue(hash, "meta_projection_overflow_paths");
+            AppendQuery(hash: hash, connection: connection, sql: """
+                SELECT source_path, reason FROM meta_projection_overflow_paths ORDER BY source_path;
+                """);
         }
         AppendQuery(
             connection,
@@ -2374,6 +2845,24 @@ internal sealed class AggregatorDatabase : IDisposable
     private static void AddNullable(SqliteCommand command, string name, object? value)
     {
         command.Parameters.AddWithValue(name, value ?? DBNull.Value);
+    }
+
+    private static void SetParameter(SqliteCommand command, string name, object value)
+    {
+        command.Parameters[name].Value = value;
+    }
+
+    private static void SetNullableParameter(SqliteCommand command, string name, object? value)
+    {
+        command.Parameters[name].Value = value ?? DBNull.Value;
+    }
+
+    private string ScalarText(string sql)
+    {
+        using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        return Convert.ToString(command.ExecuteScalar(), CultureInfo.InvariantCulture) ??
+            string.Empty;
     }
 
     private static string EnumText<TEnum>(TEnum value)

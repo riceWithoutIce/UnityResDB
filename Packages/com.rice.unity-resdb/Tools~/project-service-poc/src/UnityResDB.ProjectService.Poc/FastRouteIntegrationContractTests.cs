@@ -495,6 +495,9 @@ internal static class FastRouteIntegrationContractTests
         private readonly string caseRoot;
         private readonly ISourceEpochWorkerCandidateStorage storage;
         private readonly SourceEpochWorkerCandidateStorage recoveryStorage = new();
+        private readonly bool ownsSourceRoot;
+        private readonly ISourceEpochProductionObserver observer;
+        private readonly bool diagnosticsCollectionEnabled;
 
         public ProductionFixture(
             ProjectServicePaths paths,
@@ -505,15 +508,49 @@ internal static class FastRouteIntegrationContractTests
             bool deferLargeYaml = false,
             bool requireCompleteCandidate = true,
             Aggregator.IPublicationFailureInjector? publicationFailureInjector = null,
-            string? commandIdentity = null)
+            string? commandIdentity = null,
+            string? coveragePolicyIdentity = null,
+            string? productionSourceRoot = null,
+            bool diagnosticsCollectionEnabled = true,
+            bool externalSourceIsSynthetic = false)
         {
+            if (externalSourceIsSynthetic && productionSourceRoot == null)
+            {
+                throw new ArgumentException(
+                    "An external synthetic source requires an explicit source root.",
+                    nameof(externalSourceIsSynthetic));
+            }
             this.paths = paths;
             this.storage = storage ?? new SourceEpochWorkerCandidateStorage();
+            this.observer = observer ?? NullSourceEpochProductionObserver.Instance;
+            this.diagnosticsCollectionEnabled = diagnosticsCollectionEnabled;
             caseRoot = paths.CreateCaseRoot("fast-route-integration-" + name);
-            SourceRoot = Path.Combine(caseRoot, "generated-source");
+            SourceRoot = productionSourceRoot == null
+                ? Path.Combine(caseRoot, "generated-source")
+                : Path.GetFullPath(productionSourceRoot).TrimEnd('\\', '/');
+            ownsSourceRoot = productionSourceRoot == null;
+            if (productionSourceRoot != null)
+            {
+                var projectRoot = Path.GetFullPath(paths.ProjectRoot).TrimEnd('\\', '/');
+                if (!SourceRoot.StartsWith(
+                        projectRoot + Path.DirectorySeparatorChar,
+                        StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException(
+                        "The production fixture source root escaped its generated project.");
+            }
+            if (externalSourceIsSynthetic)
+            {
+                paths.AssertOwned(SourceRoot);
+            }
             Directory.CreateDirectory(SourceRoot);
-            var projectId = Guid.NewGuid().ToString("D");
-            var limits = CreateLimits();
+            var v2Configuration = coveragePolicyIdentity ==
+                SourceEpochWorkerFastHandoff.MetaCoveragePolicyIdentity
+                    ? new ExternalControlStore(paths).ReadConfiguration()
+                    : null;
+            var projectId = v2Configuration?.ProjectId ?? Guid.NewGuid().ToString("D");
+            var executionProfile = paths.IsProduction
+                ? ProductionIndexJob.ObserveExecutionProfile(paths)
+                : ProductionExecutionProfileSnapshot.CreatePoc(CreateLimits());
             var attemptSettings = IndexWorkerPreviewProfileComposer.Compose(
                 IndexWorkerParallelSettingsDocument.CreateDefault(projectId));
             var sourceBinding = new IndexWorkerSourceRoot(
@@ -521,30 +558,37 @@ internal static class FastRouteIntegrationContractTests
                 SourceRoot,
                 ManifestRootKind.Assets,
                 Sha("source-root:" + name),
-                SyntheticFixture: true);
+                SyntheticFixture: ownsSourceRoot || externalSourceIsSynthetic);
+            var jobId = "job-" + Sha(name)[..24];
+            var fenceSha256 = v2Configuration == null ? null :
+                new FullRebuildImportQueueV2(paths, v2Configuration)
+                    .EstablishFence(jobId).Sha256;
             Handoff = SourceEpochWorkerFastHandoff.Create(
                 paths,
-                "job-" + Sha(name)[..24],
+                jobId,
                 Guid.NewGuid().ToString("D"),
                 Guid.NewGuid().ToString("D"),
                 projectId,
-                Sha("configuration:" + name),
+                v2Configuration?.ConfigurationHash ?? Sha("configuration:" + name),
                 new[] { sourceBinding },
                 Array.Empty<string>(),
                 SourceEpochPathComparison.OrdinalIgnoreCase,
                 attemptSettings,
-                ProductionExecutionProfileSnapshot.CreatePoc(limits),
+                executionProfile,
                 quietWindowMilliseconds: 10,
                 roundDeadlineMilliseconds: 120_000,
                 requireCompleteCandidate: requireCompleteCandidate,
                 deferLargeYaml: deferLargeYaml,
-                commandIdentity: commandIdentity);
+                commandIdentity: commandIdentity,
+                coveragePolicyIdentity: coveragePolicyIdentity,
+                importQueueFenceSha256: fenceSha256);
             WorkerPaths = new SourceEpochWorkerPaths(paths, Handoff.JobId);
             Directory.CreateDirectory(Path.GetDirectoryName(WorkerPaths.HandoffPath)!);
             IndexWorkerProtocol.WriteFastHandoff(paths, WorkerPaths.HandoffPath, Handoff);
             Factory = new SourceEpochProductionWorkerSessionFactory(
-                observer,
-                capacityGovernor);
+                this.observer,
+                capacityGovernor,
+                diagnosticsCollectionEnabled: diagnosticsCollectionEnabled);
             Publisher = new Aggregator.ImmutableGenerationPublisher(
                 paths.RunRoot,
                 paths.PublicationRoot,
@@ -604,6 +648,56 @@ internal static class FastRouteIntegrationContractTests
             WriteMeta(sourcePath, guid);
         }
 
+        public void AddMissingMeta(string logicalPath, byte[] content)
+        {
+            var sourcePath = PhysicalPath(logicalPath);
+            Directory.CreateDirectory(Path.GetDirectoryName(sourcePath)!);
+            File.WriteAllBytes(sourcePath, content);
+        }
+
+        public void AddLargeMissingMeta(string logicalPath)
+        {
+            var sourcePath = PhysicalPath(logicalPath);
+            Directory.CreateDirectory(Path.GetDirectoryName(sourcePath)!);
+            using var stream = new FileStream(sourcePath, FileMode.CreateNew, FileAccess.Write,
+                FileShare.None);
+            Write(stream, "%YAML 1.1\n%TAG !u! tag:unity3d.com,2011:\n");
+            stream.SetLength(IndexWorkerAttemptSettingsHandoff.PreviewActivationThresholdBytes);
+            stream.Flush(flushToDisk: true);
+        }
+
+        public void AddConflictedMeta(
+            string logicalPath,
+            string leftGuid,
+            string rightGuid,
+            byte[] content)
+        {
+            AddMissingMeta(logicalPath, content);
+            File.WriteAllText(
+                PhysicalPath(logicalPath) + ".meta",
+                "fileFormatVersion: 2\n<<<<<<< ours\nguid: " + leftGuid +
+                "\n=======\nguid: " + rightGuid + "\n>>>>>>> theirs\n",
+                new UTF8Encoding(false, true));
+        }
+
+        public void WriteValidMeta(string logicalPath, string guid)
+        {
+            WriteMeta(PhysicalPath(logicalPath), guid);
+        }
+
+        public void WriteRawMeta(string logicalPath, string content)
+        {
+            File.WriteAllText(
+                PhysicalPath(logicalPath) + ".meta",
+                content,
+                new UTF8Encoding(false, true));
+        }
+
+        public void DeleteMeta(string logicalPath)
+        {
+            File.Delete(PhysicalPath(logicalPath) + ".meta");
+        }
+
         public void SeedPriorGeneration()
         {
             var databasePath = Path.Combine(caseRoot, "prior", "resdb.sqlite");
@@ -639,11 +733,12 @@ internal static class FastRouteIntegrationContractTests
             LastCoordinator = new FastFullRebuildCoordinator(
                 paths,
                 Publisher,
-                productionObserver,
+                productionObserver ?? observer,
                 publicationObserver,
                 storage,
                 capacityGovernor,
-                clock: clock);
+                clock: clock,
+                diagnosticsCollectionEnabled: diagnosticsCollectionEnabled);
             return LastCoordinator.RunAsync(WorkerPaths.HandoffPath, cancellationToken)
                 .GetAwaiter().GetResult();
         }
@@ -672,7 +767,7 @@ internal static class FastRouteIntegrationContractTests
         public void Dispose()
         {
             ReleaseOwnedCandidate();
-            if (Directory.Exists(SourceRoot))
+            if (ownsSourceRoot && Directory.Exists(SourceRoot))
             {
                 Directory.Delete(SourceRoot, recursive: true);
             }

@@ -44,6 +44,12 @@ internal enum TargetCatalogKind
     PackageUnavailable
 }
 
+internal enum AggregatorStoragePolicy
+{
+    DurableDefault,
+    FreshFullCandidateFast
+}
+
 internal static class SourceEvidenceKinds
 {
     public const string ContentSha256V1 = "content_sha256_v1";
@@ -260,18 +266,24 @@ internal sealed record ProvisionalAssetIdentityInput
 
 internal sealed record BaselineGenerationInput
 {
-    public BaselineGenerationInput(string databasePath, string logicalContentSha256)
+    public BaselineGenerationInput(
+        string databasePath,
+        string logicalContentSha256,
+        bool preserveUnchangedContributions = false)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(databasePath);
         DatabasePath = Path.GetFullPath(databasePath);
         LogicalContentSha256 = AggregatorValue.RequireSha256(
             logicalContentSha256,
             nameof(logicalContentSha256));
+        PreserveUnchangedContributions = preserveUnchangedContributions;
     }
 
     public string DatabasePath { get; }
 
     public string LogicalContentSha256 { get; }
+
+    public bool PreserveUnchangedContributions { get; }
 }
 
 internal sealed record TargetCatalogEntryInput
@@ -448,14 +460,41 @@ internal sealed record ProvisionalAssetIdentityReplaced(ProvisionalAssetIdentity
 internal sealed record AssetContributionRemoved(string SourcePath)
     : AggregatorMessage;
 
+// Exact ownership state, streamed one path at a time. Null removes a prior
+// exclusion; diagnostics are derived separately with a bounded SQL sample.
+internal sealed record MetaPolicyExclusionChanged(string SourcePath, string? Reason)
+    : AggregatorMessage;
+
 internal sealed record TargetCatalogBatchAccepted(TargetCatalogBatchInput Batch)
     : AggregatorMessage;
+
+internal sealed record MetaCoverageEvidence(
+    int ConflictedMetaSkippedCount,
+    IReadOnlyList<string> ConflictedMetaPaths,
+    bool ConflictedMetaPathsTruncated,
+    int MetaProjectionOverflowSkippedCount = 0,
+    IReadOnlyList<string>? MetaProjectionOverflowPaths = null,
+    bool MetaProjectionOverflowPathsTruncated = false)
+{
+    public IReadOnlyList<string>? CompleteConflictedMetaPaths { get; init; }
+    public bool UseStoredExclusionState { get; init; }
+}
 
 internal sealed record CandidateCatalogCompleted(
     long IdentityCount,
     int TargetCatalogBatchCount,
     long TargetCatalogEntryCount,
     long SerializedTargetCatalogBytes)
+    : AggregatorMessage
+{
+    public MetaCoverageEvidence? MetaCoverage { get; init; }
+}
+
+internal sealed record CandidateCatalogCompletionRequested(
+    int TargetCatalogBatchCount,
+    long TargetCatalogEntryCount,
+    long SerializedTargetCatalogBytes,
+    MetaCoverageEvidence? MetaCoverage = null)
     : AggregatorMessage;
 
 internal sealed record ProviderFileStarted(
@@ -570,6 +609,91 @@ internal sealed record AggregatorTransactionBatchPolicy(
         }
 
         return this;
+    }
+}
+
+internal sealed record AggregatorBatchFillSettings(int MaximumWaitMilliseconds)
+{
+    public const int HardMaximumWaitMilliseconds = 1_000;
+
+    public static AggregatorBatchFillSettings Default { get; } = new(0);
+
+    public AggregatorBatchFillSettings Validate()
+    {
+        if (MaximumWaitMilliseconds is < 0 or > HardMaximumWaitMilliseconds)
+        {
+            throw new AggregatorContractException(
+                "invalid_batch_fill_window",
+                "The Aggregator batch-fill window must remain within its bounded limit.");
+        }
+
+        return this;
+    }
+}
+
+internal static class AggregatorBatchFillExperiment
+{
+    private static readonly AsyncLocal<AggregatorBatchFillSettings?> CurrentOverride = new();
+
+    public static AggregatorBatchFillSettings Current =>
+        (CurrentOverride.Value ?? AggregatorBatchFillSettings.Default).Validate();
+
+    public static IDisposable Push(AggregatorBatchFillSettings settings)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        var previous = CurrentOverride.Value;
+        CurrentOverride.Value = settings.Validate();
+        return new Scope(previous);
+    }
+
+    private sealed class Scope(AggregatorBatchFillSettings? previous) : IDisposable
+    {
+        private int disposed;
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref disposed, 1) == 0)
+            {
+                CurrentOverride.Value = previous;
+            }
+        }
+    }
+}
+
+internal sealed record AggregatorProducerBatchSettings(bool Enabled)
+{
+    public static AggregatorProducerBatchSettings Default { get; } = new(false);
+}
+
+internal static class AggregatorProducerBatchExperiment
+{
+    private static readonly AsyncLocal<AggregatorProducerBatchSettings?> CurrentOverride = new();
+
+    public static AggregatorProducerBatchSettings Current =>
+        CurrentOverride.Value ?? AggregatorProducerBatchSettings.Default;
+
+    public static IDisposable Push(AggregatorProducerBatchSettings settings)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        var previous = CurrentOverride.Value;
+        CurrentOverride.Value = settings;
+        return new Scope(previous);
+    }
+
+    private sealed class Scope(AggregatorProducerBatchSettings? previous) : IDisposable
+    {
+        private bool disposed;
+
+        public void Dispose()
+        {
+            if (disposed)
+            {
+                return;
+            }
+
+            disposed = true;
+            CurrentOverride.Value = previous;
+        }
     }
 }
 
