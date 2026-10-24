@@ -71,6 +71,49 @@ Stable Reader
 - Source and `.meta` are sealed as one stable pair before their facts may
   complete.
 
+### 2.3 Resource-family profile boundary — 2026-10-23
+
+The Unity YAML Provider may carry an internal resource-family profile alongside
+its parse purpose. The first bounded classification evidence defines
+`Default`, `MaterialHybrid`, `ValueDenseCandidate`, and `GraphReference`.
+Selection is stateless per Unity document and requires the reviewed extension
+plus class/root identity; extension alone never activates an optimized mode.
+AnimationClip/class 74/`.anim` is the first value-dense candidate. Material's
+`m_Colors/m_Floats/m_Ints` ValidateOnly policy remains a contextual subtree rule,
+separate from the resource profile. All profiles currently retain the existing
+validation, reference projection, Fact, diagnostic, cancellation and terminal
+semantics. Generated focused equivalence is evidence for the boundary only; it
+does not establish a speedup or authorize automatic production activation.
+
+### 2.4 Opt-in AnimationClip keyframe policy — 2026-10-23
+
+TASK-151's frozen classification stage above had no new behavior. TASK-152 adds
+an explicitly selected `ValueDenseCandidate` policy for class 74 with the actual
+`AnimationClip` document root. Production callers retain `Default`; no automatic
+selection or routing change is enabled. Container context identifies only
+`AnimationClip.<family>[*].curve.m_Curve`, for `m_RotationCurves`,
+`m_EulerCurves`, `m_PositionCurves`, and `m_ScaleCurves`. Nested/dotted lookalikes
+and unknown document identities retain ordinary extraction.
+
+Each candidate must be a sequence of keyframe mappings. Allowed fields are
+`serializedVersion`, `time`, `value`, `inSlope`, `outSlope`, `tangentMode`,
+`weightedMode`, `inWeight`, and `outWeight`; values are Scalars or component
+mappings whose x/y/z/w values are Scalars. No numeric conversion/range rule is
+added. Unknown candidate keys, other containers or nested object mappings fail
+with bounded `animation_candidate_shape`; no replay or Default fallback occurs.
+This can precede a later syntax error once the unsupported shape is known.
+Generic YAML validation and duplicate rejection still run on traversed events;
+accepted payloads traverse the complete YamlDotNet stream in one pass.
+
+Validator-owned processing metadata preserves the candidate's balanced outer
+boundary while suppressing descendant reference normalization and consumer
+work. Full diagnostics/fingerprints still observe every accepted event. Parent
+curve/descriptor metadata (including script references), object curves, events,
+float curves, unknown fields outside candidates and subsequent documents retain
+reference extraction. Failure or cancellation cannot commit provisional Facts.
+Material semantics remain independent. Generated work counts do not establish
+runtime speedup, reduced scanner/Scalar cost, Full Rebuild acceptance or delivery.
+
 ## 3. Encoding and YAML syntax
 
 ### 3.1 Frozen input syntax
@@ -427,7 +470,7 @@ The baseline must directly test:
 
 - Unity multi-document `%TAG !u!` input;
 - the optional `stripped` document-header suffix;
-- duplicate-key detection;
+- contextual duplicate-key validation (see the material semantics below);
 - large plain, quoted, and block Scalars;
 - cancellation while scanning a large irrelevant Scalar; and
 - peak managed allocation, LOH growth, GC, and drained memory.
@@ -438,9 +481,69 @@ project-local output, ownership-checked cleanup, failure hard-stop, and a
 project path containing spaces. Run-specific results and resource observations
 remain generated evidence; numeric budgets stay unlocked until reviewed.
 
+#### Material collection semantics — 2026-10-20
+
+Mapping-key uniqueness is a semantic rule, not an unconditional restriction on
+Unity's serialized collection syntax. For Unity class ID 21 with root `Material`,
+direct `m_SavedProperties.m_Colors`, `m_Floats` and `m_Ints` are value-only
+subtrees. The reference consumer skips their contents without creating nested
+reference frames or materializing evidence paths. The parser still reads and
+validates the complete YAML structure/envelope and observes cancellation;
+encoding, aliases, merge keys and unsupported node forms retain their checks.
+Raw diagnostic event streams still include these contents.
+
+Legacy mapping-form `Material.m_SavedProperties.m_TexEnvs` permits repeated
+`data` entries. Every entry is traversed in order without dictionary overwrite or
+reference deduplication. Evidence uses `m_TexEnvs.data[0]`, `data[1]`, etc.,
+including an explicit zero index for the first entry. Original line/column
+positions remain unchanged; modern sequence-form texture paths are unchanged.
+
+These rules require the complete declared context: matching field names in
+custom objects, nested lookalikes or other class IDs do not activate a skip.
+Repeated `guid`, `fileID` or `type` within one reference remain invalid; the
+reference consumer checks them independently as well. Other duplicate fields
+retain rejection until a supported structural meaning is defined. This does
+not relax `.meta`, JSON, manifest or protocol uniqueness rules.
+
 A small streaming envelope adapter may recognize the exact Unity document
 header. It may not rewrite the source file, read the complete file, replace
 arbitrary content, or grow into a second general Parser.
+
+#### Parser responsibilities and purposes — 2026-10-22
+
+Unity YAML uses one YamlDotNet engine and one Unity validation core. Stable
+Reader owns stable bytes, hashing and decoding; the validation state owns Unity
+envelopes, document/root/container state and supported-node restrictions. Shared
+contextual semantic policy owns collection meaning, duplicate-key acceptance and
+value-only classification. The reference Consumer owns reference recognition,
+evidence paths and Fact normalization. Execution routes own scheduling, identity
+finalization, bounded publication and failures; those are not Parser modes.
+
+`ReferenceExtraction` and `StructureValidation` are explicit internal invocation
+purposes. The latter does not invoke a reference sink or produce Facts; it checks
+the same syntax/Unity structure and contextual duplicate rules, not reference
+value normalization (for example, a malformed GUID is still a Provider error).
+Diagnostic event output, summary, fingerprint and retained document summaries
+are independent options, preserving the existing Parse/ParseReferences defaults.
+Diagnostics cannot change accepted syntax or reference outputs.
+
+The shared semantic policy selects `ExtractReferences` or `ValidateOnly` for a
+subtree. In the existing verified Material value-only contexts, reference output
+retains the outer balanced start/end pair but omits internal reference-event
+normalization and callbacks when no diagnostic output needs those values. Syntax,
+Unity structure, contextual constraints and cancellation continue for every node.
+Full diagnostic output still includes every internal event with original order,
+positions and fingerprint. The Consumer continues accepting complete diagnostic
+streams as well as the reduced reference stream.
+
+This responsibility split preserves the current value-only duplicate policy;
+it does not introduce a data-only restriction inside those subtrees or relax
+other contexts. Ordinary resources and V4 document-range lanes share the same
+Parser/Provider core and required V4 summary/coordinate behavior. MetaYamlAdapter
+remains a separate semantic parser over YamlDotNet, without Unity envelopes.
+No new engine, second parse, raw-line skip, user setting or wire schema is added.
+Suppression saves ResDB output work; YamlDotNet still scans/parses these bytes
+and may materialize Scalars. No representative performance claim follows.
 
 ### 9.3 Strict Unity challenger trigger
 
@@ -653,3 +756,31 @@ semantics. Any change to supported syntax, extension coverage, Provider fields,
 reference recognition, relation classification, Evidence retention, failure
 meaning, or completeness requires a new Parser/coverage version and a full
 rebuild.
+
+### TASK-153 diagnostic evidence boundary — 2026-10-23
+
+Three captured AnimationClip samples preserved full streaming fingerprint,
+document summaries, ordered Fact/reference-diagnostic and terminal digests under
+explicit ValueDenseCandidate. This is local descriptive evidence only. Projection
+work reduction does not imply parser scanner savings or whole-project speedup.
+Strict acquisition timing deviation and adjacent ordering deviation remain explicit
+limitations in TASK-153 stable report; no production activation is authorized.
+
+### TASK-158 syntax input boundary — 2026-10-23
+
+YamlDotNet remains the engine. Its synchronous adapter copies original marks,
+normalized node metadata, distinct scalar/collection styles and owned immutable
+Scalar strings into a readonly ResDB raw input. The validator continues to own
+document/depth/key roles and all existing Unity container/semantic checks.
+Aliases and unsupported events remain explicit rejection paths; envelope
+SourceLine is independent of engine marks. Diagnostic, reference, Fact, routing
+and production fingerprint contracts are unchanged.
+
+The generated compatibility slice freezes old-engine observations before the
+refactor and compares complete raw fields, a separate coordinate digest, existing
+fingerprints, ordered Facts/evidence, diagnostics and failure/terminal identity
+from one traversal per named observation. This acceptance does not authorize a
+compact producer, Scalar elision, borrowed buffers, a different grammar, a real
+resource run, installation or a performance claim.
+
+

@@ -22,6 +22,24 @@ internal sealed record UnityDocumentEnvelope(
     bool Stripped,
     long SourceLine);
 
+// Scalar strings are owned immutable YamlDotNet values, never borrowed reader buffers.
+// Only reference extraction data crosses the ordinary production boundary.
+internal readonly record struct UnityYamlReferenceEvent(
+    UnityYamlSyntaxEventKind Kind,
+    int DocumentIndex,
+    int Depth,
+    bool IsKey,
+    string? ScalarValue,
+    long StartLine,
+    long StartColumn,
+    UnityDocumentEnvelope? Envelope,
+    UnityYamlSubtreeProcessing Processing = UnityYamlSubtreeProcessing.ExtractReferences)
+{
+    public static UnityYamlReferenceEvent FromDiagnostic(UnityYamlSyntaxEvent value) => new(
+        value.Kind, value.DocumentIndex, value.Depth, value.IsKey, value.ScalarValue,
+        value.StartLine, value.StartColumn, value.Envelope);
+}
+
 internal sealed record UnityYamlSyntaxEvent(
     UnityYamlSyntaxEventKind Kind,
     int DocumentIndex,
@@ -66,7 +84,7 @@ internal sealed record UnityYamlParseOutcome(
     string? FailureMessage,
     UnityYamlParseSummary? Summary)
 {
-    public static UnityYamlParseOutcome Passed(UnityYamlParseSummary summary)
+    public static UnityYamlParseOutcome Passed(UnityYamlParseSummary? summary)
     {
         return new UnityYamlParseOutcome(true, null, null, summary);
     }

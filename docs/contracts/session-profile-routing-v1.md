@@ -8,16 +8,24 @@ This contract defines stable Coder and Verifier profiles for both subagent and i
 
 | Profile | Role | Model | Reasoning | Fallback |
 | --- | --- | --- | --- | --- |
-| `resdb.coder.standard` | Coder | `gpt-6.1-sol` | `medium` | none |
-| `resdb.coder.deep` | Coder | `gpt-6.1-sol` | `high` | none |
-| `resdb.verifier.standard` | Verifier | `gpt-6.1-sol` | `medium` | none |
-| `resdb.verifier.deep` | Verifier | `gpt-6.1-sol` | `high` | none |
+| `resdb.coder.standard` | Coder | `gpt-6.1-sol` | inherit main session at dispatch | none |
+| `resdb.coder.deep` | Coder | `gpt-6.1-sol` | inherit main session at dispatch | none |
+| `resdb.verifier.standard` | Verifier | `gpt-6.1-sol` | inherit main session at dispatch | none |
+| `resdb.verifier.deep` | Verifier | `gpt-6.1-sol` | inherit main session at dispatch | none |
 
 Subagent dispatch does not require these four sessions to exist. Independent-session dispatch requires only the participating Profiles to be pre-created and bound. An idle session has no authorization for Unity, MCP, tests, processes, or repository activity.
 
 Profile IDs are stable names and do not contain a product version. This document version defines the registry revision.
 
-New dispatches must use the exact model and reasoning above. Earlier tasks and pilots retain their disclosed model/reasoning as historical execution facts; they are not retroactively migrated and do not redefine the current profiles.
+New dispatches must use the registered model and the reasoning resolution below. Earlier tasks and pilots retain their disclosed model/reasoning as historical execution facts; they are not retroactively migrated and do not redefine the current profiles.
+
+## Reasoning resolution — 2026-10-17
+
+- All participating roles default to the owning main Planner session's reasoning level at the time of their dispatch. Profile names, role, complexity and importance do not imply a fixed reasoning level. In particular, `standard` and `deep` no longer map to `medium` and `high`.
+- Prefer the dispatch tool's native inheritance when it preserves that main-session setting; omit a reasoning override in that case. If the tool requires an explicit value, use the confirmed main-session value. Do not infer it from a Profile name, silently choose a fallback or claim an unverified level. An intermediate agent's separate override does not redefine the main-session default.
+- A separate reasoning setting must be explicitly disclosed before dispatch, naming the affected role, requested level and reason in the task declaration or current handoff. A current explicit User instruction takes precedence. Disclosing an in-scope override does not itself introduce another approval round; existing execution authorization and scope still apply.
+- Record the actual model and resolved reasoning level in each execution Result. If the actual level cannot be established, disclose that limitation rather than reporting an assumed value. Unavailable inheritance or an unsupported resolved setting follows the route-unavailable notification below; do not silently change settings or execution mode.
+- Resolve each role when it is dispatched. Later main-session changes do not retune running work or rewrite completed attempts. This revision applies to subsequent dispatches; historical disclosures, including TASK-109's actual `high` executions, remain unchanged. It changes reasoning policy only; registered models and other routing/authorization boundaries remain in force.
 
 ## Task declaration
 
@@ -29,19 +37,20 @@ Each task declares its execution mode and both routing choices once:
 - Execution mode: subagent
 - Coder: resdb.coder.standard
 - Verifier: resdb.verifier.standard
+- Reasoning: inherit main session at each role's dispatch
 - Selection reason: bounded single-module change and focused verification
 ```
 
 Use `none` when a role does not participate. `subagent` is the default and normal mode for every new task. `session` is an exception and may be selected only when the User explicitly requests cross-session routing, a named independent conversation, or sustained history/observation that cannot be handled by a subagent. Planner must not infer `session` from task importance, duration, cross-day work or repeated manual-operation waits. Complexity selects the Profile, not the mode. Existing dispatched cards without a mode retain their latest explicit handoff; do not automatically reinterpret or migrate them.
 
-The task does not record runtime model/reasoning bindings, thread ID, host ID, endpoint, lease, or session state; those values are derived from this contract or local runtime binding. Historical attempt reports retain their actual execution disclosures.
+The task declares the reasoning policy and any separate setting with its role/level/reason; its Results retain the actual execution model/reasoning. Do not store runtime thread ID, host ID, endpoint, lease or session state in the task; those bindings remain local.
 
-`standard` is the default. Planner selects `deep` when architecture, concurrency, persistence, recovery, cross-module behavior, release safety, conflicting evidence, or repeated failure requires materially deeper reasoning. Coder and Verifier may recommend an escalation, but must not silently change profiles, models, reasoning levels or create sessions.
+`standard` is the default routing name. Planner may retain `deep` for architecture, concurrency, persistence, recovery, cross-module behavior, release safety, conflicting evidence or repeated failure. These routing names do not select reasoning strength; both follow the reasoning policy above. Coder and Verifier may recommend a separately disclosed setting, but must not silently change profiles, models, reasoning levels or create sessions.
 
 ## Subagent dispatch
 
 - A single User/Planner authorization for a task covers its Coder stage, the task's bounded in-scope development self-checks, and the subsequent declared Verifier stage in `subagent` mode. Routine compile/wiring/fixture corrections within the declared allowance need no per-error approval; follow [workflow responsibility and verification rules](../workflows/lightweight-development-workflow-v1.md#responsibilities-and-trust). This does not authorize scope expansion, a new frozen acceptance attempt outside the grant, commit/push, Unity or other external operations. Existing explicit single-run/first-failure grants retain their stop conditions until revised. The parent starts only authorized roles/stages and waits for completion without reviewing a running Coder or duplicating stable-result review.
-- Set model and reasoning explicitly from the selected Profile. Use the task card, applicable repository rules, and minimal bounded context; do not accidentally inherit a different parent configuration through a full-history fork.
+- Use the registered model and resolve reasoning from the main session unless a separate setting was explicitly disclosed. Select a dispatch mechanism that preserves both; do not override reasoning merely because a Profile is named `standard` or `deep`. Use the task card, applicable repository rules and minimal bounded context.
 - When both roles participate, start one Coder as the sole writer, then a separate read-only Verifier only after a stable Result satisfies the task's review-admission checks. A Verifier-only task uses its declared stable snapshot/evidence without inserting a Coder. The parent relays results and appends the returned Verifier report without duplicating review.
 - Verifier must not modify implementation, configuration, task cards, or existing evidence, and must not dispatch Coder. Findings return once to User/Planner for repair, deferral, or risk acceptance.
 - Keep the profile-to-agent handle in the parent's runtime state. No session-title lookup, pre-created pool, persistent Controller, or new repository registry is required.
@@ -62,7 +71,7 @@ At dispatch, Planner performs one lightweight resolution. The mapped session mus
 
 - match the declared Profile and role;
 - belong to the current repository project and exact checkout;
-- match the registered model and reasoning configuration;
+- match the registered model and reasoning resolved for this dispatch;
 - be available and not leased to another task;
 - be the only session mapped to that Profile.
 
@@ -85,10 +94,10 @@ Do not continuously poll or repeat repository preflight after a successful resol
 | `subagent_lost` | A dispatched subagent became unavailable | Set `BLOCKED` | Preserve current work and notify the user; do not start a replacement writer blindly |
 | `profile_session_missing` | In session mode, no session is bound to the Profile | Preserve status | Notify the user to create and bind the exact session |
 | `profile_session_ambiguous` | In session mode, more than one session matches | Preserve status | Notify the user to resolve the duplicate binding |
-| `profile_session_mismatch` | In session mode, role, project, checkout, model, or reasoning does not match | Preserve status | Notify the user to correct or replace the binding |
+| `profile_session_mismatch` | In session mode, role, project, checkout, registered model, or resolved reasoning does not match | Preserve status | Notify the user to correct or replace the binding |
 | `profile_session_busy` | The independent session is executing another task | Preserve status; leave dispatch pending | Wait until its runtime occupancy is released |
 | `profile_session_lost` | A dispatched independent session became unavailable | Set `BLOCKED` | Preserve current work and notify the user to restore or replace the binding |
-| `profile_unavailable` | The registered model or reasoning is unavailable in either mode | Preserve status | Notify the user; do not substitute another Profile |
+| `profile_unavailable` | The registered model or resolved reasoning is unavailable in either mode | Preserve status | Notify the user; do not substitute another Profile or reasoning level |
 
 Routing failure before dispatch never resets an existing task or erases its prior results. A lost executing role is blocked until writer ownership and a safe resume are established.
 

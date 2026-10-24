@@ -59,6 +59,44 @@ internal sealed record AggregatorProducerBatchMetrics(
     int InFlightHighWaterLogicalMessages,
     long InFlightHighWaterDeclaredWorkBytes);
 
+internal enum AggregatorWriterOperationKind
+{
+    Identity,
+    Catalog,
+    AttemptStart,
+    FactBatch,
+    AttemptComplete,
+    AttemptFailed,
+    MetaCoverage,
+    Validation
+}
+
+internal sealed record AggregatorWriterOperationCost(
+    long Count,
+    long Microseconds);
+
+internal sealed record AggregatorWriterOperationBreakdown(
+    AggregatorWriterOperationCost Identity,
+    AggregatorWriterOperationCost Catalog,
+    AggregatorWriterOperationCost AttemptStart,
+    AggregatorWriterOperationCost FactBatch,
+    AggregatorWriterOperationCost AttemptComplete,
+    AggregatorWriterOperationCost AttemptFailed,
+    AggregatorWriterOperationCost MetaCoverage,
+    AggregatorWriterOperationCost Validation);
+
+internal sealed record AggregatorValidationBreakdown(
+    long PreflightMicroseconds,
+    long TargetResolutionMicroseconds,
+    long CandidateFinalizationMicroseconds,
+    long IntegrityCheckMicroseconds,
+    long MetadataFinalizeMicroseconds,
+    long? InspectMicroseconds,
+    InspectionCostSnapshot? Detail = null,
+    long CloseAndDisposeGapMicroseconds = 0,
+    AggregatorResultMode ResultMode = AggregatorResultMode.Detailed,
+    long? SummaryMicroseconds = null);
+
 internal sealed record AggregatorRuntimeMetrics(
     long PublishedMessageCount,
     long ProcessedMessageCount,
@@ -82,7 +120,9 @@ internal sealed record AggregatorRuntimeMetrics(
     long ValidationMicroseconds,
     AggregatorBatchMetrics? BatchMetrics = null,
     AggregatorProducerBatchMetrics? ProducerBatchMetrics = null,
-    AggregatorResourceMeasurement? Resources = null);
+    AggregatorResourceMeasurement? Resources = null,
+    AggregatorWriterOperationBreakdown? WriterBreakdown = null,
+    AggregatorValidationBreakdown? ValidationBreakdown = null);
 
 internal sealed record AggregatorRunMetrics(
     int ChannelCapacity,
@@ -120,15 +160,38 @@ internal sealed record AggregatorRunMetrics(
     long ValidationMicroseconds,
     AggregatorBatchMetrics BatchMetrics,
     AggregatorProducerBatchMetrics ProducerBatchMetrics,
-    AggregatorResourceMeasurement Resources);
+    AggregatorResourceMeasurement Resources,
+    AggregatorWriterOperationBreakdown? WriterBreakdown = null,
+    AggregatorValidationBreakdown? ValidationBreakdown = null);
 
-internal sealed record AggregatorRunResult(
-    string DatabasePath,
-    StagingDatabaseSnapshot Database,
-    AggregatorRunMetrics Metrics);
+internal sealed record AggregatorRunResult
+{
+    private StagingDatabaseSnapshot? detail;
+    private CandidateSummary summary;
+    private DegradationView? degradation;
+    public AggregatorRunResult(string DatabasePath, StagingDatabaseSnapshot Database, AggregatorRunMetrics Metrics)
+        : this(DatabasePath, new CandidateInspection(CandidateSummary.FromSnapshot(Database), Database, null), Metrics) { }
+
+    public AggregatorRunResult(string databasePath, CandidateInspection inspection, AggregatorRunMetrics metrics)
+    {
+        DatabasePath = databasePath; detail = inspection.Detail;
+        summary = inspection.Summary; degradation = inspection.Degradation; Metrics = metrics;
+    }
+    public string DatabasePath { get; init; }
+    public CandidateSummary Summary => summary;
+    public DegradationView Degradation => degradation ?? Database.CreateDegradationView();
+    public bool HasDetailedSnapshot => detail != null;
+    public StagingDatabaseSnapshot Database
+    {
+        get => detail ?? throw new InvalidOperationException("Detailed candidate snapshot was not requested.");
+        init { detail = value; summary = CandidateSummary.FromSnapshot(value); degradation = null; }
+    }
+    public AggregatorRunMetrics Metrics { get; init; }
+}
 
 internal sealed class SingleWriterFactAggregator : IAsyncDisposable
 {
+    private readonly AggregatorResultMode resultMode;
     private readonly AggregatorLimits limits;
     private readonly BoundedAggregatorQueue queue;
     private readonly AggregatorDatabase database;
@@ -136,12 +199,14 @@ internal sealed class SingleWriterFactAggregator : IAsyncDisposable
     private readonly AggregatorTransactionBatchPolicy transactionBatchPolicy;
     private readonly AggregatorBatchFillSettings batchFillSettings;
     private readonly AggregatorProducerBatchSettings producerBatchSettings;
+    private readonly AggregatorConsumerCollectionPolicy consumerCollectionPolicy;
     private readonly SemaphoreSlim producerGate = new(1, 1);
     private readonly List<AggregatorMessage> producerBuffer = new();
     private readonly Task writerStartGate;
     private readonly Action<int>? batchMessageProcessed;
     private readonly Action<int>? transactionBatchCommitted;
     private readonly Action? batchFillWaitStarted;
+    private readonly Action<bool>? candidateValidationObserver;
     private readonly Dictionary<string, AttemptState> attempts = new(StringComparer.Ordinal);
     private readonly HashSet<string> provisionalIdentities = new(StringComparer.Ordinal);
     private readonly Process process = Process.GetCurrentProcess();
@@ -168,6 +233,10 @@ internal sealed class SingleWriterFactAggregator : IAsyncDisposable
     private int maximumConcurrentWriterOperations;
     private long writerOperationCount;
     private long writerOperationStopwatchTicks;
+    private readonly long[] writerOperationKindCounts =
+        new long[Enum.GetValues<AggregatorWriterOperationKind>().Length];
+    private readonly long[] writerOperationKindStopwatchTicks =
+        new long[Enum.GetValues<AggregatorWriterOperationKind>().Length];
     private long drainWaitCount;
     private long drainWaitStopwatchTicks;
     private long validationCount;
@@ -219,8 +288,17 @@ internal sealed class SingleWriterFactAggregator : IAsyncDisposable
         AggregatorBatchFillSettings? batchFillSettings = null,
         Action? batchFillWaitStarted = null,
         AggregatorProducerBatchSettings? producerBatchSettings = null,
-        AggregatorStoragePolicy storagePolicy = AggregatorStoragePolicy.DurableDefault)
+        AggregatorStoragePolicy storagePolicy = AggregatorStoragePolicy.DurableDefault,
+        AggregatorConsumerCollectionPolicy consumerCollectionPolicy = AggregatorConsumerCollectionPolicy.ImmediateDrain,
+        AggregatorResultMode resultMode = AggregatorResultMode.Detailed,
+        Action<bool>? candidateValidationObserver = null
+#if RESDB_PROVIDER_VALIDATION_HARNESS
+        , Action? backpressureWaitStarted = null
+#endif
+        )
     {
+        if (!Enum.IsDefined(resultMode)) throw new ArgumentOutOfRangeException(nameof(resultMode));
+        this.resultMode = resultMode;
         this.limits = (limits ?? throw new ArgumentNullException(nameof(limits))).Validate();
         this.cancellationToken = cancellationToken;
         this.transactionBatchPolicy = (transactionBatchPolicy ??
@@ -229,6 +307,13 @@ internal sealed class SingleWriterFactAggregator : IAsyncDisposable
             AggregatorBatchFillExperiment.Current).Validate();
         this.producerBatchSettings = producerBatchSettings ??
             AggregatorProducerBatchExperiment.Current;
+        this.consumerCollectionPolicy = consumerCollectionPolicy;
+        if (!Enum.IsDefined(consumerCollectionPolicy) ||
+            consumerCollectionPolicy == AggregatorConsumerCollectionPolicy.FreshFullRebuild &&
+            (baseline != null || this.producerBatchSettings.Enabled ||
+             this.batchFillSettings.MaximumWaitMilliseconds != 0))
+            throw new AggregatorContractException("consumer_collection_policy_conflict",
+                "Fresh consumer collection requires an owned fresh candidate without producer batching or a fill timer.");
         if (this.producerBatchSettings.Enabled &&
             this.batchFillSettings.MaximumWaitMilliseconds != 0)
         {
@@ -240,10 +325,18 @@ internal sealed class SingleWriterFactAggregator : IAsyncDisposable
         this.batchMessageProcessed = batchMessageProcessed;
         this.transactionBatchCommitted = transactionBatchCommitted;
         this.batchFillWaitStarted = batchFillWaitStarted;
+        this.candidateValidationObserver = candidateValidationObserver;
         resourceBefore = ResourceSnapshot.Capture(process);
-        queue = new BoundedAggregatorQueue(this.limits.ChannelCapacity);
+        queue = new BoundedAggregatorQueue(this.limits.ChannelCapacity
+#if RESDB_PROVIDER_VALIDATION_HARNESS
+            , backpressureWaitStarted
+#endif
+            );
         database = new AggregatorDatabase(databasePath, baseline, coverageSchema, storagePolicy);
         identityCount = database.InitialIdentityCount;
+#if RESDB_PROVIDER_VALIDATION_HARNESS
+        CandidateWriteCostHarnessControl.AggregatorCreated.Value?.Invoke(consumerCollectionPolicy, baseline != null);
+#endif
         worker = Task.Run(RunWorkerAsync);
     }
 
@@ -251,6 +344,8 @@ internal sealed class SingleWriterFactAggregator : IAsyncDisposable
 
     internal string EffectiveJournalMode => database.EffectiveJournalMode;
     internal int EffectiveSynchronous => database.EffectiveSynchronous;
+    internal AggregatorConsumerCollectionPolicy ConsumerCollectionPolicy => consumerCollectionPolicy;
+    internal bool HasOpenWriterTransaction => database.HasOpenWriterTransaction;
 
     internal long CurrentIdentityCount => Interlocked.Read(ref identityCount);
 
@@ -279,7 +374,9 @@ internal sealed class SingleWriterFactAggregator : IAsyncDisposable
             ToMicroseconds(Interlocked.Read(ref validationStopwatchTicks)),
             CaptureBatchMetrics(),
             CaptureProducerBatchMetrics(),
-            completedResourceMeasurement);
+            completedResourceMeasurement,
+            CaptureWriterOperationBreakdown(),
+            database.ValidationBreakdown);
     }
 
     public async ValueTask PublishAsync(
@@ -431,7 +528,9 @@ internal sealed class SingleWriterFactAggregator : IAsyncDisposable
                 batch.Add(message);
                 var fillDeadline = BatchFillDeadline();
 
-                while (batch.Count < AggregatorTransactionBatchPolicy.HardMaximumOperationCount &&
+                while (!(consumerCollectionPolicy == AggregatorConsumerCollectionPolicy.FreshFullRebuild && IsProducerBarrier(message)) &&
+                       batch.Count < (consumerCollectionPolicy == AggregatorConsumerCollectionPolicy.FreshFullRebuild
+                           ? transactionBatchPolicy.MaximumOperationCount : AggregatorTransactionBatchPolicy.HardMaximumOperationCount) &&
                        operationCount < transactionBatchPolicy.MaximumOperationCount &&
                        workBytes < transactionBatchPolicy.MaximumWorkBytes)
                 {
@@ -439,7 +538,8 @@ internal sealed class SingleWriterFactAggregator : IAsyncDisposable
                     AggregatorMessage available;
                     if (!queue.TryRead(out var queuedAvailable))
                     {
-                        if (batchFillSettings.MaximumWaitMilliseconds == 0)
+                        if (consumerCollectionPolicy != AggregatorConsumerCollectionPolicy.FreshFullRebuild &&
+                            batchFillSettings.MaximumWaitMilliseconds == 0)
                         {
                             break;
                         }
@@ -449,7 +549,9 @@ internal sealed class SingleWriterFactAggregator : IAsyncDisposable
                         batchFillWaitStarted?.Invoke();
                         try
                         {
-                            var awaited = await queue.ReadUntilAsync(
+                            var awaited = consumerCollectionPolicy == AggregatorConsumerCollectionPolicy.FreshFullRebuild
+                                ? await queue.ReadAsync(cancellationToken).ConfigureAwait(false)
+                                : await queue.ReadUntilAsync(
                                     fillDeadline, cancellationToken)
                                 .ConfigureAwait(false);
                             if (awaited == null)
@@ -473,7 +575,8 @@ internal sealed class SingleWriterFactAggregator : IAsyncDisposable
                     var availableOperations = TransactionOperationCount(available);
                     var availableWorkBytes = TransactionWorkBytes(available);
                     RequireWithinTransactionWorkLimit(availableWorkBytes);
-                    if (checked(operationCount + availableOperations) >
+                    if (consumerCollectionPolicy == AggregatorConsumerCollectionPolicy.FreshFullRebuild && IsProducerBarrier(available) ||
+                        checked(operationCount + availableOperations) >
                             transactionBatchPolicy.MaximumOperationCount ||
                         checked(workBytes + availableWorkBytes) >
                             transactionBatchPolicy.MaximumWorkBytes)
@@ -485,7 +588,13 @@ internal sealed class SingleWriterFactAggregator : IAsyncDisposable
                     batch.Add(available);
                     operationCount += availableOperations;
                     workBytes += availableWorkBytes;
+                    inFlightHighWaterCount = Math.Max(inFlightHighWaterCount, batch.Count);
+                    inFlightHighWaterWorkBytes = Math.Max(inFlightHighWaterWorkBytes, workBytes);
                 }
+
+                inFlightHighWaterCount = Math.Max(inFlightHighWaterCount, batch.Count + (pendingMessage == null ? 0 : 1));
+                inFlightHighWaterWorkBytes = Math.Max(inFlightHighWaterWorkBytes,
+                    workBytes + (pendingMessage == null ? 0 : TransactionWorkBytes(pendingMessage)));
 
                 if (limits.ArtificialMessageDelayMilliseconds != 0)
                 {
@@ -555,12 +664,17 @@ internal sealed class SingleWriterFactAggregator : IAsyncDisposable
                     "A candidate cannot validate before its full identity/catalog view is sealed.");
             }
 
-            StagingDatabaseSnapshot snapshot;
+            CandidateInspection snapshot;
             var validationStarted = Stopwatch.GetTimestamp();
             Interlocked.Increment(ref validationCount);
             try
             {
-                snapshot = InWriterOperation(database.ValidateAndSnapshot);
+                candidateValidationObserver?.Invoke(false);
+                cancellationToken.ThrowIfCancellationRequested();
+                snapshot = InWriterOperation(
+                    AggregatorWriterOperationKind.Validation,
+                    () => database.ValidateCandidate(resultMode));
+                candidateValidationObserver?.Invoke(true);
             }
             finally
             {
@@ -613,7 +727,9 @@ internal sealed class SingleWriterFactAggregator : IAsyncDisposable
                         "Aggregator batch metrics were unavailable."),
                     runtimeMetrics.ProducerBatchMetrics ?? throw new InvalidOperationException(
                         "Aggregator producer-batch metrics were unavailable."),
-                    resources));
+                    resources,
+                    runtimeMetrics.WriterBreakdown,
+                    runtimeMetrics.ValidationBreakdown));
         }
         catch (Exception exception)
         {
@@ -808,7 +924,7 @@ internal sealed class SingleWriterFactAggregator : IAsyncDisposable
         {
             case AssetIdentityAccepted accepted:
                 RequireCandidateCatalogOpen();
-                InWriterOperation(() => database.AcceptIdentity(
+                InWriterOperation(AggregatorWriterOperationKind.Identity, () => database.AcceptIdentity(
                     accepted.Identity ?? throw new AggregatorContractException(
                         "missing_identity",
                         "AssetIdentityAccepted requires an identity.")));
@@ -825,7 +941,9 @@ internal sealed class SingleWriterFactAggregator : IAsyncDisposable
                         "duplicate_provisional_identity",
                         "A provisional Asset Identity may only be accepted once.");
                 }
-                InWriterOperation(() => database.AcceptProvisionalIdentity(pending));
+                InWriterOperation(
+                    AggregatorWriterOperationKind.Identity,
+                    () => database.AcceptProvisionalIdentity(pending));
                 provisionalIdentities.Add(pending.Guid);
                 Interlocked.Increment(ref identityCount);
                 return;
@@ -840,7 +958,9 @@ internal sealed class SingleWriterFactAggregator : IAsyncDisposable
                         "provisional_identity_missing",
                         "Only an accepted provisional Asset Identity may be finalized.");
                 }
-                InWriterOperation(() => database.FinalizeIdentity(identity));
+                InWriterOperation(
+                    AggregatorWriterOperationKind.Identity,
+                    () => database.FinalizeIdentity(identity));
                 provisionalIdentities.Remove(identity.Guid);
                 return;
             case AssetIdentityReplaced replacement:
@@ -857,7 +977,9 @@ internal sealed class SingleWriterFactAggregator : IAsyncDisposable
                 return;
             case MetaPolicyExclusionChanged exclusion:
                 RequireCandidateCatalogOpen();
-                InWriterOperation(() => database.ChangeMetaPolicyExclusion(exclusion.SourcePath, exclusion.Reason));
+                InWriterOperation(
+                    AggregatorWriterOperationKind.MetaCoverage,
+                    () => database.ChangeMetaPolicyExclusion(exclusion.SourcePath, exclusion.Reason));
                 return;
             case TargetCatalogBatchAccepted catalog:
                 AcceptTargetCatalogBatch(catalog);
@@ -908,7 +1030,9 @@ internal sealed class SingleWriterFactAggregator : IAsyncDisposable
                 "Target catalog batch sequences must be contiguous and zero-based.");
         }
 
-        InWriterOperation(() => database.AcceptTargetCatalogBatch(batch));
+        InWriterOperation(
+            AggregatorWriterOperationKind.Catalog,
+            () => database.AcceptTargetCatalogBatch(batch));
         nextTargetCatalogBatchSequence++;
         targetCatalogBatchCount++;
         targetCatalogEntryCount = checked(targetCatalogEntryCount + batch.Entries.Count);
@@ -946,7 +1070,9 @@ internal sealed class SingleWriterFactAggregator : IAsyncDisposable
 
         if (message.MetaCoverage != null)
         {
-            InWriterOperation(() => database.SetMetaCoverageEvidence(message.MetaCoverage));
+            InWriterOperation(
+                AggregatorWriterOperationKind.MetaCoverage,
+                () => database.SetMetaCoverageEvidence(message.MetaCoverage));
         }
 
         candidateCatalogCompleted = true;
@@ -984,7 +1110,9 @@ internal sealed class SingleWriterFactAggregator : IAsyncDisposable
                 "Aggregator attempt IDs must be unique within a staging run.");
         }
 
-        InWriterOperation(() => database.StartAttempt(message));
+        InWriterOperation(
+            AggregatorWriterOperationKind.AttemptStart,
+            () => database.StartAttempt(message));
         attempts.Add(message.AttemptId, new AttemptState(message));
         Interlocked.Increment(ref startedAttemptCount);
         maximumOpenAttempts = Math.Max(maximumOpenAttempts, attempts.Count);
@@ -1021,7 +1149,9 @@ internal sealed class SingleWriterFactAggregator : IAsyncDisposable
             }
         }
 
-        InWriterOperation(() => database.WriteBatch(attempt.Started, message));
+        InWriterOperation(
+            AggregatorWriterOperationKind.FactBatch,
+            () => database.WriteBatch(attempt.Started, message));
         attempt.NextBatchSequence++;
         attempt.BatchCount++;
         attempt.FactCount = checked(attempt.FactCount + batch.Facts.Count);
@@ -1040,7 +1170,9 @@ internal sealed class SingleWriterFactAggregator : IAsyncDisposable
             message.BatchCount,
             message.FactCount,
             message.SerializedFactBytes);
-        InWriterOperation(() => database.CompleteAttempt(attempt.Started, message));
+        InWriterOperation(
+            AggregatorWriterOperationKind.AttemptComplete,
+            () => database.CompleteAttempt(attempt.Started, message));
         attempts.Remove(message.AttemptId);
         completedAttemptCount++;
     }
@@ -1058,7 +1190,9 @@ internal sealed class SingleWriterFactAggregator : IAsyncDisposable
                 "FileFailed did not account for every provisional batch and fact.");
         }
 
-        InWriterOperation(() => database.FailAttempt(attempt.Started, message));
+        InWriterOperation(
+            AggregatorWriterOperationKind.AttemptFailed,
+            () => database.FailAttempt(attempt.Started, message));
         attempts.Remove(message.AttemptId);
         if (message.Cancelled)
         {
@@ -1105,16 +1239,20 @@ internal sealed class SingleWriterFactAggregator : IAsyncDisposable
         }
     }
 
-    private void InWriterOperation(Action action)
+    private void InWriterOperation(
+        AggregatorWriterOperationKind kind,
+        Action action)
     {
-        InWriterOperation(() =>
+        InWriterOperation(kind, () =>
         {
             action();
             return true;
         });
     }
 
-    private TResult InWriterOperation<TResult>(Func<TResult> action)
+    private TResult InWriterOperation<TResult>(
+        AggregatorWriterOperationKind kind,
+        Func<TResult> action)
     {
         var started = Stopwatch.GetTimestamp();
         activeWriterOperations++;
@@ -1130,17 +1268,42 @@ internal sealed class SingleWriterFactAggregator : IAsyncDisposable
         finally
         {
             activeWriterOperations--;
-            Interlocked.Add(
-                ref writerOperationStopwatchTicks,
-                Stopwatch.GetTimestamp() - started);
+            var elapsed = Stopwatch.GetTimestamp() - started;
+            Interlocked.Increment(ref writerOperationKindCounts[(int)kind]);
+            Interlocked.Add(ref writerOperationKindStopwatchTicks[(int)kind], elapsed);
+            Interlocked.Add(ref writerOperationStopwatchTicks, elapsed);
         }
+    }
+
+    private AggregatorWriterOperationBreakdown CaptureWriterOperationBreakdown()
+    {
+        return new AggregatorWriterOperationBreakdown(
+            CaptureWriterOperationCost(AggregatorWriterOperationKind.Identity),
+            CaptureWriterOperationCost(AggregatorWriterOperationKind.Catalog),
+            CaptureWriterOperationCost(AggregatorWriterOperationKind.AttemptStart),
+            CaptureWriterOperationCost(AggregatorWriterOperationKind.FactBatch),
+            CaptureWriterOperationCost(AggregatorWriterOperationKind.AttemptComplete),
+            CaptureWriterOperationCost(AggregatorWriterOperationKind.AttemptFailed),
+            CaptureWriterOperationCost(AggregatorWriterOperationKind.MetaCoverage),
+            CaptureWriterOperationCost(AggregatorWriterOperationKind.Validation));
+    }
+
+    private AggregatorWriterOperationCost CaptureWriterOperationCost(
+        AggregatorWriterOperationKind kind)
+    {
+        var index = (int)kind;
+        return new AggregatorWriterOperationCost(
+            Interlocked.Read(ref writerOperationKindCounts[index]),
+            ToMicroseconds(Interlocked.Read(ref writerOperationKindStopwatchTicks[index])));
     }
 
     private void ReplaceIdentity(AssetIdentityInput identity)
     {
         ArgumentNullException.ThrowIfNull(identity);
         RequireNoOpenAttempt(identity.SourcePath, identity.Guid);
-        var mutation = InWriterOperation(() => database.ReplaceIdentity(identity));
+        var mutation = InWriterOperation(
+            AggregatorWriterOperationKind.Identity,
+            () => database.ReplaceIdentity(identity));
         ApplyRemovedIdentities(mutation.RemovedGuids);
         Interlocked.Increment(ref identityCount);
     }
@@ -1149,7 +1312,9 @@ internal sealed class SingleWriterFactAggregator : IAsyncDisposable
     {
         ArgumentNullException.ThrowIfNull(identity);
         RequireNoOpenAttempt(identity.SourcePath, identity.Guid);
-        var mutation = InWriterOperation(() => database.ReplaceProvisionalIdentity(identity));
+        var mutation = InWriterOperation(
+            AggregatorWriterOperationKind.Identity,
+            () => database.ReplaceProvisionalIdentity(identity));
         ApplyRemovedIdentities(mutation.RemovedGuids);
         provisionalIdentities.Add(identity.Guid);
         Interlocked.Increment(ref identityCount);
@@ -1159,7 +1324,9 @@ internal sealed class SingleWriterFactAggregator : IAsyncDisposable
     {
         AggregatorValue.RequireLogicalPath(sourcePath, nameof(sourcePath));
         RequireNoOpenAttempt(sourcePath, guid: null);
-        var mutation = InWriterOperation(() => database.RemoveAssetContribution(sourcePath));
+        var mutation = InWriterOperation(
+            AggregatorWriterOperationKind.Identity,
+            () => database.RemoveAssetContribution(sourcePath));
         ApplyRemovedIdentities(mutation.RemovedGuids);
     }
 
@@ -1423,6 +1590,9 @@ internal sealed class BoundedAggregatorQueue
     private readonly Channel<AggregatorQueuedBatch> channel;
     private readonly SemaphoreSlim logicalSlots;
     private readonly CancellationTokenSource completionCancellation = new();
+#if RESDB_PROVIDER_VALIDATION_HARNESS
+    private readonly Action? backpressureWaitStarted;
+#endif
     private int occupancy;
     private int highWater;
     private long queuedWorkBytes;
@@ -1431,9 +1601,16 @@ internal sealed class BoundedAggregatorQueue
     private long backpressureWaitStopwatchTicks;
     private Exception? completionException;
 
-    public BoundedAggregatorQueue(int capacity)
+    public BoundedAggregatorQueue(int capacity
+#if RESDB_PROVIDER_VALIDATION_HARNESS
+        , Action? backpressureWaitStarted = null
+#endif
+        )
     {
         this.capacity = capacity;
+#if RESDB_PROVIDER_VALIDATION_HARNESS
+        this.backpressureWaitStarted = backpressureWaitStarted;
+#endif
         logicalSlots = new SemaphoreSlim(capacity, capacity);
         channel = Channel.CreateUnbounded<AggregatorQueuedBatch>(new UnboundedChannelOptions
         {
@@ -1482,6 +1659,9 @@ internal sealed class BoundedAggregatorQueue
         if (waited)
         {
             Interlocked.Increment(ref backpressureWaitCount);
+#if RESDB_PROVIDER_VALIDATION_HARNESS
+            backpressureWaitStarted?.Invoke();
+#endif
             waitStarted = Stopwatch.GetTimestamp();
         }
         try

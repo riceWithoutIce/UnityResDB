@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -1399,21 +1399,36 @@ internal static partial class ProductionManifestScanner
     private static SourceScanObservation ObserveSource(
         string path,
         CancellationToken cancellationToken,
-        Action<ProductionManifestReadObservation>? readObserver)
+        Action<ProductionManifestReadObservation>? readObserver,
+        StartupPrefixDiagnostics? diagnostics = null)
     {
-        var before = Fingerprint(path);
+        long fingerprintTicks = 0, prefixTicks = 0, fingerprints = 0, opens = 0, reads = 0;
+        var yaml = false; var classified = false; var captured = 0;
+        try
+        {
+#if RESDB_PROVIDER_VALIDATION_HARNESS
+        using var attribution = PreparationAttributionProfile.Start("source_prefix_classification");
+#endif
+        var clock = diagnostics == null ? 0 : Stopwatch.GetTimestamp();
+        fingerprints++;
+        ManifestFileFingerprint before;
+        try { before = Fingerprint(path); }
+        finally { if (diagnostics != null) fingerprintTicks += Stopwatch.GetTimestamp() - clock; }
         var extensionClass = StableReader.StableResourceClassPolicy.Classify(path);
+        classified = true;
         if (!string.Equals(extensionClass, "yaml_candidate", StringComparison.Ordinal))
         {
             return new SourceScanObservation(before, extensionClass);
         }
 
+        yaml = true;
         var prefixLength = checked((int)Math.Min(
             before.Length,
             StableReader.StableResourceClassPolicy.BinaryEvidencePrefixBytes));
         var prefix = prefixLength == 0 ? Array.Empty<byte>() : new byte[prefixLength];
         cancellationToken.ThrowIfCancellationRequested();
-        var captured = 0;
+        clock = diagnostics == null ? 0 : Stopwatch.GetTimestamp();
+        opens++;
         try
         {
             using (var stream = new FileStream(
@@ -1427,6 +1442,7 @@ internal static partial class ProductionManifestScanner
                 while (captured < prefix.Length)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
+                    reads++;
                     var count = stream.Read(prefix, captured, prefix.Length - captured);
                     if (count == 0)
                     {
@@ -1446,11 +1462,17 @@ internal static partial class ProductionManifestScanner
         }
         finally
         {
+            if (diagnostics != null) prefixTicks += Stopwatch.GetTimestamp() - clock;
             readObserver?.Invoke(new ProductionManifestReadObservation("source", captured));
         }
 
         cancellationToken.ThrowIfCancellationRequested();
-        if (before != Fingerprint(path))
+        clock = diagnostics == null ? 0 : Stopwatch.GetTimestamp();
+        fingerprints++;
+        ManifestFileFingerprint after;
+        try { after = Fingerprint(path); }
+        finally { if (diagnostics != null) fingerprintTicks += Stopwatch.GetTimestamp() - clock; }
+        if (before != after)
         {
             throw new ProjectServiceContractException(
                 "source_changed_during_scan",
@@ -1460,21 +1482,54 @@ internal static partial class ProductionManifestScanner
         return new SourceScanObservation(
             before,
             StableReader.StableResourceClassPolicy.Classify(path, prefix));
+        }
+        finally
+        {
+            if (diagnostics != null) diagnostics.AddPreparation(new(SourceFingerprintTicks: fingerprintTicks,
+                SourcePrefixOpenReadCloseTicks: prefixTicks, YamlPrefixEntries: yaml ? 1 : 0,
+                NonPrefixEntries: classified && !yaml ? 1 : 0, FingerprintCalls: fingerprints, PrefixOpenCalls: opens,
+                PrefixReadCalls: reads, PrefixBytes: captured));
+        }
     }
 
     private static MetaScanResult ReadMeta(
         string path,
         CancellationToken cancellationToken,
         Action<ProductionManifestReadObservation>? readObserver,
-        bool createProjection = false)
+        bool createProjection = false,
+        StartupPrefixDiagnostics? diagnostics = null)
     {
-        using var identityLease = createProjection
-            ? new StableReader.StableFileReader().OpenStrongIdentityLease(path, cancellationToken)
-            : null;
-        var before = Fingerprint(path);
+        using var acquisitionCost = diagnostics?.Measure("collection.cost.meta_acquisition", cpu: false);
+#if RESDB_PROVIDER_VALIDATION_HARNESS
+        using var acquisition = PreparationAttributionProfile.Start("meta_acquisition");
+#endif
+        var detailClock = diagnostics == null ? 0 : Stopwatch.GetTimestamp();
+        long leaseTicks=0, fingerprintTicks=0, bufferTicks=0, fingerprints=0;
+        var detailAdded=false;
+        void AddDetail()
+        {
+            if (detailAdded || diagnostics == null) return;
+            detailAdded=true;
+            diagnostics.AddPreparation(new(LeaseOpenAndInitialIdentityTicks: leaseTicks,
+                MetaFingerprintBeforeAfterTicks: fingerprintTicks, BoundedBufferReadTicks: bufferTicks,
+                FingerprintCalls: fingerprints));
+        }
+        try
+        {
+        using var identityLease = OpenLease();
+        StableReader.StrongFileIdentityLease? OpenLease()
+        {
+            try { return createProjection ? new StableReader.StableFileReader().OpenStrongIdentityLease(path, cancellationToken) : null; }
+            finally { if (diagnostics != null) leaseTicks = Stopwatch.GetTimestamp() - detailClock; }
+        }
+#if RESDB_PROVIDER_VALIDATION_HARNESS
+        PreparationWriterHarnessControl.MetaAcquisition.Value?.Invoke(path, identityLease);
+#endif
+        var before = AcquisitionFingerprint();
         if (before.Length > ProductionIndexJob.MaximumMetaBytesForScanner)
         {
             readObserver?.Invoke(new ProductionManifestReadObservation("meta", 0));
+            acquisitionCost?.Complete();
             return MetaScanResult.Failed(
                 "meta_input_too_large",
                 "A .meta file exceeds the bounded scanner input limit.");
@@ -1484,23 +1539,28 @@ internal static partial class ProductionManifestScanner
         byte[]? content = null;
         long bytesRead = 0;
         cancellationToken.ThrowIfCancellationRequested();
+        detailClock = diagnostics == null ? 0 : Stopwatch.GetTimestamp();
         try
         {
-            using (var stream = new FileStream(
+            using (var stream = identityLease == null ? new FileStream(
                 path,
                 FileMode.Open,
                 FileAccess.Read,
                 FileShare.ReadWrite | FileShare.Delete,
                 64 * 1024,
-                FileOptions.SequentialScan))
+                FileOptions.SequentialScan) : null)
             {
+                var contentStream = identityLease?.ContentStream ?? stream!;
+#if RESDB_PROVIDER_VALIDATION_HARNESS
+                PreparationWriterHarnessControl.MetaContentStreamAcquired.Value?.Invoke(path, contentStream, identityLease != null);
+#endif
                 content = new byte[checked((int)before.Length)];
                 try
                 {
                     while (bytesRead < content.Length)
                     {
                         cancellationToken.ThrowIfCancellationRequested();
-                        var read = stream.Read(content, checked((int)bytesRead),
+                        var read = contentStream.Read(content, checked((int)bytesRead),
                             content.Length - checked((int)bytesRead));
                         if (read == 0)
                         {
@@ -1511,7 +1571,7 @@ internal static partial class ProductionManifestScanner
                 }
                 finally
                 {
-                    bytesRead = stream.Position;
+                    bytesRead = contentStream.Position;
                 }
 
                 if (bytesRead != before.Length)
@@ -1524,10 +1584,11 @@ internal static partial class ProductionManifestScanner
         }
         finally
         {
+            if (diagnostics != null) bufferTicks = Stopwatch.GetTimestamp() - detailClock;
             readObserver?.Invoke(new ProductionManifestReadObservation("meta", bytesRead));
         }
 
-        if (before != Fingerprint(path))
+        if (before != AcquisitionFingerprint())
         {
             throw new ProjectServiceContractException(
                 "meta_changed_during_scan",
@@ -1536,8 +1597,24 @@ internal static partial class ProductionManifestScanner
 
         var captured = content ?? throw new InvalidOperationException(
             "The .meta scanner returned no bounded content.");
+        AddDetail();
+        acquisitionCost?.Complete();
+        acquisitionCost?.Dispose();
+#if RESDB_PROVIDER_VALIDATION_HARNESS
+        acquisition?.Dispose();
+        using var decodeProjection = PreparationAttributionProfile.Start("meta_decode_parse_projection");
+#endif
+        ManifestFileFingerprint AcquisitionFingerprint()
+        {
+            var clock = diagnostics == null ? 0 : Stopwatch.GetTimestamp();
+            if (diagnostics != null) fingerprints++;
+            try { return Fingerprint(path); }
+            finally { if (diagnostics != null) fingerprintTicks += Stopwatch.GetTimestamp() - clock; }
+        }
+        using var parseCost = diagnostics?.Measure("collection.cost.meta_decode_parse", cpu: false);
         if (IsRecognizedMetaConflict(captured))
         {
+            parseCost?.Complete();
             return new MetaScanResult(
                 Identity: null,
                 FailureCode: SourceEpochWorkerFastHandoff.ConflictedMetaReason,
@@ -1550,6 +1627,8 @@ internal static partial class ProductionManifestScanner
         }
         var parsedResult = parsed ?? throw new InvalidOperationException(
             "The .meta parser returned no result.");
+        parseCost?.Complete();
+        parseCost?.Dispose();
         if (!parsedResult.Success || parsedResult.Identity == null)
         {
             return MetaScanResult.Failed(
@@ -1558,7 +1637,11 @@ internal static partial class ProductionManifestScanner
         }
 
         if (!createProjection) return MetaScanResult.Passed(parsedResult.Identity, null);
+        using var identityCost = diagnostics?.Measure("collection.cost.meta_final_identity", cpu: false);
         var capturedIdentity = identityLease!.Validate(cancellationToken);
+        identityCost?.Complete();
+        identityCost?.Dispose();
+        using var projectionCost = diagnostics?.Measure("collection.cost.meta_projection_hash", cpu: false);
         ManifestMetaProjection projection;
         try
         {
@@ -1581,18 +1664,29 @@ internal static partial class ProductionManifestScanner
         catch (ProjectServiceContractException exception) when (
             string.Equals(exception.Code, "meta_projection_overflow", StringComparison.Ordinal))
         {
+            projectionCost?.Complete();
             return MetaScanResult.ProjectionOverflowResult(exception.Message);
         }
 
+        projectionCost?.Complete();
         return parsedResult.Success && parsedResult.Identity != null
             ? MetaScanResult.Passed(parsedResult.Identity, projection)
             : MetaScanResult.Failed(
                 parsedResult.Outcome,
                 parsedResult.Message ?? "A .meta file failed structured parsing.");
+        }
+        finally { AddDetail(); }
     }
 
     private static bool IsRecognizedMetaConflict(byte[] content)
     {
+        // A recognized sequence necessarily contains this ASCII marker. Avoid
+        // an extra full UTF-8 decode/normalization/line array on ordinary input.
+        // Strict decoding and structured validation still belong to MetaYamlAdapter.
+        if (content.AsSpan().IndexOf("<<<<<<< "u8) < 0) return false;
+#if RESDB_PROVIDER_VALIDATION_HARNESS
+        PreparationWriterHarnessControl.ConflictTextMaterialized.Value?.Invoke();
+#endif
         string text;
         try
         {

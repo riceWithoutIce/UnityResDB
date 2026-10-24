@@ -6,6 +6,8 @@ namespace Rice.UnityResDB.FactAggregator;
 // Comparison control is entirely absent from the Production assembly.
 internal static class CandidateWriteCostHarnessControl
 {
+    public static readonly AsyncLocal<Action?> BeforeWriterBatchCommit = new();
+    public static readonly AsyncLocal<Action<AggregatorConsumerCollectionPolicy, bool>?> AggregatorCreated = new();
     public static readonly AsyncLocal<AggregatorStoragePolicy?> StorageOverride = new();
     public static readonly AsyncLocal<Action<string, int>?> SettingsObserved = new();
     public static readonly AsyncLocal<Action<SqliteConnection, SqliteTransaction,

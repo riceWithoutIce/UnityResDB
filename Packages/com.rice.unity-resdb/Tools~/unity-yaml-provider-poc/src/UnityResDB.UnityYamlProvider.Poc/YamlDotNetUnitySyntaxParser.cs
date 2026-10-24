@@ -2,12 +2,29 @@ using System.Buffers;
 using System.Security.Cryptography;
 using System.Text;
 using YamlDotNet.Core;
-using YamlDotNet.Core.Events;
 
 namespace Rice.UnityResDB.UnityYamlProvider;
 
 internal sealed class YamlDotNetUnitySyntaxParser
 {
+#if RESDB_PROVIDER_VALIDATION_HARNESS
+    internal static readonly AsyncLocal<Action?> DiagnosticEventObserver = new();
+    internal static readonly AsyncLocal<Action<UnityYamlValidationObservation>?> ValidationObserver = new();
+    internal static readonly AsyncLocal<Action?> ReferenceNormalizationObserver = new();
+    // Harness-only opt-in: one actual Provider pass can retain the complete
+    // streaming event fingerprint without a second parse or event collection.
+    internal static readonly AsyncLocal<bool> FullDiagnosticFingerprint = new();
+    internal static readonly AsyncLocal<Action<UnityYamlInputObservation>?> RawInputObserver = new();
+    internal static readonly AsyncLocal<Action<UnityYamlSyntaxEvent>?> SyntaxEventObserver = new();
+    internal static readonly AsyncLocal<Action<UnityYamlReferenceEvent>?> ReferenceEventObserver = new();
+#endif
+    private readonly ArrayPool<char>? envelopeBufferPool;
+
+    public YamlDotNetUnitySyntaxParser(ArrayPool<char>? envelopeBufferPool = null)
+    {
+        this.envelopeBufferPool = envelopeBufferPool;
+    }
+
     public static string CandidateVersion
     {
         get
@@ -24,308 +41,115 @@ internal sealed class YamlDotNetUnitySyntaxParser
     }
 
     public UnityYamlParseOutcome Parse(
-        TextReader source,
-        Action<UnityYamlSyntaxEvent>? eventSink,
-        CancellationToken cancellationToken,
-        bool captureDiagnosticFingerprint = true,
-        bool retainDocumentSummaries = true)
+        TextReader source, Action<UnityYamlSyntaxEvent>? eventSink,
+        CancellationToken cancellationToken, bool captureDiagnosticFingerprint = true,
+        bool retainDocumentSummaries = true, bool captureDiagnosticSummary = true) =>
+        Parse(source, UnityYamlParsePurpose.StructureValidation,
+            new(captureDiagnosticSummary, captureDiagnosticFingerprint, retainDocumentSummaries),
+            null, eventSink, cancellationToken);
+
+    public UnityYamlParseOutcome ParseReferences(
+        TextReader source, Action<UnityYamlReferenceEvent> eventSink,
+        CancellationToken cancellationToken, bool retainDocumentSummaries = false,
+        UnityYamlProviderDiagnostics? providerDiagnostics = null,
+        UnityYamlResourceProfile resourceProfile = UnityYamlResourceProfile.Default) =>
+        Parse(source, UnityYamlParsePurpose.ReferenceExtraction,
+            new(retainDocumentSummaries, false, retainDocumentSummaries),
+            eventSink, null, cancellationToken, providerDiagnostics, resourceProfile);
+
+    public UnityYamlParseOutcome Parse(
+        TextReader source, UnityYamlParsePurpose purpose, UnityYamlDiagnosticOptions diagnostics,
+        Action<UnityYamlReferenceEvent>? referenceSink,
+        Action<UnityYamlSyntaxEvent>? diagnosticSink, CancellationToken cancellationToken,
+        UnityYamlProviderDiagnostics? providerDiagnostics = null,
+        UnityYamlResourceProfile resourceProfile = UnityYamlResourceProfile.Default)
     {
         ArgumentNullException.ThrowIfNull(source);
-        using var summary = new UnityYamlParseSummaryBuilder(
-            captureDiagnosticFingerprint,
-            retainDocumentSummaries);
+        ArgumentNullException.ThrowIfNull(diagnostics);
+#if RESDB_PROVIDER_VALIDATION_HARNESS
+        if (FullDiagnosticFingerprint.Value) diagnostics = new(true, true, true);
+#endif
+        if (!Enum.IsDefined(purpose)) throw new ArgumentOutOfRangeException(nameof(purpose));
+        if (!Enum.IsDefined(resourceProfile)) throw new ArgumentOutOfRangeException(nameof(resourceProfile));
+        if (purpose == UnityYamlParsePurpose.ReferenceExtraction)
+            ArgumentNullException.ThrowIfNull(referenceSink);
+        using var summary = diagnostics.CaptureSummary ? new UnityYamlParseSummaryBuilder(
+            diagnostics.CaptureFingerprint, diagnostics.RetainDocumentSummaries) : null;
         try
         {
-            using var envelopeReader = new UnityEnvelopeTextReader(source, leaveOpen: true);
+            using var envelopeReader = new UnityEnvelopeTextReader(source, leaveOpen: true,
+                envelopeBufferPool);
             var parser = new Parser(envelopeReader);
-            var containers = new Stack<UnityYamlSyntaxEventKind>();
-            var mappings = new Stack<MappingFrame>();
-            DocumentContext? document = null;
-            var documentIndex = -1;
-
+            var validation = new UnityYamlValidationState(resourceProfile);
+            var projection = new UnityYamlReferenceProjection(purpose, resourceProfile);
+            var needsDiagnostic = summary != null || diagnosticSink != null;
             while (true)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                if (!parser.MoveNext())
-                {
-                    break;
-                }
-
+                if (!parser.MoveNext()) break;
                 cancellationToken.ThrowIfCancellationRequested();
-                var current = parser.Current ?? throw new UnityYamlParseException(
-                    "missing_parser_event",
-                    "YamlDotNet returned a null parser event.");
-                UnityYamlSyntaxEvent normalized;
-                switch (current)
+                var current = YamlDotNetSyntaxInputAdapter.Adapt(parser.Current ?? throw new UnityYamlParseException(
+                    "missing_parser_event", "YamlDotNet returned a null parser event."));
+#if RESDB_PROVIDER_VALIDATION_HARNESS
+                if (RawInputObserver.Value is { } observeInput)
                 {
-                    case StreamStart value:
-                        normalized = CreateSimple(
-                            UnityYamlSyntaxEventKind.StreamStart,
-                            value,
-                            documentIndex,
-                            containers.Count);
-                        break;
-                    case StreamEnd value:
-                        if (document != null || containers.Count != 0 || mappings.Count != 0)
-                        {
-                            throw new UnityYamlParseException(
-                                "unbalanced_stream",
-                                "YAML stream ended with an open Unity document or container.");
-                        }
-
-                        if (documentIndex < 0)
-                        {
-                            throw new UnityYamlParseException(
-                                "unity_document_required",
-                                "Unity YAML Provider input contains no document.");
-                        }
-
-                        if (envelopeReader.PendingEnvelopeCount != 0)
-                        {
-                            throw new UnityYamlParseException(
-                                "unmatched_unity_envelope",
-                                "A Unity document envelope was not matched to a YAML document.");
-                        }
-
-                        normalized = CreateSimple(
-                            UnityYamlSyntaxEventKind.StreamEnd,
-                            value,
-                            documentIndex,
-                            containers.Count);
-                        break;
-                    case DocumentStart value:
-                        if (document != null || containers.Count != 0 || mappings.Count != 0)
-                        {
-                            throw new UnityYamlParseException(
-                                "unbalanced_document_start",
-                                "A Unity document started before the previous document closed.");
-                        }
-
-                        if (!envelopeReader.TryDequeueEnvelope(out var envelope) || envelope == null)
-                        {
-                            throw new UnityYamlParseException(
-                                "unity_document_envelope_required",
-                                "Every Unity YAML document requires a !u! class and anchor envelope.");
-                        }
-
-                        documentIndex++;
-                        document = new DocumentContext(documentIndex, envelope);
-                        normalized = CreateSimple(
-                            UnityYamlSyntaxEventKind.DocumentStart,
-                            value,
-                            documentIndex,
-                            containers.Count,
-                            envelope);
-                        break;
-                    case DocumentEnd value:
-                        if (document == null)
-                        {
-                            throw new UnityYamlParseException(
-                                "document_end_without_start",
-                                "Unity YAML document ended without a matching start.");
-                        }
-
-                        if (containers.Count != 0 || mappings.Count != 0)
-                        {
-                            throw new UnityYamlParseException(
-                                "unbalanced_document",
-                                $"Document {documentIndex} ended with open containers.");
-                        }
-
-                        if (!document.RootMappingSeen ||
-                            document.RootKeyCount != 1 ||
-                            string.IsNullOrWhiteSpace(document.RootType))
-                        {
-                            throw new UnityYamlParseException(
-                                "invalid_unity_document_root",
-                                $"Unity document {documentIndex} must contain one root mapping key.");
-                        }
-
-                        normalized = CreateSimple(
-                            UnityYamlSyntaxEventKind.DocumentEnd,
-                            value,
-                            documentIndex,
-                            containers.Count);
-                        summary.CompleteDocument(
-                            documentIndex,
-                            document.Envelope.ClassId,
-                            document.Envelope.Anchor,
-                            document.Envelope.Stripped,
-                            document.Envelope.SourceLine,
-                            document.RootType);
-                        document = null;
-                        break;
-                    case MappingStart value:
-                        {
-                            var currentDocument = RequireDocument(document);
-                            var isRoot = BeginContainerNode(mappings, containers, currentDocument);
-                            ValidateNodeMetadata(value, currentDocument.Envelope, isRoot, documentIndex);
-                            if (isRoot)
-                            {
-                                currentDocument.RootMappingSeen = true;
-                            }
-
-                            normalized = CreateNode(
-                                UnityYamlSyntaxEventKind.MappingStart,
-                                value,
-                                documentIndex,
-                                containers.Count,
-                                value.Style.ToString());
-                            containers.Push(UnityYamlSyntaxEventKind.MappingStart);
-                            mappings.Push(new MappingFrame(containers.Count, isRoot));
-                            break;
-                        }
-                    case MappingEnd value:
-                        {
-                            if (containers.Count == 0 ||
-                                containers.Peek() != UnityYamlSyntaxEventKind.MappingStart ||
-                                mappings.Count == 0)
-                            {
-                                throw new UnityYamlParseException(
-                                    "unbalanced_mapping",
-                                    $"Unexpected mapping end in document {documentIndex}.");
-                            }
-
-                            var mapping = mappings.Pop();
-                            if (!mapping.ExpectingKey)
-                            {
-                                throw new UnityYamlParseException(
-                                    "mapping_value_missing",
-                                    $"Mapping in document {documentIndex} ended without a value.");
-                            }
-
-                            containers.Pop();
-                            normalized = CreateSimple(
-                                UnityYamlSyntaxEventKind.MappingEnd,
-                                value,
-                                documentIndex,
-                                containers.Count);
-                            break;
-                        }
-                    case SequenceStart value:
-                        {
-                            var currentDocument = RequireDocument(document);
-                            var isRoot = BeginContainerNode(mappings, containers, currentDocument);
-                            if (isRoot)
-                            {
-                                throw new UnityYamlParseException(
-                                    "unity_root_mapping_required",
-                                    $"Unity document {documentIndex} root cannot be a sequence.");
-                            }
-
-                            ValidateNodeMetadata(value, currentDocument.Envelope, false, documentIndex);
-                            normalized = CreateNode(
-                                UnityYamlSyntaxEventKind.SequenceStart,
-                                value,
-                                documentIndex,
-                                containers.Count,
-                                value.Style.ToString());
-                            containers.Push(UnityYamlSyntaxEventKind.SequenceStart);
-                            break;
-                        }
-                    case SequenceEnd value:
-                        if (containers.Count == 0 ||
-                            containers.Peek() != UnityYamlSyntaxEventKind.SequenceStart)
-                        {
-                            throw new UnityYamlParseException(
-                                "unbalanced_sequence",
-                                $"Unexpected sequence end in document {documentIndex}.");
-                        }
-
-                        containers.Pop();
-                        normalized = CreateSimple(
-                            UnityYamlSyntaxEventKind.SequenceEnd,
-                            value,
-                            documentIndex,
-                            containers.Count);
-                        break;
-                    case AnchorAlias:
-                        throw new UnityYamlParseException(
-                            "alias_not_supported",
-                            $"Aliases are not supported in document {documentIndex}.");
-                    case Scalar value:
-                        {
-                            var currentDocument = RequireDocument(document);
-                            var isRoot = containers.Count == 0 && !currentDocument.RootNodeSeen;
-                            if (isRoot)
-                            {
-                                throw new UnityYamlParseException(
-                                    "unity_root_mapping_required",
-                                    $"Unity document {documentIndex} root cannot be a scalar.");
-                            }
-
-                            ValidateNodeMetadata(value, currentDocument.Envelope, false, documentIndex);
-                            var isKey = false;
-                            if (mappings.Count > 0 && mappings.Peek().Depth == containers.Count)
-                            {
-                                var mapping = mappings.Peek();
-                                isKey = mapping.ExpectingKey;
-                                if (isKey)
-                                {
-                                    if (string.Equals(value.Value, "<<", StringComparison.Ordinal))
-                                    {
-                                        throw new UnityYamlParseException(
-                                            "merge_key_not_supported",
-                                            $"Merge keys are not supported in document {documentIndex}.");
-                                    }
-
-                                    if (!mapping.Keys.Add(value.Value))
-                                    {
-                                        throw new UnityYamlParseException(
-                                            "duplicate_key",
-                                            $"Duplicate mapping key '{Bounded(value.Value)}' in document {documentIndex}.");
-                                    }
-
-                                    if (mapping.IsDocumentRoot)
-                                    {
-                                        currentDocument.RootKeyCount++;
-                                        currentDocument.RootType ??= value.Value;
-                                    }
-
-                                    mapping.ExpectingKey = false;
-                                }
-                                else
-                                {
-                                    mapping.ExpectingKey = true;
-                                }
-                            }
-
-                            normalized = new UnityYamlSyntaxEvent(
-                                UnityYamlSyntaxEventKind.Scalar,
-                                documentIndex,
-                                containers.Count,
-                                value.Style.ToString(),
-                                Normalize(value.Tag.ToString()),
-                                Normalize(value.Anchor.ToString()),
-                                isKey,
-                                value.Value,
-                                value.Value.Length,
-                                captureDiagnosticFingerprint ? HashScalar(value.Value) : null,
-                                value.Start.Line,
-                                value.Start.Column,
-                                value.End.Line,
-                                value.End.Column,
-                                null);
-                            break;
-                        }
-                    default:
-                        throw new UnityYamlParseException(
-                            "unsupported_parser_event",
-                            $"Unsupported YamlDotNet event: {current.GetType().FullName}");
+                    observeInput(new(current.Kind.ToString(),
+                        current.Start.Index, current.Start.Line, current.Start.Column,
+                        current.End.Index, current.End.Line, current.End.Column,
+                        current.HasNodeMetadata, current.Tag, current.Anchor,
+                        current.ScalarValue, current.StyleText));
                 }
-
-                summary.Accept(normalized);
-                eventSink?.Invoke(normalized);
+#endif
+                providerDiagnostics?.RecordParserEvent(current.Kind == UnityYamlRawEventKind.Scalar);
+                var validated = validation.Accept(current, envelopeReader);
+                if (providerDiagnostics != null && validated.Kind == UnityYamlSyntaxEventKind.DocumentStart &&
+                    validated.Envelope is { } diagnosticEnvelope)
+                    providerDiagnostics.RecordDocument(diagnosticEnvelope.ClassId);
+#if RESDB_PROVIDER_VALIDATION_HARNESS
+                ValidationObserver.Value?.Invoke(new(validated.Kind, validated.Depth,
+                    validated.Processing, current.ScalarValue));
+#endif
+                if (validation.CompletedDocument is { } completed)
+                    summary?.CompleteDocument(completed.DocumentIndex, completed.Envelope.ClassId,
+                        completed.Envelope.Anchor, completed.Envelope.Stripped,
+                        completed.Envelope.SourceLine, completed.RootType!);
+                var deliverReference = projection.ShouldDeliver(validated);
+                // Validation has already happened. In the normal reference path,
+                // suppressed descendants require no ResDB reference normalization.
+                if (!needsDiagnostic && !deliverReference)
+                {
+                    providerDiagnostics?.RecordSuppressedEvent();
+                    continue;
+                }
+                providerDiagnostics?.RecordProjectedEvent();
+                var normalized = new UnityYamlReferenceEvent(validated.Kind,
+                    validated.DocumentIndex, validated.Depth, validated.IsKey,
+                    current.ScalarValue, current.Start.Line, current.Start.Column,
+                    validated.Envelope, validated.Processing);
+#if RESDB_PROVIDER_VALIDATION_HARNESS
+                ReferenceNormalizationObserver.Value?.Invoke();
+#endif
+                if (needsDiagnostic)
+                {
+                    var diagnostic = CreateDiagnostic(normalized, current,
+                        diagnostics.CaptureSummary && diagnostics.CaptureFingerprint);
+                    summary?.Accept(diagnostic);
+                    diagnosticSink?.Invoke(diagnostic);
+#if RESDB_PROVIDER_VALIDATION_HARNESS
+                    SyntaxEventObserver.Value?.Invoke(diagnostic);
+#endif
+                }
+                if (deliverReference)
+                {
+#if RESDB_PROVIDER_VALIDATION_HARNESS
+                    ReferenceEventObserver.Value?.Invoke(normalized);
+#endif
+                    referenceSink!(normalized);
+                }
             }
-
-            if (document != null || containers.Count != 0 || mappings.Count != 0)
-            {
-                throw new UnityYamlParseException(
-                    "unbalanced_stream",
-                    "YAML parser stopped with an open Unity document or container.");
-            }
-
-            return UnityYamlParseOutcome.Passed(summary.Complete());
+            validation.Complete();
+            projection.Complete();
+            return UnityYamlParseOutcome.Passed(summary?.Complete());
         }
         catch (UnityYamlParseException exception)
         {
@@ -349,130 +173,19 @@ internal sealed class YamlDotNetUnitySyntaxParser
         }
     }
 
-    private static DocumentContext RequireDocument(DocumentContext? document)
+    private static UnityYamlSyntaxEvent CreateDiagnostic(
+        UnityYamlReferenceEvent value, UnityYamlSyntaxInput parserEvent, bool fingerprint)
     {
-        return document ?? throw new UnityYamlParseException(
-            "unity_document_envelope_required",
-            "YAML content appeared outside a Unity document envelope.");
-    }
-
-    private static bool BeginContainerNode(
-        Stack<MappingFrame> mappings,
-        Stack<UnityYamlSyntaxEventKind> containers,
-        DocumentContext document)
-    {
-        var isRoot = containers.Count == 0 && !document.RootNodeSeen;
-        document.RootNodeSeen = true;
-        if (mappings.Count > 0 && mappings.Peek().Depth == containers.Count)
-        {
-            var parent = mappings.Peek();
-            if (parent.ExpectingKey)
-            {
-                throw new UnityYamlParseException(
-                    "complex_mapping_key_not_supported",
-                    "Complex mapping keys are not supported by Parser v1.");
-            }
-
-            parent.ExpectingKey = true;
-        }
-
-        return isRoot;
-    }
-
-    private static void ValidateNodeMetadata(
-        NodeEvent value,
-        UnityDocumentEnvelope envelope,
-        bool isDocumentRoot,
-        int documentIndex)
-    {
-        var anchor = Normalize(value.Anchor.ToString());
-        if (!isDocumentRoot && anchor != null)
-        {
-            throw new UnityYamlParseException(
-                "data_anchor_not_supported",
-                $"Data anchors are not supported in document {documentIndex}.");
-        }
-
-        if (!isDocumentRoot)
-        {
-            return;
-        }
-
-        if (!string.Equals(
-                anchor,
-                envelope.Anchor.ToString(System.Globalization.CultureInfo.InvariantCulture),
-                StringComparison.Ordinal))
-        {
-            throw new UnityYamlParseException(
-                "unity_anchor_mismatch",
-                $"Unity document {documentIndex} anchor does not match its envelope.");
-        }
-
-        var tag = Normalize(value.Tag.ToString());
-        var classId = envelope.ClassId.ToString(System.Globalization.CultureInfo.InvariantCulture);
-        if (tag == null ||
-            !(tag.EndsWith(':' + classId, StringComparison.Ordinal) ||
-              tag.EndsWith('!' + classId, StringComparison.Ordinal)))
-        {
-            throw new UnityYamlParseException(
-                "unity_class_tag_mismatch",
-                $"Unity document {documentIndex} tag does not match class ID {classId}.");
-        }
-    }
-
-    private static UnityYamlSyntaxEvent CreateSimple(
-        UnityYamlSyntaxEventKind kind,
-        ParsingEvent value,
-        int documentIndex,
-        int depth,
-        UnityDocumentEnvelope? envelope = null)
-    {
-        return new UnityYamlSyntaxEvent(
-            kind,
-            documentIndex,
-            depth,
-            string.Empty,
-            null,
-            null,
-            false,
-            null,
-            0,
-            null,
-            value.Start.Line,
-            value.Start.Column,
-            value.End.Line,
-            value.End.Column,
-            envelope);
-    }
-
-    private static UnityYamlSyntaxEvent CreateNode(
-        UnityYamlSyntaxEventKind kind,
-        NodeEvent value,
-        int documentIndex,
-        int depth,
-        string style)
-    {
-        return new UnityYamlSyntaxEvent(
-            kind,
-            documentIndex,
-            depth,
-            style,
-            Normalize(value.Tag.ToString()),
-            Normalize(value.Anchor.ToString()),
-            false,
-            null,
-            0,
-            null,
-            value.Start.Line,
-            value.Start.Column,
-            value.End.Line,
-            value.End.Column,
-            null);
-    }
-
-    private static string? Normalize(string value)
-    {
-        return string.IsNullOrEmpty(value) || value == "[empty]" ? null : value;
+#if RESDB_PROVIDER_VALIDATION_HARNESS
+        DiagnosticEventObserver.Value?.Invoke();
+#endif
+        return new UnityYamlSyntaxEvent(value.Kind, value.DocumentIndex, value.Depth, parserEvent.StyleText,
+            parserEvent.HasNodeMetadata ? parserEvent.Tag : null,
+            parserEvent.HasNodeMetadata ? parserEvent.Anchor : null,
+            value.IsKey, value.ScalarValue, value.ScalarValue?.Length ?? 0,
+            fingerprint && value.ScalarValue != null ? HashScalar(value.ScalarValue) : null,
+            value.StartLine, value.StartColumn, parserEvent.End.Line, parserEvent.End.Column,
+            value.Envelope);
     }
 
     private static string HashScalar(string value)
@@ -513,49 +226,11 @@ internal sealed class YamlDotNetUnitySyntaxParser
         }
     }
 
-    private static string Bounded(string value)
-    {
-        const int maximumDiagnosticCharacters = 256;
-        return value.Length <= maximumDiagnosticCharacters
-            ? value
-            : value[..maximumDiagnosticCharacters];
-    }
-
-    private sealed class MappingFrame
-    {
-        public MappingFrame(int depth, bool isDocumentRoot)
-        {
-            Depth = depth;
-            IsDocumentRoot = isDocumentRoot;
-        }
-
-        public int Depth { get; }
-
-        public bool IsDocumentRoot { get; }
-
-        public bool ExpectingKey { get; set; } = true;
-
-        public HashSet<string> Keys { get; } = new(StringComparer.Ordinal);
-    }
-
-    private sealed class DocumentContext
-    {
-        public DocumentContext(int documentIndex, UnityDocumentEnvelope envelope)
-        {
-            DocumentIndex = documentIndex;
-            Envelope = envelope;
-        }
-
-        public int DocumentIndex { get; }
-
-        public UnityDocumentEnvelope Envelope { get; }
-
-        public bool RootNodeSeen { get; set; }
-
-        public bool RootMappingSeen { get; set; }
-
-        public int RootKeyCount { get; set; }
-
-        public string? RootType { get; set; }
-    }
 }
+
+#if RESDB_PROVIDER_VALIDATION_HARNESS
+// Generated compatibility evidence only; never part of the production event path.
+internal sealed record UnityYamlInputObservation(string Kind,
+    long StartIndex, long StartLine, long StartColumn, long EndIndex, long EndLine, long EndColumn,
+    bool HasNodeMetadata, string? Tag, string? Anchor, string? ScalarValue, string Style);
+#endif

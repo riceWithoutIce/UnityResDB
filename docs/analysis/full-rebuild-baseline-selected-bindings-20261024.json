@@ -1,0 +1,62 @@
+{
+  "schema": "resdb-design-baseline-selected-bindings-v1",
+  "captured_utc": "2026-10-24T12:34:56.5213129Z",
+  "scope": "Selected source and evidence identities only; not a complete build snapshot, delivery receipt or clean Git baseline",
+  "entries": [
+    {
+      "path": ".codex-artifacts/fullbuild-cost-reassessment-20261024/read-only-assessment.md",
+      "bytes": 7538,
+      "sha256": "f7cb6800fa445aca0899ee1e3bb638f7842993fb03dbb7c7cd37a8358c3878f1"
+    },
+    {
+      "path": ".codex-artifacts/task153-animation-sample-diagnostic/task150-startup-prefix-diagnostics.json",
+      "bytes": 48194,
+      "sha256": "fb7c245a95ffc12284558fa7f5393d10ffd0c947809b5868832d79cfbaaa04e1"
+    },
+    {
+      "path": ".codex-artifacts/task154-yaml-parser-cost/repair-01/report.md",
+      "bytes": 4866,
+      "sha256": "c91bab7eb1d4f50d68ece7453aa69f2520853505280ec7d30c64c9f083b22b1a"
+    },
+    {
+      "path": ".codex-artifacts/task155-trace-method-identity/report.md",
+      "bytes": 9792,
+      "sha256": "6534e7d1ddb33745a6c018e753d751e91e78051791535104d17dee0eb36238c8"
+    },
+    {
+      "path": ".codex-artifacts/task160-yaml-g0-repair/research-assessment.md",
+      "bytes": 2436,
+      "sha256": "f1354eb113d975c3d0122c5e7525c7adbaf3b3101fcb580aea8766c710bc4c6a"
+    },
+    {
+      "path": "Packages/com.rice.unity-resdb/Tools~/unity-yaml-provider-poc/src/UnityResDB.UnityYamlProvider.Poc/YamlDotNetUnitySyntaxParser.cs",
+      "bytes": 11633,
+      "sha256": "ff37ea1cfc7fc27f4636dadc4053d32a2f947fd18231abc3e70eeef6c775a501"
+    },
+    {
+      "path": "Packages/com.rice.unity-resdb/Tools~/unity-yaml-provider-poc/src/UnityResDB.UnityYamlProvider.Poc/UnityYamlReferenceProvider.cs",
+      "bytes": 6620,
+      "sha256": "54bef9d1439a917ffa81d08847bb811fb091d1478074cd11ad5810160527203c"
+    },
+    {
+      "path": "Packages/com.rice.unity-resdb/Tools~/unity-yaml-provider-poc/src/UnityResDB.UnityYamlProvider.Poc/UnityYamlValidationState.cs",
+      "bytes": 20059,
+      "sha256": "c99321648c58ea64f1321225df3d752b10e47038c96ac434e8ce4d1684253baf"
+    },
+    {
+      "path": "Packages/com.rice.unity-resdb/Tools~/unity-yaml-provider-poc/src/UnityResDB.UnityYamlProvider.Poc/UnityYamlParseModes.cs",
+      "bytes": 2715,
+      "sha256": "5205b59c36ed9d6502e651d3cfd0cd771a6a7fc1d09ff48cd9e630641fc19ba9"
+    },
+    {
+      "path": "Packages/com.rice.unity-resdb/Tools~/project-service-poc/src/UnityResDB.ProjectService.Poc/IndexWorkerRuntime.cs",
+      "bytes": 139395,
+      "sha256": "1919a7e502c37a04f91846dc0fbc604137a8192ccdfc3dc826fdd918420c0eb6"
+    },
+    {
+      "path": "Packages/com.rice.unity-resdb/Tools~/fact-aggregator-poc/src/UnityResDB.FactAggregator.Poc/ProviderAttemptAggregatorBridge.cs",
+      "bytes": 11149,
+      "sha256": "198a4374a28f44f526ccbfc6f8ba13d5c532f288b1068e2b748cc6f6b6b87ed1"
+    }
+  ]
+}

@@ -14,6 +14,18 @@ namespace Rice.UnityResDB.ProjectService;
 
 internal static class FullRebuildMetaCoverageContractTests
 {
+#if RESDB_PROVIDER_VALIDATION_HARNESS
+    internal static IReadOnlyList<ContractFixtureResult> RunOrdinaryConcurrencyFocused(ProjectServicePaths paths)
+    {
+        PrepareV2Configuration(paths);
+        return new[]
+        {
+            RunOne("v2_unproven_meta_failure_preserves_active_generation", () => UnprovenMetaFailurePreservesActiveGeneration(paths)),
+            RunOne("v2_production_incremental_replaces_affected_contributions", () => ProductionIncrementalTransitionsConverge(paths)),
+            RunOne("v2_incremental_cancellation_cleanup_and_publication_are_atomic", () => IncrementalFailureBoundaries(paths))
+        };
+    }
+#endif
     public static IReadOnlyList<ContractFixtureResult> RunFocused(ProjectServicePaths paths)
     {
         var results = new List<ContractFixtureResult>();
@@ -65,6 +77,27 @@ internal static class FullRebuildMetaCoverageContractTests
 #endif
         return results;
     }
+
+#if RESDB_PROVIDER_VALIDATION_HARNESS
+    internal static void VerifyPreparationWriterIncrementalPolicy(ProjectServicePaths paths)
+    {
+        var baselineCalls = 0;
+        Aggregator.CandidateWriteCostHarnessControl.AggregatorCreated.Value = (policy, baseline) =>
+        {
+            if (!baseline) return;
+            Require(policy == Aggregator.AggregatorConsumerCollectionPolicy.ImmediateDrain,
+                "Actual production incremental caller selected fresh consumer collection.");
+            Interlocked.Increment(ref baselineCalls);
+        };
+        try
+        {
+            DelayedDeletionCompletes(paths, deleteFolder: false);
+            Require(baselineCalls > 0, "Actual incremental caller was not exercised.");
+            PreparationWriterContractTests.Observe("incremental_policy", new { baselineCalls, policy = "immediate_drain" });
+        }
+        finally { Aggregator.CandidateWriteCostHarnessControl.AggregatorCreated.Value = null; }
+    }
+#endif
 
     internal static void PrepareV2Configuration(ProjectServicePaths paths)
     {

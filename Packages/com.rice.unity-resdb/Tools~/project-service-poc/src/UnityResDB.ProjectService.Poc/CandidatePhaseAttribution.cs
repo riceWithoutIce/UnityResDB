@@ -78,12 +78,14 @@ internal sealed class OrdinaryYamlPhaseMeasurement
 {
     private readonly CandidatePhaseAttributionMetrics metrics;
     private readonly Func<long>? clockForValidation;
+    private readonly StartupRouteWork? diagnosticWork;
     private long bridgeTicks;
     public OrdinaryYamlPhaseMeasurement(CandidatePhaseAttributionMetrics metrics,
-        Func<long>? clockForValidation = null)
+        Func<long>? clockForValidation = null, StartupRouteWork? diagnosticWork = null)
     {
         this.metrics = metrics;
         this.clockForValidation = clockForValidation;
+        this.diagnosticWork = diagnosticWork;
     }
     private long Timestamp() => clockForValidation?.Invoke() ?? Stopwatch.GetTimestamp();
     public Scope BeginProviderCore() => new(this, 0);
@@ -103,17 +105,24 @@ internal sealed class OrdinaryYamlPhaseMeasurement
         {
             this.owner = owner;
             this.phase = phase;
-            started = owner.metrics.Enabled ? owner.Timestamp() : 0;
+            started = owner.metrics.Enabled || owner.diagnosticWork != null ? owner.Timestamp() : 0;
             initialBridgeTicks = owner.bridgeTicks;
         }
         public void Dispose()
         {
-            if (!owner.metrics.Enabled) return;
+            if (!owner.metrics.Enabled && owner.diagnosticWork == null) return;
             var elapsed = Math.Max(0, owner.Timestamp() - started);
             if (phase == 1) owner.bridgeTicks += elapsed;
-            owner.metrics.Record(phase, phase == 0
+            var measured = phase == 0
                 ? ProviderCoreTicks(elapsed, owner.bridgeTicks - initialBridgeTicks)
-                : elapsed);
+                : elapsed;
+            owner.metrics.Record(phase, measured);
+            if (owner.diagnosticWork is { } work)
+            {
+                if (phase == 0) work.ProviderCoreTicks += measured;
+                if (phase == 1) work.BridgePublicationTicks += measured;
+                if (phase == 3) work.IdentityMetaFinalizationTicks += measured;
+            }
         }
     }
 }

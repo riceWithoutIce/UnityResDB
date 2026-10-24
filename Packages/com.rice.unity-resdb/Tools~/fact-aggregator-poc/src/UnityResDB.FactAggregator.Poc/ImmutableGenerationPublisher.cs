@@ -470,11 +470,13 @@ internal sealed class ImmutableGenerationPublisher
     private readonly string locksRoot;
     private readonly string activePointerPath;
     private readonly IPublicationFailureInjector failureInjector;
+    private readonly InspectionCostDiagnostics? costs;
 
     public ImmutableGenerationPublisher(
         string ownedRoot,
         string publicationRoot,
-        IPublicationFailureInjector? failureInjector = null)
+        IPublicationFailureInjector? failureInjector = null,
+        InspectionCostDiagnostics? costs = null)
     {
         this.ownedRoot = PublicationPath.NormalizeRoot(ownedRoot);
         this.publicationRoot = PublicationPath.RequireUnder(
@@ -498,6 +500,7 @@ internal sealed class ImmutableGenerationPublisher
             Path.Combine(this.publicationRoot, ActiveFileName),
             "active generation pointer");
         this.failureInjector = failureInjector ?? NoPublicationFailureInjector.Instance;
+        this.costs = costs;
     }
 
     public string ActivePointerPath => activePointerPath;
@@ -507,6 +510,7 @@ internal sealed class ImmutableGenerationPublisher
         string generation,
         CancellationToken cancellationToken = default)
     {
+        using var total = costs?.Start("publish", "total");
         ArgumentNullException.ThrowIfNull(candidate);
         GenerationControlDocument.RequireGeneration(generation);
         cancellationToken.ThrowIfCancellationRequested();
@@ -515,7 +519,8 @@ internal sealed class ImmutableGenerationPublisher
             candidate.DatabasePath,
             "validated Aggregator candidate");
         PublicationPath.RequireNoReparsePoints(candidatePath, ownedRoot, "Aggregator candidate");
-        var inspectedCandidate = AggregatorDatabase.Inspect(candidatePath);
+        using var acceptanceTiming = costs?.Start("publish", "candidate_acceptance");
+        var inspectedCandidate = AggregatorDatabase.Inspect(candidatePath, costs, "publish.candidate_acceptance.inspect");
         var legacyCandidate = inspectedCandidate.SchemaIdentity == AggregatorDatabase.SchemaIdentity &&
             inspectedCandidate.SchemaVersion == AggregatorDatabase.SchemaVersion &&
             inspectedCandidate.CoverageSchema == AggregatorDatabase.CoverageSchema;
@@ -529,16 +534,18 @@ internal sealed class ImmutableGenerationPublisher
             inspectedCandidate.CoverageSchema == AggregatorDatabase.MetaCoverageSchema &&
             inspectedCandidate.CandidateStatus == "valid_complete";
         if ((!legacyCandidate && !scopedCandidate && !metaCoverageCandidate) ||
-            inspectedCandidate.LogicalContentSha256 != candidate.Database.LogicalContentSha256 ||
-            inspectedCandidate.CandidateStatus != candidate.Database.CandidateStatus ||
-            inspectedCandidate.CoverageSchema != candidate.Database.CoverageSchema)
+            inspectedCandidate.LogicalContentSha256 != candidate.Summary.LogicalContentSha256 ||
+            inspectedCandidate.CandidateStatus != candidate.Summary.CandidateStatus ||
+            inspectedCandidate.CoverageSchema != candidate.Summary.CoverageSchema)
         {
             throw new PublicationContractException(
                 "publication_candidate_changed",
                 "Aggregator candidate changed after its validated run result was produced.");
         }
 
-        var sourceHash = HashFile(candidatePath, cancellationToken);
+        acceptanceTiming?.Complete();
+        acceptanceTiming?.Dispose();
+        var sourceHash = Measured("publish", "candidate_file_sha", () => HashFile(candidatePath, cancellationToken));
         var sourceBytes = new FileInfo(candidatePath).Length;
         var expected = new GenerationControlDocument(
             metaCoverageCandidate ? GenerationControlDocument.MetaCoverageManifestSchema :
@@ -569,7 +576,7 @@ internal sealed class ImmutableGenerationPublisher
         PublicationPath.RequireNoReparsePoints(locksRoot, ownedRoot, "publication lock root");
         using var writerLock = AcquireWriterLock();
         cancellationToken.ThrowIfCancellationRequested();
-        var oldActive = ReadActive();
+        var oldActive = ReadActive("publish.old_active_before_publication");
         CleanupStaging();
         CleanupPointerTemps();
 
@@ -580,7 +587,7 @@ internal sealed class ImmutableGenerationPublisher
         {
             if (Directory.Exists(finalDirectory))
             {
-                var existing = ValidateGenerationDirectory(finalDirectory);
+                var existing = ValidateGenerationDirectory(finalDirectory, parent: "publish.existing_candidate_generation");
                 if (!GenerationControlDocument.HasSameContent(existing, expected))
                 {
                     throw new PublicationContractException(
@@ -620,13 +627,14 @@ internal sealed class ImmutableGenerationPublisher
                 var stagingDatabase = Path.Combine(
                     currentStagingDirectory,
                     GenerationControlDocument.ExpectedDatabaseFile);
-                CopyFileDurable(candidatePath, stagingDatabase, cancellationToken);
+                Measured("publish", "durable_copy", () => CopyFileDurable(candidatePath, stagingDatabase, cancellationToken));
                 cancellationToken.ThrowIfCancellationRequested();
-                var copied = AggregatorDatabase.Inspect(stagingDatabase);
+                using var copyTiming = costs?.Start("publish", "copy_validation");
+                var copied = AggregatorDatabase.Inspect(stagingDatabase, costs, "publish.copy_validation.inspect");
                 if (copied.LogicalContentSha256 != expected.LogicalContentSha256 ||
                     copied.CandidateStatus != expected.CandidateStatus ||
                     copied.CoverageSchema != expected.CoverageSchema ||
-                    HashFile(stagingDatabase, cancellationToken) != expected.DatabaseSha256 ||
+                    Measured("publish.copy_validation", "file_sha", () => HashFile(stagingDatabase, cancellationToken)) != expected.DatabaseSha256 ||
                     new FileInfo(stagingDatabase).Length != expected.DatabaseBytes)
                 {
                     throw new PublicationContractException(
@@ -634,12 +642,14 @@ internal sealed class ImmutableGenerationPublisher
                         "Copied candidate failed full generation validation.");
                 }
 
+                copyTiming?.Complete();
+                copyTiming?.Dispose();
                 WriteNewDurable(
                     Path.Combine(currentStagingDirectory, ManifestFileName),
                     expected.ToCanonicalBytes());
                 failureInjector.Hit(PublicationFailurePoint.AfterCandidateCopy);
                 cancellationToken.ThrowIfCancellationRequested();
-                ValidateGenerationDirectory(currentStagingDirectory, expected);
+                ValidateGenerationDirectory(currentStagingDirectory, expected, "publish.staging_directory_validation");
                 failureInjector.Hit(PublicationFailurePoint.BeforeGenerationCommit);
                 cancellationToken.ThrowIfCancellationRequested();
                 PublicationPath.RequireNoReparsePoints(
@@ -660,12 +670,12 @@ internal sealed class ImmutableGenerationPublisher
 
                 Directory.Move(currentStagingDirectory, finalDirectory);
                 currentStagingDirectory = null;
-                ValidateGenerationDirectory(finalDirectory, expected);
+                ValidateGenerationDirectory(finalDirectory, expected, "publish.final_generation_validation");
             }
 
             failureInjector.Hit(PublicationFailurePoint.AfterGenerationCommit);
             cancellationToken.ThrowIfCancellationRequested();
-            var activeBeforeSwitch = ReadActive();
+            var activeBeforeSwitch = ReadActive("publish.old_active_before_switch");
             if (activeBeforeSwitch?.Generation != oldActive?.Generation ||
                 activeBeforeSwitch?.LogicalContentSha256 != oldActive?.LogicalContentSha256)
             {
@@ -676,7 +686,9 @@ internal sealed class ImmutableGenerationPublisher
 
             var activeDocument = expected.WithSchema(GenerationControlDocument.ActiveSchema);
             CommitActivePointer(activeDocument, cancellationToken);
-            return CreatePublishedGeneration(expected, finalDirectory, reused);
+            var published = CreatePublishedGeneration(expected, finalDirectory, reused);
+            total?.Complete();
+            return published;
         }
         catch (Exception exception)
         {
@@ -689,14 +701,16 @@ internal sealed class ImmutableGenerationPublisher
         }
     }
 
-    public PublishedGeneration? ReadActive()
+    public PublishedGeneration? ReadActive(string parent = "active_read")
     {
+        using var timing = costs?.Start(parent, "total");
         PublicationPath.RequireNoReparsePoints(
             activePointerPath,
             ownedRoot,
             "active generation pointer");
         if (!File.Exists(activePointerPath))
         {
+            timing?.Complete();
             return null;
         }
 
@@ -705,7 +719,7 @@ internal sealed class ImmutableGenerationPublisher
             GenerationControlDocument.ActiveSchema,
             "active generation pointer");
         var finalDirectory = GetGenerationDirectory(pointer.Generation);
-        var manifest = ValidateGenerationDirectory(finalDirectory);
+        var manifest = ValidateGenerationDirectory(finalDirectory, parent: parent + ".old_active_generation");
         if (!GenerationControlDocument.HasSameContent(
                 manifest,
                 pointer.WithSchema(GenerationControlDocument.ManifestSchema)))
@@ -715,7 +729,9 @@ internal sealed class ImmutableGenerationPublisher
                 "Active pointer and immutable generation manifest differ.");
         }
 
-        return CreatePublishedGeneration(manifest, finalDirectory, reused: true);
+        var active = CreatePublishedGeneration(manifest, finalDirectory, reused: true);
+        timing?.Complete();
+        return active;
     }
 
     public GenerationControlDocument? ObserveActiveControl()
@@ -735,10 +751,12 @@ internal sealed class ImmutableGenerationPublisher
     public PublishedGeneration? ReadActiveForQuery(
         CancellationToken cancellationToken = default)
     {
+        using var timing = costs?.Start("query_entry", "total");
         cancellationToken.ThrowIfCancellationRequested();
         var pointer = ObserveActiveControl();
         if (pointer == null)
         {
+            timing?.Complete();
             return null;
         }
 
@@ -753,7 +771,9 @@ internal sealed class ImmutableGenerationPublisher
                 "Active pointer and immutable generation manifest differ.");
         }
 
-        return CreatePublishedGeneration(manifest, finalDirectory, reused: true);
+        var active = CreatePublishedGeneration(manifest, finalDirectory, reused: true);
+        timing?.Complete();
+        return active;
     }
 
     private PublishedGeneration CreatePublishedGeneration(
@@ -785,8 +805,10 @@ internal sealed class ImmutableGenerationPublisher
 
     private GenerationControlDocument ValidateGenerationDirectory(
         string directory,
-        GenerationControlDocument? expected = null)
+        GenerationControlDocument? expected = null,
+        string parent = "generation_validation")
     {
+        using var timing = costs?.Start(parent, "total");
         var safeDirectory = PublicationPath.RequireUnder(
             ownedRoot,
             directory,
@@ -839,8 +861,8 @@ internal sealed class ImmutableGenerationPublisher
 
         var databasePath = Path.Combine(safeDirectory, manifest.DatabaseFile);
         var databaseBytes = new FileInfo(databasePath).Length;
-        var databaseHash = HashFile(databasePath);
-        var database = AggregatorDatabase.Inspect(databasePath);
+        var databaseHash = Measured(parent, "file_sha", () => HashFile(databasePath));
+        var database = AggregatorDatabase.Inspect(databasePath, costs, parent + ".inspect");
         if (databaseBytes != manifest.DatabaseBytes ||
             databaseHash != manifest.DatabaseSha256 ||
             database.SchemaIdentity != manifest.StagingSchema ||
@@ -853,6 +875,7 @@ internal sealed class ImmutableGenerationPublisher
                 "Immutable generation database does not match its manifest.");
         }
 
+        timing?.Complete();
         return manifest;
     }
 
@@ -860,6 +883,7 @@ internal sealed class ImmutableGenerationPublisher
         string directory,
         CancellationToken cancellationToken)
     {
+        using var timing = costs?.Start("query_entry", "directory_validation");
         cancellationToken.ThrowIfCancellationRequested();
         var safeDirectory = PublicationPath.RequireUnder(
             ownedRoot,
@@ -911,7 +935,7 @@ internal sealed class ImmutableGenerationPublisher
         var databasePath = Path.Combine(safeDirectory, manifest.DatabaseFile);
         cancellationToken.ThrowIfCancellationRequested();
         if (new FileInfo(databasePath).Length != manifest.DatabaseBytes ||
-            HashFile(databasePath, cancellationToken) != manifest.DatabaseSha256)
+            Measured("query_entry.directory_validation", "file_sha", () => HashFile(databasePath, cancellationToken)) != manifest.DatabaseSha256)
         {
             throw new PublicationContractException(
                 "publication_database_identity",
@@ -920,7 +944,7 @@ internal sealed class ImmutableGenerationPublisher
 
         var database = AggregatorDatabase.ValidatePublishedForQuery(
             databasePath,
-            cancellationToken);
+            cancellationToken, costs, "query_entry.directory_validation");
         if (database.SchemaIdentity != manifest.StagingSchema ||
             database.CandidateStatus != manifest.CandidateStatus ||
             database.CoverageSchema != manifest.CoverageSchema)
@@ -930,7 +954,17 @@ internal sealed class ImmutableGenerationPublisher
                 "Immutable generation database status does not match its manifest.");
         }
 
+        timing?.Complete();
         return manifest;
+    }
+
+    private T Measured<T>(string parent, string stage, Func<T> action) =>
+        costs == null ? action() : costs.Measure(parent, stage, action);
+
+    private void Measured(string parent, string stage, Action action)
+    {
+        if (costs == null) action();
+        else costs.Measure(parent, stage, action);
     }
 
     private void CommitActivePointer(

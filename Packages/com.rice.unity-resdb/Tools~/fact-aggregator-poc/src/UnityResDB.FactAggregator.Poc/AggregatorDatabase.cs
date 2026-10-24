@@ -63,6 +63,92 @@ internal sealed record StoredFileAttempt(
     long SourceBytesRead,
     int DiagnosticCount);
 
+internal sealed record DegradationAssetState(
+    string SourcePath,
+    string Completeness,
+    string Freshness);
+
+internal sealed record DegradationAttemptState(
+    string SourcePath,
+    string AttemptClass,
+    string Provider,
+    string State,
+    string? FailureCode,
+    string? FailureMessage,
+    long ElapsedMilliseconds,
+    int CommittedFactCount);
+
+/// <summary>
+/// Immutable production projection for the candidate degradation admission policy.
+/// Detailed evidence and asset/attempt fields remain on <see cref="StagingDatabaseSnapshot"/>.
+/// </summary>
+internal sealed class DegradationView
+{
+    private DegradationView(
+        string candidateStatus,
+        long provisionalFactCount,
+        IEnumerable<DegradationAssetState> assets,
+        IEnumerable<DegradationAttemptState> attempts)
+    {
+        CandidateStatus = candidateStatus ?? throw new ArgumentNullException(nameof(candidateStatus));
+        ProvisionalFactCount = provisionalFactCount;
+        Assets = Array.AsReadOnly((assets ?? throw new ArgumentNullException(nameof(assets))).ToArray());
+        Attempts = Array.AsReadOnly((attempts ?? throw new ArgumentNullException(nameof(attempts))).ToArray());
+    }
+
+    public string CandidateStatus { get; }
+
+    public long ProvisionalFactCount { get; }
+
+    public IReadOnlyList<DegradationAssetState> Assets { get; }
+
+    public IReadOnlyList<DegradationAttemptState> Attempts { get; }
+
+    public static DegradationView FromSnapshot(StagingDatabaseSnapshot snapshot)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        if (snapshot.Assets == null || snapshot.Attempts == null ||
+            snapshot.Assets.Any(value => value == null) || snapshot.Attempts.Any(value => value == null))
+            throw InvalidProjection();
+        return Create(snapshot.CandidateStatus, snapshot.ProvisionalFactCount,
+            snapshot.AssetCount, snapshot.AttemptCount, snapshot.CompletedAttemptCount,
+            snapshot.FailedAttemptCount, snapshot.CancelledAttemptCount,
+            snapshot.Assets.Select(value => new DegradationAssetState(
+                value.SourcePath, value.Completeness, value.Freshness)),
+            snapshot.Attempts.Select(value => new DegradationAttemptState(
+                value.SourcePath, value.AttemptClass, value.Provider, value.State,
+                value.FailureCode, value.FailureMessage, value.ElapsedMilliseconds,
+                value.CommittedFactCount)));
+    }
+
+    internal static DegradationView Create(string candidateStatus, long provisionalFactCount,
+        long assetCount, long attemptCount, long completedAttemptCount, long failedAttemptCount,
+        long cancelledAttemptCount, IEnumerable<DegradationAssetState> assets,
+        IEnumerable<DegradationAttemptState> attempts)
+    {
+        // Own every row before checking it, so neither adapter borrows mutable lists.
+        if (assets == null || attempts == null || candidateStatus is not ("valid_complete" or "valid_degraded"))
+            throw InvalidProjection();
+        var view = new DegradationView(candidateStatus, provisionalFactCount, assets, attempts);
+        if (assetCount != view.Assets.Count || attemptCount != view.Attempts.Count ||
+            provisionalFactCount < 0 || candidateStatus is not ("valid_complete" or "valid_degraded") ||
+            view.Assets.Any(value => value == null || string.IsNullOrWhiteSpace(value.SourcePath) ||
+                value.Completeness is not ("pending" or "complete" or "unknown") ||
+                value.Freshness is not ("candidate" or "stale")) ||
+            view.Attempts.Any(value => value == null || string.IsNullOrWhiteSpace(value.SourcePath) ||
+                value.State is not ("started" or "completed" or "failed" or "cancelled")) ||
+            completedAttemptCount != view.Attempts.Count(value => value.State == "completed") ||
+            failedAttemptCount != view.Attempts.Count(value => value.State == "failed") ||
+            cancelledAttemptCount != view.Attempts.Count(value => value.State == "cancelled"))
+            throw InvalidProjection();
+        return view;
+    }
+
+    private static AggregatorContractException InvalidProjection() => new(
+        "candidate_degradation_projection_invalid",
+        "The current snapshot cannot supply a complete degradation projection.");
+}
+
 internal sealed record StagingDatabaseSnapshot(
     string SchemaIdentity,
     int SchemaVersion,
@@ -98,6 +184,11 @@ internal sealed record StagingDatabaseSnapshot(
     public int MetaProjectionOverflowSkippedCount { get; init; }
     public IReadOnlyList<string> MetaProjectionOverflowPaths { get; init; } = Array.Empty<string>();
     public bool MetaProjectionOverflowPathsTruncated { get; init; }
+
+    public DegradationView CreateDegradationView()
+    {
+        return DegradationView.FromSnapshot(this);
+    }
 }
 
 internal sealed record PublishedDatabaseQuerySnapshot(
@@ -351,10 +442,12 @@ internal sealed class AggregatorDatabase : IDisposable
     private readonly SqliteCommand provisionalInsertCommand;
     private SqliteConnection? baselineConnection;
     private SqliteTransaction? ambientWriterTransaction;
+    internal bool HasOpenWriterTransaction => ambientWriterTransaction != null;
     private long transactionCount;
     private long commitCount;
     private long transactionStopwatchTicks;
     private long commitStopwatchTicks;
+    private AggregatorValidationBreakdown? validationBreakdown;
     private bool baselineAttached;
     private bool validated;
     private bool disposed;
@@ -581,6 +674,8 @@ internal sealed class AggregatorDatabase : IDisposable
 
     public long CommitMicroseconds => ToMicroseconds(
         Interlocked.Read(ref commitStopwatchTicks));
+
+    internal AggregatorValidationBreakdown? ValidationBreakdown => validationBreakdown;
 
     public AggregatorStoragePolicy StoragePolicy => storagePolicy;
 
@@ -1227,9 +1322,13 @@ internal sealed class AggregatorDatabase : IDisposable
             paths.All(value => !string.IsNullOrWhiteSpace(value) && value.Length <= 4096 && !Path.IsPathRooted(value));
     }
 
-    public StagingDatabaseSnapshot ValidateAndSnapshot()
+    public StagingDatabaseSnapshot ValidateAndSnapshot() => ValidateCandidate(AggregatorResultMode.Detailed).Detail!;
+
+    public CandidateInspection ValidateCandidate(AggregatorResultMode mode)
     {
         EnsureWritable();
+        var costs = new InspectionCostDiagnostics();
+        var preflightStarted = Stopwatch.GetTimestamp();
         if (ScalarLong("SELECT count(*) FROM provisional_reference_facts;") != 0 ||
             ScalarLong("SELECT count(*) FROM file_attempts WHERE state = 'started';") != 0)
         {
@@ -1272,9 +1371,20 @@ internal sealed class AggregatorDatabase : IDisposable
                 "Candidate Source Evidence is missing, malformed, or contradictory.");
         }
 
-        ResolveTargetStates();
-        FinalizeCandidateState();
+        var preflightMicroseconds = ToMicroseconds(
+            Stopwatch.GetTimestamp() - preflightStarted);
 
+        var targetResolutionStarted = Stopwatch.GetTimestamp();
+        ResolveTargetStates(costs);
+        var targetResolutionMicroseconds = ToMicroseconds(
+            Stopwatch.GetTimestamp() - targetResolutionStarted);
+
+        var candidateFinalizationStarted = Stopwatch.GetTimestamp();
+        FinalizeCandidateState();
+        var candidateFinalizationMicroseconds = ToMicroseconds(
+            Stopwatch.GetTimestamp() - candidateFinalizationStarted);
+
+        var integrityStarted = Stopwatch.GetTimestamp();
         var integrity = ReadSingleColumn("PRAGMA integrity_check;");
         if (integrity.Count != 1 || !string.Equals(integrity[0], "ok", StringComparison.Ordinal) ||
             ReadSingleColumn("PRAGMA foreign_key_check;").Count != 0)
@@ -1283,7 +1393,11 @@ internal sealed class AggregatorDatabase : IDisposable
                 "sqlite_integrity_failure",
                 "SQLite staging integrity validation failed.");
         }
+        var integrityMicroseconds = ToMicroseconds(
+            Stopwatch.GetTimestamp() - integrityStarted);
 
+        var metadataFinalizeStarted = Stopwatch.GetTimestamp();
+        using (var timing = costs.Start("validation.metadata_finalize", "validated_state_update"))
         using (var command = connection.CreateCommand())
         {
             command.CommandText = """
@@ -1291,19 +1405,43 @@ internal sealed class AggregatorDatabase : IDisposable
                 WHERE singleton = 1 AND state = 'building';
                 """;
             RequireOne(ExecuteAutocommit(command), "validate staging metadata");
+            timing.Complete();
         }
 
+        using (var timing = costs.Start("validation.metadata_finalize", "pragma_optimize"))
         using (var command = connection.CreateCommand())
         {
             command.CommandText = "PRAGMA optimize;";
             ExecuteAutocommit(command);
+            timing.Complete();
         }
 
+        var metadataFinalizeMicroseconds = ToMicroseconds(
+            Stopwatch.GetTimestamp() - metadataFinalizeStarted);
+
+        var closeGapStarted = Stopwatch.GetTimestamp();
         validated = true;
         CloseBaselineReader();
         provisionalInsertCommand.Dispose();
         connection.Close();
-        return Inspect(databasePath, integrity);
+        var closeAndDisposeGapMicroseconds = ToMicroseconds(Stopwatch.GetTimestamp() - closeGapStarted);
+        var inspectStarted = Stopwatch.GetTimestamp();
+        var snapshot = ReadCandidate(databasePath, integrity, mode, costs,
+            mode == AggregatorResultMode.Detailed ? "validation.inspect" : "validation.summary");
+        var inspectMicroseconds = ToMicroseconds(Stopwatch.GetTimestamp() - inspectStarted);
+        validationBreakdown = new AggregatorValidationBreakdown(
+            preflightMicroseconds,
+            targetResolutionMicroseconds,
+            candidateFinalizationMicroseconds,
+            integrityMicroseconds,
+            metadataFinalizeMicroseconds,
+            mode == AggregatorResultMode.Detailed ? inspectMicroseconds : null,
+            costs.Snapshot(), closeAndDisposeGapMicroseconds, mode,
+            mode == AggregatorResultMode.Summary ? inspectMicroseconds : null);
+#if RESDB_PROVIDER_VALIDATION_HARNESS
+        CandidateSummaryHarnessObserver.Completed.Value?.Invoke(mode, snapshot, validationBreakdown);
+#endif
+        return snapshot;
     }
 
     private void FinalizeCandidateState()
@@ -1382,9 +1520,11 @@ internal sealed class AggregatorDatabase : IDisposable
         RequireOne(ExecuteAutocommit(command), "finalize candidate state");
     }
 
-    private void ResolveTargetStates()
+    private void ResolveTargetStates(InspectionCostDiagnostics costs)
     {
-        if (ScalarLong(
+        using (var timing = costs.Start("validation.target_resolution", "overlap_check"))
+        {
+            if (ScalarLong(
                 "SELECT count(*) FROM target_catalog c INNER JOIN assets a ON a.guid = c.guid;") != 0)
         {
             throw new AggregatorContractException(
@@ -1392,7 +1532,11 @@ internal sealed class AggregatorDatabase : IDisposable
                 "A target GUID cannot be both an accepted asset and an excluded or unavailable target.");
         }
 
-        using var transaction = BeginWriterTransaction();
+            timing.Complete();
+        }
+
+        using var transaction = costs.Measure("validation.target_resolution", "transaction_begin", BeginWriterTransaction);
+        using (var timing = costs.Start("validation.target_resolution", "update"))
         using (var command = connection.CreateCommand())
         {
             command.Transaction = transaction;
@@ -1417,8 +1561,10 @@ internal sealed class AggregatorDatabase : IDisposable
             }
 
             command.ExecuteNonQuery();
+            timing.Complete();
         }
 
+        using (var timing = costs.Start("validation.target_resolution", "unresolved_verification"))
         using (var verify = connection.CreateCommand())
         {
             verify.Transaction = transaction;
@@ -1430,9 +1576,10 @@ internal sealed class AggregatorDatabase : IDisposable
                     "unresolved_target_state",
                     "Aggregator finalization left unresolved reference evidence.");
             }
+            timing.Complete();
         }
 
-        CommitWriterTransaction(transaction);
+        costs.Measure("validation.target_resolution", "transaction_commit", () => CommitWriterTransaction(transaction));
     }
 
     public void Dispose()
@@ -1507,6 +1654,9 @@ internal sealed class AggregatorDatabase : IDisposable
 
     private void CommitWriterBatch(SqliteTransaction transaction)
     {
+#if RESDB_PROVIDER_VALIDATION_HARNESS
+        CandidateWriteCostHarnessControl.BeforeWriterBatchCommit.Value?.Invoke();
+#endif
         if (!ReferenceEquals(ambientWriterTransaction, transaction))
         {
             throw new InvalidOperationException("Aggregator writer batch identity changed.");
@@ -1685,10 +1835,14 @@ internal sealed class AggregatorDatabase : IDisposable
         baselineConnection.Close();
     }
 
-    public static StagingDatabaseSnapshot Inspect(string databasePath)
+    public static StagingDatabaseSnapshot Inspect(string databasePath,
+        InspectionCostDiagnostics? costs = null, string parent = "inspect")
     {
+        using var total = costs?.Start(parent, "total");
         SqliteRuntime.Initialize();
-        using var connection = OpenReadOnly(databasePath);
+        using var connection = costs == null ? OpenReadOnly(databasePath) :
+            costs.Measure(parent, "integrity_connection_open", () => OpenReadOnly(databasePath));
+        using var integrityTiming = costs?.Start(parent, "integrity_check");
         using var integrity = connection.CreateCommand();
         integrity.CommandText = "PRAGMA integrity_check;";
         var results = new List<string>();
@@ -1700,13 +1854,19 @@ internal sealed class AggregatorDatabase : IDisposable
             }
         }
 
-        return Inspect(databasePath, results);
+        integrityTiming?.Complete();
+        integrityTiming?.Dispose();
+        var snapshot = Inspect(databasePath, results, costs, parent + ".snapshot");
+        total?.Complete();
+        return snapshot;
     }
 
     public static PublishedDatabaseQuerySnapshot ValidatePublishedForQuery(
         string databasePath,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        InspectionCostDiagnostics? costs = null, string parent = "query_entry")
     {
+        using var total = costs?.Start(parent, "database_validation");
         ArgumentException.ThrowIfNullOrWhiteSpace(databasePath);
         cancellationToken.ThrowIfCancellationRequested();
         SqliteRuntime.Initialize();
@@ -1761,19 +1921,41 @@ internal sealed class AggregatorDatabase : IDisposable
             throw new InvalidDataException("Published SQLite query metadata is invalid.");
         }
 
+        total?.Complete();
         return snapshot;
     }
 
     private static StagingDatabaseSnapshot Inspect(
         string databasePath,
-        IReadOnlyList<string> integrityResults)
+        IReadOnlyList<string> integrityResults,
+        InspectionCostDiagnostics? costs = null, string parent = "inspect.snapshot")
+        => ReadCandidate(databasePath, integrityResults, AggregatorResultMode.Detailed, costs, parent).Detail!;
+
+    public static CandidateInspection InspectSummary(string databasePath,
+        InspectionCostDiagnostics? costs = null, string parent = "summary")
     {
+        SqliteRuntime.Initialize();
         using var connection = OpenReadOnly(databasePath);
-        var schema = RequireValidatedMetadata(connection, allowLegacyV4: true);
+        var integrity = ReadSingleColumn(connection, "PRAGMA integrity_check;");
+        // Match explicit Inspect's integrity observation; schema/canonical validation
+        // uses the shared validated read connection below, without detailed rows.
+        return ReadCandidate(databasePath, integrity, AggregatorResultMode.Summary, costs, parent);
+    }
+
+    private static CandidateInspection ReadCandidate(string databasePath,
+        IReadOnlyList<string> integrityResults, AggregatorResultMode mode,
+        InspectionCostDiagnostics? costs, string parent)
+    {
+        using var total = costs?.Start(parent, "total");
+        using var connection = costs == null ? OpenReadOnly(databasePath) :
+            costs.Measure(parent, "connection_open", () => OpenReadOnly(databasePath));
+        var schema = costs == null ? RequireValidatedMetadata(connection, allowLegacyV4: true) :
+            costs.Measure(parent, "metadata_validation", () => RequireValidatedMetadata(connection, allowLegacyV4: true));
         string candidateStatus;
         string? baselineLogicalContentSha256;
         long baselineAssetCount;
         long removedBaselineAssetCount;
+        using (var timing = costs?.Start(parent, "metadata_read"))
         using (var metadata = connection.CreateCommand())
         {
             metadata.CommandText = """
@@ -1791,164 +1973,209 @@ internal sealed class AggregatorDatabase : IDisposable
             baselineLogicalContentSha256 = NullableString(reader, 1);
             baselineAssetCount = reader.GetInt64(2);
             removedBaselineAssetCount = reader.GetInt64(3);
+            timing?.Complete();
         }
 
-        var assets = new List<StoredAssetState>();
-        using (var command = connection.CreateCommand())
+        List<StoredAssetState>? assets = null;
+        List<StoredFileAttempt>? attempts = null;
+        List<StoredEvidence>? evidence = null;
+        List<StoredEdge>? edges = null;
+        var compactAssets = new List<DegradationAssetState>();
+        var compactAttempts = new List<DegradationAttemptState>();
+        if (mode == AggregatorResultMode.Detailed)
         {
-            command.CommandText = schema.SchemaVersion != LegacySchemaVersion
-                ? """
-                    SELECT guid, source_path, meta_sha256, source_sha256,
-                           source_evidence_kind, source_evidence_digest, source_length,
-                           fact_meta_sha256, fact_source_sha256,
-                           validity, completeness, freshness, last_failure_code
-                    FROM assets
-                    ORDER BY guid;
-                    """
-                : """
-                    SELECT guid, source_path, meta_sha256, source_sha256,
-                           fact_meta_sha256, fact_source_sha256,
-                           validity, completeness, freshness, last_failure_code
-                    FROM assets
-                    ORDER BY guid;
-                    """;
-            using var reader = command.ExecuteReader();
-            while (reader.Read())
+            assets = new List<StoredAssetState>();
+            using (var timing = costs?.Start(parent, "assets_materialization"))
+            using (var command = connection.CreateCommand())
             {
-                if (schema.SchemaVersion != LegacySchemaVersion)
+                command.CommandText = schema.SchemaVersion != LegacySchemaVersion
+                    ? """
+                        SELECT guid, source_path, meta_sha256, source_sha256,
+                               source_evidence_kind, source_evidence_digest, source_length,
+                               fact_meta_sha256, fact_source_sha256,
+                               validity, completeness, freshness, last_failure_code
+                        FROM assets
+                        ORDER BY guid;
+                        """
+                    : """
+                        SELECT guid, source_path, meta_sha256, source_sha256,
+                               fact_meta_sha256, fact_source_sha256,
+                               validity, completeness, freshness, last_failure_code
+                        FROM assets
+                        ORDER BY guid;
+                        """;
+                using var reader = command.ExecuteReader();
+                while (reader.Read())
                 {
-                    assets.Add(new StoredAssetState(
+                    if (schema.SchemaVersion != LegacySchemaVersion)
+                    {
+                        assets.Add(new StoredAssetState(
+                            reader.GetString(0),
+                            reader.GetString(1),
+                            reader.GetString(2),
+                            reader.GetString(3),
+                            reader.GetString(4),
+                            reader.GetString(5),
+                            reader.GetInt64(6),
+                            NullableString(reader, 7),
+                            NullableString(reader, 8),
+                            reader.GetString(9),
+                            reader.GetString(10),
+                            reader.GetString(11),
+                            NullableString(reader, 12)));
+                    }
+                    else
+                    {
+                        assets.Add(new StoredAssetState(
+                            reader.GetString(0),
+                            reader.GetString(1),
+                            reader.GetString(2),
+                            reader.GetString(3),
+                            null,
+                            null,
+                            null,
+                            NullableString(reader, 4),
+                            NullableString(reader, 5),
+                            reader.GetString(6),
+                            reader.GetString(7),
+                            reader.GetString(8),
+                            NullableString(reader, 9)));
+                    }
+                }
+                timing?.Complete();
+            }
+
+            attempts = new List<StoredFileAttempt>();
+            using (var timing = costs?.Start(parent, "attempts_materialization"))
+            using (var command = connection.CreateCommand())
+            {
+                command.CommandText = """
+                    SELECT source_guid, source_path, attempt_class, provider,
+                           registry_version, state, provisional_batch_count,
+                           provisional_fact_count, provisional_serialized_fact_bytes,
+                           committed_fact_count, failure_code, failure_message,
+                           elapsed_milliseconds, source_bytes_read, diagnostic_count
+                    FROM file_attempts
+                    ORDER BY source_guid, source_path, attempt_class, provider;
+                    """;
+                using var reader = command.ExecuteReader();
+                while (reader.Read())
+                {
+                    attempts.Add(new StoredFileAttempt(
                         reader.GetString(0),
                         reader.GetString(1),
                         reader.GetString(2),
                         reader.GetString(3),
                         reader.GetString(4),
                         reader.GetString(5),
-                        reader.GetInt64(6),
-                        NullableString(reader, 7),
-                        NullableString(reader, 8),
-                        reader.GetString(9),
-                        reader.GetString(10),
-                        reader.GetString(11),
-                        NullableString(reader, 12)));
+                        reader.GetInt32(6),
+                        reader.GetInt32(7),
+                        reader.GetInt64(8),
+                        reader.GetInt32(9),
+                        NullableString(reader, 10),
+                        NullableString(reader, 11),
+                        reader.GetInt64(12),
+                        reader.GetInt64(13),
+                        reader.GetInt32(14)));
                 }
-                else
+                timing?.Complete();
+            }
+
+            evidence = new List<StoredEvidence>();
+            using (var timing = costs?.Start(parent, "evidence_materialization"))
+            using (var command = connection.CreateCommand())
+            {
+                command.CommandText = """
+                    SELECT source_guid, target_guid, relation, target_state,
+                           source_path, provider,
+                           document_index, document_class_id, document_anchor,
+                           document_stripped, field_path, source_line, source_column,
+                           target_file_id, serialized_type,
+                           meta_first_type, meta_first_assembly, meta_first_name
+                    FROM reference_evidence
+                    ORDER BY source_guid, target_guid, relation, target_state,
+                             source_path, provider,
+                             coalesce(document_index, ''), coalesce(document_class_id, ''),
+                             coalesce(document_anchor, ''), coalesce(document_stripped, ''),
+                             field_path, source_line, source_column,
+                             coalesce(target_file_id, ''), coalesce(serialized_type, ''),
+                             coalesce(meta_first_type, ''), coalesce(meta_first_assembly, ''),
+                             coalesce(meta_first_name, '');
+                    """;
+                using var reader = command.ExecuteReader();
+                while (reader.Read())
                 {
-                    assets.Add(new StoredAssetState(
+                    evidence.Add(new StoredEvidence(
                         reader.GetString(0),
                         reader.GetString(1),
                         reader.GetString(2),
                         reader.GetString(3),
-                        null,
-                        null,
-                        null,
-                        NullableString(reader, 4),
-                        NullableString(reader, 5),
-                        reader.GetString(6),
-                        reader.GetString(7),
-                        reader.GetString(8),
-                        NullableString(reader, 9)));
+                        reader.GetString(4),
+                        reader.GetString(5),
+                        NullableInt32(reader, 6),
+                        NullableInt64(reader, 7),
+                        NullableInt64(reader, 8),
+                        reader.IsDBNull(9) ? null : reader.GetInt64(9) != 0,
+                        reader.GetString(10),
+                        reader.GetInt64(11),
+                        reader.GetInt64(12),
+                        NullableInt64(reader, 13),
+                        NullableInt32(reader, 14),
+                        NullableString(reader, 15),
+                        NullableString(reader, 16),
+                        NullableString(reader, 17)));
                 }
+                timing?.Complete();
             }
-        }
 
-        var attempts = new List<StoredFileAttempt>();
-        using (var command = connection.CreateCommand())
-        {
-            command.CommandText = """
-                SELECT source_guid, source_path, attempt_class, provider,
-                       registry_version, state, provisional_batch_count,
-                       provisional_fact_count, provisional_serialized_fact_bytes,
-                       committed_fact_count, failure_code, failure_message,
-                       elapsed_milliseconds, source_bytes_read, diagnostic_count
-                FROM file_attempts
-                ORDER BY source_guid, source_path, attempt_class, provider;
-                """;
-            using var reader = command.ExecuteReader();
-            while (reader.Read())
+            edges = new List<StoredEdge>();
+            using (var timing = costs?.Start(parent, "edges_materialization"))
+            using (var command = connection.CreateCommand())
             {
-                attempts.Add(new StoredFileAttempt(
-                    reader.GetString(0),
-                    reader.GetString(1),
-                    reader.GetString(2),
-                    reader.GetString(3),
-                    reader.GetString(4),
-                    reader.GetString(5),
-                    reader.GetInt32(6),
-                    reader.GetInt32(7),
-                    reader.GetInt64(8),
-                    reader.GetInt32(9),
-                    NullableString(reader, 10),
-                    NullableString(reader, 11),
-                    reader.GetInt64(12),
-                    reader.GetInt64(13),
-                    reader.GetInt32(14)));
+                command.CommandText = """
+                    SELECT source_guid, target_guid, relation
+                    FROM reference_edges
+                    ORDER BY source_guid, target_guid, relation;
+                    """;
+                using var reader = command.ExecuteReader();
+                while (reader.Read())
+                {
+                    edges.Add(new StoredEdge(
+                        reader.GetString(0),
+                        reader.GetString(1),
+                        reader.GetString(2)));
+                }
+                timing?.Complete();
             }
-        }
 
-        var evidence = new List<StoredEvidence>();
-        using (var command = connection.CreateCommand())
+        }
+        else
         {
-            command.CommandText = """
-                SELECT source_guid, target_guid, relation, target_state,
-                       source_path, provider,
-                       document_index, document_class_id, document_anchor,
-                       document_stripped, field_path, source_line, source_column,
-                       target_file_id, serialized_type,
-                       meta_first_type, meta_first_assembly, meta_first_name
-                FROM reference_evidence
-                ORDER BY source_guid, target_guid, relation, target_state,
-                         source_path, provider,
-                         coalesce(document_index, ''), coalesce(document_class_id, ''),
-                         coalesce(document_anchor, ''), coalesce(document_stripped, ''),
-                         field_path, source_line, source_column,
-                         coalesce(target_file_id, ''), coalesce(serialized_type, ''),
-                         coalesce(meta_first_type, ''), coalesce(meta_first_assembly, ''),
-                         coalesce(meta_first_name, '');
-                """;
-            using var reader = command.ExecuteReader();
-            while (reader.Read())
+            using (var timing = costs?.Start(parent, "assets_projection"))
+            using (var command = connection.CreateCommand())
             {
-                evidence.Add(new StoredEvidence(
-                    reader.GetString(0),
-                    reader.GetString(1),
-                    reader.GetString(2),
-                    reader.GetString(3),
-                    reader.GetString(4),
-                    reader.GetString(5),
-                    NullableInt32(reader, 6),
-                    NullableInt64(reader, 7),
-                    NullableInt64(reader, 8),
-                    reader.IsDBNull(9) ? null : reader.GetInt64(9) != 0,
-                    reader.GetString(10),
-                    reader.GetInt64(11),
-                    reader.GetInt64(12),
-                    NullableInt64(reader, 13),
-                    NullableInt32(reader, 14),
-                    NullableString(reader, 15),
-                    NullableString(reader, 16),
-                    NullableString(reader, 17)));
+                command.CommandText = "SELECT source_path, completeness, freshness FROM assets ORDER BY guid;";
+                using var reader = command.ExecuteReader();
+                while (reader.Read()) compactAssets.Add(new(reader.GetString(0), reader.GetString(1), reader.GetString(2)));
+                timing?.Complete();
+            }
+            using (var timing = costs?.Start(parent, "attempts_projection"))
+            using (var command = connection.CreateCommand())
+            {
+                command.CommandText = """
+                    SELECT source_path, attempt_class, provider, state, failure_code,
+                           failure_message, elapsed_milliseconds, committed_fact_count
+                    FROM file_attempts ORDER BY source_guid, source_path, attempt_class, provider;
+                    """;
+                using var reader = command.ExecuteReader();
+                while (reader.Read()) compactAttempts.Add(new(reader.GetString(0), reader.GetString(1),
+                    reader.GetString(2), reader.GetString(3), NullableString(reader, 4), NullableString(reader, 5),
+                    reader.GetInt64(6), reader.GetInt32(7)));
+                timing?.Complete();
             }
         }
 
-        var edges = new List<StoredEdge>();
-        using (var command = connection.CreateCommand())
-        {
-            command.CommandText = """
-                SELECT source_guid, target_guid, relation
-                FROM reference_edges
-                ORDER BY source_guid, target_guid, relation;
-                """;
-            using var reader = command.ExecuteReader();
-            while (reader.Read())
-            {
-                edges.Add(new StoredEdge(
-                    reader.GetString(0),
-                    reader.GetString(1),
-                    reader.GetString(2)));
-            }
-        }
-
+        using var coverageTiming = costs?.Start(parent, "coverage_checks");
         var completeConflictPaths = schema.CoverageSchema == MetaCoverageSchema
             ? ReadSingleColumn(connection,
                 "SELECT source_path FROM conflicted_meta_paths ORDER BY source_path LIMIT 32;")
@@ -1982,7 +2209,10 @@ internal sealed class AggregatorDatabase : IDisposable
              overflowTruncated != (overflowCount > 32)))
             throw new AggregatorContractException("meta_coverage_state_invalid",
                 "Projection exclusion state does not match its bounded summary.");
-        return new StagingDatabaseSnapshot(
+        coverageTiming?.Complete();
+        coverageTiming?.Dispose();
+        using var countersTiming = costs?.Start(parent, "counters");
+        var summary = new CandidateSummary(
             schema.SchemaIdentity,
             schema.SchemaVersion,
             candidateStatus,
@@ -2006,24 +2236,36 @@ internal sealed class AggregatorDatabase : IDisposable
             ScalarLong(connection, "SELECT count(*) FROM provisional_reference_facts;"),
             ScalarLong(connection, "SELECT count(*) FROM reference_evidence;"),
             ScalarLong(connection, "SELECT count(*) FROM reference_edges;"),
-            ComputeLogicalContentSha256(connection),
+            LogicalHash(),
             new FileInfo(databasePath).Length,
             FileSize(databasePath + "-wal"),
             FileSize(databasePath + "-journal"),
-            assets,
-            attempts,
-            evidence,
-            edges,
-            integrityResults)
+            Array.AsReadOnly(integrityResults.ToArray()))
         {
             CoverageSchema = schema.CoverageSchema,
             ConflictedMetaSkippedCount = conflictCount,
-            ConflictedMetaPaths = conflictPaths,
+            ConflictedMetaPaths = Array.AsReadOnly(conflictPaths),
             ConflictedMetaPathsTruncated = conflictPathsTruncated,
             MetaProjectionOverflowSkippedCount = overflowCount,
-            MetaProjectionOverflowPaths = completeOverflowPaths.Take(32).ToArray(),
+            MetaProjectionOverflowPaths = Array.AsReadOnly(completeOverflowPaths.Take(32).ToArray()),
             MetaProjectionOverflowPathsTruncated = overflowTruncated
         };
+        var snapshot = mode == AggregatorResultMode.Detailed
+            ? new CandidateInspection(summary, summary.WithDetail(assets!, attempts!, evidence!, edges!), null)
+            : new CandidateInspection(summary, null, DegradationView.Create(
+                summary.CandidateStatus, summary.ProvisionalFactCount, summary.AssetCount, summary.AttemptCount,
+                summary.CompletedAttemptCount, summary.FailedAttemptCount, summary.CancelledAttemptCount,
+                compactAssets, compactAttempts));
+        total?.Complete();
+        return snapshot;
+
+        string LogicalHash()
+        {
+            countersTiming?.Complete();
+            countersTiming?.Dispose();
+            return costs == null ? ComputeLogicalContentSha256(connection) :
+                costs.Measure(parent, "logical_hash", () => ComputeLogicalContentSha256(connection, costs, parent + ".logical_hash"));
+        }
     }
 
     private void InsertProvisional(
@@ -2614,10 +2856,13 @@ internal sealed class AggregatorDatabase : IDisposable
         }
     }
 
-    private static string ComputeLogicalContentSha256(SqliteConnection connection)
+    private static string ComputeLogicalContentSha256(SqliteConnection connection,
+        InspectionCostDiagnostics? costs = null, string parent = "logical_hash")
     {
-        var schema = RequireValidatedMetadata(connection, allowLegacyV4: true);
+        var schema = costs == null ? RequireValidatedMetadata(connection, allowLegacyV4: true) :
+            costs.Measure(parent, "metadata_validation", () => RequireValidatedMetadata(connection, allowLegacyV4: true));
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        var table = "staging_metadata";
         AppendValue(hash, "staging_metadata");
         if (schema.CoverageSchema is ScopedCoverageSchema or MetaCoverageSchema)
         {
@@ -2625,25 +2870,30 @@ internal sealed class AggregatorDatabase : IDisposable
         }
         if (schema.CoverageSchema == MetaCoverageSchema)
         {
+            table = "meta_coverage_summary";
             AppendValue(hash, "meta_coverage_summary");
-            AppendQuery(hash: hash, connection: connection, sql: """
+            TimedAppendQuery(hash: hash, connection: connection, sql: """
                 SELECT conflicted_meta_skipped_count, paths_truncated
                 FROM meta_coverage_summary WHERE singleton = 1;
                 """);
+            table = "conflicted_meta_paths";
             AppendValue(hash, "conflicted_meta_paths");
-            AppendQuery(hash: hash, connection: connection, sql: """
+            TimedAppendQuery(hash: hash, connection: connection, sql: """
                 SELECT source_path, reason FROM conflicted_meta_paths ORDER BY source_path;
                 """);
+            table = "meta_projection_overflow_summary";
             AppendValue(hash, "meta_projection_overflow_summary");
-            AppendQuery(hash: hash, connection: connection, sql: """
+            TimedAppendQuery(hash: hash, connection: connection, sql: """
                 SELECT skipped_count, paths_truncated FROM meta_projection_overflow_summary WHERE singleton = 1;
                 """);
+            table = "meta_projection_overflow_paths";
             AppendValue(hash, "meta_projection_overflow_paths");
-            AppendQuery(hash: hash, connection: connection, sql: """
+            TimedAppendQuery(hash: hash, connection: connection, sql: """
                 SELECT source_path, reason FROM meta_projection_overflow_paths ORDER BY source_path;
                 """);
         }
-        AppendQuery(
+        table = "staging_metadata";
+        TimedAppendQuery(
             connection,
             hash,
             """
@@ -2651,8 +2901,9 @@ internal sealed class AggregatorDatabase : IDisposable
                    baseline_asset_count, removed_baseline_asset_count
             FROM staging_metadata WHERE singleton = 1;
             """);
+        table = "assets";
         AppendValue(hash, "assets");
-        AppendQuery(
+        TimedAppendQuery(
             connection,
             hash,
             schema.SchemaVersion != LegacySchemaVersion
@@ -2673,16 +2924,18 @@ internal sealed class AggregatorDatabase : IDisposable
                            coalesce(last_failure_code, '')
                     FROM assets ORDER BY guid;
                     """);
+        table = "target_catalog";
         AppendValue(hash, "target_catalog");
-        AppendQuery(
+        TimedAppendQuery(
             connection,
             hash,
             """
             SELECT guid, target_state
             FROM target_catalog ORDER BY guid;
             """);
+        table = "file_attempts";
         AppendValue(hash, "file_attempts");
-        AppendQuery(
+        TimedAppendQuery(
             connection,
             hash,
             """
@@ -2694,8 +2947,9 @@ internal sealed class AggregatorDatabase : IDisposable
                      state, committed_fact_count,
                      coalesce(failure_code, ''), coalesce(failure_message, '');
             """);
+        table = "reference_evidence";
         AppendValue(hash, "reference_evidence");
-        AppendQuery(
+        TimedAppendQuery(
             connection,
             hash,
             """
@@ -2717,8 +2971,9 @@ internal sealed class AggregatorDatabase : IDisposable
                      coalesce(meta_first_type, ''), coalesce(meta_first_assembly, ''),
                      coalesce(meta_first_name, '');
             """);
+        table = "reference_edges";
         AppendValue(hash, "reference_edges");
-        AppendQuery(
+        TimedAppendQuery(
             connection,
             hash,
             """
@@ -2726,6 +2981,12 @@ internal sealed class AggregatorDatabase : IDisposable
             FROM reference_edges ORDER BY source_guid, target_guid, relation;
             """);
         return Convert.ToHexString(hash.GetHashAndReset()).ToLowerInvariant();
+
+        void TimedAppendQuery(SqliteConnection connection, IncrementalHash hash, string sql)
+        {
+            if (costs == null) AppendQuery(connection, hash, sql);
+            else costs.Measure(parent, table + "_query", () => AppendQuery(connection, hash, sql));
+        }
     }
 
     private readonly record struct DatabaseSchemaDescriptor(

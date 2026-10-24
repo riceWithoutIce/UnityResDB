@@ -6,6 +6,7 @@
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <SelfContained>false</SelfContained>
     <InvariantGlobalization>true</InvariantGlobalization>
+    <DefineConstants Condition="'$(ResDBValidationHarness)' == 'true'">$(DefineConstants);RESDB_PROVIDER_VALIDATION_HARNESS</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="YamlDotNet" />

@@ -971,6 +971,16 @@ internal sealed class StrongFileIdentityLease : IDisposable
 
     public FileSignature Signature { get; }
 
+    // Borrowed by the bounded Manifest acquisition; the lease remains the owner.
+    public FileStream ContentStream
+    {
+        get
+        {
+            ObjectDisposedException.ThrowIf(disposed, this);
+            return stream;
+        }
+    }
+
     public FileSignature Validate(CancellationToken cancellationToken)
     {
         ObjectDisposedException.ThrowIf(disposed, this);

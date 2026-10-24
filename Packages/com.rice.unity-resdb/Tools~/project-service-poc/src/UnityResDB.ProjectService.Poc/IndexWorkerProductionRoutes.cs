@@ -1,4 +1,4 @@
-using Aggregator = Rice.UnityResDB.FactAggregator;
+﻿using Aggregator = Rice.UnityResDB.FactAggregator;
 using StableReader = Rice.UnityResDB.StableReader;
 
 namespace Rice.UnityResDB.ProjectService;
@@ -13,7 +13,36 @@ internal static class IndexWorkerProductionRouteOwners
 
 internal sealed record IndexWorkerProductionRouteResult(
     string Owner,
-    string ResourceClass);
+    string ResourceClass)
+{
+    internal StartupRouteWork? DiagnosticWork { get; init; }
+}
+
+internal static class IndexWorkerProductionRoutePolicy
+{
+    private static bool IsSceneOrPrefab(string logicalPath) =>
+        string.Equals(Path.GetExtension(logicalPath), ".unity", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(Path.GetExtension(logicalPath), ".prefab", StringComparison.OrdinalIgnoreCase);
+
+    internal static bool IsDeferred(ManifestRecord record, bool deferLargeYaml) =>
+        record.ResourceClass is not ("code_target" or "opaque") && deferLargeYaml &&
+        record.SourceFingerprint != null &&
+        record.SourceFingerprint.Length >= IndexWorkerAttemptSettingsHandoff.PreviewActivationThresholdBytes &&
+        IsSceneOrPrefab(record.LogicalPath);
+
+    internal static string PredictOwner(ManifestRecord? record, string classification,
+        IndexWorkerAttemptSettingsHandoff settings, bool deferLargeYaml)
+    {
+        if (classification is "code_target" or "opaque")
+            return IndexWorkerProductionRouteOwners.IdentityOnly;
+        if (record != null && IsDeferred(record, deferLargeYaml))
+            return IndexWorkerProductionRouteOwners.DeferredLargeYaml;
+        if (record?.SourceFingerprint != null && settings.Mode == IndexWorkerAttemptSettingsHandoff.AutomaticMode &&
+            record.SourceFingerprint.Length >= settings.ParallelActivationThresholdBytes && IsSceneOrPrefab(record.LogicalPath))
+            return IndexWorkerProductionRouteOwners.LargeYamlV4;
+        return IndexWorkerProductionRouteOwners.OrdinaryYaml;
+    }
+}
 
 internal static partial class IndexWorkerProcess
 {
@@ -84,19 +113,14 @@ internal static partial class IndexWorkerProcess
                     cancellationToken).ConfigureAwait(false);
             }
 
+            metrics.RecordDiagnosticFacts(outcome.Node!.ExternalObjectEdges.Count);
             identityRouteCost.Complete();
             return new IndexWorkerProductionRouteResult(
                 IndexWorkerProductionRouteOwners.IdentityOnly,
                 record.ResourceClass);
         }
 
-        var ownerHint = deferLargeYaml &&
-            record.SourceFingerprint != null &&
-            record.SourceFingerprint.Length >=
-                IndexWorkerAttemptSettingsHandoff.PreviewActivationThresholdBytes &&
-            Path.GetExtension(record.LogicalPath) is string largeExtension &&
-            (string.Equals(largeExtension, ".unity", StringComparison.OrdinalIgnoreCase) ||
-             string.Equals(largeExtension, ".prefab", StringComparison.OrdinalIgnoreCase))
+        var ownerHint = IndexWorkerProductionRoutePolicy.IsDeferred(record, deferLargeYaml)
             ? IndexWorkerProductionRouteOwners.DeferredLargeYaml
             : IndexWorkerProductionRouteOwners.OrdinaryYaml;
         if (ownerHint == IndexWorkerProductionRouteOwners.DeferredLargeYaml)
@@ -156,6 +180,7 @@ internal static partial class IndexWorkerProcess
                 ProvisionalFactCount: 0,
                 new Aggregator.ProviderAttemptEvidence(0, 0, 0)),
                 cancellationToken).ConfigureAwait(false);
+            metrics.RecordDiagnosticFacts(node.ExternalObjectEdges.Count);
             deferredRouteCost.Complete();
             return new IndexWorkerProductionRouteResult(
                 IndexWorkerProductionRouteOwners.DeferredLargeYaml,

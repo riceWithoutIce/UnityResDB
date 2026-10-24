@@ -90,17 +90,26 @@ internal sealed record NormalizedReferenceFact
 
 internal static class ProviderFactJson
 {
+#if RESDB_PROVIDER_VALIDATION_HARNESS
+    internal static readonly AsyncLocal<Action<string>?> SerializationObserver = new();
+#endif
     public static JsonSerializerOptions Options { get; } = CreateOptions();
 
     public static byte[] SerializeFact(NormalizedReferenceFact fact)
     {
         ArgumentNullException.ThrowIfNull(fact);
+#if RESDB_PROVIDER_VALIDATION_HARNESS
+        SerializationObserver.Value?.Invoke("fact");
+#endif
         return JsonSerializer.SerializeToUtf8Bytes(fact, Options);
     }
 
     public static byte[] SerializeBatch(IReadOnlyList<NormalizedReferenceFact> facts)
     {
         ArgumentNullException.ThrowIfNull(facts);
+#if RESDB_PROVIDER_VALIDATION_HARNESS
+        SerializationObserver.Value?.Invoke("batch");
+#endif
         return JsonSerializer.SerializeToUtf8Bytes(facts, Options);
     }
 

@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text;
 
 namespace Rice.UnityResDB.UnityYamlProvider;
 
@@ -9,23 +10,31 @@ internal sealed class UnityYamlReferenceEventConsumer
     private readonly ReferenceFactNormalizer normalizer;
     private readonly Action<NormalizedReferenceFact> factSink;
     private readonly Action<ReferenceDiagnostic> diagnosticSink;
+    private readonly UnityYamlProviderDiagnostics? diagnostics;
     private readonly Stack<ContainerFrame> containers = new();
+    private readonly Stack<MappingFrame> idleMappings = new();
+    private readonly Stack<SequenceFrame> idleSequences = new();
+    private readonly List<PathSegment> pathSegments = new();
     private SourceDocumentIdentity? sourceDocument;
     private string? rootType;
     private int retainedReferenceScalars;
+    private int skippedValueDepth;
+    private int skippedParentPathLength;
 
     public UnityYamlReferenceEventConsumer(
         string sourceGuid,
         string sourcePath,
         ReferenceFactNormalizer normalizer,
         Action<NormalizedReferenceFact> factSink,
-        Action<ReferenceDiagnostic> diagnosticSink)
+        Action<ReferenceDiagnostic> diagnosticSink,
+        UnityYamlProviderDiagnostics? diagnostics = null)
     {
         this.sourceGuid = UnityGuid.NormalizeNonZero(sourceGuid, nameof(sourceGuid));
         this.sourcePath = sourcePath ?? throw new ArgumentNullException(nameof(sourcePath));
         this.normalizer = normalizer ?? throw new ArgumentNullException(nameof(normalizer));
         this.factSink = factSink ?? throw new ArgumentNullException(nameof(factSink));
         this.diagnosticSink = diagnosticSink ?? throw new ArgumentNullException(nameof(diagnosticSink));
+        this.diagnostics = diagnostics;
     }
 
     public int OccurrenceCount { get; private set; }
@@ -41,6 +50,28 @@ internal sealed class UnityYamlReferenceEventConsumer
     public void Accept(UnityYamlSyntaxEvent value)
     {
         ArgumentNullException.ThrowIfNull(value);
+        Accept(UnityYamlReferenceEvent.FromDiagnostic(value));
+    }
+
+    public void Accept(UnityYamlReferenceEvent value)
+    {
+        if (skippedValueDepth != 0)
+        {
+#if RESDB_PROVIDER_VALIDATION_HARNESS
+            SkippedValueEventCount++;
+#endif
+            if (value.Kind is UnityYamlSyntaxEventKind.MappingStart or UnityYamlSyntaxEventKind.SequenceStart)
+                skippedValueDepth++;
+            else if (value.Kind is UnityYamlSyntaxEventKind.MappingEnd or UnityYamlSyntaxEventKind.SequenceEnd)
+            {
+                if (--skippedValueDepth == 0)
+                    pathSegments.RemoveRange(skippedParentPathLength,
+                        pathSegments.Count - skippedParentPathLength);
+            }
+            else if (value.Kind is UnityYamlSyntaxEventKind.DocumentEnd or UnityYamlSyntaxEventKind.DocumentStart)
+                throw new UnityYamlParseException("semantic_document_state", "Value subtree did not close.");
+            return;
+        }
         switch (value.Kind)
         {
             case UnityYamlSyntaxEventKind.StreamStart:
@@ -59,7 +90,7 @@ internal sealed class UnityYamlReferenceEventConsumer
                 PopMapping();
                 return;
             case UnityYamlSyntaxEventKind.SequenceStart:
-                PushSequence();
+                PushSequence(value);
                 return;
             case UnityYamlSyntaxEventKind.SequenceEnd:
                 PopSequence();
@@ -74,7 +105,7 @@ internal sealed class UnityYamlReferenceEventConsumer
         }
     }
 
-    private void BeginDocument(UnityYamlSyntaxEvent value)
+    private void BeginDocument(UnityYamlReferenceEvent value)
     {
         if (sourceDocument != null || containers.Count != 0 || value.Envelope == null)
         {
@@ -104,16 +135,21 @@ internal sealed class UnityYamlReferenceEventConsumer
         rootType = null;
     }
 
-    private void PushMapping(UnityYamlSyntaxEvent value)
+    private void PushMapping(UnityYamlReferenceEvent value)
     {
         RequireDocument();
+        var context = ChildMaterialContext(mapping: true);
         var location = ConsumeChildLocation();
-        containers.Push(new MappingFrame(
-            location.Path,
+        if (BeginValueSkip(context, location, value.Processing)) return;
+        var mapping = idleMappings.Count == 0 ? new MappingFrame() : idleMappings.Pop();
+        mapping.Initialize(
+            location.ParentPathLength,
             location.RelationFieldName,
             isDocumentRoot: containers.Count == 0,
             value.StartLine,
-            value.StartColumn));
+            value.StartColumn);
+        mapping.MaterialContext = context;
+        containers.Push(mapping);
         MaximumRetainedContainerDepth = Math.Max(MaximumRetainedContainerDepth, containers.Count);
     }
 
@@ -136,13 +172,21 @@ internal sealed class UnityYamlReferenceEventConsumer
         AnalyzeMapping(mapping);
         retainedReferenceScalars -= mapping.ScalarCount;
         containers.Pop();
+        RestoreParentPath(mapping);
+        mapping.ClearForReuse();
+        idleMappings.Push(mapping);
     }
 
-    private void PushSequence()
+    private void PushSequence(UnityYamlReferenceEvent value)
     {
         RequireDocument();
+        var context = ChildMaterialContext(mapping: false);
         var location = ConsumeChildLocation();
-        containers.Push(new SequenceFrame(location.Path, location.RelationFieldName));
+        if (BeginValueSkip(context, location, value.Processing)) return;
+        var sequence = idleSequences.Count == 0 ? new SequenceFrame() : idleSequences.Pop();
+        sequence.Initialize(location.ParentPathLength, location.RelationFieldName);
+        sequence.MaterialContext = context;
+        containers.Push(sequence);
         MaximumRetainedContainerDepth = Math.Max(MaximumRetainedContainerDepth, containers.Count);
     }
 
@@ -155,10 +199,13 @@ internal sealed class UnityYamlReferenceEventConsumer
                 "Reference Provider received an unmatched SequenceEnd.");
         }
 
-        containers.Pop();
+        var sequence = (SequenceFrame)containers.Pop();
+        RestoreParentPath(sequence);
+        sequence.ClearForReuse();
+        idleSequences.Push(sequence);
     }
 
-    private void AcceptScalar(UnityYamlSyntaxEvent value)
+    private void AcceptScalar(UnityYamlReferenceEvent value)
     {
         RequireDocument();
         var scalar = value.ScalarValue ?? throw new UnityYamlParseException(
@@ -191,6 +238,10 @@ internal sealed class UnityYamlReferenceEventConsumer
             mapping.PendingReferenceKey = ClassifyReferenceKey(scalar);
             if (mapping.PendingReferenceKey != ReferenceKey.None)
             {
+                diagnostics?.RecordReferenceCandidateField();
+                if ((mapping.ReferenceKeys & mapping.PendingReferenceKey) != 0)
+                    throw new UnityYamlParseException("duplicate_key",
+                        "Object-reference fields must be unique within their mapping.");
                 mapping.ReferenceKeys |= mapping.PendingReferenceKey;
             }
             else
@@ -217,7 +268,7 @@ internal sealed class UnityYamlReferenceEventConsumer
         {
             mapping.SetScalar(
                 mapping.PendingReferenceKey,
-                new ScalarCapture(scalar, value.StartLine, value.StartColumn));
+                scalar, value.StartLine, value.StartColumn);
             retainedReferenceScalars++;
             MaximumRetainedReferenceScalars = Math.Max(
                 MaximumRetainedReferenceScalars,
@@ -232,14 +283,15 @@ internal sealed class UnityYamlReferenceEventConsumer
     {
         if (containers.Count == 0)
         {
-            return new ChildLocation(string.Empty, null);
+            return new ChildLocation(0, null);
         }
 
         if (containers.Peek() is SequenceFrame sequence)
         {
-            var path = AppendIndex(sequence.Path, sequence.NextIndex);
+            var parentPathLength = pathSegments.Count;
+            pathSegments.Add(new PathSegment(null, sequence.NextIndex));
             sequence.NextIndex = checked(sequence.NextIndex + 1);
-            return new ChildLocation(path, sequence.RelationFieldName);
+            return new ChildLocation(parentPathLength, sequence.RelationFieldName);
         }
 
         var mapping = (MappingFrame)containers.Peek();
@@ -253,7 +305,29 @@ internal sealed class UnityYamlReferenceEventConsumer
 
         mapping.PendingKey = null;
         mapping.PendingReferenceKey = ReferenceKey.None;
-        return new ChildLocation(AppendKey(mapping.Path, key), key);
+        var parentLength = pathSegments.Count;
+        pathSegments.Add(new PathSegment(key, 0));
+        if (mapping.MaterialContext == UnityYamlMaterialContext.LegacyTextureCollection && key == "data")
+            pathSegments.Add(new PathSegment(null, mapping.NextLegacyEntryIndex++));
+        return new ChildLocation(parentLength, key);
+    }
+
+    private UnityYamlMaterialContext ChildMaterialContext(bool mapping) =>
+        UnityYamlMaterialSemantics.Child(
+            containers.Count == 0 ? UnityYamlMaterialContext.Other : containers.Peek().MaterialContext,
+            containers.Count > 0 && containers.Peek() is MappingFrame parent ? parent.PendingKey : null,
+            containers.Count == 0, RequireDocument().ClassId, mapping);
+
+    private bool BeginValueSkip(UnityYamlMaterialContext context, ChildLocation location,
+        UnityYamlSubtreeProcessing processing)
+    {
+        // Validated reference events carry opt-in policy metadata. Diagnostic
+        // compatibility input still uses the original Material context policy.
+        if (processing != UnityYamlSubtreeProcessing.ValidateOnly &&
+            UnityYamlMaterialSemantics.Processing(context) != UnityYamlSubtreeProcessing.ValidateOnly) return false;
+        skippedValueDepth = 1;
+        skippedParentPathLength = location.ParentPathLength;
+        return true;
     }
 
     private void AnalyzeMapping(MappingFrame mapping)
@@ -272,20 +346,20 @@ internal sealed class UnityYamlReferenceEventConsumer
         }
 
         var document = RequireDocument();
-        var position = SelectPosition(mapping);
         var occurrence = new StructuredReferenceOccurrence(
             sourceGuid,
-            Value(mapping.Guid),
-            Value(mapping.FileId),
-            Value(mapping.Type),
+            mapping.Guid,
+            mapping.FileId,
+            mapping.Type,
             ClassifyRelation(rootType, mapping.RelationFieldName),
             sourcePath,
             document,
-            mapping.Path,
-            position.Line,
-            position.Column);
+            RenderPath(),
+            mapping.SelectedLine,
+            mapping.SelectedColumn);
         OccurrenceCount++;
-        var result = normalizer.Normalize(occurrence);
+        var result = normalizer.Normalize(in occurrence);
+        result.EnsureValid();
         if (result.Fact != null)
         {
             FactCount++;
@@ -295,12 +369,6 @@ internal sealed class UnityYamlReferenceEventConsumer
         {
             DiagnosticCount++;
             diagnosticSink(result.Diagnostic);
-        }
-        else
-        {
-            throw new UnityYamlParseException(
-                "reference_normalization_empty",
-                "Reference normalization produced neither a fact nor a diagnostic.");
         }
     }
 
@@ -333,26 +401,6 @@ internal sealed class UnityYamlReferenceEventConsumer
         return ReferenceRelation.SerializedReference;
     }
 
-    private static ScalarCapture SelectPosition(MappingFrame mapping)
-    {
-        if (mapping.Guid is { } guid)
-        {
-            return guid;
-        }
-
-        if (mapping.FileId is { } fileId)
-        {
-            return fileId;
-        }
-
-        return new ScalarCapture(string.Empty, mapping.StartLine, mapping.StartColumn);
-    }
-
-    private static string? Value(ScalarCapture? capture)
-    {
-        return capture?.Value;
-    }
-
     private static ReferenceKey ClassifyReferenceKey(string value)
     {
         return value switch
@@ -364,19 +412,38 @@ internal sealed class UnityYamlReferenceEventConsumer
         };
     }
 
-    private static string AppendKey(string path, string key)
+    private void RestoreParentPath(ContainerFrame frame)
     {
-        if (IsSimpleFieldName(key))
-        {
-            return string.IsNullOrEmpty(path) ? key : path + "." + key;
-        }
-
-        return path + "[" + JsonSerializer.Serialize(key) + "]";
+        pathSegments.RemoveRange(frame.ParentPathLength,
+            pathSegments.Count - frame.ParentPathLength);
     }
 
-    private static string AppendIndex(string path, long index)
+    public int PathMaterializationCount { get; private set; }
+
+    public int SkippedValueEventCount { get; private set; }
+
+    private string RenderPath()
     {
-        return path + "[" + index.ToString(System.Globalization.CultureInfo.InvariantCulture) + "]";
+        PathMaterializationCount++;
+        var path = new StringBuilder();
+        foreach (var segment in pathSegments)
+        {
+            if (segment.Key == null)
+            {
+                path.Append('[').Append(segment.Index.ToString(
+                    System.Globalization.CultureInfo.InvariantCulture)).Append(']');
+            }
+            else if (IsSimpleFieldName(segment.Key))
+            {
+                if (path.Length > 0) path.Append('.');
+                path.Append(segment.Key);
+            }
+            else
+            {
+                path.Append('[').Append(JsonSerializer.Serialize(segment.Key)).Append(']');
+            }
+        }
+        return path.ToString();
     }
 
     private static bool IsSimpleFieldName(string value)
@@ -399,37 +466,43 @@ internal sealed class UnityYamlReferenceEventConsumer
 
     private abstract class ContainerFrame
     {
-        protected ContainerFrame(string path, string? relationFieldName)
+        protected ContainerFrame()
         {
-            Path = path;
+        }
+
+        public int ParentPathLength { get; private set; }
+
+        public string? RelationFieldName { get; private set; }
+
+        public UnityYamlMaterialContext MaterialContext { get; set; }
+
+        protected void InitializeBase(int parentPathLength, string? relationFieldName)
+        {
+            ParentPathLength = parentPathLength;
             RelationFieldName = relationFieldName;
         }
 
-        public string Path { get; }
-
-        public string? RelationFieldName { get; }
+        protected void ClearBase()
+        {
+            ParentPathLength = 0;
+            RelationFieldName = null;
+            MaterialContext = UnityYamlMaterialContext.Other;
+        }
     }
 
     private sealed class MappingFrame : ContainerFrame
     {
-        public MappingFrame(
-            string path,
-            string? relationFieldName,
-            bool isDocumentRoot,
-            long startLine,
-            long startColumn)
-            : base(path, relationFieldName)
+        public MappingFrame()
         {
-            IsDocumentRoot = isDocumentRoot;
-            StartLine = startLine;
-            StartColumn = startColumn;
         }
 
-        public bool IsDocumentRoot { get; }
+        public bool IsDocumentRoot { get; private set; }
 
-        public long StartLine { get; }
+        public long StartLine { get; private set; }
 
-        public long StartColumn { get; }
+        public long SelectedLine { get; private set; }
+
+        public long SelectedColumn { get; private set; }
 
         public string? PendingKey { get; set; }
 
@@ -441,23 +514,77 @@ internal sealed class UnityYamlReferenceEventConsumer
 
         public ReferenceKey ReferenceKeys { get; set; }
 
-        public ScalarCapture? FileId { get; private set; }
+        public string? FileId { get; private set; }
 
-        public ScalarCapture? Guid { get; private set; }
+        public string? Guid { get; private set; }
 
-        public ScalarCapture? Type { get; private set; }
+        public string? Type { get; private set; }
 
         public int ScalarCount { get; private set; }
 
-        public void SetScalar(ReferenceKey key, ScalarCapture value)
+        public int NextLegacyEntryIndex { get; set; }
+
+        public void Initialize(
+            int parentPathLength,
+            string? relationFieldName,
+            bool isDocumentRoot,
+            long startLine,
+            long startColumn)
+        {
+            InitializeBase(parentPathLength, relationFieldName);
+            IsDocumentRoot = isDocumentRoot;
+            StartLine = startLine;
+            SelectedLine = startLine;
+            SelectedColumn = startColumn;
+            PendingKey = null;
+            PendingReferenceKey = ReferenceKey.None;
+            HasUnknownKey = false;
+            HasComplexReferenceValue = false;
+            ReferenceKeys = ReferenceKey.None;
+            FileId = null;
+            Guid = null;
+            Type = null;
+            ScalarCount = 0;
+            NextLegacyEntryIndex = 0;
+        }
+
+        public void ClearForReuse()
+        {
+            IsDocumentRoot = false;
+            StartLine = 0;
+            SelectedLine = 0;
+            SelectedColumn = 0;
+            PendingKey = null;
+            PendingReferenceKey = ReferenceKey.None;
+            HasUnknownKey = false;
+            HasComplexReferenceValue = false;
+            ReferenceKeys = ReferenceKey.None;
+            FileId = null;
+            Guid = null;
+            Type = null;
+            ScalarCount = 0;
+            NextLegacyEntryIndex = 0;
+            ClearBase();
+        }
+
+        public void SetScalar(ReferenceKey key, string value, long line, long column)
         {
             switch (key)
             {
                 case ReferenceKey.FileId:
                     FileId = value;
+                    // Keys are observed before values. Captured GUID text, including
+                    // an empty or zero GUID, is the position-priority state.
+                    if (Guid == null)
+                    {
+                        SelectedLine = line;
+                        SelectedColumn = column;
+                    }
                     break;
                 case ReferenceKey.Guid:
                     Guid = value;
+                    SelectedLine = line;
+                    SelectedColumn = column;
                     break;
                 case ReferenceKey.Type:
                     Type = value;
@@ -472,15 +599,24 @@ internal sealed class UnityYamlReferenceEventConsumer
 
     private sealed class SequenceFrame : ContainerFrame
     {
-        public SequenceFrame(string path, string? relationFieldName)
-            : base(path, relationFieldName)
+        public SequenceFrame()
         {
         }
 
         public long NextIndex { get; set; }
-    }
 
-    private sealed record ScalarCapture(string Value, long Line, long Column);
+        public void Initialize(int parentPathLength, string? relationFieldName)
+        {
+            InitializeBase(parentPathLength, relationFieldName);
+            NextIndex = 0;
+        }
+
+        public void ClearForReuse()
+        {
+            NextIndex = 0;
+            ClearBase();
+        }
+    }
 
     [Flags]
     private enum ReferenceKey : byte
@@ -491,5 +627,7 @@ internal sealed class UnityYamlReferenceEventConsumer
         Type = 4
     }
 
-    private sealed record ChildLocation(string Path, string? RelationFieldName);
+    private readonly record struct PathSegment(string? Key, long Index);
+
+    private readonly record struct ChildLocation(int ParentPathLength, string? RelationFieldName);
 }

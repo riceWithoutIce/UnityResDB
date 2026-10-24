@@ -94,6 +94,11 @@ internal sealed record CandidateCostDiagnosticsReceipt(
     public const string InclusiveNestedTimingSemantics =
         "inclusive_nested_routes_and_operations_must_not_be_summed";
 
+    public Rice.UnityResDB.FactAggregator.AggregatorBatchMetrics? WriterBatches { get; init; }
+    public Rice.UnityResDB.FactAggregator.AggregatorProducerBatchMetrics? WriterOwnership { get; init; }
+    public Rice.UnityResDB.FactAggregator.AggregatorWriterOperationBreakdown? WriterBreakdown { get; init; }
+    public Rice.UnityResDB.FactAggregator.AggregatorValidationBreakdown? ValidationBreakdown { get; init; }
+
     public void Validate(SourceEpochWorkerFastHandoff handoff)
     {
         ArgumentNullException.ThrowIfNull(handoff);
@@ -126,6 +131,25 @@ internal sealed record CandidateCostDiagnosticsReceipt(
         foreach (var operation in Operations) operation.Validate();
         PhaseAttribution.Validate(ClockFrequencyHz, CollectionEnabled);
         ManifestPreparation.Validate(ClockFrequencyHz, CollectionEnabled);
+        if (WriterBatches is { } batches)
+        {
+            var operations = batches.OperationCountBuckets;
+            var bytes = batches.DeclaredWorkByteBuckets;
+            if (batches.CommittedBatchCount < 0 || batches.OperationCountSum < 0 ||
+                batches.DeclaredWorkBytesSum < 0 || batches.OperationCountMinimum < 0 ||
+                batches.OperationCountMaximum > 64 || batches.OperationCountMaximum < batches.OperationCountMinimum ||
+                batches.DeclaredWorkBytesMinimum < 0 || batches.DeclaredWorkBytesMaximum > 4L * 1024 * 1024 ||
+                batches.DeclaredWorkBytesMaximum < batches.DeclaredWorkBytesMinimum ||
+                new[] { operations.One, operations.TwoToFour, operations.FiveToEight, operations.NineToSixteen,
+                    operations.SeventeenToThirtyTwo, operations.ThirtyThreeToSixtyFour,
+                    bytes.Zero, bytes.OneToFourKiB, bytes.OverFourKiBToSixtyFourKiB,
+                    bytes.OverSixtyFourKiBToOneMiB, bytes.OverOneMiBToFourMiB }.Any(value => value < 0) ||
+                operations.One + operations.TwoToFour + operations.FiveToEight + operations.NineToSixteen +
+                    operations.SeventeenToThirtyTwo + operations.ThirtyThreeToSixtyFour != batches.CommittedBatchCount ||
+                bytes.Zero + bytes.OneToFourKiB + bytes.OverFourKiBToSixtyFourKiB +
+                    bytes.OverSixtyFourKiBToOneMiB + bytes.OverOneMiBToFourMiB != batches.CommittedBatchCount)
+                throw new ProjectServiceContractException("candidate_writer_batch_metrics_invalid", "Writer batch distributions are invalid.");
+        }
     }
 }
 
@@ -156,7 +180,7 @@ internal static class CandidateCostDiagnosticsStore
         }
         if (ExternalControlProtocol.ComputeSha256(File.ReadAllBytes(path)) !=
             ExternalControlProtocol.ComputeSha256(
-                ExternalControlProtocol.SerializeCanonical(receipt)))
+                IndexWorkerProtocol.SerializeCandidateCostDiagnostics(receipt)))
         {
             throw new ProjectServiceContractException(
                 "candidate_cost_diagnostics_canonical_mismatch",
@@ -175,7 +199,7 @@ internal static class CandidateCostDiagnosticsStore
         try
         {
             receipt.Validate(handoff);
-            var bytes = ExternalControlProtocol.SerializeCanonical(receipt);
+            var bytes = IndexWorkerProtocol.SerializeCandidateCostDiagnostics(receipt);
             if (bytes.Length > CandidateCostDiagnosticsReceipt.MaximumBytes)
             {
                 return false;
@@ -198,6 +222,10 @@ internal static class CandidateCostDiagnosticsStore
 
 internal static partial class IndexWorkerProtocol
 {
+    // Use the same enum/escaping codec for size, idempotence, write and read.
+    internal static byte[] SerializeCandidateCostDiagnostics(CandidateCostDiagnosticsReceipt receipt) =>
+        SerializeCanonical(receipt);
+
     public static CandidateCostDiagnosticsReceipt ReadCandidateCostDiagnostics(
         ProjectServicePaths paths,
         string path,
@@ -308,15 +336,21 @@ internal static class CandidateCostDiagnosticsFactory
             snapshot?.PhaseAttribution ??
                 new CandidatePhaseAttributionMetrics(false).Capture(),
             snapshot?.ManifestPreparation ??
-                new ManifestPreparationMeasurement(snapshot?.CollectionEnabled == true).Capture());
+                new ManifestPreparationMeasurement(snapshot?.CollectionEnabled == true).Capture())
+        {
+            WriterBatches = snapshot?.Aggregator.BatchMetrics,
+            WriterOwnership = snapshot?.Aggregator.ProducerBatchMetrics,
+            WriterBreakdown = snapshot?.Aggregator.WriterBreakdown,
+            ValidationBreakdown = snapshot?.Aggregator.ValidationBreakdown
+        };
         var started = Stopwatch.GetTimestamp();
-        _ = ExternalControlProtocol.SerializeCanonical(receipt);
+        _ = IndexWorkerProtocol.SerializeCandidateCostDiagnostics(receipt);
         var elapsed = checked(
             (Stopwatch.GetTimestamp() - started) * 1_000_000L / Stopwatch.Frequency);
         receipt = receipt with { ReceiptSerializationMicroseconds = elapsed };
         for (var attempt = 0; attempt < 4; attempt++)
         {
-            var length = ExternalControlProtocol.SerializeCanonical(receipt).Length;
+            var length = IndexWorkerProtocol.SerializeCandidateCostDiagnostics(receipt).Length;
             if (receipt.ReceiptBytes == length)
             {
                 return receipt;

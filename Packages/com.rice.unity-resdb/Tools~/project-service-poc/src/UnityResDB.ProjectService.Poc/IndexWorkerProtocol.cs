@@ -1,4 +1,5 @@
 using System.Buffers;
+using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -477,6 +478,10 @@ internal sealed record IndexWorkerStatus(
     bool CancellationRequested)
 {
     public const string ExpectedSchema = "resdb-index-worker-status-v1";
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public DateTimeOffset? CancellationObservedUtc { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? CancellationObservedPhase { get; init; }
 }
 
 internal sealed record IndexWorkerPerformanceMetrics(
@@ -580,6 +585,10 @@ internal sealed record IndexWorkerResult(
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public WorkerMemorySummary? MemorySummary { get; init; }
     public const string PreviousSchema = "resdb-index-worker-result-v2";
+#if RESDB_PROVIDER_VALIDATION_HARNESS
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public DirectCandidateSummaryEvidence? DirectCandidateSummaryEvidence { get; init; }
+#endif
 
     public void Validate()
     {
@@ -673,6 +682,7 @@ internal sealed class IndexWorkerPaths
         ResultPath = Path.Combine(ControlRoot, jobId + ".result.json");
         LifecycleReceiptPath = Path.Combine(ControlRoot, jobId + ".lifecycle.json");
         WorkerPhaseTimingPath = Path.Combine(ControlRoot, jobId + ".worker-phase-timing.json");
+        StartupPrefixDiagnosticsPath = Path.Combine(ControlRoot, jobId + ".startup-prefix-diagnostics.json");
         JobTimingPath = Path.Combine(ControlRoot, jobId + ".job-timing.json");
         RebuildMeasurementPath = Path.Combine(ControlRoot, jobId + ".rebuild-measurement.json");
         StatusPath = Path.Combine(ControlRoot, jobId + ".status.json");
@@ -695,6 +705,7 @@ internal sealed class IndexWorkerPaths
             ResultPath,
             LifecycleReceiptPath,
             WorkerPhaseTimingPath,
+            StartupPrefixDiagnosticsPath,
             JobTimingPath,
             RebuildMeasurementPath,
             StatusPath,
@@ -727,6 +738,8 @@ internal sealed class IndexWorkerPaths
     public string LifecycleReceiptPath { get; }
 
     public string WorkerPhaseTimingPath { get; }
+
+    public string StartupPrefixDiagnosticsPath { get; }
 
     public string JobTimingPath { get; }
 
@@ -827,20 +840,50 @@ internal static partial class IndexWorkerProtocol
     public static void WriteStatus(
         ProjectServicePaths paths,
         string path,
-        IndexWorkerStatus status)
+        IndexWorkerStatus status,
+        Action<StartupPrefixStatusWriteTiming>? timing = null)
     {
         if (status.Schema != IndexWorkerStatus.ExpectedSchema ||
             !IsJobId(status.JobId) || !Guid.TryParseExact(status.LaunchId, "D", out _) ||
             status.ProcessId <= 0 || status.ProcessStartUtcTicks <= 0 ||
             string.IsNullOrWhiteSpace(status.Phase) || status.HeartbeatSequence < 0 ||
-            status.ProcessedRecords < 0 || status.TotalRecords < 0)
+            status.ProcessedRecords < 0 || status.TotalRecords < 0 ||
+            (status.CancellationObservedUtc != null) != (status.CancellationObservedPhase != null) ||
+            status.CancellationObservedUtc != null &&
+                (!status.CancellationRequested || string.IsNullOrWhiteSpace(status.CancellationObservedPhase)))
         {
             throw new ProjectServiceContractException(
                 "index_worker_status_invalid",
                 "Index Worker heartbeat status is invalid.");
         }
 
-        WriteCanonical(paths, path, status, replace: true);
+        WriteCanonical(paths, path, status, replace: true, timing);
+    }
+
+    internal static void WriteStartupPrefixDiagnostics(
+        ProjectServicePaths paths,
+        string path,
+        StartupPrefixDiagnosticsReceipt receipt)
+    {
+        if (receipt.Schema != StartupPrefixDiagnosticsReceipt.ExpectedSchema ||
+            receipt.SnapshotInvalid() || !string.Equals(Path.GetFullPath(path),
+                new IndexWorkerPaths(paths, receipt.JobId).StartupPrefixDiagnosticsPath,
+                StringComparison.OrdinalIgnoreCase))
+        {
+            throw new ProjectServiceContractException(
+                "startup_prefix_diagnostics_invalid",
+                "Startup prefix diagnostics receipt is invalid.");
+        }
+
+        var bytes = SerializeCanonical(receipt);
+        if (bytes.Length > StartupPrefixDiagnosticsReceipt.MaximumBytes)
+        {
+            throw new ProjectServiceContractException(
+                "startup_prefix_diagnostics_too_large",
+                "Startup prefix diagnostics receipt exceeds its bounded size.");
+        }
+
+        WriteCanonical(paths, path, receipt, replace: true);
     }
 
     public static IndexWorkerStatus ReadStatus(ProjectServicePaths paths, string path)
@@ -980,18 +1023,31 @@ internal static partial class IndexWorkerProtocol
         ProjectServicePaths paths,
         string path,
         T value,
-        bool replace = false)
+        bool replace = false,
+        Action<StartupPrefixStatusWriteTiming>? timing = null)
     {
         var fullPath = RequireRunOwnedPath(paths, path);
         var parent = Path.GetDirectoryName(fullPath) ?? throw new InvalidOperationException(
             "Index Worker control file has no parent directory.");
         paths.AssertOwned(parent);
         Directory.CreateDirectory(parent);
-        var bytes = SerializeCanonical(value);
-        var tempPath = fullPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
-        paths.AssertOwned(tempPath);
+        var totalStarted = timing != null ? Stopwatch.GetTimestamp() : 0;
+        var serializeTicks = 0L;
+        var flushTicks = 0L;
+        var replaceTicks = 0L;
+        var serialized = false;
+        var flushEntered = false;
+        var flushed = false;
+        var commitEntered = false;
+        var committed = false;
+        string? tempPath = null;
         try
         {
+            byte[] bytes;
+            try { bytes = SerializeCanonical(value); serialized = true; }
+            finally { if (timing != null) serializeTicks = Stopwatch.GetTimestamp() - totalStarted; }
+            tempPath = fullPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            paths.AssertOwned(tempPath);
             using (var stream = new FileStream(
                 tempPath,
                 FileMode.CreateNew,
@@ -999,7 +1055,10 @@ internal static partial class IndexWorkerProtocol
                 FileShare.None))
             {
                 stream.Write(bytes);
-                stream.Flush(flushToDisk: true);
+                var flushStarted = timing != null ? Stopwatch.GetTimestamp() : 0;
+                flushEntered = true;
+                try { stream.Flush(flushToDisk: true); flushed = true; }
+                finally { if (timing != null) flushTicks = Stopwatch.GetTimestamp() - flushStarted; }
             }
 
             if (File.Exists(fullPath))
@@ -1011,16 +1070,27 @@ internal static partial class IndexWorkerProtocol
                         "Index Worker immutable control file already exists.");
                 }
 
-                ReplaceWithSharingRetry(tempPath, fullPath);
+                var replaceStarted = timing != null ? Stopwatch.GetTimestamp() : 0;
+                commitEntered = true;
+                try { ReplaceWithSharingRetry(tempPath, fullPath); committed = true; }
+                finally { if (timing != null) replaceTicks = Stopwatch.GetTimestamp() - replaceStarted; }
             }
             else
             {
-                File.Move(tempPath, fullPath);
+                var moveStarted = timing != null ? Stopwatch.GetTimestamp() : 0;
+                commitEntered = true;
+                try { File.Move(tempPath, fullPath); committed = true; }
+                finally { if (timing != null) replaceTicks = Stopwatch.GetTimestamp() - moveStarted; }
             }
         }
         finally
         {
-            if (File.Exists(tempPath))
+            // Timing callbacks must not skip cleanup or mask a serialization/I/O error.
+            if (timing != null)
+                try { timing(new(serializeTicks, flushTicks, replaceTicks, Stopwatch.GetTimestamp() - totalStarted,
+                    serialized, flushEntered, flushed, commitEntered, committed)); }
+                catch { }
+            if (tempPath != null && File.Exists(tempPath))
             {
                 File.Delete(tempPath);
             }

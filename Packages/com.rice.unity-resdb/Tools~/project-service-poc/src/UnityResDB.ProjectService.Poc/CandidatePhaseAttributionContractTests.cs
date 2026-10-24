@@ -117,6 +117,27 @@ internal static class CandidatePhaseAttributionContractTests
             receipt.ReceiptBytes <= CandidateCostDiagnosticsReceipt.MaximumBytes,
             "v2 diagnostic codec lost canonical result binding or byte bound.");
         receipt.PhaseAttribution.Validate(Stopwatch.Frequency, true);
+        // The Worker codec encodes enums as snake_case strings. The previous
+        // ExternalControl codec used integers for ResultMode, so sizing and
+        // strict read-back disagreed with the bytes actually written.
+        Require(CandidateCostDiagnosticsStore.TryPublish(paths, fixture.WorkerPaths.CostDiagnosticsPath,
+            receipt, fixture.Handoff), "Canonical candidate-cost publication was not idempotent.");
+        foreach (var mode in new[] { Aggregator.AggregatorResultMode.Detailed, Aggregator.AggregatorResultMode.Summary })
+        {
+            var copy = receipt with { ValidationBreakdown = receipt.ValidationBreakdown! with { ResultMode = mode } };
+            for (var i = 0; i < 4; i++) copy = copy with
+                { ReceiptBytes = IndexWorkerProtocol.SerializeCandidateCostDiagnostics(copy).Length };
+            var path = fixture.WorkerPaths.CostDiagnosticsPath + "." + mode;
+            Require(CandidateCostDiagnosticsStore.TryPublish(paths, path, copy, fixture.Handoff),
+                "Enum-bearing candidate-cost receipt did not publish.");
+            var decoded = CandidateCostDiagnosticsStore.Read(paths, path, fixture.Handoff);
+            Require(decoded.ValidationBreakdown?.ResultMode == mode && decoded.ReceiptBytes == File.ReadAllBytes(path).Length &&
+                Encoding.UTF8.GetString(File.ReadAllBytes(path)).Contains("\"result_mode\":\"" + mode.ToString().ToLowerInvariant() + "\""),
+                "Candidate-cost enum bytes/size did not round-trip through the Worker codec.");
+            File.AppendAllText(path, " ");
+            try { _ = CandidateCostDiagnosticsStore.Read(paths, path, fixture.Handoff); throw new InvalidOperationException("Tampered diagnostics passed strict canonical read."); }
+            catch (ProjectServiceContractException) { }
+        }
     }
 
     private static void Cancelled(ProjectServicePaths paths)

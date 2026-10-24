@@ -22,11 +22,35 @@ internal sealed record FactBatchLimits(int MaximumFactCount, int MaximumSerializ
     }
 }
 
-internal sealed record FactBatch(
-    int Sequence,
-    IReadOnlyList<NormalizedReferenceFact> Facts,
-    int SerializedByteCount)
+internal sealed class FactBatch
 {
+    // Only the nested builder can establish reusable evidence. Every canonical
+    // field is immutable; the copied array never escapes its read-only wrapper.
+    private readonly int? establishedByteCount;
+
+    public FactBatch(int sequence, IReadOnlyList<NormalizedReferenceFact> facts,
+        int serializedByteCount)
+    {
+        Sequence = sequence;
+        Facts = Array.AsReadOnly(facts.ToArray());
+        SerializedByteCount = serializedByteCount;
+    }
+
+    private FactBatch(int sequence, List<NormalizedReferenceFact> facts, int bytes)
+        : this(sequence, (IReadOnlyList<NormalizedReferenceFact>)facts, bytes)
+    {
+        establishedByteCount = bytes;
+    }
+
+    public int Sequence { get; }
+    public IReadOnlyList<NormalizedReferenceFact> Facts { get; }
+    public int SerializedByteCount { get; }
+
+    public void ValidateCanonicalSize()
+    {
+        if (establishedByteCount == null) _ = SerializeCanonical();
+    }
+
     public byte[] SerializeCanonical()
     {
         var bytes = ProviderFactJson.SerializeBatch(Facts);
@@ -39,17 +63,15 @@ internal sealed record FactBatch(
 
         return bytes;
     }
-}
-
-internal sealed class FactBatchBuilder
-{
+    internal class Builder
+    {
     private readonly FactBatchLimits limits;
     private readonly Action<FactBatch> emit;
     private readonly List<NormalizedReferenceFact> facts = new();
     private int serializedBytes = 2;
     private int nextSequence;
 
-    public FactBatchBuilder(FactBatchLimits limits, Action<FactBatch> emit)
+    public Builder(FactBatchLimits limits, Action<FactBatch> emit)
     {
         this.limits = (limits ?? throw new ArgumentNullException(nameof(limits))).Validate();
         this.emit = emit ?? throw new ArgumentNullException(nameof(emit));
@@ -93,8 +115,7 @@ internal sealed class FactBatchBuilder
             return;
         }
 
-        var batch = new FactBatch(nextSequence++, facts.ToArray(), serializedBytes);
-        batch.SerializeCanonical();
+        var batch = new FactBatch(nextSequence++, facts, serializedBytes);
         emit(batch);
         facts.Clear();
         serializedBytes = 2;
@@ -105,4 +126,11 @@ internal sealed class FactBatchBuilder
         facts.Clear();
         serializedBytes = 2;
     }
+    }
+}
+
+internal sealed class FactBatchBuilder : FactBatch.Builder
+{
+    public FactBatchBuilder(FactBatchLimits limits, Action<FactBatch> emit)
+        : base(limits, emit) { }
 }

@@ -18,11 +18,26 @@ TODO
 - Execution mode: subagent
 - Coder: resdb.coder.standard
 - Verifier: resdb.verifier.standard
-- Selection reason: Describe why standard or deep reasoning is appropriate; explain independent-session mode only if selected.
+- Reasoning: inherit main session at each role's dispatch
+- Selection reason: Explain the routing Profile choice without assigning it a fixed reasoning level; explain independent-session mode only if selected.
+
+If a separate reasoning setting is needed, disclose its affected role, level and
+reason here or in the current handoff before dispatch. Otherwise retain the
+inherited default. Profile names do not imply a reasoning override; this
+disclosure does not itself add an approval round.
 
 ## Objective
 
 Describe the problem and expected result.
+
+<!-- Optimization tasks only: keep a concise hypothesis here, following
+docs/workflows/lightweight-development-workflow-v1.md#optimization-strategy-and-tactics--2026-10-17.
+Name the overall objective; strategic direction and evidenced constraint;
+tactical contribution if applicable; expected affected cost and uncertainties.
+Distinguish source facts, measurements, and untested hypotheses. Put bounded
+verification and stop conditions in Verification. Remove this comment for
+non-optimization tasks; no extra planning document or profiling run is required.
+-->
 
 ## Scope
 
@@ -64,7 +79,7 @@ Describe the problem and expected result.
 
 ## Result
 
-Coder appends a concise Result with changed files, verification, original errors, gate verdicts, and remaining risks. A read-only Verifier returns one consolidated Verdict for Planner to append. Preserve earlier attempt results; each report names the next actor, action, and remaining gate. Task creation and handoff do not require a commit, check-in, or other version-control publication.
+Coder appends a concise Result with actual execution model/reasoning, changed files, verification, original errors, gate verdicts, and remaining risks. A read-only Verifier returns one consolidated Verdict, also naming its actual model/reasoning, for Planner to append. Disclose an unavailable actual reasoning value rather than assuming one. Preserve earlier attempt results; each report names the next actor, action, and remaining gate. Task creation and handoff do not require a commit, check-in, or other version-control publication.
 
 ## Next
 

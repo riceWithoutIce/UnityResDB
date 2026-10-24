@@ -874,6 +874,11 @@ internal interface ISourceEpochWorkerPublicationObserver
     void AfterCommit(Aggregator.PublishedGeneration published);
 }
 
+internal interface ISourceEpochWorkerPhaseObserver
+{
+    void Observe(string phase);
+}
+
 internal sealed class NullSourceEpochWorkerPublicationObserver :
     ISourceEpochWorkerPublicationObserver
 {
@@ -1108,6 +1113,8 @@ internal sealed class SourceEpochWorkerGate
     private readonly SourceEpochWorkerPublicationGate publication;
     private readonly ISourceEpochWorkerPublicationObserver observer;
     private readonly ISourceEpochWorkerCandidateStorage candidateStorage;
+    private readonly ISourceEpochWorkerPhaseObserver? phaseObserver;
+    private readonly StartupPrefixDiagnostics? diagnostics;
 
     internal FullRebuildFailureAttribution? FailureAttribution { get; private set; }
     internal SourceEpochWorkerCleanupEvidence? CleanupEvidence { get; private set; }
@@ -1117,13 +1124,17 @@ internal sealed class SourceEpochWorkerGate
         ISourceEpochWorkerSessionFactory sessions,
         Aggregator.ImmutableGenerationPublisher publisher,
         ISourceEpochWorkerPublicationObserver? observer = null,
-        ISourceEpochWorkerCandidateStorage? candidateStorage = null)
+        ISourceEpochWorkerCandidateStorage? candidateStorage = null,
+        ISourceEpochWorkerPhaseObserver? phaseObserver = null,
+        StartupPrefixDiagnostics? diagnostics = null)
     {
         this.paths = paths ?? throw new ArgumentNullException(nameof(paths));
         this.sessions = sessions ?? throw new ArgumentNullException(nameof(sessions));
         publication = new SourceEpochWorkerPublicationGate(paths, publisher);
         this.observer = observer ?? NullSourceEpochWorkerPublicationObserver.Instance;
         this.candidateStorage = candidateStorage ?? new SourceEpochWorkerCandidateStorage();
+        this.phaseObserver = phaseObserver;
+        this.diagnostics = diagnostics;
     }
 
     public async Task<SourceEpochWorkerGateResult> RunAsync(
@@ -1238,6 +1249,8 @@ internal sealed class SourceEpochWorkerGate
             if (handoff.CoveragePolicyIdentity ==
                 SourceEpochWorkerFastHandoff.MetaCoveragePolicyIdentity)
             {
+                using (var measured = diagnostics?.Measure("proof.configuration_fence"))
+                {
                 var configuration = new ExternalControlStore(paths).ReadFormalConfiguration();
                 if (configuration.ConfigurationHash != handoff.ConfigurationSha256)
                     throw new ProjectServiceContractException(
@@ -1245,6 +1258,8 @@ internal sealed class SourceEpochWorkerGate
                         "The v2 configuration changed before Inventory.");
                 new FullRebuildImportQueueV2(paths, configuration).VerifyFence(
                     handoff.JobId, handoff.ImportQueueFenceSha256!);
+                measured?.Complete();
+                }
                 if (session is not ISourceEpochV2Session v2Session)
                     throw new ProjectServiceContractException(
                         "source_epoch_v2_session_missing",
@@ -1252,8 +1267,14 @@ internal sealed class SourceEpochWorkerGate
                 failureStage = FastFullRebuildStageNames.ZeroContentInventory;
                 var capture = await session.Inventory.CaptureAsync(binding, cancellationToken)
                     .ConfigureAwait(false);
-                var proof = SourceEpochKernel.CreateInitialInventoryProofForIntegration(
-                    binding, capture);
+                SourceEpochConvergenceProof proof;
+                using (var measured = diagnostics?.Measure("proof.initial_inventory"))
+                {
+                    proof = SourceEpochKernel.CreateInitialInventoryProofForIntegration(binding, capture);
+                    measured?.Complete();
+                }
+                diagnostics?.BindInventory(proof.FinalInventoryIdentity);
+                diagnostics?.RecordMilestone("initial_proof_boundary");
                 cancellationToken.ThrowIfCancellationRequested();
                 failureStage = FastFullRebuildStageNames.ManifestSourceRoutes;
                 await v2Session.BuildInitialCandidateAsync(capture, binding, cancellationToken)
@@ -1345,6 +1366,7 @@ internal sealed class SourceEpochWorkerGate
                 if (terminal == null)
                 {
                     candidateOwnershipChecked = true;
+                    phaseObserver?.Observe(SourceEpochProductionPhases.CandidateOwnership);
                     try
                     {
                         candidateStorage.VerifyOwnership(paths, workerPaths);
@@ -1369,6 +1391,7 @@ internal sealed class SourceEpochWorkerGate
                 {
                     failureStage = FastFullRebuildStageNames.AggregatorSqlitePublication;
                     cancellationToken.ThrowIfCancellationRequested();
+                    phaseObserver?.Observe(SourceEpochProductionPhases.CandidateReceipt);
                     var receipt = SourceEpochWorkerReceipt.Create(
                         handoff,
                         handoffEvidence.Sha256,
@@ -1398,6 +1421,7 @@ internal sealed class SourceEpochWorkerGate
                     }
 
                     observer.BeforePublish(workerPaths.ReceiptPath, receiptEvidence.Sha256);
+                    phaseObserver?.Observe(SourceEpochProductionPhases.CandidatePublication);
                     cancellationToken.ThrowIfCancellationRequested();
                     var published = publication.Publish(
                         new SourceEpochWorkerPublicationAdmission(

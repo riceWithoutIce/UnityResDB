@@ -2737,3 +2737,1405 @@ tool-local generated validation artifacts and `dist/` stay local/ignored; no
 evidence or release was deleted. Subsequent work remains read-only analysis of
 the 209.900563s collection/classification/meta component until a new scope is
 agreed. No optimization, operational rerun or remote push is implied.
+
+## 2026-10-15 TASK-101 resource observation consolidation prepared
+
+[TASK-101](tasks/TASK-101-manifest-observation-reuse.md) is TODO after User
+accepted the design direction. Full Rebuild v2 section 5.3 assigns per-resource
+path resolution and coordinated reads/checks to one observation owner. Frozen
+path data and bounded meta projections may be reused; required later identity/
+stability observations cannot be replaced by earlier values. Existing exclusions,
+root/reparse checks, validation, scheduling and resource limits remain in force.
+
+One coherent source/generated task covers implementation and focused regression,
+then independent read-only review. No production change or dispatch has started.
+TASK-100's 209.900563s grouped collection cost motivates the work but does not
+prove the contribution of any individual check. Real-project deployment/run,
+speedup and complete-index acceptance remain separately pending; current timing
+spans suffice for a later comparison without new per-resource instrumentation.
+
+## 2026-10-15 TASK-101 source/generated review
+
+TASK-101 implementation produced `ResourceObservation`, which owns deterministic per-resource path
+resolution and reuses it for direct consumers while retaining independent
+temporal Inventory identity, reparse, source/meta stability and fail-closed
+checks. Production/Harness Release builds are warning/error free; the focused
+selector is 12/12 with TASK-099 preparation adjacent 9/9. The independent
+Verifier later recorded one P2: mutable presence/reparse state from the pre-
+Inventory check is reused at the read boundary instead of being reacquired.
+This violates the v2 temporal-boundary rule, so the final frozen verdict is
+FAIL pending User/Planner disposition. The source/generated evidence remains
+complete and attributable, but it is not an acceptance. No representative ZT
+release/install, Unity operation, real Full Rebuild, speedup or <=600s result is
+claimed; no Git publication was performed. The prior provisional PASS wording is
+retained in the task card as history and superseded by the Verifier addendum.
+
+User authorized TASK-101 Repair Attempt 1 on 2026-10-15. The repair is limited
+to reacquiring presence/reparse state at the actual source/meta read boundary;
+deterministic path reuse and all temporal identity/stability and fail-closed
+guarantees remain required. No operational ZT measurement starts until this
+finding is resolved or explicitly accepted. The repair Coder/Verifier chain is
+complete: the original P2 is closed with primary 12/12, adjacent 9/9 and
+zero-warning/error builds. TASK-101 source/generated work is now closed, while
+representative ZT measurement, real Full Rebuild and <=600s acceptance remain
+separate and unrun.
+
+## 2026-10-15 TASK-102 representative measurement started
+
+[TASK-102](tasks/TASK-102-zt-observation-reuse-measurement.md) covers one local
+release/install and one human-started ZT Full Rebuild using the TASK-101 repair
+snapshot. It measures the existing preparation/candidate/memory evidence and
+reports diagnostic validity separately from complete atomic publication and the
+`<=600s` target. Historical releases, consumer data and prior evidence remain
+preserved; no source optimization or automatic rerun is part of this task.
+
+TASK-102 readiness recovery passed and bound the installed release, but the
+armed observer saw no command/claim during its full ten-minute admission window.
+It therefore stopped as `BLOCKED / PARTIAL` without a Full Index run, samples,
+Worker, deadline or publication evidence. The user-reported click cannot be
+attributed to this command without a durable claim. Any new observer/Start
+attempt requires a separate bounded authorization.
+
+TASK-102 is now closed as a diagnostic measurement: release/install and one
+human-authorized run were independently reviewed PASS/WARNING. The run stopped
+at its 750s budget with `65981/133989`, no publication and no active generation;
+Full Rebuild and `<=600s` acceptance remain incomplete. Preparation measured
+`173.878288s` total and `163.225597s` collection/classification/meta, but the
+late command admission had no periodic observer samples, so no speedup claim is
+made against TASK-100. Any complete-index run is a new bounded decision.
+
+## 2026-10-16 TASK-103 source/generated closure
+
+[TASK-103](tasks/TASK-103-yaml-fact-lifecycle.md) is DONE after User accepted
+the independent Functional PASS / Evidence PARTIAL review. Ordinary YAML now
+reuses bounded parse-owned buffers, omits disabled diagnostic summary work and
+reuses exact canonical-byte evidence for immutable Provider/Aggregator batches.
+Independent-input validation and Writer attempt/binding/accounting checks remain.
+
+Original primary tests passed 16/16; that chain remains historically PARTIAL
+because V4 required a document count removed with the optional summary. The
+minimal explicit V4 opt-in repair passed three targeted cases and independent
+review. Both graph builds passed; the final source identity is
+`7baf61f4051531c5cf2bd3fd2a6efb690c4d9ca19e9c8e0fc86a528a2595ff6c`.
+No final 16-case rerun or independent lifecycle summary artifact is claimed;
+generated reduction counts are supported by passing assertions. V4's added
+per-document summary retention remains a non-blocking deferred FOLLOW-UP.
+
+Next is a separately authorized workspace-local release/install and bounded ZT
+measurement of the accepted source, using existing timing/memory evidence.
+No actual deployment, Unity operation, real rebuild, representative speedup,
+complete-index acceptance, commit or push is implied by source-stage closure.
+
+## 2026-10-16 TASK-104 representative diagnostic closure
+
+[TASK-104](tasks/TASK-104-yaml-lifecycle-measurement.md) is DONE with independent
+diagnostic PASS / WARNING. Accepted TASK-103 source was published/installed into
+ZT, then one human-started750s run was observed from admission through automatic
+budget cancellation and safe cleanup. Progress65699/133989; no publication or
+active generation. Full Rebuild and <=600s acceptance remain incomplete.
+
+Preparation187.020691s, Provider core438.530812s and Writer119.399063s do not
+prove speedup: ordinary route processed6352574055 bytes versus TASK-102's
+6512340118, and throughput12.793948 versus12.806103MiB/s is similar. Retained
+26-sample observation,15 terminal checks, release identity and cleanup passed
+review. Original observer elapsed timezone offset is explicitly normalized;
+one missing Service sample and partial memory evidence remain warnings.
+Next is discussion/attribution from existing data, not an automatic rerun,
+additional source repair, deployment or Git publication.
+
+## 2026-10-16 TASK-105 event/path source gate closed
+
+[TASK-105](tasks/TASK-105-yaml-event-paths.md) is DONE for its source/generated
+gate, with independent Functional PASS / Evidence COMPLETE and no findings.
+Lightweight events and deferred field paths retain the shared parser validation,
+exact output and V4-required counts/coordinates. Frozen run
+`20261016T044546565Z` passed both zero-warning/error builds, primary9/9 and
+ordinary/V4 adjacent9/9; source SHA-256
+`174621feb7f7412cb3e431cead4ca9bee6c0631b6ac1c4b8ca61bf6aedf63710`.
+Generated diagnostic objects4882→0 and full-path constructions1282 (prior
+algorithm-derived)→1 (measured) demonstrate removed work, not real-project
+speedup. Environment unchanged and owned cleanup removed. Representative
+throughput, complete real-project publication and <=600s remain deferred;
+deployment, operational execution and Git publication are not authorized by
+this source task. Next is alignment of separate operational acceptance.
+
+## 2026-10-16 TASK-098 UI follow-up deferred and task closed
+
+User accepted the remaining nonblocking stale generic action-message noise as a
+future UI follow-up. TASK-098 is closed; no repair or rerun will be added to
+that task. The implemented development UI and its TASK-097 combined diagnostic
+evidence remain historical and accepted within their declared boundaries.
+Formal release UI remains a separate future task. The next route is a new,
+separately authorized representative Full Rebuild acceptance using the TASK-105
+source snapshot; this UI disposition does not authorize deployment or a real
+project run.
+
+## 2026-10-16 TASK-106 representative Full Rebuild acceptance prepared
+
+[TASK-106](tasks/TASK-106-representative-full-rebuild.md) is TODO. It is the
+single coherent operational follow-up to TASK-105: publish/install that exact
+source locally, perform one human-started ZT Full Rebuild and independently
+review release identity, progress, phase costs, memory, terminal state,
+atomic publication and cleanup. The existing 750-second stop budget is the
+observation boundary; the `<=600s` product target remains a separate result.
+Large YAML, source changes, new instrumentation, UI work and concurrency or
+memory-policy changes are excluded. ZT being closed satisfies only the install
+prerequisite; no publish, install or Unity operation is authorized yet.
+
+## 2026-10-16 TASK-106 preparation stopped, independently reviewed
+
+After User execution authorization, Coder published/installed
+`task106-zt-20261016a` but continued after the first offline-publish failure,
+violating the frozen first-failure rule. Incorrect launcher-path calls and
+missing guarded preparation/protection evidence are disclosed in the immutable
+Result. Independent review is BLOCKED / PARTIAL: current source, selected
+release/consumer hashes and entry point match accepted TASK-105, but current
+identity cannot retrospectively prove missing historical safeguards. No actual
+damage or product implementation defect was established. Unity, observer and
+TASK106 Full Rebuild were NOT RUN; performance and publication are NOT EVALUATED.
+The task is BLOCKED pending User disposition of the current installation and
+a new bounded continuation grant. No automatic retry, rollback or run follows.
+
+TASK-106 Attempt 2 then ran one fresh guarded admission invocation and stopped
+at its first failure: PowerShell line 109 evaluated `.Count` on an unwrapped
+empty release-inventory result. Independent read-only review confirmed this is
+an evidence-wrapper defect, not a product/release defect; baseline source,
+release and consumer identity remain consistent. Consumer protection/ownership
+checks, Unity readiness, Observer, Full Rebuild and all operational metrics are
+NOT RUN. Attempt 2 is BLOCKED / PARTIAL and immutable; a wrapper repair and
+new admission require a separate User/Planner authorization.
+
+TASK-106 Attempt 3 was separately authorized to repair only that wrapper, but
+its single admission invocation stopped at the same PowerShell empty-pipeline
+`.Count` boundary. Independent review confirmed the attempt-local script and
+receipt, source/release identity and equal persistent-environment snapshots;
+no later consumer, Unity, observer or Full Rebuild checks ran. Attempts 1–3
+remain immutable. This repeated failure now requires a bounded design review of
+the evidence-wrapper implementation before another repair authorization; no
+automatic retry or real-project operation follows.
+
+TASK-106 Attempt 4 corrected only the three inventory call boundaries. The
+single admission passed Package143/143, release Runtime244/244 and installed
+Runtime244/244, then stopped at the cleanup predicate. Independent review
+closed the Count finding and identified an adjacent wrapper mismatch: it
+rejects normal persistent Worker staging roots by presence. Bounded current
+inspection found both standard roots empty; receipt-time contents were not
+retained, so this is not a retrospective admission PASS. Attempt 4 remains
+BLOCKED / PARTIAL, with no established product cleanup defect, no deletion and
+no Unity/observer/Full Rebuild. A cleanup-predicate correction and fresh
+admission require User disposition; original Attempts 1–4 remain immutable.
+
+TASK-106 Attempt 5 corrected only the cleanup predicate and path attribution.
+Single admission exited zero; independent original-finding review PASS /
+COMPLETE closes the cleanup finding, with no actionable adjacent finding.
+Both exact standard Worker roots are EMPTY, inventories143/244/244 and
+installed launcher ValidateOnly pass; environment unchanged and no mutation.
+Only empty-root success was dynamically exercised; rejection branches were
+reviewed statically. Prior failed attempts/historical evidence gaps remain
+unchanged. Next is human ZT reopen/clean compile/readiness; observer, command,
+Full Rebuild, publication and representative performance remain NOT RUN.
+TASK-106 stays DOING for that operational acceptance, not DONE for the admission.
+
+## 2026-10-16 TASK-106 single-run diagnostic independently reviewed
+
+User reopened ZT, confirmed clean compilation/Retry readiness, and started
+one750s Full Rebuild after observer arm. Command
+`54d73b39-7dad-49e7-9367-fb577079b8b9` reached cancelled/stop_budget_expired at
+08:50:53Z, progress64389/133989, no publication or active generation. Both
+Service/Worker first-cancellation records identify budget expiry; evidence
+does not exclude a later redundant human click. Independent review verified
+48 evidence files and15 terminal bindings; bounded readiness/control/ack/exit/
+empty-staging gate PASS with no repair finding. Complete-index functional
+verdict INCONCLUSIVE, evidence PARTIAL (cancelled run and unavailable memory
+observations), <=600s not met. Preparation187.876636s, Provider393.708444s,
+Writer155.935496s are distinct nested/parallel measurements, not additive.
+All26 normalized sample elapsed values are correct; raw inherited timezone
+offset remains preserved. TASK-106 remains DOING for User/Planner disposition
+of the incomplete acceptance; no active observer/Worker, retry or new run.
+
+## 2026-10-16 TASK-107 preparation and Writer design prepared
+
+[TASK-107](tasks/TASK-107-preparation-writer.md) is TODO after User aligned one
+coherent preparation/Writer optimization task. Contract section5.6 assigns
+bounded `.meta` content/strong-identity acquisition one owner, avoids ordinary
+conflict-check text/line materialization, and selects consumer-side bounded
+transaction collection only for fresh Full Rebuild candidates. Retain initial
+32-operation/4MiB bounds, flush at explicit completion boundaries and open no
+transaction while awaiting more input. Producer batching remains unadopted;
+incremental policy, concurrency, memory limits, parser and publication stay intact.
+
+Preparation and Writer metrics remain separately attributable. Existing aggregate
+batch statistics are reused; no new per-resource logging or timing framework is
+required. One source/generated Coder-to-Verifier chain is prepared but not yet
+dispatched. A later combined operational grant evaluates the same release's
+preparation, Writer, candidate wall time, memory and complete-index acceptance;
+fewer commits are not performance proof. TASK-106 remains DOING/incomplete and
+its immutable cancelled-run evidence is not rewritten. No deployment, Unity
+operation, real rebuild or Git publication follows from task creation.
+
+## 2026-10-16 TASK-107 Coder terminal — partial source/generated closure
+
+TASK-107's authorized Coder slice completed S1 preparation ownership, S2 fresh
+Full Rebuild consumer collection and S3 bounded metric retention. The final
+Harness/Production graphs and frozen chain passed with 0 warnings/errors,
+Manifest observation 12/12 and ordinary/V4 adjacent 9/9. The source snapshot
+is recorded in the immutable Coder Result as
+`b07240ac73a912cc720d10500f6b42a650912ece61a8a32d7b4e18bae3dca2ee`.
+
+The task-specific Writer operation/byte/barrier/empty-queue/cancellation/
+rollback matrix was not independently executed. TASK-107 therefore remains
+`INCONCLUSIVE / PARTIAL`; Verifier admission is NO and no Verifier was
+dispatched. Existing producer-batching non-adoption and TASK-106 incomplete
+operational evidence remain unchanged. Next action is User/Planner disposition
+of one narrow Writer-matrix continuation or deferral; no release, Unity run or
+Git publication follows automatically.
+
+## 2026-10-16 TASK-107 source execution authorization
+
+User authorized TASK-107's serial subagent Coder-to-Verifier chain ("ok 派发任务").
+The task is DOING: one Coder implements preparation ownership, fresh-candidate
+consumer transaction collection and bounded existing-metric retention together.
+After stable passing source/generated admission, independent Verifier reviews
+read-only under the same grant. Parent waits for both terminal handoffs without
+reviewing changing sources. No deployment, Unity, representative run or Git
+publication is authorized by this source execution grant.
+
+## 2026-10-16 TASK-107 Writer matrix Attempt 3 stopped
+
+The explicitly authorized nonzero fixture GUID correction was followed by one
+guarded frozen Writer matrix chain. Both build graphs passed with zero warnings/
+errors. The operation-bound case passed; the byte-bound case failed, leaving
+eight expected cases NOT RUN. Owned cleanup succeeded and persistent environment
+was unchanged. Source attribution points to an invalid fixture transaction-byte
+policy versus its configured legal message bounds; the caught case exception
+was not retained. This is not proof of a production Writer defect.
+
+TASK-107 remains INCONCLUSIVE/PARTIAL and Verifier admission NO. Coder stopped;
+no rerun or operational action followed. Before another implementation attempt,
+User/Planner should consolidate legal fixture setup, retained failure details
+and the original required Writer coverage rather than authorize repeated
+single-case patches. Prior results remain immutable; no production limits,
+incremental semantics or publication guarantees are relaxed.
+
+## 2026-10-16 TASK-107 coherent fixture/evidence continuation authorized
+
+User accepted the read-only diagnosis and authorized a consolidated Attempt 4:
+legal fixtures, deterministic start/collection/failure sequencing, safe test
+cleanup, retained failure details and missing original S1/S2/S3 assertions.
+Development checks precede one complete frozen source/generated chain; no
+further isolated-case patch loop is planned. Production strategy/limits and
+incremental/publication semantics remain frozen. Stable complete evidence
+automatically admits independent read-only Verifier. Attempts 1–3 remain
+immutable; no Unity, deployment, representative run or Git publication follows.
+
+## 2026-10-16 TASK-107 source/generated closure
+
+[TASK-107](tasks/TASK-107-preparation-writer.md) is DONE for its original
+preparation/Writer source/generated scope. Attempt 4's single frozen run
+`20261016T135205799Z` passed primary 22/22 (12 Manifest and 10 Writer) and
+original ordinary/V4 adjacent 9/9. Both dependency graphs have zero warnings/
+errors; environment is unchanged and owned cleanup succeeded. Source snapshot:
+`53275e2b334395e93b5b80d60844540451b4663f37de4f709300ce872441503c`.
+Independent read-only Verifier returned functional PASS / evidence COMPLETE
+with no actionable findings. Attempts 1–3 remain immutable PARTIAL history.
+
+Preparation ownership, fresh-candidate consumer collection and bounded metric
+retention are accepted together; producer batching remains unadopted and
+incremental/publication semantics remain intact. TASK-106 remains DOING with
+incomplete operational acceptance. Actual preparation/Writer performance,
+memory, complete-index publication and the <=600s target remain pending a
+separately authorized operational gate. No deployment, Unity operation, real
+Full Rebuild, commit or push follows from this closure.
+
+## 2026-10-16 TASK-108 combined operational acceptance authorized
+
+[TASK-108](tasks/TASK-108-preparation-writer-run.md) carries the accepted
+TASK-107 preparation/Writer source together through one workspace-local
+release, closed-ZT install, human reopen/readiness and one human-started
+750-second Full Rebuild. User agreed to this coherent serial subagent
+Coder-to-Verifier task. Installation waits for current closed-project
+confirmation; Observer readiness precedes the human Start handoff.
+
+Compare preparation and Writer separately with TASK-106, retaining workload,
+bytes, batch/operation/commit distinctions, memory and terminal/cleanup evidence.
+<=600s remains the product target, not a prerequisite that must be proven
+before running. A cancelled partial run is diagnostic only. No new optimization,
+UI, policy tuning, second real run, process termination or Git publication is
+included. TASK-106's incomplete result and TASK-107's accepted source/generated
+scope remain unchanged.
+
+## 2026-10-16 TASK-108 Coder terminal — bounded diagnostic run
+
+[TASK-108](tasks/TASK-108-preparation-writer-run.md) delivered one matching
+TASK-107 local Package/Runtime and observed one human-started750s command.
+Source338-file digest was stable; inventories143/244/244 and consumer binding
+passed. Automatic `stop_budget_expired` cancellation closed with ack, retired
+claim, Worker exit and empty owned staging roots. No index was published;
+70427/133989 records were processed and `<=600s` was not met.
+
+Preparation157.058752s versus TASK-106187.876636s; Writer inclusive87.367493s
+versus155.935496s, with changed partial bytes/operations and increased queue/
+Bridge waiting. These diagnostics do not establish an overall speedup. Coder
+functional PASS covers bounded installation/lifecycle/cleanup only; evidence
+WARNING and complete-index PARTIAL remain separate. Stable Coder Result is ready
+for the declared independent read-only Verifier; no rerun, tuning or new
+optimization is authorized.
+
+## 2026-10-16 TASK-108 independent diagnostic review complete
+
+Independent Verifier returned PASS / WARNING for local delivery and the one
+diagnostic cancellation/ack/Worker-exit/cleanup chain, with no actionable
+findings. All70 frozen evidence files/two documents,338 source inputs,
+release143/244 inventories and15 terminal assertions were independently checked.
+Complete-index acceptance remains PARTIAL / INCOMPLETE: budget cancellation,
+70427/133989 processed, no published generation and <=600s NOT MET.
+
+Preparation decreased30.817884 observed seconds and Writer inclusive work and
+commits declined, but queue/Bridge waits increased and the partial source bytes
+differ. No overall speedup is accepted. TASK-108 remains DOING for User/Planner
+disposition, with both agents stopped and no active operation; TASK-106 and
+TASK-107 historical acceptance boundaries stand. Subsequent scope is a user
+decision, not an automatic retry/repair; no Git publication was performed.
+
+## 2026-10-16 TASK-109 parse and preparation scope aligned
+
+[TASK-109](tasks/TASK-109-parse-preparation-cost.md) is TODO / execution
+NOT AUTHORIZED after User agreed one coherent attribution, evidence-selected
+optimization and same-input verification task. Retain fixed generated inputs
+and a pre-optimization source/build-bound baseline; distinguish reader/envelope,
+syntax events, reference/Fact construction and preparation observation/meta/
+classification costs. Preserve semantic/stability guarantees and current Writer
+configuration. Generated evidence and independent read-only review cannot close
+representative performance, full-index publication or the <=600s target.
+
+No Coder/Verifier was dispatched and no build/test or operational action follows
+from this scope agreement. TASK-107 stays closed for source/generated acceptance;
+TASK-106/108 incomplete operational history and frozen evidence are unchanged.
+
+## 2026-10-16 TASK-109 source execution authorized
+
+User explicitly authorized "开始执行" for TASK-109's serial subagent
+Coder -> independent read-only Verifier chain. The agreed source/generated
+scope, fixed-input baseline protocol, bounded development allowance and single
+frozen acceptance chain apply. Parent waits for stable Coder completion before
+review admission; no deployment, real rebuild or Git publication is authorized.
+
+## 2026-10-17 TASK-109 source/generated closure
+
+[TASK-109](tasks/TASK-109-parse-preparation-cost.md) is DONE for its frozen
+attribution/optimization/source-generated scope. Coder and independent read-only
+Verifier returned PASS / COMPLETE with no findings; both stopped. Fixed generated
+inputs bind a retained pre-optimization baseline and one final frozen chain,
+13/13 primary groups,108 samples,9/9 adjacent and zero-warning/error Production
+and Harness builds.
+
+The sole production change copies ordinary envelope-reader text in spans while
+retaining header/line/ownership behavior. Evidence demonstrates removed scalar
+copy work and lower long-scalar envelope-layer timings, with mixed/overlapping
+other distributions explicitly retained. No whole-Provider/project speedup,
+allocation saving or preparation improvement is inferred. Required meta
+structural validation/file observations and Writer configuration remain unchanged.
+
+No deployment, Unity or real-project operation occurred. Representative
+performance, complete-index publication and <=600s remain separately authorized
+gates; TASK-106/108 incomplete history and TASK-107 source closure are unchanged.
+
+## 2026-10-17 TASK-110 delivery and single-run scope authorized
+
+[TASK-110](tasks/TASK-110-reader-runtime-run.md) follows accepted TASK-109 through
+one local publish/install, one human-started750s Full Rebuild and independent
+read-only frozen-evidence review, comparing against TASK-108. User confirmed the
+consumer closed and approved the proposed operational task. Registered models
+remain unchanged; each role inherits main-session reasoning at dispatch without
+a separate override. Preserve current Writer/coverage/memory policies, old data
+and release history. Human owns reopen, compilation confirmation and Start/Cancel.
+Complete-index publication, command closure and <=600s are separate outcomes;
+no source repair, duplicate run or Git publication is authorized.
+
+
+### TASK-110 first admission stopped — 2026-10-17
+
+TASK-110 is BLOCKED / PARTIAL: baseline admission found target ZT Unity PID44740 still active despite the current human closed confirmation. No publish/install/Observer/run occurred. Accepted362-input source and protected digests remain unchanged. Stable evidence: .codex-artifacts/task110-zt-20261017a/; read-only review is admitted for the stopped operational attempt only. User/Planner owns actual-close resolution and any new admission grant; no automatic retry.
+
+Independent limited stopping/preservation review completed PASS, no findings:
+13/13 frozen evidence files and362 source inputs matched. Task remains
+BLOCKED / PARTIAL, delivery/full-index/performance NOT RUN. Both roles stopped;
+fresh actual-close confirmation and next-attempt authorization remain with User.
+
+## 2026-10-17 TASK-110 Attempt 2 authorized
+
+User supplied fresh `已关闭，继续` confirmation, authorizing one new admission
+and the unchanged local delivery / human-started750s run / read-only review chain.
+Use new attempt/evidence identities, retain Attempt 1's stopped record, and apply
+the same first-failure/ownership/protected-state boundaries without source repair.
+
+## 2026-10-17 TASK-110 Attempt 2 blocked at status predicate
+
+Attempt 2 confirmed zero target processes/claims/requests, stopped owner lease
+and completed command, but rejected the historical idle status under the copied
+wrapper's mandatory stopped predicate. No delivery/run occurred. Independent
+limited stopping/preservation review PASS, no handling findings; task remains
+BLOCKED / PARTIAL. Direct-source attribution distinguishes lease release from
+final status publication; old idle alone neither proves a running service nor
+establishes a product shutdown defect.
+
+Planner recorded a concrete NOT AUTHORIZED correction in TASK-110: accept idle
+only with completed command after all independent ownership guards, retaining
+all later staging/identity/protection gates, without changing product or status.
+A new attempt/correction decision returns to User; no automatic retry or repeated
+unsupported request to close Unity. Frozen Attempts 1/2 remain immutable.
+
+## 2026-10-17 TASK-110 bounded correction and Attempt 3 authorized
+
+User explicitly agreed to the recorded task-local predicate correction and one
+new Attempt 3. Only a fresh administrative script may accept completed idle
+after all independent ownership guards; every later staging/protection gate stays.
+Retain current human close confirmation, immutable prior attempts and accepted
+source. Continue one local delivery / human750s run / read-only review chain,
+with no automatic second correction, Attempt 4 or product source change.
+
+
+### TASK-110 Attempt2 admission stopped — 2026-10-17
+
+Attempt2 BLOCKED / PARTIAL: fresh target close is confirmed by zero target processes, claims/requests0 and stopped owner lease; unchanged admission predicate rejects old service_state=idle despite command_completion=completed. Original error and frozen362 source are retained under .codex-artifacts/task110-zt-20261017b/. No publish/install/run or policy repair occurred. User/Planner owns any admission-semantics/new-attempt decision. Stable read-only review admitted for stopping/preservation only.
+
+
+### TASK-110 Attempt3 delivery passed; run deferred after prestart evidence failure — 2026-10-17
+
+One online publish/install and installed ValidateOnly passed with source362 f0c11fe...; human reopen/clean compile and readiness passed. Supplemental Observer CIM regex uniqueness evidence failed before Start request; no product run occurred. Single Observer naturally exhausted its original no-claim bound, no rearm/termination. Stable BLOCKED/PARTIAL Result and terminal bindings frozen under .codex-artifacts/task110-zt-20261017c/. Independent read-only review admitted; any follow-on Observer/run requires User/Planner decision.
+
+Independent Attempt 3 review passed delivery/stop bindings:35/35 evidence,
+362 source inputs, Package143/Runtime244/installed244 matched. No product or
+delivery repair finding. The additional CIM regex gate was not required;
+existing owned launch/armed/live-session evidence was sufficient at that time.
+Observer has since naturally ended, so runtime remains NOT RUN. Planner recorded
+a NOT AUTHORIZED one-Observer/human750s continuation reusing installed release c,
+with no republish/reinstall or extra identity gate; User decides that bounded
+exception to the original no-rearm boundary.
+
+## 2026-10-17 TASK-110 one-Observer/run continuation authorized
+
+User agreed to Attempt 4's exact bounded continuation: reuse accepted installed
+release c, one current readiness check, one original Observer with owned launch/
+armed/same-live-session evidence and one human-started750s run. No republish,
+reinstall or extra identity gate. Keep all prior frozen attempts and first-failure
+stop conditions; independent read-only review follows stable terminal handoff.
+
+
+### TASK-110 Attempt4 bounded diagnostic completed — 2026-10-17
+
+Reuse release c; one current readiness/Observer and human750s command completed automatic stop_budget_expired with ack/closure, Worker exit and empty staging. Functional diagnostic PASS / evidence WARNING; full index INCOMPLETE/NOT PUBLISHED and <=600s NOT MET. Processed74253/133989 versus TASK10870427; different partial bytes/workload prohibit exact speedup claims. Source362 unchanged. Frozen Attempt4 evidence .codex-artifacts/task110-zt-20261017d/; sole Coder stopped, independent read-only review admitted. No automatic rerun or optimization.
+
+Independent Attempt4 review confirms diagnostic lifecycle PASS, incomplete index
+and <=600s NOT MET, but evidence PARTIAL for one P2 archive collision: later
+administrative terminal-handoff report overwrote the captured raw product handoff.
+The59-file freeze is intact as frozen but cannot by itself re-prove the original
+handoff-byte binding. Sampled data and all other terminal bindings support the
+run. Planner located the exact5179-byte original at its recorded administrative
+path, matching the expected SHA-256. A byte-preserving separate supplement and
+finding-only recheck are proposed for User decision; no freeze rewrite or product
+rerun. Coder/Verifier stopped; no automatic repair or new operational work.
+
+## 2026-10-17 TASK-110 original-byte supplement authorized
+
+User agreed to a separate raw handoff supplement and original-finding-only
+independent recheck. Preserve all59 frozen Attempt4 files and the prior PARTIAL
+review; copy only the existing expected-hash original to a separate root with
+provenance/inventory. No product/test/SDK/delivery/run action or expanded audit.
+Diagnostic PASS and incomplete index / <=600s NOT MET remain separate outcomes.
+
+## 2026-10-17 TASK-110 diagnostic review and supplement closed
+
+Authorized raw-original supplement completed; independent finding-only recheck
+PASS, original P2 CLOSED. Four supplementary files and original59-file freeze
+match their independent inventories. Original handoff byte/hash linkage is restored
+without rewriting the freeze or historical PARTIAL review. Combined diagnostic
+evidence WARNING retains existing memory sampling limitations; no repair/review
+item remains and both roles stopped.
+
+Delivery and one750s diagnostic lifecycle PASS; full index CANCELLED / NOT
+PUBLISHED / INCOMPLETE, <=600s NOT MET. TASK-110 remains DOING for User/Planner
+product/performance disposition only. Comparison is workload-limited: processed
+74253 versus70427, preparation158.429976 versus157.058752s, Provider467.035357
+versus455.431846s and Writer79.721855 versus87.367493s. No precise total speedup
+or linear completion estimate; no automatic rerun, extension or optimization.
+
+## 2026-10-17 TASK-111 preparation attribution proposal prepared
+
+[TASK-111](tasks/TASK-111-preparation-attribution.md) is TODO, pending execution
+authorization. It proposes generated attribution through the real
+`EnumerateFromInventory` and persisted Manifest/readback chain, separately
+accounting for initial Inventory capture. TASK-109's `ObservePath` experiment
+retains its original narrower scope and accepted Result.
+
+Meta-specific decoder buffering is the only conditional production optimization;
+required temporal observations, shared reader buffers, Provider and Writer remain
+outside the change boundary. A complete evidence-supported decision to reject
+the optimization can close this attribution task. No source implementation,
+SDK/tests, agent starts, delivery or real-project operation is authorized by this
+planning receipt. Roles inherit main-session reasoning when later dispatched.
+TASK-110's incomplete full-index/performance disposition remains separate.
+
+## 2026-10-17 TASK-111 source/generated execution authorized
+
+User explicitly granted "同意授权" for TASK-111's serial Coder, bounded
+development/self-checks and subsequent stable-result read-only Verifier chain.
+Roles inherit main-session reasoning at dispatch. The task is DOING; source
+attribution and conditional meta buffering remain within the frozen card's
+scope. No delivery, Unity or real-project run is included.
+
+## 2026-10-17 TASK-111 frozen source/generated review completed
+
+TASK-111's actual Inventory-to-persisted-Manifest attribution and independent
+read-only review completed. Both build graphs have zero warnings/errors;
+primary 18/18 with all100 samples, existing observation cases12/12 and adjacent
+9/9 passed. Independent review confirmed363 current source inputs and retained
+baseline/final bindings; no actionable finding or BLOCKER. Both roles stopped.
+
+Meta-specific4KiB decoding removes184320 cumulative allocated bytes per simple/
+external parse. Elapsed non-degradation remains INCONCLUSIVE: unknown-meta
+production median30.550 to40.229ms, with unchanged explicit64KiB control also
+moving31.072 to38.496ms. All samples remain; no frozen retry or total-speedup
+claim. Task remains DOING / INCONCLUSIVE / PARTIAL for User/Planner disposition;
+the4KiB candidate remains in source without performance acceptance. No automatic
+repair/recheck, rollback, delivery or real-project operation follows this review.
+
+## 2026-10-17 TASK-111 limited source/generated result accepted
+
+User agreed ("嗯 同意") to retain the meta-specific4KiB implementation for its
+verified allocation reduction and functional correctness, accepting the disclosed
+elapsed uncertainty. TASK-111 is DONE for limited source/generated scope.
+Original INCONCLUSIVE / PARTIAL reports and all samples remain immutable; elapsed
+non-degradation and real-project performance are unproven/deferred, not upgraded
+to PASS. No further microbenchmark is required solely to improve the verdict.
+No delivery or new implementation starts from this disposition. Next discussion
+examines remaining design/algorithm bottlenecks read-only.
+
+## 2026-10-17 TASK-112 bounded ordinary routes authorized
+
+User agreed to the structural direction and requested an independent static code
+review after implementation. [TASK-112](tasks/TASK-112-ordinary-route-concurrency.md)
+freezes one/two bounded ordinary v2 routes, coordinated Governor capacity,
+single-owner result aggregation and joined failure/cancellation. Retain complete
+Manifest, non-ordinary route barriers, single Writer and final publication checks.
+One sole-writer Coder performs bounded source/generated work; a separate read-only
+Verifier reviews the stable result and evidence. Both inherit main reasoning.
+No deployment, real-project rebuild, Unity, private-resource read or performance
+acceptance is included. TASK-110's incomplete index/<=600s status remains unchanged.
+
+## 2026-10-17 TASK-112 stable source/generated chain completed
+
+Sole Coder stopped after the frozen primary 34/34 and adjacent lifecycle16/16
+plus ordinary single-stream9/9 passed; both real Harness/Production graph builds
+reported zero warnings/errors. Both final wrappers bind365 source inputs to
+`e5cfb81504e0754119ccff0080ae8ff20e793f7525aec130b14547b4d9822cda`.
+Generated actual v2 overlap reaches two Parsers/content-stream reservations and
+four YAML/meta Attempts, preserving canonical output and joined failure/cancel
+behavior. Development consumed205.365s of600s, with original dev1/dev2 failures
+retained. Coordinator Governor-creation plumbing was included as a directly
+necessary same-policy integration clarification, without other Coordinator scope.
+The independent read-only static review is admitted and pending; no performance,
+real-project, delivery or release PASS follows from these generated observations.
+
+## 2026-10-17 TASK-112 independent static review returned
+
+Independent review confirms365 source/graph bindings and executed primary34/34
+and adjacent16+9 successes. Core bounded scheduling, Attempt FIFO bound, joined
+failure/cancellation and prior-generation behavior are supported. Two P2 FOLLOW-UP
+findings remain: F1 prediction/execution mismatch lets non-default deferred routes
+bypass the frozen non-ordinary drain boundary; F2 the existing single-route timer
+loses concurrent tails and marks an interrupted interval incomplete.
+
+Functional FAIL is limited to F1's frozen boundary; Evidence WARNING and no
+BLOCKER. TASK-112 awaits User repair/deferral/risk disposition; both roles stopped,
+no automatic repair or rerun. Recommended narrow repair covers only F1/F2 and
+immediate regression, preserving original Coder PASS evidence and this report.
+Representative performance, complete index, <=600s and delivery remain unproven.
+
+## 2026-10-17 TASK-112 F1/F2 narrow repair authorized
+
+User explicitly instructed repair. Reuse TASK-112 with an appended authorization
+and new immutable repair evidence: unify deferred eligibility for execution and
+scheduling, and fix concurrent route timing interval semantics. Preserve original
+reports and policy; no concurrency/Writer/Reader tuning or release operation.
+One Coder and subsequent stable-result read-only finding-only Verifier inherit
+main reasoning. Recheck stops at F1/F2 and direct regression, not a full re-audit.
+
+## 2026-10-17 TASK-112 narrow repair stable, finding-only recheck admitted
+
+Coder stopped after one frozen `task112-repair-final` chain: primary18 +
+Governor12 + meta3 + ordinary9 =42 PASS, both real build graphs zero warnings/errors.
+Repair source365 digest is
+`5c822e469c18c272f1b3d9bfea057b3deb7d86b28ed9641daad435ab58c361da`.
+F1 uses shared prediction/execution deferred policy; F2 preserves per-path timing
+intervals with existing union semantics. Added pure policy matrix/drain and
+deterministic clock observations; no physical large resources or performance run.
+Original review and development failures remain immutable. Original Verifier is
+admitted only for F1/F2, immediate regression and new source/evidence binding;
+no SDK/test rerun, full re-audit, delivery or real-project operation.
+
+## 2026-10-17 TASK-112 F1/F2 closed; source/generated task complete
+
+Original independent Verifier's finding-only recheck closes F1 and F2 with
+Functional PASS / Evidence COMPLETE for source/generated/static scope. Current365
+input digest and new graph/artifact bindings independently match;42/42 results
+and original evidence hashes remain intact. Shared deferred policy covers1080
+logical combinations plus4 drain scenarios;6 deterministic timing cases preserve
+union tails/completion truthfulness. No scheduling width, Governor, Writer,
+Attempt or Reader behavior changed in the repair. Both roles stopped.
+TASK-112 is DONE; no remaining original finding or automatic re-audit/repair.
+Representative speedup, complete-index tail, <=600s, Unity/Runtime and delivery
+remain unproven/deferred and require a separate stage decision.
+
+## 2026-10-17 TASK-113 representative runtime proposal prepared
+
+[TASK-113](tasks/TASK-113-bounded-route-runtime.md) proposes delivery of the accepted
+365-input TASK-112 repair snapshot, exact closed ZT consumer installation, one
+human-started750s run and stable-result independent review. It evaluates the
+combined TASK-111/TASK-112 snapshot against frozen TASK-110, with workload and
+parallel accumulated-time caveats. Existing telemetry only, no tuning/new source
+or mandatory generated rerun. Raw product and administrative handoffs have separate
+immutable names. Task is TODO pending explicit operational grant/current target
+close; no publish/install/Observer/run or agent start has occurred.
+
+## 2026-10-17 TASK-113 delivery and one diagnostic run authorized
+
+User confirmed current ZT closure and explicitly authorized publish, installation,
+one run and review. TASK-113 is DOING with one sole Coder, human-owned Unity
+reopen/compile/Start/Cancel and a stable-result independent read-only Verifier.
+Both roles inherit main reasoning. Keep one750s command, frozen source365 binding,
+first-failure stop rules and protected state; no extra operation or test rerun.
+
+## 2026-10-17 TASK-113 one750s diagnostic terminal, review admitted
+
+Sole Coder stopped after one publish/verify/install/installed ValidateOnly and
+one human-started750s command with the original live Observer. Release
+`task113-zt-20261017a`, source365 unchanged at
+`5c822e469c18c272f1b3d9bfea057b3deb7d86b28ed9641daad435ab58c361da`.
+Budget cancellation closed safely:70572/133989, no publication, <=600s NOT MET;
+ack/claim retirement, Worker exit and empty staging confirmed in declared evidence.
+Frozen93-file evidence is under `.codex-artifacts/task113-zt-20261017a/` with
+separate raw-product/admin handoffs. Sample16 retains a transient status gap;
+actual Parser/Governor peak is unavailable. Coder reports diagnostic Functional
+PASS / Evidence WARNING, pending independent read-only review now admitted.
+CPU use increased but no overall speedup demonstrated; non-equivalent partial
+work and overlapping cumulative timers prevent causal/linear extrapolation.
+No further operation, tuning, SDK/test rerun or source repair is authorized.
+
+## 2026-10-17 TASK-113 diagnostic review completed
+
+Independent read-only review PASS for delivery binding and safely closed one-run
+diagnostic; Evidence WARNING, no actionable finding/BLOCKER. All93 frozen files,
+365 source inputs, release/installed inventories and terminal identity chain
+independently match. Transient status sample gap, partial memory samples and
+unavailable actual Parser/Governor peaks remain disclosed. Both roles stopped.
+TASK-113 is DONE for its authorized delivery/diagnostic/review scope.
+Full index remains INCOMPLETE/NOT PUBLISHED, <=600s NOT MET. Current70572 records
+versus TASK11074253 show no established benefit; Worker cores1.039 ->1.852 support
+overlap without proving speedup. Non-equivalent partial workloads and overlapping
+cumulative timers prohibit exact regression/isolated causal or linear forecasts.
+Next discuss increased CPU without throughput benefit; no automatic tuning/rerun.
+
+## 2026-10-17 TASK-114 Provider scaling diagnostic prepared
+
+[TASK-114](tasks/TASK-114-provider-scaling-diagnostic.md) records the agreed
+two-by-two attribution design: isolated production Provider versus full generated
+v2 pipeline, each at width1/2 on one frozen corpus/build. It proposes bounded
+process CPU/allocation/GC and overlap observations, semantic equality, fixed
+rounds and an honest INCONCLUSIVE stop. Existing small concurrency fixtures are
+reusable infrastructure, not representative performance evidence. Task is TODO;
+the discussion excluded code changes/runs, so this preparation starts no agent,
+SDK, experiment, target operation or production optimization. Execution scope is
+ready for User/Planner review; ZT/private-input and release gates remain separate.
+
+## 2026-10-17 TASK-114 generated diagnostic execution authorized
+
+User said "继续" after the prepared TASK-114 handoff. One sole Coder is admitted
+for the frozen implementation/generated-input matrix and bounded checks, followed
+by a stable-result independent read-only Verifier. Main model/reasoning inheritance
+has no separate override. Preserve fixed corpus/order, equal-work semantics,
+timing/metric limits and honest INCONCLUSIVE stops. No real input, ZT, Unity,
+release/install or production optimization is authorized.
+
+## 2026-10-17 TASK-114 stable generated diagnostic, review admitted
+
+Coder stopped with source366 binding
+`b0e3e6215d6770d544fd4c2a0adb992154a481ff66e8315a4135dc1777cc0a32`,
+135-file raw evidence inventory and one final12-observation/24-pass matrix.
+Coder reports Functional PASS / Evidence WARNING / attribution INCONCLUSIVE:
+YAML semantics match across32 pairs/73760 Facts, F adds32 meta Facts and64
+completed Attempts, actual width1/2 and joined cleanup agree; adjacent42/42 and
+both build graphs pass. Combined development/final checks387.309s stayed below
+600s. Fixed P timings are under1s and P/F paired directions disagree; no accepted
+speedup or Provider/Writer causal attribution. Independent read-only review is
+admitted on the stable card/build/evidence; no further matrix, tuning or operation.
+
+## 2026-10-17 TASK-114 independent review completed
+
+Independent read-only review confirms Functional PASS / Evidence WARNING /
+performance attribution INCONCLUSIVE, no actionable finding or BLOCKER. Source366,
+135 raw file bindings, fixed workload/semantic equality, actual width1/2, child
+ownership/joining, Harness isolation and declared42/42 adjacent evidence match.
+Both roles stopped; TASK-114 is DONE for its generated-diagnostic scope.
+P medians0.618925s/0.575211s and F7.536290s/7.515060s do not pass fixed
+duration/direction/noise rules. Generated workload, receiver cost and F completion
+tail limit TASK-113 attribution; neither Provider scaling nor Writer masking/GC
+cause is proved. Built output/databases were cleaned; review relies on archived
+build/observation evidence. Keep existing bounded parallel capability and stop this
+matrix. Next User/Planner discusses the evidence gap; no automatic larger corpus,
+representative access, optimization, real run or release follows.
+
+## 2026-10-18 TASK-115 Provider cost attribution authorized
+
+[TASK-115](tasks/TASK-115-provider-cost-attribution.md) records User's approved
+next diagnostic: the unchanged TASK-114 generated corpus,16 measured traversals
+per child, six untraced width1/2 observations and two separate managed-stack/GC
+allocation traces. Official EventPipe/dotnet-trace screening permits an isolated
+pinned task-local capability check; no global tool install, WPR or production
+dependency. Managed thread samples are not exact CPU samples. Sampling windows,
+receiver costs, semantic equality, owned-process cleanup and600s cumulative
+SDK/check budget are frozen. One sole Coder then a stable-result read-only
+Verifier inherit main model/reasoning with no override. Tool capability failure,
+short/noisy data or missing attribution may stop honestly; no replacement final
+matrix, production optimization, private input, Unity or operational run follows.
+
+## 2026-10-18 TASK-115 capability stop and limited review
+
+TASK-115 remains BLOCKED/PARTIAL before its frozen6+2 observations. Isolated
+collector installation succeeded after preserving an initial source-mapping
+wiring error. One owned allocation/hash capability target produced a retained
+1,980,814-byte trace. A narrow writer-lifetime repair decoded that same input,
+then failed useful coverage: recognized managed samples0, allocation ticks15164
+with stacks, whole-trace EventsLost699. Cumulative command time21.6236343s.
+Independent limited read-only review confirms368 source/182 evidence bindings,
+protected-state/ownership boundaries and the correct stop, but finds F1/P1:
+reader matches `ThreadSample` while bound TraceEvent metadata names the event
+`Thread/Sample` (SampleProfiler event0). Zero recognized samples therefore does
+not prove missing raw samples or unsupported tools. One task-local finding,
+no release BLOCKER. Both roles stopped. User decides the narrow filter repair
+and same-trace fresh-output reanalysis; no recollection, full matrix, production
+optimization or representative acceptance has occurred.
+
+## 2026-10-18 TASK-115 F1 repair and conditional continuation authorized
+
+After alignment, User approved correcting the SampleProfiler event filter and
+one fresh-output analysis of the same retained trace. No capability recollection
+or budget reset:21.6236343s already used of600s. Upon useful marker-bound stack/
+allocation coverage, the original fixed six untraced/two traced diagnostic may
+continue. F1 recheck stays narrow; new Harness work retains the original review
+criteria. Event loss and managed-sampling limits remain explicit, with no
+production optimization, private input or operational acceptance implied.
+
+## 2026-10-18 TASK-115 frozen diagnostic partial result reviewed
+
+F1 repaired; same capability trace now recognizes545/545 stack samples. One
+frozen6baseline+2traced target sequence completed4352 resource results on the
+unchanged generated corpus; Harness/Production graphs0warnings/errors. Final
+stopped on width2 trace-window marker validation, no retry/redecode, adjacent
+NOT_RUN. Shared command time176.8424318s. Retained six baseline windows show
+9.6116293/8.3035005s medians (13.6099% descriptive wall reduction), higher CPU/GC
+pause and essentially unchanged allocated bytes. Observer copy I/O, generated
+workload, incomplete width2 profile/loss/unresolved frames limit attribution;
+no representative speedup or causal bottleneck is accepted.
+
+Independent read-only review verifies369 source/333 evidence bindings and F1
+closure, supports BLOCKED/PARTIAL, and returns one F2/P1 safety BLOCKER before
+further execution: rejected PID/start-time identity can still reach target
+termination in cleanup. No actual external-process termination is evidenced.
+Both roles stopped. User decides narrow ownership-transfer repair and branch
+checks; no performance rerun is needed for F2 repair, and current raw evidence
+remains preserved. Width2 evidence recovery is a separate scope decision.
+
+## 2026-10-18 TASK-115 narrow F2 repair authorized
+
+User approved fixing rejected-target handle ownership and focused identity/
+cleanup branch checks only. Same sole Coder then original Verifier rechecks F2
+and direct regressions without broad audit. Original600s allowance continues
+from176.8424318s; no performance matrix, trace processing/recollection or old
+failed-result relabeling. Width2 marker gap and original adjacent NOT_RUN remain
+separate, preserved evidence limitations.
+
+## 2026-10-18 TASK-115 F2 closed; diagnostic remains partial
+
+User-approved ownership repair now validates PID/start identity before assigning
+cleanup authority. Rejected/unreadable candidates are disposed without wait/kill
+authority. Focused safe fake-handle checks pass9/9; Harness/Production graphs build
+with0warnings/errors. Original independent Verifier closes F2 and immediate
+cleanup regression with PASS/COMPLETE and no new finding; both roles stopped.
+The370-source/222-evidence repair snapshot and wrapper bindings match. Wrapper
+succeeded, workspace removed, persistent environment unchanged. Cumulative command
+allowance consumed219.3396261s of600s; no further execution follows from the balance.
+
+Original diagnostic remains BLOCKED/PARTIAL, width2 trace-window gap unresolved,
+original42-case adjacent NOT_RUN and performance attribution INCONCLUSIVE.
+No performance matrix or trace processing was repeated. User/Planner next discusses
+the preserved evidence and strategic direction; any evidence recovery is separate.
+
+## 2026-10-18 TASK-115 retained ETLX marker inspection authorized
+
+User approved supplemental width2 marker-only inspection after source/log review
+could not distinguish count/order/start-Stopwatch-tick assertion branches. Read
+the existing ETLX directly using retained dependencies, preserve all original
+inputs and predicates, and report bounded marker facts to a new ignored root.
+No raw-trace conversion, collection, performance matrix or profile-cost analysis.
+Same sole Coder then original stable-result read-only Verifier inherit main
+model/reasoning. Original600s allowance continues from219.3396261s without reset;
+old ledgers/receipts remain unchanged. Missing markers or inspection failure stop
+this scope honestly; original diagnostic BLOCKED/PARTIAL remains historical.
+
+## 2026-10-18 TASK-115 marker failure located; supplemental review complete
+
+One direct retained width2 ETLX inspection found Start=1, End=0. The sole provider
+event survives original PID filtering and matches nonce/PID/start Stopwatch ticks;
+the exact failed predicate is `ends.Count != 1`. No End means order/end ticks
+cannot be checked. Cause and raw-nettrace marker presence remain unknown; no
+loss/conversion/concurrency cause or accepted width2 profile is inferred.
+
+Original independent Verifier accepts this supplemental diagnosis PASS/COMPLETE,
+no new finding. Input/protected/inventory hashes match; old evidence/ledger and
+historical card prefix preserved. One PowerShell scan, zero SDK/build/conversion
+or collection;3.4020611s command, cumulative222.7416872/600s. Both roles stopped.
+Original matrix BLOCKED/PARTIAL,42-case NOT_RUN and attribution INCONCLUSIVE stay
+unchanged. Return to strategic assessment; no automatic further marker recovery,
+performance run or production optimization.
+
+## 2026-10-18 TASK-116 bounded Provider sizing evaluation
+
+[TASK-116](tasks/TASK-116-provider-fact-sizing.md) freezes the next agreed tactical
+evaluation serving lower per-resource allocation before wider concurrency.
+Compare current Provider Fact byte-array length against the same codec writing
+to a Builder-local reusable counting receiver. Keep production integration
+conditional on exact semantics, material allocation saving and adequate elapsed
+evidence; rejection/INCONCLUSIVE is a valid stopped evaluation. Preserve distinct
+Provider/Aggregator formats, immutable byte proofs and historical evidence.
+One sole Coder then stable-result read-only Verifier inherit main settings; new
+bounded task ledger, no TASK-115 reset, representative run, trace recovery or
+delivery. No extension to parsing algorithms, Bridge/Writer or concurrency.
+
+## 2026-10-18 TASK-116 evaluation complete; production sizing unchanged
+
+Same-codec counting receiver candidate passes exactness/recovery/isolation and
+10 direct lifecycle/BridgeWriter cases; both graphs build0warnings/errors.
+One frozen18-cell comparison shows net sizing allocation reductions61.0% ordinary,
+64.6% escaped and96.5% long. Every cell is shorter than0.25s and noise exceeds the
+frozen limit; elapsed/retention is INCONCLUSIVE, retain=false. Escaped median is
+descriptively20.5% slower, without adequate regression/non-regression evidence.
+
+Original independent Verifier returns no finding and confirms372-source/30-evidence
+bindings and unchanged old TASK-115 records. Correctness PASS / Evidence WARNING;
+bounded evaluation DONE, candidate Harness-only, no Accept or production change.
+New-task commands42.1225015s include original setup failure, environment preserved.
+Both roles stopped; local allocation savings do not establish Provider/FullRebuild
+CPU/GC/wall benefit. User/Planner reassesses priority; no automatic rerun,
+Aggregator extension or delivery follows.
+
+## 2026-10-18 Provider temporary-object design sequence aligned
+
+User aligned two complementary routes: first reduce independent temporary
+representations, then reuse remaining container work state within each parse
+session on top of that representation. Route1 considers ScalarCapture,
+StructuredReferenceOccurrence and ReferenceNormalizationResult while preserving
+their responsibilities and exact outputs. Route2 follows only after Route1's
+layout/ownership/lifetimes are stable; account for reset, reference clearing and
+retained capacity. Do not introduce a shared cross-resource pool at this stage.
+
+Begin Route1 design alignment only. Current authorization covers this brief
+documentation update and read-only discussion, not source implementation,
+measurements or agent dispatch. Check copying and Frame growth alongside removed
+allocations; preserve syntax validation, coordinates, diagnostics and immutable
+Fact/batch ownership. Distinguish local allocation evidence from end-to-end gains.
+
+### Route1 design and verification alignment
+
+- Replace per-member ScalarCapture wrappers with three raw text slots and one
+  selected coordinate pair in MappingFrame. GUID value coordinates take priority
+  over fileID value coordinates regardless of field order or normalized GUID
+  validity; type does not select coordinates. Preserve Mapping-start fallback.
+  ReferenceKeys marks keys before values arrive and cannot stand in for captured
+  value presence. Preserve scalar retention counters and mapping-close callback,
+  pop and path-restoration order, including failure behavior.
+- Keep the named consumer/normalizer boundary. Consider a readonly value
+  StructuredReferenceOccurrence passed by readonly reference through normalization
+  and diagnostics, and a small readonly value ReferenceNormalizationResult.
+  Explicitly handle default-value validity and retain empty-result rejection;
+  preserve fileID/type/GUID validation order and independent immutable outputs.
+- Existing YamlEventPathsContractTests Dense covers all six member orders with
+  exact GUID coordinates; Diagnostics covers raw payloads and zero/null/local
+  positions; Coordinates covers multi-document transforms. Existing failure and
+  ordinary single-stream cases cover provisional cleanup and adjacent behavior.
+  Reuse these semantic cases; add only uncovered default-state, coordinate or
+  retained-output cases. This inventory is static coverage evidence, not a test
+  execution or authority to rerun an existing timing/reduction suite wholesale.
+- Evaluate net allocation against an unchanged equal-work baseline: additional
+  MappingFrame storage affects ordinary mappings too, whereas eliminated scalar
+  wrappers benefit captured members and occurrence/result wrappers benefit
+  recognized references. Include ordinary/sparse/dense shapes, allocation and
+  output equivalence; define the actual input/count/run/stop budget in the
+  development task before measurement. A smaller wrapper count alone is not
+  acceptance, and no CPU/GC/wall improvement is established by this design.
+- Route2 container reuse remains subsequent work. This note completes design
+  alignment only; production changes, SDK checks, measurement and agent dispatch
+  have not started under it.
+
+### TASK-117 prepared — Provider temporary state
+
+`docs/tasks/TASK-117-provider-temporary-state.md` freezes the Route1 source slice,
+ten focused semantic groups, one nine-case adjacent suite and one eighteen-cell
+ordinary/sparse/dense allocation comparison against captured task-start production
+sources. Account for all MappingFrame growth and preserve exact output ownership.
+No elapsed performance acceptance is inferred. Allocation tradeoffs return to
+User/Planner; no automatic retuning, Route2 or delivery. Card TODO; execution and
+serial inherited-reasoning Coder/Verifier dispatch await User authorization.
+
+### 2026-10-19 TASK-117 stopped; stable evidence reviewed
+
+User authorized the serial chain. Both graphs build0warnings/errors and ten
+primary groups pass; all18 allocation cells are retained. Original Accept stops
+at `temporary_state_environment_mismatch:runtime_options`: frozen Harness compares
+indented versus compact JSON raw text. Nine adjacent cases remain NOT_RUN.
+Independent read-only review confirms one P2 Harness evidence defect (F1), no new
+production correctness finding/BLOCKER, exact two-file production delta and
+matching source/build/raw/environment/preservation receipts. Functional
+INCONCLUSIVE / Evidence PARTIAL; original attempt is not retroactively accepted.
+
+Descriptive allocation medians: ordinary+2064B/parse(+0.3272%), sparse+80(+0.0124%),
+dense-61424(-5.3065%). Mapping growth trades against removed wrappers; retention
+needs User/Planner decision. Commands102.8556118/600seconds, roles stopped; no
+automatic use of remaining budget, repair, rerun, Route2, release or installation.
+Next proposed action is a separately authorized narrow F1 structural-comparison
+repair and new frozen attempt, preserving all original failed evidence.
+
+### 2026-10-19 TASK-117 Attempt2 complete; F1 closed, retention pending
+
+Authorized F1-only repair uses structural JSON comparison with all identity gates
+retained. Twelve direct checks, ten primary groups, nine adjacent cases and18
+comparable allocation cells PASS; both real graphs zero warnings/errors. Independent
+repair review closes F1 with no new finding and stops. Functional PASS / Evidence
+COMPLETE with allocation WARNING. Original failed attempt and1207 files preserved;
+production/corpus unchanged during repair. One pre-sampling staging-license build
+failure was retained and corrected within original wiring allowance. Total task
+commands233.770637/600seconds; environment unchanged/restored.
+
+Formal medians reproduce ordinary+2064B/parse(+0.3272%), sparse+80(+0.0124%),
+dense-61424(-5.3065%). User/Planner retention decision remains pending; functional
+completion is not acceptance of the tradeoff or overall CPU/GC/wall improvement.
+Both roles stopped; no automatic Route2, rerun, release or installation.
+
+### 2026-10-19 Route2 Consumer lifecycle design aligned
+
+User agrees to Consumer-owned, type-specific Mapping/Sequence reuse within one
+Provider execution, including its successive documents. Keep the existing active
+stack; obtain an idle frame or create when none is available. No cross-resource
+pool, syntax-parser state reuse or immutable output pooling in this slice.
+
+Normal Mapping exit preserves analyze/output -> scalar accounting -> active pop
+-> parent-path restoration, then clears references and returns the frame. Clear
+raw scalar text, pending key and relation-field references; reset flags, scalar
+count and sequence index. Initialize new parent path, root status and coordinates
+on acquisition. Consumer cumulative counters/peaks retain their existing meaning.
+Sequence return likewise follows its existing pop/path-restoration work. No work
+state escapes through immutable Facts/Evidence/Diagnostics/batches.
+
+Failure/cancellation retains existing propagation and ends that execution's
+Consumer lifetime. Do not force active-frame return in finally, mask initiating
+errors or resume a failed parse. Reuse storage grows on demand and lasts only for
+the execution; include free-collection overhead and deepest-input retention in
+the cost assessment, rather than claiming fixed memory or zero allocations.
+
+Future bounded verification should cover repeated siblings, alternating container
+types, nesting, cross-document reset, stable emitted outputs and original failure/
+callback/cancellation behavior. Include tiny-input overhead and net ordinary/
+sparse/dense allocation costs. Use the current Route1 candidate as the incremental
+baseline; keep historical TASK-117 evidence and its retention-pending status.
+Combined Route1/Route2 acceptance requires its own evidence and explicit decision;
+this design agreement does not accept Route1's allocation tradeoff or authorize
+implementation, SDK checks, measurements, agent dispatch or delivery.
+
+### TASK-118 prepared — Consumer container reuse
+
+`docs/tasks/TASK-118-provider-container-reuse.md` freezes the Consumer-only Route2
+slice, twelve lifecycle/semantic groups, repaired metadata comparator checks and
+one nine-case adjacent suite. One fixed24-cell tiny/ordinary/sparse/dense comparison
+uses current Route1 as baseline and includes per-execution free-storage overhead.
+600second command budget; no representative speedup or automatic combined-route
+retention. Card TODO; serial inherited-reasoning Coder/Verifier execution awaits
+User authorization. TASK-117 historical evidence and retention status stay intact.
+
+### 2026-10-19 TASK-118 stopped; coverage and runner findings
+
+Independent stopped-snapshot review confirms Functional BLOCKED / Evidence PARTIAL.
+F1:P2 five new lifecycle groups lack identity/idle-clear/depth/callback assertions;
+F2:P2 outer Accept wrapper mistakenly requires12 adjacent cases instead of9.
+Baseline12cells/12comparator checks and zero-warning/error builds exist, but no
+candidate/Accept/primary/adjacent result or allocation delta. Current Consumer
+matches task-start Route1 bytes; prior history and protected state are preserved.
+
+Execution gaps remain explicit: unguarded version probe without before/after
+proof, failed-run deletion/transcript overwrite and ancillary freeze archived
+only after baseline. Partial remaining receipts cannot repair original missing
+evidence. Known commands66.1422344/600seconds. Both roles stopped, no new product
+BLOCKER or optimization acceptance. Proposed F1/F2-only Harness/wiring repair,
+prospective freeze and new same-scope baseline/candidate chain await User decision;
+no automatic retry, budget reset or delivery.
+
+### 2026-10-19 TASK-118 Attempt2 complete; Route2 functional PASS
+
+F1 lifecycle coverage and F2 adjacent-count wiring were corrected under a new
+freeze. Consumer-only candidate passed12 primary,12 comparator,9 adjacent and24
+paired cells; both graphs zero warnings/errors. Independent review closes both
+findings: Functional PASS / Evidence WARNING. Production delta is exactly
+Consumer-owned Mapping/Sequence idle storage, complete reset/clear and return
+ordering; failure propagation remains unchanged.
+
+Allocation medians versus Route1: tiny+136B/parse(+1.0107%); ordinary, sparse and
+dense each−24344B/parse (−3.8465%,−3.7594%,−2.2210%). No CPU/GC/wall or end-to-end
+gain claim. Historical first-attempt evidence gaps remain permanent WARNING.
+Route2 and combined retention, plus tiny-input cost, require User/Planner decision;
+no automatic Route3, delivery, release or installation.
+
+### TASK-119 stopped — combined Provider cost evaluation
+
+`docs/tasks/TASK-119-provider-combined-cost.md` compares pre-Route1 versus current
+Route1+Route2 at fixed width1, same Harness and exact two-file production delta.
+Six fresh paired children each warm1/measure16 unchanged generated corpus passes;
+process allocation/CPU/GC/wall metrics, fixed signal/noise rules and one nine-case
+adjacent suite. No trace/width2/full pipeline or representative speedup claim.
+User authorized the serial Coder and stable-result independent read-only review.
+Execution stopped BLOCKED/PARTIAL before any final observation. Both isolated
+Harness builds were reported with0warnings/errors; Production graphs, corpus
+freeze/checks, six children and nine adjacent cases are NOT_RUN. No combined
+allocation/CPU/GC/wall/retention conclusion is available.
+Independent stopped-snapshot review confirms the intended two-file source delta,
+matching baseline archives/candidate checkout, and all surviving snapshot hashes.
+It returns F1/P1 raw SDK calls bypassing mandatory environment guards (development-
+certificate installation notice; exact persistent changes unproven), F2/P1 missing
+original execution ledgers/transcripts and unknown cumulative time (known lower
+bound127.06seconds of600, no reset), and F3/P2 incomplete formal admission wiring
+(Production selector/deadline/full binding). These do not establish production
+functional damage. Both roles stopped; findings await User/Planner disposition,
+with no automatic repair, SDK continuation, measurement or environment cleanup.
+Authority: `.codex-artifacts/task119-development/terminal-stop-20261019/stable-snapshot.json`;
+earlier `result.json` zero-time/preservation/final-cause claims are superseded.
+TASK-117/118 retention and historical warnings remain separate.
+
+TASK-119 bounded source/log analysis now proposes one task-specific entry reusing
+existing guards/graph/ownership helpers: mandatory guarded SDK path, durable
+pre-spawn command records and pre-cleanup evidence retention, one shared budget,
+and complete dual-variant Harness/Production admission before fixed observations.
+Source-only repair/static acceptance and any new operational attempt/budget are
+separate proposed gates. No repair, SDK call, measurement, certificate operation
+or automatic new allowance was executed by this analysis; User/Planner decides
+the focused F1/F2/F3 repair scope recorded in the task card.
+
+User then accepted the source-only repair. Parent implemented the dedicated entry,
+guarded command receipts, retained task-owned trees, shared budget and full
+dual-variant admission, with task-specific Harness readiness/ownership receipts.
+PowerShell syntax/static checks and56 non-editable file hashes pass; Consumer/
+Normalizer remain unchanged. Snapshot: .codex-artifacts/task119-source-repair-20261019a/.
+Status IMPLEMENTED/STATIC_ONLY: no SDK/C# compilation/build/runtime/measurement,
+environment/certificate probe or independent repair review. Original BLOCKED/
+PARTIAL and historical evidence gaps remain; no new command budget is granted.
+
+The existing TASK-119 Verifier subsequently completed the original-F1/F2/F3-only
+source repair re-review: SOURCE_REPAIR_REVIEW_PASS, actionable findings0.
+Guarded execution, retained command evidence/shared budget and full dual-variant
+admission are statically addressed. Historical F1/F2 warnings and original
+BLOCKED/PARTIAL remain; all executable build/check/measurement evidence is NOT_RUN.
+Review: `.codex-artifacts/task119-source-repair-review-20261019a/review.md`.
+The repair snapshot/archives remain immutable; this is a post-review status update.
+Proposed next gate is a fresh `task119-attempt2-20261019a` with a separately
+authorized600second total budget, first-failure stop and no retry/reset. It has
+not been executed or granted by the source repair/review authorization.
+
+User explicitly authorized the separate TASK-119 Attempt2 operational gate.
+Parent ran `task119-attempt2-20261019a` once,347.460/600seconds, exit0, no retry.
+Functional PASS / Evidence WARNING: four graphs zero warnings/errors, comparator12
+and ownership9 checks, six fresh equal-work observations (7080960 measured Facts)
+and candidate adjacent9/9 pass. Exact two-file delta preserved. Parent post-run
+checks match171 raw,734 build and760 source records per variant,22 command pairs
+and30 protected before/after records. Environment restored/unchanged as recorded;
+certificate store NOT_INSPECTED. No independent operational review is claimed.
+Allocation medians7755557240→7298073240bytes/16 traversals (-5.8988%), three paired
+reductions consistent. CPU median+4.6914% and wall+1.3296% are both INCONCLUSIVE
+under frozen sign/noise rules; no speedup/regression or causal GC claim.
+Evidence: `.codex-artifacts/task119-attempts/task119-attempt2-20261019a/evidence/`;
+analysis: `.codex-artifacts/task119-attempt2-20261019a-summary/`.
+Historical warnings remain; candidate retention awaits User/Planner decision.
+No rerun, expanded optimization, publication, installation or real-project index.
+
+
+### TASK-126 diagnostic implementation — functional pass, review pending
+
+`docs/tasks/TASK-126-inspection-cost-attribution.md`: one authorized 600-second
+attempt completed in 60.690 seconds, no retry. Harness/Production graphs each
+0 warnings/errors; fixed 64/4096 evidence rows × 16/256 ASCII FieldPath cases4/4,
+focused8/8 and ordinary adjacent9/9 pass. S1/S2/S3 nested timing preserves
+existing checks; evidence materialization + canonical evidence hash query and
+TargetResolution commit are material generated costs. Evidence WARNING only:
+generated workload, instrumentation/cold effects, no speedup or real-project claim.
+Stable Coder result awaits independent read-only review; no optimization, Unity,
+real-project run, release or installation.
+
+### TASK-128 compact degradation projection — reviewed functional pass
+
+`docs/tasks/TASK-128-summary-degradation-projection.md`: immutable owned compact
+asset/attempt policy input now separates Worker degradation admission from detailed
+snapshot consumption; fresh projection validates completeness without proof reuse.
+Detailed materialization/hash and publisher trust boundaries remain unchanged.
+One 600-second bounded attempt completed in 54.995 seconds: Harness/Production
+0 warnings/errors, focused11/11 and named ordinary adjacent9/9 PASS. Functional
+PASS / Evidence WARNING; generated correctness evidence only, no allocation or
+speedup claim. Independent read-only review completed with zero findings; frozen
+source/evidence identities, policy equivalence and build isolation confirmed.
+Full detailed construction still precedes the projection; the next construction
+slice requires a separate task. Unity, real project, delivery/installation and
+release gates remain unrun.
+
+
+### TASK-129 — Direct candidate summary (2026-10-19)
+
+Implementation completed; one 600-second-budget attempt stopped after 45.201 s
+at its first test failure. Harness/Production builds: 0 warnings/errors. New
+primary: 7 PASS, 1 FAIL, 4 NOT_RUN; retained TASK-128 eleven primary and ordinary
+nine adjacent NOT_RUN. The corrupted-v7 coverage fixture expected the wrong
+exception type from the existing metadata precheck. No fix/retry was performed.
+Functional FAIL / Evidence PARTIAL; User/Planner decides narrow fixture repair
+and a fresh attempt. See [TASK-129](tasks/TASK-129-direct-candidate-summary.md).
+
+
+TASK-129 attempt 2 (2026-10-19): authorized three-line coverage-negative-control
+expectation repair only; production unchanged. Independent 600-second attempt
+stopped after 46.802 s: both graph builds 0 warnings/errors, new 11/12 primary PASS,
+TASK-128 11/11 primary PASS, ordinary 9/9 adjacent PASS. Final new primary failed
+because its parent AsyncLocal observer cannot observe Workers launched in child
+processes (`ordinary_summary_observations=0`). Functional FAIL / Evidence PARTIAL;
+both failed attempts remain immutable. Next: User/Planner decides a Harness-only
+cross-process branch-evidence repair and fresh attempt; no automatic retry.
+
+
+TASK-129 attempt 3 (2026-10-19): Harness-only cross-process evidence repair passed
+its complete bounded attempt in 48.705 s. Harness/Production builds 0 warnings or
+errors; new primary 12/12, TASK-128 primary 11/11, ordinary adjacent 9/9. The
+actual child Worker terminal result proved summary mode, absent detailed Inspect,
+summary stage, no detailed materialization, and canonical hash execution.
+Functional PASS / Evidence WARNING; stable snapshot admits the independent
+read-only Verifier. Attempts 1/2 remain immutable FAIL history.
+
+### TASK-130 — Summary critical-path reassessment (functional pass, evidence warning)
+
+The authorized 600-second diagnostic attempt completed in 43.805 seconds with
+Harness/Production builds at 0 warnings and 0 errors. Two fixed generated SQLite
+cases (64 and 4096 evidence rows) preserved Summary/Detailed scalar,
+degradation and canonical-hash equivalence, and confirmed that Summary omits
+detailed collection materialization while Publisher fresh Inspect boundaries
+remain. At 4096 rows, detailed collection materialization was 19,358
+microseconds versus 84 microseconds for compact projection, while canonical hash
+was 38,738 versus 41,532 microseconds; timings are inclusive nested intervals
+and are not added into a wall-time claim. The evidence supports moving strategic
+attention toward canonical hash and remaining validation/Publisher work, but is
+generated and non-representative: no end-to-end speedup, allocation reduction,
+Unity/ZT, real Full Rebuild, device or release conclusion is admitted. See
+[TASK-130](tasks/TASK-130-summary-critical-path-reassessment.md).
+
+TASK-130 attempt2 (2026-10-19) repaired the same-file evidence boundary under a
+separate 600-second authorization without changing production code. Each of the
+64-row and 4096-row cases now generates one SQLite path, and file size/SHA-256
+match before and after Detailed/Summary reads. Attempt2 completed in 39.445
+seconds, with both graphs at 0 warnings/errors and all 7 checks passing. At
+4096 rows, Detailed materialization was 25,647 microseconds versus 97 for
+Summary projection; canonical hash was 51,249 versus 35,088 microseconds.
+These remain generated inclusive timings and do not establish representative
+speedup or allocation reduction. Attempt1 evidence remains immutable.
+
+### TASK-131 — Hash, validation and Publisher attribution (functional pass, evidence warning)
+
+The first bounded attempt stopped on a Harness stage-name assertion after clean
+Harness/Production builds; its failure evidence remains immutable. A separately
+authorized narrow Harness repair and attempt2 completed in 39.458 seconds with
+both graphs at 0 warnings/errors and 5/5 attribution checks passing across the
+same fixed generated SQLite cases (64 and 4096 evidence rows). Validation,
+canonical-hash query/stage timings and Publisher fresh Inspect boundaries for
+candidate, copy, staging, final and old-active were observed, along with separate
+query-entry scalar validation, while
+Detailed/Summary logical-hash equivalence remained intact. At 4096 rows,
+validation Inspect was 57,103 microseconds, Detailed hash 46,615 and Summary
+hash 43,010; query-entry total in the replacement observation was 4,275
+microseconds, with database validation 1,536 microseconds. These are inclusive
+nested generated-fixture timings and support
+strategic attribution only; they are not speedup, allocation, representative
+SQL CPU, Unity/ZT, Full Rebuild, device or release evidence. Independent read-only
+review completed on 2026-10-20 with no BLOCKER/P1/P2. Reference-evidence traversal
+accounts for approximately 99% of the 4096-row hash intervals, supporting a next
+responsibility analysis of execution/sort/read/conversion/append. Publisher
+observations cover only the 64-row candidate. Missing independent stable manifest
+and removed build binaries remain provenance warnings; source/build/log identities
+were verified without rerunning. No production optimization is authorized. See
+[TASK-131](tasks/TASK-131-hash-validation-publisher-attribution.md).
+
+### TASK-132 — Full Rebuild tail observation (failed provider parse)
+
+One authorized release/install/readiness chain and one 1800-second human-started
+Full Rebuild completed its lifecycle safely. Delivery/installation used the same
+143-file Package and 244-file Runtime; source and protected state remained bound,
+and the Observer/command/Worker closed without retry or external termination.
+The Worker stopped after 1,705.654 seconds at 130,400/133,989 records with
+`unity_yaml_duplicate_key` in `parsing_provider` for
+`Assets/Samples/Cinemachine/2.10.4/Cinemachine Example Scenes/Shared/Materials/Trigger.mat`.
+No candidate was published and the prior active generation was preserved. Full
+Rebuild completion and the historical <=600-second goal remain unmet; this is a
+real-project failure attribution, not a performance or speedup result. See
+[TASK-132](tasks/TASK-132-full-rebuild-tail-observation.md).
+
+### TASK-146 — Bounded Manifest preparation concurrency (source/generated complete)
+
+After TASK-145 measured approximately299s before first route dispatch, this slice
+keeps the complete Inventory/validated Manifest barrier and overlaps at most two
+resource preparations, with low-limit serial fallback and ordered, bounded result
+acceptance. Identity observations, policy exclusions, a single Writer and final
+publication gates remain. Diagnostics distinguish worker cumulative work from
+wall time and sorter overlap.
+
+The original attempt stopped after missing pre-edit evidence and an unisolated
+build; it remains invalid as acceptance evidence. Separately authorized Attempt2
+restored the exact accepted scanner, saved a genuine baseline and completed guarded
+isolated generated validation. Independent read-only review on2026-10-22 returned
+Functional PASS / Evidence WARNING,0 new findings and0 BLOCKER: primary18/18,
+adjacent16/16 plus9/9, Harness/Production graphs zero warnings/errors,393 source
+inputs and484 evidence files bound,638 prior generated files unchanged. Historical
+failures remain preserved. No ZT installation, Unity or real Full Rebuild was run;
+representative benefit, full publication and <=600s remain unverified. See
+[TASK-146](tasks/TASK-146-manifest-prepare-concurrency.md).
+
+### TASK-148 — Unity YAML Parser responsibility separation (source/generated complete)
+
+[TASK-148](tasks/TASK-148-yaml-parser-separation.md) separates Unity validation,
+contextual semantic policy, reference projection and diagnostic output, with
+explicit invocation purpose and subtree ValidateOnly policy. Ordinary/V4 share
+one core; current duplicate-key semantics, Meta, Reader, scheduling and publication
+rules remain. One frozen91118ms acceptance passed8/8 +14/14 +9/9; four
+Harness/Production builds have zero warnings/errors. Independent read-only review
+returned Functional PASS / Evidence WARNING,0 findings,0 BLOCKER. Source digest
+662be51bf449e8fff68785af8673f2d7df5bd71f9a3ef14055cd14f4b4543c12.
+Generated133 validation events with24 reference handoffs and109 suppressed events
+demonstrate removed work, not representative speedup/allocation reduction. No
+Unity, delivery/install or real Full Rebuild; complete <=600s remains unverified.
+
+### TASK-149 — Parser runtime observation (budget-cancelled; partial evidence reviewed)
+
+[TASK-149](tasks/TASK-149-parser-runtime-observation.md) packages the reviewed
+TASK-148 source and adapts the final TASK-147 Attempt2 operational chain. One
+workspace Publish passed in97.303/600s; one frozen generated control chain passed
+10/10 in29.735/300s, with no retry. Independent read-only review returned preparation
+Functional PASS / Evidence WARNING,0 findings,0 BLOCKER. Accepted396-input source,
+143 Package/244 Runtime files, main DLL,46 scripts and471 evidence entries match.
+The separately authorized single installation chain stopped in baseline after
+4.509s, before installer/ValidateOnly: current staging baseline initialization was
+missing. Independent local review matched485 failure entries and471 preparation
+entries, returned one P1 BLOCKER F1 and corrected the earlier admission conclusion.
+The authorized Attempt2 repair statically completes initialization/receipt wiring,
+but its only frozen control stopped at3.461s in the first fixture. Independent
+local review confirms a39-byte CRLF marker against the unchanged38-byte gate and
+lost inner exception; remaining controls NOT RUN, F1 still OPEN. Both failed
+attempts remain frozen. Authorized Attempt3 fixes both fixture issues but stops
+after3.734s at immediate metadata comparison. Original error is now durable;
+second comparison metadata/actual JSON are absent, so actual drift versus
+representation remains inconclusive. Independent local review keeps F1 OPEN;
+Authorized single-complete comparison diagnostic ran4.347s and did not reproduce:
+all captured JSON equal, no field/order differences. Independent review confirms
+this narrow result but wrapper removal/pre-created fixture/observation I/O prevent
+old-failure attribution. Authorized original-wrapper/runtime single-complete
+diagnostic then reproduced rejection in4.856s. Independent review confirms exactly
+two directory last_write_utc changes (candidate/manifest), all other values equal
+and no order difference. Direct cause established for this run; filesystem
+mechanism and historical missing input remain unknown. Authorized Attempt4
+fixes/checks generated directory timestamps after all fixture writes. One15.199s
+/300s chain passes8/8+4/4+16/16 including explicit timestamp-drift refusal; real
+gate unchanged. Independent F1-only review closes F1 for preparation: Functional
+PASS generated-only, no remaining finding/blocker. Original failures stay frozen.
+Freshly authorized Attempt4 installation then passes7/7 in17.625s/600s with one
+installed ValidateOnly exit0,244 Runtime entries and old inventory mismatch0.
+Independent installation review PASS, no remaining scoped finding; F1 actual
+installation path closes. Actual new baseline/environment/protection/caller
+closure verified; old evidence retained, release reused without republish.
+Authorized diagnostic launch, human compile-clean/Service-ready, one Readiness
+and one human-started600s Rebuild completed. Worker599.290s/Service600.134s,
+cancelled/stop_budget_expired, unpublished,61831/133989 records(46.15%),1184994facts.
+Worker/observer exited; human normally closed Unity and launcher naturally closed.
+Terminal capture passed but Integrity stopped on known pre-run ROADMAP baseline
+administrative difference; raw PARTIAL preserved, Final-State NOT RUN, no rerun.
+Independent review: bounded cancellation/output closure Functional PASS only,
+Evidence WARNING, Performance NOT MET, no new scoped blocker.404-item failure
+manifest frozen; outer capture stdout remains tool transcript only. Next read-only
+partial-data analysis; no causal speedup or complete publication acceptance.
+
+### TASK-151 — Unity YAML resource profiles (source/generated contract)
+
+TASK-151 records the resource-family boundary needed before a low-reference-
+density parser optimization. It classifies documents by reviewed extension plus
+class/root into Default, MaterialHybrid, ValueDenseCandidate and GraphReference;
+AnimationClip/class 74 is the first candidate. Six family fixtures plus selector
+and failure controls passed 8/8, with independent Default/profile Facts,
+coordinates, diagnostics, fingerprints and terminal semantics. Harness and
+Production graphs built without warnings or errors. This is generated semantic
+equivalence and plumbing evidence only: no automatic production activation,
+real-resource timing, speedup or new Full Rebuild is claimed.
+Formal guarded runs passed resource profiles 8/8 in 73.612s and adjacent parser
+modes 8/8 in 54.213s; both bind the same 400-input source digest. Source/generated
+self-check is complete; independent review is pending approval. Stable source,
+documentation and evidence are retained under
+`.codex-artifacts/task151-yaml-resource-profiles/stable-snapshot/` with the
+separate `stable-result.json`. This is a post-edit review snapshot; no pre-edit
+baseline or TASK-151-only Git diff is claimed.
+
+
+### TASK-152 opt-in AnimationClip keyframe subtree policy — 2026-10-23
+
+- Source/generated scope implements field-level ValidateOnly on four reviewed
+  AnimationClip numeric keyframe families, with exact container/class/root
+  guards and candidate-shape fail-closed rejection.
+- Validator processing metadata is shared with the reference consumer; one
+  traversal retains complete YAML validation and accepted-input diagnostics.
+  Parent descriptors, PPtr curves, event parameters and other documents retain
+  references. Default production callers and Material semantics remain unchanged.
+- Primary `task152-animation-01`: 8/8, 76.231s; equal-input 2845 parser events
+  and 2059 Scalars retained, normalization/consumer deliveries 2845 -> 29,
+  candidate descendant deliveries 2560 -> 0. These are generated work counts,
+  not representative performance or end-to-end speedup evidence.
+- Adjacent `task152-parser-modes-01`: 8/8, 157.338s. Both runs used the same
+  source digest; four isolated builds had zero warnings/errors. Stable result
+  is recorded in `.codex-artifacts/task152-animation-subtree-policy/`; independent read-only
+  Verifier follows the stable Coder result. No Unity, installation, real resource
+  scan, Full Rebuild or automatic profile activation is authorized by this card.
+
+### TASK-153 — 2026-10-23
+
+Generated real-sample diagnostic controls 6/6 PASS; one bounded three-file
+AnimationClip comparison completed 18 Provider calls with matching conformance.
+Reference projection work fell sharply but measured timings are mixed; no
+representative or Full Rebuild speedup is established. Strict first-metadata
+deadline accounting Evidence WARNING and adjacent executed after real attempt are recorded in
+TASK-153 stable report. Independent review pending; production stays inactive.
+
+### Current route baseline and architecture research — 2026-10-24
+
+The user froze the current optimization route and conclusions as a comparison
+baseline before reopening foundational design. This dated disposition records
+current direction without rewriting the historical task results above.
+
+- [Baseline](analysis/full-rebuild-baseline-20261024.md) retains YamlDotNet,
+  Material context semantics and the opt-in-only Animation policy. G0 research
+  remains paused; no accepted G0 performance result exists.
+- TASK-154/155 identify retained scanner/token/event allocation contexts but do
+  not establish independent phase CPU costs or representative speedup. Later
+  generated removed-work checks likewise do not establish Full Rebuild speedup.
+- Complete representative publication within <=600s remains unaccepted. The
+  discussed TASK-150 receipt is partial/budget-cancelled and unpublished.
+- [Architecture directions](analysis/full-rebuild-architecture-directions-20261024.md)
+  are discussion-only: responsibility/stage restructuring, verified artifact
+  reuse, extraction contracts, scheduling and alternative data sources.
+- [Checkpoint and board mapping](analysis/development-checkpoint-20261024.md)
+  distinguishes current task-card identities from obsolete board placeholders.
+  Next activity is read-only comparable-project research, not implementation,
+  automatic continuation of micro-optimizations or another real run.
+
+

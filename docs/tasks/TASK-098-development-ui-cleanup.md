@@ -2,13 +2,15 @@
 
 ## Status
 
-DOING
+DONE
 
 - Parent task: `none`
-- Active actor: User/Planner for cost analysis and final UI disposition.
+- Active actor: none; User accepted the remaining UI noise as a deferred
+  follow-up and closed this development UI task.
   Single run, independent terminal review and human terminal screenshot received.
   Source repair and deployment review PASS / COMPLETE; original FOLLOW-UP CLOSED.
-  One stale historical action-message presentation item is recorded below.
+  One stale historical action-message presentation item is recorded below and
+  is intentionally deferred for a future UI task.
 - Combined operational acceptance: UI and accepted TASK-097 are included in the
   same `task098-ui097-20261015a` Package/Runtime release installed into ZT. Consumer
   compilation/readiness and cancelled terminal UI are observed; TASK-097 production
@@ -1077,3 +1079,17 @@ Next actor: User/Planner.
 Next action: define the bounded Manifest preparation-attribution implementation
 scope and acceptance before Coder dispatch; UI simplification remains separately
 attributable.
+
+## Final disposition - 2026-10-16
+
+User decided to defer the remaining nonblocking stale generic action-message
+noise. No further repair, rerun or UI expansion is authorized under TASK-098;
+future UI needs must be raised as a new task with its own scope and acceptance.
+The implemented development UI and its combined TASK-097 operational evidence
+remain historical evidence; formal release UI remains a separate future scope.
+
+Completed: TASK-098 closed with the remaining UI noise accepted as FOLLOW-UP.
+Next actor: User/Planner.
+Next action: create and align the separate representative Full Rebuild
+acceptance task after the TASK-105 source gate.
+Gate: no further TASK-098 implementation or validation is pending.

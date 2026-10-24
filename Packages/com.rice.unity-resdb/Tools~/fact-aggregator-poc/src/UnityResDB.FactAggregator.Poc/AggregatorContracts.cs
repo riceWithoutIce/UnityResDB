@@ -394,21 +394,49 @@ internal sealed record FactBatchLimits(
     }
 }
 
-internal sealed record FactBatchInput(
-    int Sequence,
-    IReadOnlyList<ReferenceFactInput> Facts,
-    int SerializedByteCount)
+internal sealed class FactBatchInput
 {
+    private readonly int? establishedByteCount;
+
+    // Independent declarations never acquire reusable evidence. Copy even these
+    // inputs so asynchronous queue handoff cannot race a caller's list mutation.
+    public FactBatchInput(int sequence, IReadOnlyList<ReferenceFactInput> facts,
+        int serializedByteCount)
+    {
+        Sequence = sequence;
+        Facts = Array.AsReadOnly(facts.ToArray());
+        SerializedByteCount = serializedByteCount;
+    }
+
+    private FactBatchInput(int sequence, ReferenceFactInput[] ownedFacts)
+    {
+        Sequence = sequence;
+        Facts = Array.AsReadOnly(ownedFacts);
+        SerializedByteCount = AggregatorFactJson.SerializeBatch(Facts).Length;
+        establishedByteCount = SerializedByteCount;
+    }
+
+    public int Sequence { get; }
+    public IReadOnlyList<ReferenceFactInput> Facts { get; }
+    public int SerializedByteCount { get; }
+
     public static FactBatchInput Create(
         int sequence,
         IReadOnlyList<ReferenceFactInput> facts)
     {
         ArgumentNullException.ThrowIfNull(facts);
-        var frozen = facts.ToArray();
-        return new FactBatchInput(
-            sequence,
-            frozen,
-            AggregatorFactJson.SerializeBatch(frozen).Length);
+        return new FactBatchInput(sequence, facts.ToArray());
+    }
+
+    // Transfers ownership of an array that is already private to the caller.
+    // The read-only wrapper still protects the asynchronous queue handoff; the
+    // caller must not mutate or reuse the array after this call.
+    internal static FactBatchInput CreateOwned(
+        int sequence,
+        ReferenceFactInput[] ownedFacts)
+    {
+        ArgumentNullException.ThrowIfNull(ownedFacts);
+        return new FactBatchInput(sequence, ownedFacts);
     }
 
     public FactBatchInput Validate(FactBatchLimits limits)
@@ -428,7 +456,7 @@ internal sealed record FactBatchInput(
                 "FactBatch fact count is outside the configured bound.");
         }
 
-        var bytes = AggregatorFactJson.SerializeBatch(Facts).Length;
+        var bytes = establishedByteCount ?? AggregatorFactJson.SerializeBatch(Facts).Length;
         if (bytes != SerializedByteCount || bytes > limits.MaximumSerializedBytes)
         {
             throw new AggregatorContractException(
@@ -584,6 +612,12 @@ internal sealed record AggregatorLimits(
     }
 }
 
+internal enum AggregatorConsumerCollectionPolicy
+{
+    ImmediateDrain,
+    FreshFullRebuild
+}
+
 internal sealed record AggregatorTransactionBatchPolicy(
     int MaximumOperationCount,
     long MaximumWorkBytes)
@@ -699,10 +733,16 @@ internal static class AggregatorProducerBatchExperiment
 
 internal static class AggregatorFactJson
 {
+#if RESDB_PROVIDER_VALIDATION_HARNESS
+    internal static readonly AsyncLocal<Action?> BatchSerializationObserver = new();
+#endif
     private static readonly JsonSerializerOptions Options = CreateOptions();
 
     public static byte[] SerializeBatch(IReadOnlyList<ReferenceFactInput> facts)
     {
+#if RESDB_PROVIDER_VALIDATION_HARNESS
+        BatchSerializationObserver.Value?.Invoke();
+#endif
         return JsonSerializer.SerializeToUtf8Bytes(facts, Options);
     }
 

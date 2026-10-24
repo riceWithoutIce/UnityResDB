@@ -2,7 +2,7 @@ using System.Globalization;
 
 namespace Rice.UnityResDB.UnityYamlProvider;
 
-internal sealed record StructuredReferenceOccurrence(
+internal readonly record struct StructuredReferenceOccurrence(
     string SourceGuid,
     string? TargetGuidText,
     string? TargetFileIdText,
@@ -26,15 +26,38 @@ internal sealed record ReferenceDiagnostic(
     string? RawFileId,
     string? RawSerializedType);
 
-internal sealed record ReferenceNormalizationResult(
+internal readonly record struct ReferenceNormalizationResult(
     NormalizedReferenceFact? Fact,
-    ReferenceDiagnostic? Diagnostic);
+    ReferenceDiagnostic? Diagnostic)
+{
+    public void EnsureValid()
+    {
+        if (Fact == null && Diagnostic == null)
+        {
+            throw new UnityYamlParseException(
+                "reference_normalization_empty",
+                "Reference normalization produced neither a fact nor a diagnostic.");
+        }
+
+        if (Fact != null && Diagnostic != null)
+        {
+            throw new UnityYamlParseException(
+                "reference_normalization_ambiguous",
+                "Reference normalization produced both a fact and a diagnostic.");
+        }
+    }
+}
 
 internal sealed class ReferenceFactNormalizer
 {
-    public ReferenceNormalizationResult Normalize(StructuredReferenceOccurrence occurrence)
+    public ReferenceNormalizationResult Normalize(in StructuredReferenceOccurrence occurrence)
     {
-        ArgumentNullException.ThrowIfNull(occurrence);
+        // A value boundary has a default state; reject it before reading payloads.
+        if (occurrence.SourceGuid == null || occurrence.SourcePath == null ||
+            occurrence.SourceDocument == null || occurrence.FieldPath == null)
+        {
+            throw new ArgumentException("Reference occurrence requires its source identity and field path.", nameof(occurrence));
+        }
         var fileId = ParseFileId(occurrence.TargetFileIdText);
         var serializedType = ParseSerializedType(occurrence.SerializedTypeText);
         string? targetGuid = null;
@@ -65,7 +88,7 @@ internal sealed class ReferenceFactNormalizer
                 : "local_reference_ignored";
             return new ReferenceNormalizationResult(
                 null,
-                CreateDiagnostic(code, occurrence));
+                CreateDiagnostic(code, in occurrence));
         }
 
         var evidence = new ProviderEvidence(
@@ -122,7 +145,7 @@ internal sealed class ReferenceFactNormalizer
 
     private static ReferenceDiagnostic CreateDiagnostic(
         string code,
-        StructuredReferenceOccurrence occurrence)
+        in StructuredReferenceOccurrence occurrence)
     {
         return new ReferenceDiagnostic(
             code,

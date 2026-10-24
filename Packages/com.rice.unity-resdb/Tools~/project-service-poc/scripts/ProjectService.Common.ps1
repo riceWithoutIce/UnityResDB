@@ -64,6 +64,7 @@ function Get-ProjectServiceValidationSourcePaths {
     $roots = @(
         (Join-Path $script:ProjectServiceToolRoot '..\common'),
         $script:ProjectServiceToolRoot,
+        (Join-Path $script:ProjectServiceToolRoot '..\resdb-mcp\src'),
         (Join-Path $script:ProjectServiceToolRoot '..\stable-reader-poc'),
         (Join-Path $script:ProjectServiceToolRoot '..\unity-yaml-provider-poc'),
         (Join-Path $script:ProjectServiceToolRoot '..\fact-aggregator-poc'))
@@ -100,6 +101,9 @@ function Get-ProjectServiceValidationSourcePaths {
         'Packages/com.rice.unity-resdb/Editor/Core/UnityResDBJson.cs',
         'Packages/com.rice.unity-resdb/Editor/Core/UnityResDBProtocol.cs',
         'Packages/com.rice.unity-resdb/Editor/Core/UnityResDBProjectBindingIdentity.cs',
+        'Packages/com.rice.unity-resdb/Editor/Core/UnityResDBCommandSlotOwnershipPolicy.cs',
+        'Packages/com.rice.unity-resdb/Editor/Control/UnityResDBParallelSettings.cs',
+        'Packages/com.rice.unity-resdb/Editor/Control/UnityResDBProductionExecutionProfileControl.cs',
         'Packages/com.rice.unity-resdb/Editor/Core/UnityResDBServiceCommandOptions.cs',
         'Packages/com.rice.unity-resdb/Editor/Core/UnityResDBServiceLaunch.cs',
         'Packages/com.rice.unity-resdb/Editor/Core/UnityResDBSettings.cs',
@@ -117,6 +121,8 @@ function Get-ProjectServiceValidationSourcePaths {
         'Packages/com.rice.unity-resdb/Editor/Watch/UnityResDBAssetPostprocessor.cs',
         'Packages/com.rice.unity-resdb/Tools~/query-transport/ExternalQueryWireProtocol.cs',
         'Packages/com.rice.unity-resdb/Tools~/resdb-mcp/Directory.Build.props',
+        'Packages/com.rice.unity-resdb/Tools~/resdb-mcp/Directory.Packages.props',
+        'Packages/com.rice.unity-resdb/Tools~/resdb-mcp/global.json',
         'Packages/com.rice.unity-resdb/Tools~/resdb-mcp/NuGet.config',
         'Packages/com.rice.unity-resdb/Tools~/resdb-mcp/src/UnityResDB.Sidecar/ExternalMcpBridge.cs',
         'Packages/com.rice.unity-resdb/Tools~/resdb-mcp/src/UnityResDB.Sidecar/UnityResDB.Sidecar.csproj')) {
@@ -195,6 +201,7 @@ function New-ProjectServiceValidationToolchain {
             DOTNET_CLI_HOME = Join-Path $context.TempRoot 'dotnet-home'
             DOTNET_NOLOGO = '1'
             DOTNET_SKIP_FIRST_TIME_EXPERIENCE = '1'
+            DOTNET_GENERATE_ASPNET_CERTIFICATE = 'false'
             DOTNET_ADD_GLOBAL_TOOLS_TO_PATH = 'false'
             DOTNET_CLI_TELEMETRY_OPTOUT = '1'
             MSBUILDDISABLENODEREUSE = '1'
@@ -534,6 +541,76 @@ function Initialize-ProjectServiceToolchain {
     }
 }
 
+function Invoke-ProjectServiceDeadlineDotNet {
+    param([string[]] $Arguments, [System.Collections.IDictionary] $EnvironmentVariables,
+        [string] $WorkingDirectory, [string] $ExpectedSdk)
+    if (-not $EnvironmentVariables.Contains('RESDB_PROVIDER_SCALING_DEADLINE_UNIX_MS')) {
+        Invoke-ResDBIsolatedDotNet -Arguments $Arguments -EnvironmentVariables $EnvironmentVariables `
+            -WorkingDirectory $WorkingDirectory -ExpectedSdk $ExpectedSdk
+        return
+    }
+    # TASK-114 only: preserve the existing environment guard while bounding every SDK entry.
+    Invoke-ResDBToolchainEnvironment -EnvironmentVariables $EnvironmentVariables -Action {
+        $deadline = [long]$EnvironmentVariables['RESDB_PROVIDER_SCALING_DEADLINE_UNIX_MS']
+        foreach ($entry in @([pscustomobject]@{ Args = @('--version'); Probe = $true },
+                [pscustomobject]@{ Args = $Arguments; Probe = $false })) {
+            $remaining = $deadline - [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() - 5000
+            if ($remaining -le 0) { throw 'provider_scaling_sdk_budget_expired_before_admission' }
+            $info = [Diagnostics.ProcessStartInfo]::new('dotnet')
+            $info.UseShellExecute = $false
+            $info.CreateNoWindow = $true
+            $info.WorkingDirectory = $WorkingDirectory
+            $info.RedirectStandardOutput = $true
+            $info.RedirectStandardError = $true
+            $info.Environment['DOTNET_ADD_GLOBAL_TOOLS_TO_PATH'] = 'false'
+            foreach ($argument in $entry.Args) { $info.ArgumentList.Add([string]$argument) }
+            $temporaryLedger = [Environment]::GetEnvironmentVariable('RESDB_TEMPORARY_STATE_SDK_LEDGER', 'Process')
+            $sdkEnvironmentBefore = if ($temporaryLedger) { Get-ResDBPersistentEnvironmentSnapshot } else { $null }
+            $sdkClock = [Diagnostics.Stopwatch]::StartNew()
+            $sdk = [Diagnostics.Process]::Start($info)
+            try {
+                $identity = $sdk.StartTime.ToUniversalTime().Ticks
+                $stdout = $sdk.StandardOutput.ReadToEndAsync()
+                $stderr = $sdk.StandardError.ReadToEndAsync()
+                if (-not $sdk.WaitForExit([int][Math]::Min($remaining, [int]::MaxValue))) {
+                    if ($sdk.StartTime.ToUniversalTime().Ticks -ne $identity) { throw 'provider_scaling_sdk_owner_changed' }
+                    $sdk.Kill($true)
+                    $sdk.WaitForExit()
+                    throw 'provider_scaling_sdk_budget_expired'
+                }
+                $out = $stdout.GetAwaiter().GetResult()
+                $err = $stderr.GetAwaiter().GetResult()
+                if (-not [string]::IsNullOrWhiteSpace($out)) { Write-Host $out }
+                if (-not [string]::IsNullOrWhiteSpace($err)) { Write-Host $err }
+                if ($sdk.ExitCode -ne 0) { throw "dotnet failed with exit code $($sdk.ExitCode)." }
+                if ($entry.Probe -and $out.Trim() -cne $ExpectedSdk) {
+                    throw "ResDB toolchain requires .NET SDK $ExpectedSdk; selected '$out'."
+                }
+            } finally {
+                if ($temporaryLedger) {
+                    $sdkEnvironmentAfter = Get-ResDBPersistentEnvironmentSnapshot
+                    $record = [ordered]@{
+                        executable = 'dotnet'; arguments = @($entry.Args); working_directory = $WorkingDirectory
+                        probe = $entry.Probe; elapsed_seconds = $sdkClock.Elapsed.TotalSeconds
+                        exit_code = if ($sdk.HasExited) { $sdk.ExitCode } else { $null }
+                        persistent_environment_unchanged = ($sdkEnvironmentBefore -ceq $sdkEnvironmentAfter)
+                        persistent_environment_before_sha256 = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($sdkEnvironmentBefore))).ToLowerInvariant()
+                        persistent_environment_after_sha256 = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($sdkEnvironmentAfter))).ToLowerInvariant()
+                        global_tools_path = $info.Environment['DOTNET_ADD_GLOBAL_TOOLS_TO_PATH']
+                        certificate_generation = $info.Environment['DOTNET_GENERATE_ASPNET_CERTIFICATE']
+                        telemetry_opt_out = $info.Environment['DOTNET_CLI_TELEMETRY_OPTOUT']
+                        cli_home = $info.Environment['DOTNET_CLI_HOME']; temp = $info.Environment['TEMP']
+                        packages = $info.Environment['NUGET_PACKAGES']
+                    }
+                    Add-Content -LiteralPath $temporaryLedger -Value ($record | ConvertTo-Json -Depth 8 -Compress)
+                    if ($sdkEnvironmentBefore -cne $sdkEnvironmentAfter) { throw 'temporary_state_sdk_persistent_environment_changed' }
+                }
+                $sdk.Dispose()
+            }
+        }
+    }
+}
+
 function Invoke-ProjectServiceDotNet {
     param(
         [Parameter(Mandatory = $true)][string[]] $Arguments,
@@ -544,13 +621,22 @@ function Invoke-ProjectServiceDotNet {
     if ($null -eq $EnvironmentVariables) {
         $EnvironmentVariables = $ToolchainState.Environment
     }
+    if ($EnvironmentVariables.Contains('RESDB_COMBINED_COMMAND_ROOT')) {
+        # TASK-119 supplies this mandatory durable, guarded path before any restore.
+        # A missing task helper fails closed rather than falling back to raw SDK.
+        Invoke-ProviderCombinedDotNet -Arguments $Arguments `
+            -EnvironmentVariables $EnvironmentVariables `
+            -WorkingDirectory $script:ProjectServiceToolRoot `
+            -ExpectedSdk $script:ProjectServiceExpectedSdk
+        return
+    }
     if ($null -ne $ToolchainState.PSObject.Properties['OwnedBuildLogRoot']) {
         $ToolchainState.OwnedBuildLogCount++
         $buildLog = Join-Path $ToolchainState.OwnedBuildLogRoot (
             'dotnet-' + $ToolchainState.OwnedBuildLogCount + '.log')
         $null = Assert-ValidationNoReparsePath -Path $ToolchainState.OwnedBuildLogRoot
         try {
-            Invoke-ResDBIsolatedDotNet -Arguments $Arguments `
+            Invoke-ProjectServiceDeadlineDotNet -Arguments $Arguments `
                 -EnvironmentVariables $EnvironmentVariables `
                 -WorkingDirectory $script:ProjectServiceToolRoot `
                 -ExpectedSdk $script:ProjectServiceExpectedSdk *>&1 |
@@ -562,7 +648,7 @@ function Invoke-ProjectServiceDotNet {
             }
         }
     } else {
-        Invoke-ResDBIsolatedDotNet -Arguments $Arguments `
+        Invoke-ProjectServiceDeadlineDotNet -Arguments $Arguments `
             -EnvironmentVariables $EnvironmentVariables `
             -WorkingDirectory $script:ProjectServiceToolRoot `
             -ExpectedSdk $script:ProjectServiceExpectedSdk

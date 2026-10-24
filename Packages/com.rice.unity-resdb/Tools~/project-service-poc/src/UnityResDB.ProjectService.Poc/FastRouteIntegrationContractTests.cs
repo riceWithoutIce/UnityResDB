@@ -551,6 +551,10 @@ internal static class FastRouteIntegrationContractTests
             var executionProfile = paths.IsProduction
                 ? ProductionIndexJob.ObserveExecutionProfile(paths)
                 : ProductionExecutionProfileSnapshot.CreatePoc(CreateLimits());
+#if RESDB_PROVIDER_VALIDATION_HARNESS
+            if (OrdinaryRouteConcurrencyHarnessControl.Limits.Value is { } concurrencyLimits)
+                executionProfile = ProductionExecutionProfileSnapshot.CreatePoc(concurrencyLimits);
+#endif
             var attemptSettings = IndexWorkerPreviewProfileComposer.Compose(
                 IndexWorkerParallelSettingsDocument.CreateDefault(projectId));
             var sourceBinding = new IndexWorkerSourceRoot(

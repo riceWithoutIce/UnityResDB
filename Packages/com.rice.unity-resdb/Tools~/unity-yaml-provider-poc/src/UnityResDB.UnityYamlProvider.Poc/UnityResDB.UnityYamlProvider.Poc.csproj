@@ -4,6 +4,7 @@
     <AssemblyName>UnityResDB.UnityYamlProvider.Poc</AssemblyName>
     <RootNamespace>Rice.UnityResDB.UnityYamlProvider</RootNamespace>
     <SelfContained>false</SelfContained>
+    <DefineConstants Condition="'$(ResDBValidationHarness)' == 'true'">$(DefineConstants);RESDB_PROVIDER_VALIDATION_HARNESS</DefineConstants>
     <InvariantGlobalization>true</InvariantGlobalization>
     <NuGetLockFilePath Condition="'$(FACT_AGGREGATOR_PROVIDER_LOCK_FILE)' != ''">$(FACT_AGGREGATOR_PROVIDER_LOCK_FILE)</NuGetLockFilePath>
   </PropertyGroup>

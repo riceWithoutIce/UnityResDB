@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -16,8 +17,10 @@ internal sealed class UnityEnvelopeTextReader : TextReader
 
     private readonly TextReader inner;
     private readonly bool leaveOpen;
-    private readonly char[] sourceBuffer = new char[BufferCharacters];
-    private readonly char[] outputBuffer = new char[BufferCharacters];
+    private readonly ArrayPool<char> bufferPool;
+    private readonly char[] sourceBuffer;
+    private readonly char[] outputBuffer;
+    private bool disposed;
     private readonly Queue<UnityDocumentEnvelope> envelopes = new();
     private int sourceBufferIndex;
     private int sourceBufferCount;
@@ -25,11 +28,24 @@ internal sealed class UnityEnvelopeTextReader : TextReader
     private int outputBufferCount;
     private bool sourceLineStart = true;
     private long sourceLine = 1;
+#if RESDB_PROVIDER_VALIDATION_HARNESS
+    internal long ScalarCopyCharacters { get; private set; }
+    internal long BulkCopyCharacters { get; private set; }
+#endif
 
-    public UnityEnvelopeTextReader(TextReader inner, bool leaveOpen = true)
+    public UnityEnvelopeTextReader(TextReader inner, bool leaveOpen = true,
+        ArrayPool<char>? bufferPool = null)
     {
         this.inner = inner ?? throw new ArgumentNullException(nameof(inner));
         this.leaveOpen = leaveOpen;
+        this.bufferPool = bufferPool ?? ArrayPool<char>.Shared;
+        sourceBuffer = this.bufferPool.Rent(BufferCharacters);
+        try { outputBuffer = this.bufferPool.Rent(BufferCharacters); }
+        catch
+        {
+            this.bufferPool.Return(sourceBuffer, clearArray: true);
+            throw;
+        }
     }
 
     public int PendingEnvelopeCount => envelopes.Count;
@@ -96,9 +112,15 @@ internal sealed class UnityEnvelopeTextReader : TextReader
 
     protected override void Dispose(bool disposing)
     {
-        if (disposing && !leaveOpen)
+        if (disposing && !disposed)
         {
-            inner.Dispose();
+            disposed = true;
+            try { bufferPool.Return(sourceBuffer, clearArray: true); }
+            finally
+            {
+                try { bufferPool.Return(outputBuffer, clearArray: true); }
+                finally { if (!leaveOpen) inner.Dispose(); }
+            }
         }
 
         base.Dispose(disposing);
@@ -106,6 +128,7 @@ internal sealed class UnityEnvelopeTextReader : TextReader
 
     private void EnsureOutput()
     {
+        ObjectDisposedException.ThrowIf(disposed, this);
         if (outputBufferIndex < outputBufferCount)
         {
             return;
@@ -113,7 +136,7 @@ internal sealed class UnityEnvelopeTextReader : TextReader
 
         outputBufferIndex = 0;
         outputBufferCount = 0;
-        while (outputBufferCount < outputBuffer.Length)
+        while (outputBufferCount < BufferCharacters)
         {
             var value = PeekSourceCharacter();
             if (value < 0)
@@ -136,9 +159,22 @@ internal sealed class UnityEnvelopeTextReader : TextReader
                 return;
             }
 
-            sourceBufferIndex++;
-            outputBuffer[outputBufferCount++] = character;
-            TrackSourceCharacter(character);
+            // A possible envelope is special only at a source line start.
+            // Copy ordinary text through the next LF (or buffer boundary) as
+            // one span, then return to the same header probe at the next line.
+            var available = Math.Min(sourceBufferCount - sourceBufferIndex,
+                BufferCharacters - outputBufferCount);
+            var source = sourceBuffer.AsSpan(sourceBufferIndex, available);
+            var newline = source.IndexOf('\n');
+            var copy = newline < 0 ? available : newline + 1;
+            source[..copy].CopyTo(outputBuffer.AsSpan(outputBufferCount));
+            sourceBufferIndex += copy;
+            outputBufferCount += copy;
+#if RESDB_PROVIDER_VALIDATION_HARNESS
+            BulkCopyCharacters += copy;
+#endif
+            sourceLineStart = newline >= 0;
+            if (sourceLineStart) sourceLine++;
         }
     }
 
@@ -146,7 +182,7 @@ internal sealed class UnityEnvelopeTextReader : TextReader
     {
         if (sourceBufferIndex == sourceBufferCount)
         {
-            sourceBufferCount = inner.Read(sourceBuffer, 0, sourceBuffer.Length);
+            sourceBufferCount = inner.Read(sourceBuffer, 0, BufferCharacters);
             sourceBufferIndex = 0;
         }
 

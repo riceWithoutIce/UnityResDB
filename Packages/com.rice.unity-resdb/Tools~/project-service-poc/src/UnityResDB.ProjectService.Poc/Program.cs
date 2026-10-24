@@ -9,6 +9,81 @@ internal static class Program
         try
         {
 #if RESDB_PROVIDER_VALIDATION_HARNESS
+            if (args.Length != 0 && args[0] == "focused-yaml-event-boundary")
+            {
+                var boundaryOptions = PocOptions.Parse(args[1..]);
+                var boundaryPaths = new ProjectServicePaths(boundaryOptions.ProjectRoot, boundaryOptions.RunId);
+                boundaryPaths.AssertOwned(boundaryPaths.RunRoot);
+                Directory.CreateDirectory(boundaryPaths.RunRoot);
+                return YamlEventBoundaryContractTests.Run(boundaryPaths);
+            }
+            if (args.Length != 0 && args[0] == "yaml-cost-child") return YamlParserCostDiagnostic.Child(args[1], args[2]);
+            if (args.Length != 0 && args[0] == "yaml-cost-capability") return YamlParserCostDiagnostic.Capability(args[1]);
+            if (args.Length != 0 && args[0] == "yaml-cost-final") return YamlParserCostDiagnostic.Final(args[1], args[2]);
+            if (args.Length != 0 && args[0] == "focused-yaml-parser-cost")
+            {
+                var costOptions = PocOptions.Parse(args[1..]);
+                var costPaths = new ProjectServicePaths(costOptions.ProjectRoot, costOptions.RunId);
+                costPaths.AssertOwned(costPaths.RunRoot); Directory.CreateDirectory(costPaths.RunRoot);
+                return YamlParserCostDiagnostic.Generated(costPaths);
+            }
+            if (args.Length != 0 && args[0] == "animation-sample-real")
+                return AnimationSampleDiagnostic.RealAttempt(args[1], args[2]);
+            if (args.Length != 0 && args[0] == "focused-animation-sample-diagnostic")
+            {
+                var sampleOptions = PocOptions.Parse(args[1..]);
+                var samplePaths = new ProjectServicePaths(sampleOptions.ProjectRoot, sampleOptions.RunId);
+                samplePaths.AssertOwned(samplePaths.RunRoot); Directory.CreateDirectory(samplePaths.RunRoot);
+                return AnimationSampleDiagnostic.GeneratedControls(samplePaths);
+            }
+            if (args.Length != 0 && args[0] == "focused-animation-subtree-policy")
+            {
+                var animationOptions = PocOptions.Parse(args[1..]);
+                var animationPaths = new ProjectServicePaths(animationOptions.ProjectRoot, animationOptions.RunId);
+                animationPaths.AssertOwned(animationPaths.RunRoot);
+                Directory.CreateDirectory(animationPaths.RunRoot);
+                return AnimationSubtreePolicyContractTests.Run(animationPaths);
+            }
+            if (args.Length != 0 && args[0] == "focused-yaml-parser-modes")
+            {
+                var modeOptions = PocOptions.Parse(args[1..]);
+                var modePaths = new ProjectServicePaths(modeOptions.ProjectRoot, modeOptions.RunId);
+                modePaths.AssertOwned(modePaths.RunRoot);
+                Directory.CreateDirectory(modePaths.RunRoot);
+                return YamlParserModesContractTests.Run(modePaths);
+            }
+            if (args.Length != 0 && args[0] == "focused-compact-parser-poc")
+            {
+                var compactOptions = PocOptions.Parse(args[1..]);
+                var compactPaths = new ProjectServicePaths(compactOptions.ProjectRoot, compactOptions.RunId);
+                compactPaths.AssertOwned(compactPaths.RunRoot);
+                Directory.CreateDirectory(compactPaths.RunRoot);
+                return CompactParserPoc.Run(compactPaths);
+            }
+            if (args.Length != 0 && args[0] == "focused-yaml-resource-profiles")
+            {
+                var profileOptions = PocOptions.Parse(args[1..]);
+                var profilePaths = new ProjectServicePaths(profileOptions.ProjectRoot, profileOptions.RunId);
+                profilePaths.AssertOwned(profilePaths.RunRoot);
+                Directory.CreateDirectory(profilePaths.RunRoot);
+                return YamlResourceProfilesContractTests.Run(profilePaths);
+            }
+            if (args.Length != 0 && args[0] == "focused-manifest-preparation-concurrency")
+            {
+                var preparationOptions = PocOptions.Parse(args[1..]);
+                var preparationPaths = new ProjectServicePaths(preparationOptions.ProjectRoot, preparationOptions.RunId);
+                preparationPaths.AssertOwned(preparationPaths.RunRoot);
+                Directory.CreateDirectory(preparationPaths.RunRoot);
+                return ManifestPreparationConcurrencyContractTests.Run(preparationPaths);
+            }
+            if (args.Length != 0 && args[0] == "focused-startup-prefix-diagnostics")
+            {
+                var startupOptions = PocOptions.Parse(args[1..]);
+                var startupPaths = new ProjectServicePaths(startupOptions.ProjectRoot, startupOptions.RunId);
+                startupPaths.AssertOwned(startupPaths.RunRoot);
+                Directory.CreateDirectory(startupPaths.RunRoot);
+                return StartupPrefixDiagnosticsContractTests.Run(startupPaths);
+            }
             if (args.Length != 0 && args[0] == "focused-candidate-write-cost")
             {
                 var writeCostOptions = PocOptions.Parse(args[1..]);
@@ -164,6 +239,234 @@ internal static class Program
             }
 
 #if RESDB_PROVIDER_VALIDATION_HARNESS
+            if (args.Length != 0 && args[0] == "yaml-cost-child") return YamlParserCostDiagnostic.Child(args[1], args[2]);
+            if (args.Length != 0 && args[0] == "yaml-cost-capability") return YamlParserCostDiagnostic.Capability(args[1]);
+            if (args.Length != 0 && args[0] == "yaml-cost-final") return YamlParserCostDiagnostic.Final(args[1], args[2]);
+            if (args.Length != 0 && args[0] == "focused-yaml-parser-cost")
+            {
+                var costOptions = PocOptions.Parse(args[1..]);
+                var costPaths = new ProjectServicePaths(costOptions.ProjectRoot, costOptions.RunId);
+                costPaths.AssertOwned(costPaths.RunRoot); Directory.CreateDirectory(costPaths.RunRoot);
+                return YamlParserCostDiagnostic.Generated(costPaths);
+            }
+
+            if (args.Length != 0 && args[0] is "focused-provider-combined-cost" or "provider-combined-child")
+            {
+                var combinedOptions = PocOptions.Parse(args[1..]);
+                var combinedPaths = new ProjectServicePaths(combinedOptions.ProjectRoot, combinedOptions.RunId);
+                combinedPaths.AssertOwned(combinedPaths.RunRoot);
+                Directory.CreateDirectory(combinedPaths.RunRoot);
+                return ProviderCombinedCostContractTests.Run(combinedPaths,
+                    args[0] == "provider-combined-child"
+                        ? "child"
+                        : (Environment.GetEnvironmentVariable("RESDB_COMBINED_OPERATION") ?? "evaluate"));
+            }
+
+            if (args.Length != 0 && args[0] == "focused-provider-container-reuse")
+            {
+                var temporaryOptions = PocOptions.Parse(args[1..]);
+                var temporaryPaths = new ProjectServicePaths(temporaryOptions.ProjectRoot, temporaryOptions.RunId);
+                temporaryPaths.AssertOwned(temporaryPaths.RunRoot);
+                Directory.CreateDirectory(temporaryPaths.RunRoot);
+                return ProviderContainerReuseContractTests.Run(temporaryPaths);
+            }
+
+            if (args.Length != 0 && args[0] == "focused-provider-temporary-state")
+            {
+                var temporaryOptions = PocOptions.Parse(args[1..]);
+                var temporaryPaths = new ProjectServicePaths(temporaryOptions.ProjectRoot, temporaryOptions.RunId);
+                temporaryPaths.AssertOwned(temporaryPaths.RunRoot);
+                Directory.CreateDirectory(temporaryPaths.RunRoot);
+                return ProviderTemporaryStateContractTests.Run(temporaryPaths);
+            }
+
+            if (args.Length != 0 && args[0] == "focused-provider-fact-sizing")
+            {
+                var sizingOptions = PocOptions.Parse(args[1..]);
+                var sizingPaths = new ProjectServicePaths(sizingOptions.ProjectRoot, sizingOptions.RunId);
+                sizingPaths.AssertOwned(sizingPaths.RunRoot);
+                Directory.CreateDirectory(sizingPaths.RunRoot);
+                return ProviderFactSizingContractTests.Run(sizingPaths);
+            }
+
+            if (args.Length != 0 && args[0] == "focused-provider-cost-ownership")
+            {
+                var ownershipOptions = PocOptions.Parse(args[1..]);
+                var ownershipPaths = new ProjectServicePaths(ownershipOptions.ProjectRoot, ownershipOptions.RunId);
+                ownershipPaths.AssertOwned(ownershipPaths.RunRoot);
+                Directory.CreateDirectory(ownershipPaths.RunRoot);
+                return ProviderCostOwnershipContractTests.Run(ownershipPaths);
+            }
+
+            if (args.Length != 0 && args[0] is "focused-provider-cost-attribution" or "provider-cost-child")
+            {
+                var costOptions = PocOptions.Parse(args[1..]);
+                var costPaths = new ProjectServicePaths(costOptions.ProjectRoot, costOptions.RunId);
+                costPaths.AssertOwned(costPaths.RunRoot);
+                Directory.CreateDirectory(costPaths.RunRoot);
+                return args[0] == "provider-cost-child"
+                    ? ProviderCostAttributionContractTests.RunChild(costPaths)
+                    : ProviderCostAttributionContractTests.Run(costPaths);
+            }
+
+            if (args.Length != 0 && args[0] is "focused-provider-scaling-diagnostic" or "provider-scaling-child")
+            {
+                var scalingOptions = PocOptions.Parse(args[1..]);
+                var scalingPaths = new ProjectServicePaths(scalingOptions.ProjectRoot, scalingOptions.RunId);
+                scalingPaths.AssertOwned(scalingPaths.RunRoot);
+                Directory.CreateDirectory(scalingPaths.RunRoot);
+                return args[0] == "provider-scaling-child"
+                    ? ProviderScalingDiagnosticContractTests.RunChild(scalingPaths)
+                    : ProviderScalingDiagnosticContractTests.Run(scalingPaths);
+            }
+
+            if (args.Length != 0 && args[0] == "focused-ordinary-route-concurrency")
+            {
+                var concurrencyOptions = PocOptions.Parse(args[1..]);
+                var concurrencyPaths = new ProjectServicePaths(concurrencyOptions.ProjectRoot, concurrencyOptions.RunId);
+                concurrencyPaths.AssertOwned(concurrencyPaths.RunRoot);
+                Directory.CreateDirectory(concurrencyPaths.RunRoot);
+                return OrdinaryRouteConcurrencyContractTests.Run(concurrencyPaths);
+            }
+
+            if (args.Length != 0 && args[0] == "focused-preparation-attribution")
+            {
+                var attributionOptions = PocOptions.Parse(args[1..]);
+                var attributionPaths = new ProjectServicePaths(attributionOptions.ProjectRoot, attributionOptions.RunId);
+                attributionPaths.AssertOwned(attributionPaths.RunRoot);
+                Directory.CreateDirectory(attributionPaths.RunRoot);
+                return PreparationAttributionContractTests.Run(attributionPaths);
+            }
+
+            if (args.Length != 0 && args[0] == "focused-parse-preparation-cost")
+            {
+                var costOptions = PocOptions.Parse(args[1..]);
+                var costPaths = new ProjectServicePaths(costOptions.ProjectRoot, costOptions.RunId);
+                costPaths.AssertOwned(costPaths.RunRoot);
+                Directory.CreateDirectory(costPaths.RunRoot);
+                return ParsePreparationCostContractTests.Run(costPaths);
+            }
+
+            if (args.Length != 0 && args[0] == "focused-inspection-cost-attribution")
+            {
+                var inspectionOptions = PocOptions.Parse(args[1..]);
+                var inspectionPaths = new ProjectServicePaths(inspectionOptions.ProjectRoot, inspectionOptions.RunId);
+                inspectionPaths.AssertOwned(inspectionPaths.RunRoot);
+                Directory.CreateDirectory(inspectionPaths.RunRoot);
+                return InspectionCostAttributionContractTests.Run(inspectionPaths);
+            }
+
+            if (args.Length != 0 && args[0] == "focused-hash-validation-publisher-attribution")
+            {
+                var attributionOptions = PocOptions.Parse(args[1..]);
+                var attributionPaths = new ProjectServicePaths(attributionOptions.ProjectRoot, attributionOptions.RunId);
+                attributionPaths.AssertOwned(attributionPaths.RunRoot);
+                Directory.CreateDirectory(attributionPaths.RunRoot);
+                return HashValidationPublisherAttributionContractTests.Run(attributionPaths);
+            }
+
+            if (args.Length != 0 && args[0] == "focused-summary-critical-path-reassessment")
+            {
+                var criticalPathOptions = PocOptions.Parse(args[1..]);
+                var criticalPathPaths = new ProjectServicePaths(criticalPathOptions.ProjectRoot, criticalPathOptions.RunId);
+                criticalPathPaths.AssertOwned(criticalPathPaths.RunRoot);
+                Directory.CreateDirectory(criticalPathPaths.RunRoot);
+                return SummaryCriticalPathReassessmentContractTests.Run(criticalPathPaths);
+            }
+
+            if (args.Length != 0 && args[0] == "focused-direct-candidate-summary")
+            {
+                var directOptions = PocOptions.Parse(args[1..]);
+                var directPaths = new ProjectServicePaths(directOptions.ProjectRoot, directOptions.RunId);
+                directPaths.AssertOwned(directPaths.RunRoot);
+                Directory.CreateDirectory(directPaths.RunRoot);
+                return DirectCandidateSummaryContractTests.Run(directPaths);
+            }
+
+            if (args.Length != 0 && args[0] == "focused-summary-degradation-projection")
+            {
+                var projectionOptions = PocOptions.Parse(args[1..]);
+                var projectionPaths = new ProjectServicePaths(projectionOptions.ProjectRoot, projectionOptions.RunId);
+                projectionPaths.AssertOwned(projectionPaths.RunRoot);
+                Directory.CreateDirectory(projectionPaths.RunRoot);
+                return SummaryDegradationProjectionContractTests.Run(projectionPaths);
+            }
+
+            if (args.Length != 0 && args[0] == "focused-preparation-writer")
+            {
+                var preparationOptions = PocOptions.Parse(args[1..]);
+                var preparationPaths = new ProjectServicePaths(preparationOptions.ProjectRoot, preparationOptions.RunId);
+                preparationPaths.AssertOwned(preparationPaths.RunRoot);
+                Directory.CreateDirectory(preparationPaths.RunRoot);
+                return PreparationWriterContractTests.Run(preparationPaths);
+            }
+
+            if (args.Length != 0 && args[0] == "focused-preparation-writer-matrix")
+            {
+                var writerOptions = PocOptions.Parse(args[1..]);
+                var writerPaths = new ProjectServicePaths(writerOptions.ProjectRoot, writerOptions.RunId);
+                writerPaths.AssertOwned(writerPaths.RunRoot);
+                Directory.CreateDirectory(writerPaths.RunRoot);
+                var writerResults = PreparationWriterWriterContractTests.RunFocused(writerPaths);
+                return writerResults.Count == PreparationWriterWriterContractTests.ExpectedPrimaryCount && writerResults.All(value => value.Passed) ? 0 : 1;
+            }
+
+            if (args.Length != 0 && args[0] == "focused-yaml-event-paths")
+            {
+                var eventPathsOptions = PocOptions.Parse(args[1..]);
+                var eventPathsPaths = new ProjectServicePaths(eventPathsOptions.ProjectRoot, eventPathsOptions.RunId);
+                eventPathsPaths.AssertOwned(eventPathsPaths.RunRoot);
+                Directory.CreateDirectory(eventPathsPaths.RunRoot);
+                return YamlEventPathsContractTests.Run(eventPathsPaths);
+            }
+
+            if (args.Length != 0 && args[0] == "focused-yaml-fact-v4-repair")
+            {
+                var repairOptions = PocOptions.Parse(args[1..]);
+                var repairPaths = new ProjectServicePaths(repairOptions.ProjectRoot, repairOptions.RunId);
+                repairPaths.AssertOwned(repairPaths.RunRoot);
+                Directory.CreateDirectory(repairPaths.RunRoot);
+                var repairFixtures = IndexWorkerContractTests
+                    .RunOrdinaryYamlSingleStreamRepairFocused(repairPaths);
+                Console.WriteLine($"Focused V4 repair fixtures: {repairFixtures.Count(value => value.Passed)}/{repairFixtures.Count}");
+                foreach (var fixture in repairFixtures)
+                {
+                    Console.WriteLine($"{fixture.Name}: {(fixture.Passed ? "PASS" : "FAIL")}");
+                    if (!fixture.Passed)
+                    {
+                        Console.Error.WriteLine($"{fixture.Name}: {fixture.Difference}");
+                    }
+                }
+                return repairFixtures.Count == 3 && repairFixtures.All(value => value.Passed) ? 0 : 1;
+            }
+
+            if (args.Length != 0 && args[0] == "focused-yaml-fact-lifecycle")
+            {
+                var yamlLifecycleOptions = PocOptions.Parse(args[1..]);
+                var yamlLifecyclePaths = new ProjectServicePaths(yamlLifecycleOptions.ProjectRoot, yamlLifecycleOptions.RunId);
+                yamlLifecyclePaths.AssertOwned(yamlLifecyclePaths.RunRoot);
+                Directory.CreateDirectory(yamlLifecyclePaths.RunRoot);
+                return YamlFactLifecycleContractTests.Run(yamlLifecyclePaths);
+            }
+
+            if (args.Length != 0 && args[0] == "focused-manifest-observation-reuse")
+            {
+                var focusedOptions = PocOptions.Parse(args[1..]);
+                var focusedPaths = new ProjectServicePaths(focusedOptions.ProjectRoot, focusedOptions.RunId);
+                focusedPaths.AssertOwned(focusedPaths.RunRoot);
+                Directory.CreateDirectory(focusedPaths.RunRoot);
+                var adjacent = ManifestPreparationCostContractTests.RunFocused(focusedPaths);
+                Console.WriteLine($"Focused manifest observation reuse adjacent fixtures: {adjacent.Count(value => value.Passed)}/{adjacent.Count}");
+                foreach (var fixture in adjacent.Where(value => !value.Passed))
+                    Console.Error.WriteLine($"{fixture.Name}: {fixture.Difference}");
+                if (adjacent.Count != ManifestPreparationCostContractTests.ExpectedFixtureCount || adjacent.Any(value => !value.Passed)) return 1;
+                var primary = ManifestObservationReuseContractTests.RunFocused(focusedPaths);
+                Console.WriteLine($"Focused manifest observation reuse primary fixtures: {primary.Count(value => value.Passed)}/{primary.Count}");
+                foreach (var fixture in primary.Where(value => !value.Passed))
+                    Console.Error.WriteLine($"{fixture.Name}: {fixture.Difference}");
+                return primary.Count == ManifestObservationReuseContractTests.ExpectedFixtureCount && primary.All(value => value.Passed) ? 0 : 1;
+            }
+
             if (args.Length != 0 && args[0] == "focused-manifest-preparation-cost")
             {
                 var focusedOptions = PocOptions.Parse(args[1..]);
@@ -922,6 +1225,17 @@ internal static class Program
             }
 
 #if RESDB_PROVIDER_VALIDATION_HARNESS
+            if (args.Length != 0 && args[0] == "yaml-cost-child") return YamlParserCostDiagnostic.Child(args[1], args[2]);
+            if (args.Length != 0 && args[0] == "yaml-cost-capability") return YamlParserCostDiagnostic.Capability(args[1]);
+            if (args.Length != 0 && args[0] == "yaml-cost-final") return YamlParserCostDiagnostic.Final(args[1], args[2]);
+            if (args.Length != 0 && args[0] == "focused-yaml-parser-cost")
+            {
+                var costOptions = PocOptions.Parse(args[1..]);
+                var costPaths = new ProjectServicePaths(costOptions.ProjectRoot, costOptions.RunId);
+                costPaths.AssertOwned(costPaths.RunRoot); Directory.CreateDirectory(costPaths.RunRoot);
+                return YamlParserCostDiagnostic.Generated(costPaths);
+            }
+
             if (args.Length != 0 && string.Equals(
                     args[0],
                     "focused-incremental-completion",
@@ -1197,6 +1511,17 @@ internal static class Program
             }
 
 #if RESDB_PROVIDER_VALIDATION_HARNESS
+            if (args.Length != 0 && args[0] == "yaml-cost-child") return YamlParserCostDiagnostic.Child(args[1], args[2]);
+            if (args.Length != 0 && args[0] == "yaml-cost-capability") return YamlParserCostDiagnostic.Capability(args[1]);
+            if (args.Length != 0 && args[0] == "yaml-cost-final") return YamlParserCostDiagnostic.Final(args[1], args[2]);
+            if (args.Length != 0 && args[0] == "focused-yaml-parser-cost")
+            {
+                var costOptions = PocOptions.Parse(args[1..]);
+                var costPaths = new ProjectServicePaths(costOptions.ProjectRoot, costOptions.RunId);
+                costPaths.AssertOwned(costPaths.RunRoot); Directory.CreateDirectory(costPaths.RunRoot);
+                return YamlParserCostDiagnostic.Generated(costPaths);
+            }
+
             if (args.Length != 0 && args[0] == "focused-worker-memory-policy")
             {
                 var memoryOptions = PocOptions.Parse(args[1..]);

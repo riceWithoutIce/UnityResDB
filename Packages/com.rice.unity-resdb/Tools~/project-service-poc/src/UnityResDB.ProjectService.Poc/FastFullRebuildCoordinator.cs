@@ -27,6 +27,23 @@ internal static class FastFullRebuildStageNames
     };
 
     public static bool IsKnown(string value) => Ordered.Contains(value, StringComparer.Ordinal);
+
+    public static string FromWorkerPhase(string? phase)
+    {
+        return phase switch
+        {
+            "candidate_finalization" or "candidate_validation" or
+                "candidate_validation_completed" => IntegrityReduction,
+            "candidate_dispose" or "candidate_dispose_completed" or
+                "candidate_ownership" => CleanupRecovery,
+            "candidate_receipt" or "candidate_publication" or
+                "publishing" => AggregatorSqlitePublication,
+            "building_candidate" => ManifestSourceRoutes,
+            "validating_manifest" => ZeroContentInventory,
+            "reconciling" => SourceEpochConvergence,
+            _ => AdmissionIdentity
+        };
+    }
 }
 
 internal sealed record FastFullRebuildStageTiming(
@@ -145,6 +162,7 @@ internal sealed class FastFullRebuildCoordinator
     private readonly IWorkerMemoryProbe? memoryProbe;
     private readonly IIndexJobMonotonicClock? memoryClock;
     private readonly IIndexWorkerHeartbeatTimerFactory? memoryTimerFactory;
+    private readonly StartupPrefixDiagnostics? startupDiagnostics;
     private readonly Action<string>? resourceCancellationObserver;
     private int started;
 
@@ -160,6 +178,7 @@ internal sealed class FastFullRebuildCoordinator
         IWorkerMemoryProbe? memoryProbe = null,
         IIndexJobMonotonicClock? memoryClock = null,
         IIndexWorkerHeartbeatTimerFactory? memoryTimerFactory = null,
+        StartupPrefixDiagnostics? startupDiagnostics = null,
         Action<string>? resourceCancellationObserver = null)
     {
         this.paths = paths ?? throw new ArgumentNullException(nameof(paths));
@@ -174,6 +193,7 @@ internal sealed class FastFullRebuildCoordinator
         this.memoryProbe = memoryProbe;
         this.memoryClock = memoryClock;
         this.memoryTimerFactory = memoryTimerFactory;
+        this.startupDiagnostics = startupDiagnostics;
         this.resourceCancellationObserver = resourceCancellationObserver;
         timing = new FastFullRebuildTimingRecorder(
             clock ?? SystemIndexJobMonotonicClock.Instance);
@@ -228,7 +248,8 @@ internal sealed class FastFullRebuildCoordinator
                 _ = handoff.Validate(paths);
                 _ = handoff.ValidateBindingOnly();
                 runGovernor = capacityGovernor ?? GlobalCapacityGovernor.ForWorker(
-                    handoff.ExecutionProfile.Limits);
+                    handoff.ExecutionProfile.Limits,
+                    handoff.CoveragePolicyIdentity == SourceEpochWorkerFastHandoff.MetaCoveragePolicyIdentity);
                 ownsGovernor = capacityGovernor == null;
                 var observedProduction = new FastFullRebuildProductionObserver(
                     timing,
@@ -236,6 +257,7 @@ internal sealed class FastFullRebuildCoordinator
                 SessionFactory = new SourceEpochProductionWorkerSessionFactory(
                     observedProduction,
                     runGovernor,
+                    startupDiagnostics: startupDiagnostics,
                     diagnosticsCollectionEnabled: diagnosticsCollectionEnabled,
                     memoryProbe: memoryProbe, memoryClock: memoryClock,
                     memoryTimerFactory: memoryTimerFactory, resourceCancellationObserver: resourceCancellationObserver);
@@ -257,7 +279,9 @@ internal sealed class FastFullRebuildCoordinator
                     timedFactory,
                     publisher,
                     observedPublication,
-                    timedStorage);
+                    timedStorage,
+                    productionObserver as ISourceEpochWorkerPhaseObserver,
+                    startupDiagnostics);
             gateResult = await workerGate
                 .RunBoundAsync(
                     handoffPath,
@@ -710,7 +734,7 @@ internal sealed class FastFullRebuildTimingRecorder
     private readonly IIndexJobMonotonicClock clock;
     private readonly List<TimingInterval> intervals = new();
     private readonly Dictionary<int, ActiveTimingInterval> active = new();
-    private FastFullRebuildTimingScope? route;
+    private readonly Dictionary<string, FastFullRebuildTimingScope> routes = new(StringComparer.Ordinal);
     private FastFullRebuildTimingScope? aggregator;
     private FastFullRebuildTimingScope? publication;
     private long runStarted;
@@ -769,12 +793,16 @@ internal sealed class FastFullRebuildTimingRecorder
                     when observation.RouteOwner is
                         IndexWorkerProductionRouteOwners.OrdinaryYaml or
                         IndexWorkerProductionRouteOwners.LargeYamlV4:
-                    route?.Dispose();
-                    route = BeginNoLock(FastFullRebuildStageNames.ParsingProvider);
+                    var key = observation.LogicalPath ?? string.Empty;
+                    if (routes.Remove(key, out var previous)) previous.Dispose();
+                    routes.Add(key, BeginNoLock(FastFullRebuildStageNames.ParsingProvider));
                     break;
-                case SourceEpochProductionPhases.RouteCompleted:
-                    route?.Complete();
-                    route = null;
+                case SourceEpochProductionPhases.RouteCompleted
+                    when observation.RouteOwner is
+                        IndexWorkerProductionRouteOwners.OrdinaryYaml or
+                        IndexWorkerProductionRouteOwners.LargeYamlV4:
+                    if (routes.Remove(observation.LogicalPath ?? string.Empty, out var completedRoute))
+                        completedRoute.Complete();
                     break;
                 case SourceEpochProductionPhases.AggregatorStarted:
                     aggregator?.Dispose();

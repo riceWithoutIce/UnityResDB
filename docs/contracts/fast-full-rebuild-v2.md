@@ -8,6 +8,17 @@ is accepted design; its implementation and validation are pending. Earlier
 accepted implementation does not constitute evidence for that new clarification.
 The 2026-10-13 Manifest projection/exclusion extension in section 5.2 is also
 accepted design; its implementation and validation are pending.
+The 2026-10-16 ordinary YAML Provider/Fact lifecycle clarification in section
+5.4 has accepted source/generated implementation under TASK-103 as of
+2026-10-16: Functional PASS with explicitly accepted PARTIAL staged evidence.
+Representative performance and release/consumer activation remain pending;
+the task records the unchanged historical failure and evidence limitations.
+Section 5.5 records the accepted event-handoff/path design for TASK-105;
+implementation and generated/representative verification remain pending.
+Section 5.6 records the accepted combined preparation/Writer design and
+TASK-107 Attempt 4 implementation/generated verification (independent PASS /
+COMPLETE). Operational activation and representative performance remain pending;
+source/generated acceptance does not authorize deployment or another rebuild.
 This document defines an incompatible successor to
 [Full Rebuild Contract v1](fast-full-rebuild-v1.md). It does not itself authorize
 Runtime deployment,Dataset capture or another representative Full Rebuild.
@@ -395,6 +406,278 @@ query reader, and focused fixtures MUST be updated and validated together before
 the policy is activated. Existing v1 wires and historical v1 generations remain
 unchanged, and earlier v2 evidence does not prove this extension.
 
+## 5.3 Manifest resource observation ownership - 2026-10-15
+
+Accepted design; implementation and generated verification are tracked by
+TASK-101 and remain pending. This clarification does not authorize deployment
+or a representative run and does not establish a measured speedup.
+
+One resource observation owns logical-to-physical path resolution and coordinates
+the required source/meta reads and identity/stability checks. Deterministic
+paths derived from frozen scope/root bindings may be resolved once for that
+observation and passed to its readers. The validated bounded meta projection
+remains the downstream source of GUID, digest and external-object data.
+
+Checks may be consolidated only after their existing guarantees have a clear
+owner and observation boundary. A preceding identity or file-state observation
+MUST NOT substitute for a required later observation. Reusing resolved path
+strings does not prove unchanged directory attributes, absence of reparse
+points, file presence or identity. Do not introduce a whole-run mutable-state
+cache, a second inventory, a Watcher or a convergence loop.
+
+The initial Inventory remains the one zero-content processing list, not an
+instantaneous filesystem snapshot. Existing exclusion policy, per-source
+stability, root/path ownership, bounded diagnostics, global path/GUID validation,
+persisted Manifest validation, publication and cleanup guarantees remain in
+force. Unity-reported later changes remain on the existing queued update path.
+
+The first implementation slice consolidates resource observation without
+changing dispatch concurrency, stream/memory limits, YAML parser, database
+transactions or timing meanings. Existing preparation spans measure its later
+operational effect; no per-resource logs or new timing framework are required.
+
+## 5.4 Ordinary YAML Provider and Fact lifecycle - 2026-10-16
+
+This clarification consolidates bounded buffer ownership, optional diagnostics
+and exact Fact-batch byte accounting along the existing ordinary YAML
+Provider-to-Bridge-to-Aggregator path. It preserves the existing single source
+stream, parser, reference semantics and canonical representations. It does not
+introduce another Full Rebuild path or imply that the measured Provider core
+interval is pure parser CPU time.
+
+### Parse-owned buffers and necessary computation
+
+One parse operation owns the lifetime of its bounded text buffers. Buffers may
+be reused within the existing processing limits, but MUST NOT be shared by
+concurrent parses without exclusive ownership. Success, failure and cancellation
+must release that ownership; reuse MUST NOT expose stale content to another
+parse. No whole-project buffer/content cache or retained resource body is
+introduced. The implementation may choose a suitable bounded reuse mechanism;
+this contract does not require a new pool or caching framework.
+
+Production parsing MUST retain computation needed for syntax correctness,
+reference extraction, Evidence, cancellation and existing resource limits.
+Diagnostic-only summaries and fingerprints are opt-in. Disabling them MUST also
+avoid their otherwise unnecessary event accounting, style aggregation and
+summary construction. A count or state needed to enforce correctness or a
+resource bound is not diagnostic-only and MUST NOT be removed under this rule.
+The initial slice does not replace the parser or redesign the full event model.
+
+### Immutable batches and exact byte evidence
+
+Before an internal Fact batch is handed to another component, its owner MUST
+freeze the collection and all fields affecting its canonical representation.
+An `IReadOnlyList` view alone does not prove that its backing collection cannot
+change. The exact byte count belongs to that frozen representation, canonical
+codec and batch envelope; an estimate, average or pre-escape string length is
+not sufficient evidence. Preserve existing Fact-count, serialized-byte and
+single-Fact limits, including oversized-Fact rejection.
+
+For one frozen in-process batch representation, exact serialized size is
+computed once and reused at subsequent trusted internal handoffs. Consumers
+MUST NOT serialize the same unchanged representation again solely to reproduce
+that byte count. Building the evidence may use bounded per-Fact contributions
+or a bounded canonical encoding, provided it remains exact and avoids
+redundant full-batch materialization. This does not require retaining encoded
+bytes when only their verified count is needed.
+
+Provider and Aggregator batches have different canonical representations. The
+Bridge conversion therefore creates a separately frozen Aggregator batch with
+its own exact byte evidence; Provider byte counts MUST NOT stand in for
+Aggregator byte counts. Reuse is confined to the representation whose owner
+established it, not a blanket trusted/validated flag across formats.
+
+### Responsibility at each handoff
+
+- Provider owns normalized reference Facts, bounded batch formation, Provider
+  canonical-byte evidence and terminal batch/Fact/byte accounting.
+- Bridge owns Provider message/attempt continuity, conversion to Aggregator
+  Facts, Aggregator batch freezing and its canonical-byte evidence, and
+  reconciliation of both representations' terminal accounting.
+- Aggregator Writer owns the active attempt, contiguous batch sequence, Fact
+  source/path/provider binding, applicable count/byte limits, transactional
+  insertion and persisted accounting. It consumes trusted frozen byte evidence
+  without repeating its canonical serialization.
+- Independent external, persisted or otherwise untrusted inputs retain their
+  boundary validation. Evidence from a mutable collection, another codec or an
+  unrelated attempt is not reusable. Existing callers without the internal
+  ownership guarantee must not silently acquire trusted status.
+
+All existing source/meta stability checks at their required observation times,
+file-attempt isolation, rollback, initiating errors, cancellation, prior-active
+generation protection, final graph/integrity validation and atomic publication
+remain in force. This clarification does not change schemas, batching limits,
+dispatch concurrency, queue/transaction policy, memory budgets, large-YAML
+deferral, final database inspection or publication implementation.
+
+### Implementation evidence and activation boundary
+
+Generated verification must exercise the real production path and establish
+unchanged canonical Facts/Evidence, batch accounting and failure outcomes.
+Cover the changed boundaries: exact sizes including escaped/non-ASCII fields,
+count/byte limits and oversized Facts, immutable handoff ownership, attempt and
+sequence rejection, and buffer release on success/failure/cancellation. Retain
+independent-input validation. Use bounded generated evidence to demonstrate
+reduced repeated size computation and buffer allocation; no permanent
+per-event instrumentation, per-resource logging or new timing framework is
+required. Production and Harness graphs require their own build evidence and
+an independent frozen read-only review.
+
+Source/generated acceptance establishes behavior and eliminated work, not a
+representative speedup, completed Full Rebuild or the `<=600s` product target.
+Later representative measurement uses the existing timing and memory evidence,
+with nested/parallel intervals and workload differences kept explicit. This
+design approval alone does not authorize implementation, deployment, a Unity
+operation or a real-project run; those remain under the corresponding task
+grant. Historical Results and acceptance evidence remain unchanged.
+
+## 5.5 YAML event handoff and deferred field paths - 2026-10-16
+
+The next coherent Provider optimization reduces intermediate event work and
+eager field-path construction within the existing single YAML parse. It keeps
+the same YamlDotNet parser, source stream, Unity envelope validation and
+reference semantics. TASK-104's partial Provider interval motivates inspection
+but does not measure these operations individually or promise a speedup.
+
+The parser owns YAML structure and Unity syntax validation, including contextual
+duplicate-key rules, supported key/node forms, aliases/merge-key rejection and document
+metadata. The reference consumer owns mapping recognition, relation extraction
+and Evidence. These distinct responsibilities may retain separate traversal
+state; eliminating one stack or skipping syntax validation is not the objective.
+
+TASK-133's material collection semantics refine the earlier blanket duplicate-key
+rule: known value-only Material properties skip reference analysis, and legacy
+texture collections retain repeated ordered `data` entries. See the material
+semantics in `external-source-parser-v1.md`. Structural reads, raw diagnostics,
+reference identity checks and all publication requirements remain applicable.
+
+The ordinary production handoff MUST avoid constructing a complete diagnostic
+event object and diagnostic-only field conversions for every parser event when
+the receiver does not need them. Use a lightweight event representation or
+equivalent direct handoff within the same validation flow. An event's scalar
+and position data must remain valid for their required lifetime. This does not
+authorize a second parser, a bypass scanner or divergent ordinary/diagnostic
+reference rules. Enabled diagnostic event/summary consumers retain their
+existing values and failure behavior. Data needed for correctness, including
+V4 document counts and coordinate transforms, is not optional diagnostics.
+
+During traversal the consumer retains active path segments (mapping keys and
+sequence indices) rather than an eagerly concatenated full path for every
+container. Materialize a full string when existing Fact or Diagnostic output
+requires it. Preserve the exact root/key/index format, JSON escaping of complex
+keys, Unicode, empty keys, relation classification and Evidence line/column.
+An emitted path MUST NOT change when the traversal advances or its storage is
+reused. Keep traversal state local to the active parse and depth; no whole-tree
+representation, process-wide cache or retained resource body is introduced.
+
+A mapping recognized as non-reference MUST still have its descendants parsed
+and considered for references. GUID-like ordinary text remains non-reference;
+key order and recognized invalid references retain their existing outcomes.
+The current null/local-reference diagnostics, counts and callback payloads
+remain unchanged. Separating count-only from detailed diagnostics is deferred,
+as is changing V4's per-document summary retention. This section changes no
+Fact/schema/batch-byte contract, route, limit, concurrency or database policy.
+
+Generated acceptance exercises the actual parser, reference consumer and
+ordinary Worker wiring. Independent expected Facts/Evidence/Diagnostics cover
+reference-sparse nested mappings/sequences, mixed reference/non-reference
+subtrees, escaped/Unicode paths, document boundaries and existing malformed
+input/cancellation behavior. Cover enabled diagnostics and V4-required counts/
+coordinates through the nearest regression. Bounded test-only evidence must
+demonstrate fewer intermediate event allocations and full-path constructions;
+preserve that evidence even if an adjacent check later fails. Do not impose an
+elapsed-time ratio or add permanent per-node counters/logging.
+
+Production and Harness graphs and one focused source/generated chain precede
+independent read-only review. Source acceptance proves equivalent behavior and
+removed work; representative byte throughput, memory, complete publication and
+the <=600s target require separately authorized operational evidence. No source
+execution, release, deployment or real rebuild follows solely from this design
+record. Earlier Results and accepted TASK-103/104 evidence remain immutable.
+
+## 5.6 Preparation ownership and bounded Writer collection - 2026-10-16
+
+Accepted design and source/generated implementation, tracked by TASK-107.
+Attempt 4 passed 22/22 primary and 9/9 adjacent cases with independent
+PASS / COMPLETE review and no actionable findings. Operational activation,
+representative performance and complete-index acceptance remain pending.
+Preparation and Writer work are implemented and reviewed together; their
+measurements remain separate. This section does not reopen prior immutable
+Results, activate producer batching, or authorize deployment/another rebuild.
+
+### Preparation
+
+Keep one zero-content initial Inventory and its downstream Manifest reuse.
+There is no second scope enumeration to remove. The existing bounded meta
+projection remains the downstream source of identity, digest and external-object
+fields. Sorting, persisted Manifest validation and final graph validation remain.
+
+For one Manifest `.meta` observation, give bounded content acquisition and
+strong identity evidence one explicit owner. Reuse the observed handle/data
+where their observation boundary permits, rather than keeping an identity-only
+stream while opening an unrelated content stream and reacquiring identical
+information. Read bytes and their identity evidence must describe the same
+opened file. Retain required path-to-handle, before/after and initial Inventory
+comparisons, presence/reparse observations, length/byte limits, cancellation
+and existing failure precedence. Earlier mutable state is not proof of a later
+state; this does not authorize a whole-run identity/attribute cache or removal
+of the read-start checks accepted under TASK-101.
+
+Ordinary non-conflicted `.meta` inputs should not require a complete extra text
+decode, newline normalization and line-array materialization solely to decide
+that conflict recognition is unnecessary. A bounded marker precheck or equivalent
+single-owner approach may avoid that work. Preserve the exact recognized-conflict
+policy, strict UTF-8/BOM and structured YAML validation, GUID/external-object
+results, digest/identity evidence, and exclusion/error precedence. A marker
+precheck is not a replacement parser or permission to accept malformed input.
+Do not retain raw content beyond its observation or introduce a general reader
+framework. These are work-reduction targets, not measured shares of preparation
+time or a promised real-project speedup.
+
+### Writer collection
+
+Only an explicitly owned fresh Full Rebuild candidate selects the new collection
+policy. Shared incremental and other Aggregator callers retain their existing
+policy. Keep one implementation, one bounded queue and one Writer; no user-facing
+alternative rebuild route, production producer-batching activation or nested
+producer transaction buffer is introduced. Provider Fact batches and Writer
+transaction batches have different responsibilities; preserve the former's
+immutable representation, exact byte evidence and limits.
+
+The Writer collects ordered messages before opening a database transaction.
+Initially retain the existing maximum of 32 message operations and 4 MiB declared
+work bytes, plus existing logical-message bounds. These units are not file/Facts
+counts or a claim about actual heap usage. If the next message would exceed a
+bound, finish the current batch and retain that message for the next batch.
+Queue capacity, local collection, the pending message and executing batch must
+have explicit bounded ownership without duplicating retained batch contents.
+
+A temporarily empty queue is not a transaction boundary. The Writer may await
+more input while holding its bounded collection, with no database transaction
+open. This initial policy introduces no fill timer, adaptive threshold or new
+user setting. Catalog-completion barriers flush preceding data before their
+existing finalization; normal end-of-input flushes the remainder. Preserve
+finalization's required database writes and transaction/error semantics. A
+single file's completion/failure is an ordered message, not an automatic commit
+boundary; file-attempt isolation, provisional cleanup and exact accounting remain.
+
+Once a batch is ready, begin its transaction, process messages in order, observe
+cancellation and commit. Cancellation/failure while collecting may discard
+unwritten buffered input; while executing it must roll back the current transaction
+and propagate the initiating outcome. Worker failure must release blocked
+publishers through the existing queue completion path. No unfinished candidate
+resume or per-batch crash-durable progress is promised. Section 5.1's fresh
+candidate storage policy and durable atomic final publication remain unchanged.
+
+Reuse existing aggregate batch counts, operation/byte distributions and bounded
+ownership peaks in retained diagnostic evidence; preserve the distinction between
+Writer batches and database lifecycle commit/autocommit counts. No per-file log
+or new hot-path timing framework is required. Generated acceptance proves exact
+results, bounds, barriers, cancellation/rollback, caller selection and removed
+preparation work. Fewer commits alone are not performance acceptance. A separately
+authorized combined deployment/run evaluates preparation, Writer, candidate wall
+time, throughput, memory, publication and the unchanged complete-index <=600s goal.
+
 ## 6. Acceptance before activation
 
 ### Failure attribution (TASK-092, 2026-10-13)
@@ -496,3 +779,99 @@ above-target projection is not by itself a prohibition or a performance pass.
 The first product target remains a completed, correct Full Rebuild measured at
 `<=600s`; a partial, cancelled, or failed run cannot satisfy it. No planning
 evidence authorizes a real run without a separate User decision.
+
+## Bounded ordinary-route scheduling clarification — 2026-10-17
+
+TASK-112 changes only initial-candidate scheduling under
+`full_rebuild_coverage_v2`. Complete Inventory capture and validated persisted
+Manifest remain a barrier before route work. The scheduler streams records and
+runs at most two ordinary YAML resources on bounded concurrent workers when both
+`ParserConcurrency >= 2` and `MaximumOpenAttempts >= 4`; otherwise it uses one.
+The same derived width governs v2 content-stream capacity at Coordinator/factory
+creation and profile validation. Default/non-v2 Governor capacity remains one.
+
+Every non-ordinary record drains ordinary workers before retaining its existing
+identity/deferred/V4 behavior. Ordinary and V4 reservations remain mutually
+exclusive. Reader, preparation and Bridge state are route-owned; the orchestration
+owner alone updates the route map, indexed count and aggregate progress. One
+SQLite Writer and existing queue, transaction and memory policies remain intact.
+
+Each active resource can have a YAML Attempt and a meta Attempt open together.
+Every resource enqueues its terminal messages before its worker returns. A new
+resource occupies only a released scheduling slot, and the single FIFO Writer
+therefore consumes that slot's prior terminals before its successor's starts.
+At width two this bounds open ordinary Attempts by four, including queued
+terminals; resource slots are not individual Attempt slots.
+
+Fatal failure/cancellation stops admission, cancels siblings, and joins every
+started worker before Writer/catalog completion, candidate validation, publication
+or shared-resource disposal. The initiating failure remains authoritative. Failed
+candidates preserve the prior active generation and queued Unity imports.
+Post-publication incremental work remains serial.
+
+Generated route-overlap/equivalence tests and independent static review establish
+only the declared source/generated boundary. Representative throughput, complete
+Full Rebuild duration, the `<=600s` goal, delivery and Unity acceptance remain
+separate pending gates. Historical Results and partial operational timings are
+not rewritten by this clarification.
+Repair clarification — 2026-10-17: scheduling prediction and route execution share
+one deferred eligibility decision: with DeferLargeYaml enabled, .unity/.prefab
+sources at or above the fixed 256 MiB threshold defer regardless of V4 mode or
+configured activation threshold; identity-only classification retains precedence.
+Deferral-disabled V4 selection keeps its existing settings policy. Concurrent
+ParsingProvider observations retain each route's logical-path interval; existing
+union timing merges overlaps without double-counting and preserves incomplete
+intervals at terminal capture. These repairs do not change scheduler width,
+Governor/Writer/Reader policy, timing schema or operational acceptance.
+
+## Identity-only overlap clarification — 2026-10-19
+
+The 2026-10-17 boundary rule is narrowed for the next scheduling slice under
+`full_rebuild_coverage_v2`: an `identity-only` route is now a separate single-slot
+lane and may overlap the bounded ordinary lane. Identity-only routes remain
+serialized with each other. Deferred and V4 routes retain the hard boundary and
+drain both active lanes before execution; ordinary and V4 reservations remain
+mutually exclusive in the Governor.
+
+The production scheduler uses an explicit lane classifier so route ownership is
+not inferred from the old non-ordinary boundary path. Cancellation, route or
+Writer failure still cancels and joins both lanes before catalog completion,
+publication or disposal, while the single FIFO Writer and per-resource message
+order remain unchanged. The focused contract suite covers overlap, failure join,
+equivalence, capacity, attempt bounds and retained deferred/V4 exclusion.
+
+This is a functional scheduling change only. It does not claim representative
+throughput, wall-time speedup, complete Full Rebuild duration or release/Unity
+acceptance; those remain separate gates.
+
+
+### 2026-10-22 TASK-146 bounded Manifest preparation
+
+Only the v2 initial candidate selects bounded preparation after frozen Inventory.
+Width follows existing parser/open-attempt limits (two if >=2/>=4, else one).
+Running plus completed-unaccepted preparations never exceed width. Each resource
+retains pre/read-start/post identity checks and owns/disposes its readers. Only
+bounded records/read statistics/exclusion results escape; no source/meta bodies.
+The live ownership bound is width times the existing per-resource scanner limits:
+at most two 4MiB Meta byte buffers (plus the existing bounded decoding/projection
+and source-prefix allocations), two bounded Manifest records, four nullable read
+statistics and two exclusions/errors. Each worker retains at most its existing
+reader/identity lease plus a transient identity-query handle; width two therefore
+requires at least four existing open-attempt slots. Returned results hold no live
+stream/lease, and no task or result is retained beyond the two owned entries.
+The coordinator commits legacy observational callbacks and policy exclusions in
+input order. A known worker failure and new admission synchronize on one gate.
+Earlier inputs determine failure precedence; later errors do not cancel them.
+External cancellation may stop all work. Early iterator disposal and consumer
+failure cancel/join all workers before shared cleanup; failed candidates cannot
+publish. Recognized conflict/overflow exclusions and full persisted/readback
+Manifest barrier, canonical sorting and uniqueness checks remain unchanged.
+
+Opt-in PreparationConcurrency identifies this mode, attempted/finished/failed
+work, accepted and unaccepted progress, owned/running peaks and ordered wait.
+Collection groups/details are cumulative attempted worker work, never additive
+wall shares. CollectionCost residual is null in this mode; scheduler lifetime
+includes downstream sorter pauses, while ManifestPreparation v1 retains its
+literal iterator-consumption/sort-complement/readback partition and total wall
+time. Historical receipts without PreparationConcurrency retain serial semantics.
+No representative benefit or <=600s result is established by generated fixtures.

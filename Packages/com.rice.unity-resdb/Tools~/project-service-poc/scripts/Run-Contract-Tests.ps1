@@ -5,6 +5,7 @@ param(
     [string] $RunId,
     [ValidateSet(
         'all',
+        'focused-startup-prefix-diagnostics',
         'focused-validation-storage-lifecycle',
         'focused-source-epoch-worker-gate',
         'focused-fast-route-integration',
@@ -42,14 +43,43 @@ param(
         'focused-candidate-cost-diagnostics',
         'focused-candidate-phase-attribution',
         'focused-manifest-preparation-cost',
+        'focused-manifest-observation-reuse',
+        'focused-manifest-preparation-concurrency',
+        'focused-yaml-fact-lifecycle',
+        'focused-yaml-event-paths', 'focused-yaml-parser-modes', 'focused-yaml-event-boundary', 'focused-compact-parser-poc', 'focused-yaml-resource-profiles', 'focused-animation-subtree-policy', 'focused-animation-sample-diagnostic', 'focused-yaml-parser-cost',
+        'focused-inspection-cost-attribution',
+        'focused-hash-validation-publisher-attribution',
+        'focused-summary-critical-path-reassessment',
+        'focused-summary-degradation-projection', 'focused-direct-candidate-summary',
+        'focused-preparation-writer',
+        'focused-preparation-writer-matrix',
+        'focused-parse-preparation-cost',
+        'focused-preparation-attribution', 'focused-ordinary-route-concurrency', 'focused-provider-scaling-diagnostic', 'focused-provider-cost-attribution', 'focused-provider-cost-ownership', 'focused-provider-fact-sizing', 'focused-provider-temporary-state', 'focused-provider-container-reuse', 'focused-provider-combined-cost',
+        'focused-yaml-fact-v4-repair',
         'focused-candidate-write-cost',
         'focused-yaml-resource-cost',
         'focused-aggregator-timeout-diagnostics')]
     [string] $Selector = 'all',
+    [ValidateSet('CollectBaseline', 'Accept')]
+    [string] $ParsePreparationOperation = 'Accept',
+    [ValidateSet('CollectBaseline', 'Accept')]
+    [string] $PreparationAttributionOperation = 'Accept',
+    [ValidateSet('Evaluate', 'Accept')]
+    [string] $ProviderFactSizingPhase = 'Evaluate',
+    [ValidateSet('CollectBaseline', 'Accept')]
+    [string] $ProviderTemporaryStatePhase,
+    [ValidateSet('CollectBaseline', 'Accept')]
+    [string] $ProviderContainerReusePhase,
+    [string] $YamlEventBoundaryBaseline,
     [ValidateRange(30, 1800)]
     [int] $HardTimeoutSeconds = 300
 )
 
+$inspectionAttemptClock = if ($Selector -in @('focused-inspection-cost-attribution',
+        'focused-hash-validation-publisher-attribution',
+        'focused-summary-critical-path-reassessment',
+        'focused-summary-degradation-projection', 'focused-direct-candidate-summary', 'focused-yaml-event-paths', 'focused-yaml-parser-modes', 'focused-yaml-event-boundary', 'focused-compact-parser-poc', 'focused-yaml-resource-profiles', 'focused-animation-subtree-policy', 'focused-animation-sample-diagnostic', 'focused-yaml-parser-cost')) { [Diagnostics.Stopwatch]::StartNew() } else { $null }
+$inspectionDeadline = if ($null -ne $inspectionAttemptClock) { [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() + ($HardTimeoutSeconds * 1000L) } else { 0L }
 . (Join-Path $PSScriptRoot 'ProjectService.Common.ps1')
 if (-not [string]::IsNullOrWhiteSpace($ProjectRoot)) {
     throw 'External ProjectRoot is not accepted by the bounded validation runner.'
@@ -64,6 +94,17 @@ if ($RunId -notmatch '^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$') {
 }
 
 $stateArguments = @{ RunId = $RunId }
+if ($Selector -ceq 'focused-provider-combined-cost') {
+    if (-not $PSBoundParameters.ContainsKey('HardTimeoutSeconds')) {
+        throw 'combined_requires_explicit_new_attempt_budget'
+    }
+    $combinedArguments = @{ RunId = $RunId; HardTimeoutSeconds = $HardTimeoutSeconds }
+    if ($PSBoundParameters.ContainsKey('ValidationRoot')) {
+        $combinedArguments.ValidationRoot = $ValidationRoot
+    }
+    & (Join-Path $PSScriptRoot 'Run-ProviderCombinedCost.ps1') @combinedArguments
+    return
+}
 if ($PSBoundParameters.ContainsKey('ValidationRoot')) {
     $stateArguments.ValidationRoot = $ValidationRoot
 }
@@ -74,7 +115,7 @@ $state.HarnessEnvironment['PROJECT_SERVICE_VALIDATION_SOURCE_SHA256'] = $sourceD
 $state.HarnessEnvironment['PROJECT_SERVICE_VALIDATION_REPOSITORY_IDENTITY'] =
     $state.Context.RootState.RepositoryIdentity
 $state.ProductionEnvironment['PROJECT_SERVICE_VALIDATION_SOURCE_SHA256'] = $sourceDigest
-$stopwatch = [Diagnostics.Stopwatch]::StartNew()
+$stopwatch = if ($null -ne $inspectionAttemptClock) { $inspectionAttemptClock } else { [Diagnostics.Stopwatch]::StartNew() }
 $status = 'success'
 $originalError = $null
 $pendingError = $null
@@ -260,7 +301,161 @@ function Publish-ProducerCostArtifact {
 }
 
 try {
-    if ($Selector -ceq 'focused-worker-memory-policy') {
+    if ($Selector -ceq 'focused-yaml-event-boundary' -and -not [string]::IsNullOrWhiteSpace($YamlEventBoundaryBaseline)) {
+        $baselineFile = [IO.Path]::GetFullPath($YamlEventBoundaryBaseline)
+        if (-not (Test-ValidationPathDescendant -Path $baselineFile -Root $script:ProjectServiceRepositoryRoot)) { throw 'yaml_boundary_baseline_escape' }
+        $null = Assert-ValidationNoReparsePath -Path $baselineFile
+        if ((Get-Item -LiteralPath $baselineFile).Length -gt 2097152) { throw 'yaml_boundary_baseline_bound' }
+        $state.HarnessEnvironment['RESDB_YAML_EVENT_BOUNDARY_BASELINE'] = $baselineFile
+        $state.HarnessEnvironment['RESDB_YAML_EVENT_BOUNDARY_BASELINE_SHA256'] = (Get-FileHash -LiteralPath $baselineFile -Algorithm SHA256).Hash.ToLowerInvariant()
+    }
+    if (($Selector -in @('focused-inspection-cost-attribution',
+        'focused-hash-validation-publisher-attribution',
+        'focused-summary-critical-path-reassessment', 'focused-summary-degradation-projection', 'focused-direct-candidate-summary', 'focused-yaml-event-paths', 'focused-yaml-parser-modes', 'focused-yaml-event-boundary', 'focused-compact-parser-poc', 'focused-yaml-resource-profiles', 'focused-animation-subtree-policy', 'focused-animation-sample-diagnostic', 'focused-yaml-parser-cost'))) {
+        $state.HarnessEnvironment['RESDB_PROVIDER_SCALING_DEADLINE_UNIX_MS'] = [string]$inspectionDeadline
+        $state.ProductionEnvironment['RESDB_PROVIDER_SCALING_DEADLINE_UNIX_MS'] = [string]$inspectionDeadline
+        $sdkLedger = Join-Path $state.Context.EvidenceRoot 'sdk-command-ledger.jsonl'
+        $state.HarnessEnvironment['RESDB_TEMPORARY_STATE_SDK_LEDGER'] = $sdkLedger
+        $state.ProductionEnvironment['RESDB_TEMPORARY_STATE_SDK_LEDGER'] = $sdkLedger
+        Write-ValidationAtomicJson -Path (Join-Path $state.Context.EvidenceRoot 'source-inputs.json') -Value ([pscustomobject]@{
+            source_snapshot_sha256 = $sourceDigest; locks = $lockDigests; files = @(Get-ProjectServiceValidationSourcePaths | ForEach-Object {
+                [pscustomobject]@{ path = $_; sha256 = (Get-FileHash -LiteralPath (Join-Path $script:ProjectServiceRepositoryRoot $_) -Algorithm SHA256).Hash.ToLowerInvariant() }
+            })
+        }) -MaximumBytes 2097152
+    }
+    if ($Selector -ceq 'focused-provider-container-reuse') {
+        if ([string]::IsNullOrWhiteSpace($ProviderContainerReusePhase)) { throw 'container_reuse_explicit_phase_required' }
+        $deadline = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() + ($HardTimeoutSeconds * 1000L) - 10000
+        $state.HarnessEnvironment['RESDB_PROVIDER_SCALING_DEADLINE_UNIX_MS'] = [string]$deadline
+        $state.ProductionEnvironment['RESDB_PROVIDER_SCALING_DEADLINE_UNIX_MS'] = [string]$deadline
+        $state.HarnessEnvironment['RESDB_CONTAINER_REUSE_PHASE'] = $ProviderContainerReusePhase
+        $temporaryHelperPath = Join-Path $script:ProjectServiceToolRoot 'src/UnityResDB.ProjectService.Poc/ProviderContainerReuseContractTests.cs'
+        $state.HarnessEnvironment['RESDB_CONTAINER_REUSE_HARNESS_SHA256'] = (Get-FileHash -LiteralPath $temporaryHelperPath -Algorithm SHA256).Hash.ToLowerInvariant()
+        if ($ProviderContainerReusePhase -ceq 'Accept') {
+            $baseline = Join-Path (Split-Path -Parent $state.Context.EvidenceRoot) 'task118-a2-baseline-001/provider-container-reuse.json'
+            $null = Assert-ValidationNoReparsePath -Path $baseline
+            $baselineReceipt = Get-Content -Raw -LiteralPath (Join-Path (Split-Path -Parent $baseline) 'result.json') | ConvertFrom-Json
+            if ($baselineReceipt.status -cne 'success') { throw 'container_reuse_baseline_receipt' }
+            $state.HarnessEnvironment['RESDB_CONTAINER_REUSE_BASELINE'] = $baseline
+        }
+    }
+    if ($Selector -ceq 'focused-provider-temporary-state') {
+        if ([string]::IsNullOrWhiteSpace($ProviderTemporaryStatePhase)) { throw 'temporary_state_explicit_phase_required' }
+        $deadline = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() + ($HardTimeoutSeconds * 1000L) - 10000
+        $state.HarnessEnvironment['RESDB_PROVIDER_SCALING_DEADLINE_UNIX_MS'] = [string]$deadline
+        $state.ProductionEnvironment['RESDB_PROVIDER_SCALING_DEADLINE_UNIX_MS'] = [string]$deadline
+        $state.HarnessEnvironment['RESDB_TEMPORARY_STATE_PHASE'] = $ProviderTemporaryStatePhase
+        $temporaryHelperPath = Join-Path $script:ProjectServiceToolRoot 'src/UnityResDB.ProjectService.Poc/ProviderTemporaryStateContractTests.cs'
+        $state.HarnessEnvironment['RESDB_TEMPORARY_STATE_HARNESS_SHA256'] = (Get-FileHash -LiteralPath $temporaryHelperPath -Algorithm SHA256).Hash.ToLowerInvariant()
+        if ($ProviderTemporaryStatePhase -ceq 'Accept') {
+            $baseline = Join-Path (Split-Path -Parent $state.Context.EvidenceRoot) 'task117-baseline/provider-temporary-state.json'
+            $null = Assert-ValidationNoReparsePath -Path $baseline
+            $baselineReceipt = Get-Content -Raw -LiteralPath (Join-Path (Split-Path -Parent $baseline) 'result.json') | ConvertFrom-Json
+            if ($baselineReceipt.status -cne 'success') { throw 'temporary_state_baseline_receipt' }
+            $state.HarnessEnvironment['RESDB_TEMPORARY_STATE_BASELINE'] = $baseline
+        }
+    }
+    if ($Selector -ceq 'focused-provider-fact-sizing') {
+        $deadline = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() +
+            [long](($HardTimeoutSeconds - $stopwatch.Elapsed.TotalSeconds) * 1000)
+        $state.HarnessEnvironment['RESDB_PROVIDER_SCALING_DEADLINE_UNIX_MS'] = [string]$deadline
+        $state.ProductionEnvironment['RESDB_PROVIDER_SCALING_DEADLINE_UNIX_MS'] = [string]$deadline
+        $state.HarnessEnvironment['RESDB_FACT_SIZING_PHASE'] = $ProviderFactSizingPhase
+        $helperPath = Join-Path $script:ProjectServiceRepositoryRoot 'Packages/com.rice.unity-resdb/Tools~/unity-yaml-provider-poc/src/UnityResDB.UnityYamlProvider.Poc/ProviderFactByteCounter.cs'
+        $state.HarnessEnvironment['RESDB_FACT_SIZING_HELPER_SHA256'] = (Get-FileHash -LiteralPath $helperPath -Algorithm SHA256).Hash.ToLowerInvariant()
+        if ($ProviderFactSizingPhase -ceq 'Accept') {
+            $evaluationPath = [Environment]::GetEnvironmentVariable('RESDB_FACT_SIZING_EVALUATION', 'Process')
+            $evaluationRoot = Join-Path (Split-Path -Parent $state.Context.EvidenceRoot) 'task116-evaluate'
+            if (-not (Test-ValidationPathDescendant -Path $evaluationPath -Root $evaluationRoot)) { throw 'fact_sizing_evaluation_ownership' }
+            $null = Assert-ValidationNoReparsePath -Path $evaluationPath
+            $state.HarnessEnvironment['RESDB_FACT_SIZING_EVALUATION'] = $evaluationPath
+        }
+    }
+    if ($Selector -ceq 'focused-provider-cost-ownership') {
+        $deadline = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() +
+            [long](($HardTimeoutSeconds - $stopwatch.Elapsed.TotalSeconds) * 1000)
+        $state.HarnessEnvironment['RESDB_PROVIDER_SCALING_DEADLINE_UNIX_MS'] = [string]$deadline
+        $state.ProductionEnvironment['RESDB_PROVIDER_SCALING_DEADLINE_UNIX_MS'] = [string]$deadline
+    }
+    if ($Selector -ceq 'focused-provider-cost-attribution') {
+        $costEvidence = Join-Path $state.Context.EvidenceRoot 'provider-cost'
+        $null = New-Item -ItemType Directory -Path $costEvidence -ErrorAction Stop
+        $deadline = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() +
+            [long](($HardTimeoutSeconds - $stopwatch.Elapsed.TotalSeconds) * 1000)
+        $state.HarnessEnvironment['RESDB_COST_EVIDENCE_ROOT'] = $costEvidence
+        $state.HarnessEnvironment['RESDB_PROVIDER_SCALING_DEADLINE_UNIX_MS'] = [string]$deadline
+        $state.ProductionEnvironment['RESDB_PROVIDER_SCALING_DEADLINE_UNIX_MS'] = [string]$deadline
+        foreach ($name in @('RESDB_COST_COLLECTOR','RESDB_COST_READER','RESDB_COST_CAPABILITY')) {
+            $path = [Environment]::GetEnvironmentVariable($name, 'Process')
+            $taskRoot = Join-Path $script:ProjectServiceRepositoryRoot '.codex-artifacts/task115-development'
+            if (-not (Test-ValidationPathDescendant -Path $path -Root $taskRoot) -or
+                -not (Test-Path -LiteralPath $path -PathType Leaf)) { throw 'cost_tool_path_ownership' }
+            $null = Assert-ValidationNoReparsePath -Path $path
+            $state.HarnessEnvironment[$name] = $path
+        }
+        $state.HarnessEnvironment['RESDB_COST_CAPABILITY_SHA256'] =
+            (Get-FileHash -LiteralPath $state.HarnessEnvironment['RESDB_COST_CAPABILITY'] -Algorithm SHA256).Hash.ToLowerInvariant()
+    }
+    if ($Selector -ceq 'focused-provider-scaling-diagnostic') {
+        $scalingEvidence = Join-Path $state.Context.EvidenceRoot 'provider-scaling'
+        $null = New-Item -ItemType Directory -Path $scalingEvidence -ErrorAction Stop
+        $deadline = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() +
+            [long](($HardTimeoutSeconds - $stopwatch.Elapsed.TotalSeconds) * 1000)
+        $state.HarnessEnvironment['RESDB_PROVIDER_SCALING_EVIDENCE_ROOT'] = $scalingEvidence
+        $state.HarnessEnvironment['RESDB_PROVIDER_SCALING_DEADLINE_UNIX_MS'] = [string]$deadline
+        $state.ProductionEnvironment['RESDB_PROVIDER_SCALING_DEADLINE_UNIX_MS'] = [string]$deadline
+        if ($env:RESDB_PROVIDER_SCALING_DEVELOPMENT -eq 'wiring') {
+            $state.HarnessEnvironment['RESDB_PROVIDER_SCALING_DEVELOPMENT'] = 'wiring'
+        }
+    }
+    if ($Selector -ceq 'focused-preparation-attribution') {
+        $state.HarnessEnvironment['RESDB_PREPARATION_ATTRIBUTION_OPERATION'] = $PreparationAttributionOperation
+        if ($PreparationAttributionOperation -ceq 'Accept') {
+            $baselineRoot = Join-Path (Split-Path -Parent $state.Context.EvidenceRoot) 'task111-baseline'
+            $baselinePath = Join-Path $baselineRoot 'preparation-attribution-primary.json'
+            $null = Assert-ValidationNoReparsePath -Path $baselineRoot
+            $baselineReceipt = Get-Content -Raw -LiteralPath (Join-Path $baselineRoot 'result.json') | ConvertFrom-Json
+            if ($baselineReceipt.status -cne 'success' -or $baselineReceipt.cleanup_outcome -cne 'removed') { throw 'preparation_attribution_baseline_receipt' }
+            $state.HarnessEnvironment['RESDB_PREPARATION_ATTRIBUTION_BASELINE_PATH'] = $baselinePath
+            $state.HarnessEnvironment['RESDB_PREPARATION_ATTRIBUTION_BASELINE_SHA256'] = (Get-FileHash -LiteralPath $baselinePath -Algorithm SHA256).Hash.ToLowerInvariant()
+        }
+        $definition = @(Get-ProjectServiceValidationSourcePaths | ForEach-Object {
+            [pscustomobject]@{ path = $_; sha256 = (Get-FileHash -LiteralPath (Join-Path $script:ProjectServiceRepositoryRoot $_) -Algorithm SHA256).Hash.ToLowerInvariant() }
+        })
+        Write-ValidationAtomicJson -Path (Join-Path $state.Context.EvidenceRoot 'source-inputs.json') -Value ([pscustomobject]@{
+            source_snapshot_sha256 = $sourceDigest; files = $definition; locks = $lockDigests
+        }) -MaximumBytes 2097152
+    }
+    if ($Selector -in @('focused-ordinary-route-concurrency', 'focused-provider-scaling-diagnostic', 'focused-provider-cost-attribution', 'focused-provider-cost-ownership', 'focused-provider-fact-sizing', 'focused-provider-temporary-state', 'focused-provider-container-reuse')) {
+        $definition = @(Get-ProjectServiceValidationSourcePaths | ForEach-Object {
+            [pscustomobject]@{ path = $_; sha256 = (Get-FileHash -LiteralPath (Join-Path $script:ProjectServiceRepositoryRoot $_) -Algorithm SHA256).Hash.ToLowerInvariant() }
+        })
+        Write-ValidationAtomicJson -Path (Join-Path $state.Context.EvidenceRoot 'source-inputs.json') -Value ([pscustomobject]@{
+            source_snapshot_sha256 = $sourceDigest; files = $definition; locks = $lockDigests
+        }) -MaximumBytes 2097152
+    }
+    if ($Selector -ceq 'focused-parse-preparation-cost') {
+        $state.HarnessEnvironment['RESDB_PARSE_PREPARATION_OPERATION'] = $ParsePreparationOperation
+        if ($ParsePreparationOperation -ceq 'Accept') {
+            $baselineRoot = Join-Path (Split-Path -Parent $state.Context.EvidenceRoot) 'task109-baseline'
+            $baselinePath = Join-Path $baselineRoot 'parse-preparation-cost-primary.json'
+            $null = Assert-ValidationNoReparsePath -Path $baselineRoot
+            $baselineReceipt = Get-Content -Raw -LiteralPath (Join-Path $baselineRoot 'result.json') | ConvertFrom-Json
+            if ($baselineReceipt.status -cne 'success' -or $baselineReceipt.cleanup_outcome -cne 'removed') { throw 'parse_preparation_baseline_receipt' }
+            $state.HarnessEnvironment['RESDB_PARSE_PREPARATION_BASELINE_PATH'] = $baselinePath
+            $state.HarnessEnvironment['RESDB_PARSE_PREPARATION_BASELINE_SHA256'] = (Get-FileHash -LiteralPath $baselinePath -Algorithm SHA256).Hash.ToLowerInvariant()
+        }
+        $definition = @(Get-ProjectServiceValidationSourcePaths | ForEach-Object {
+            [pscustomobject]@{ path = $_; sha256 = (Get-FileHash -LiteralPath (Join-Path $script:ProjectServiceRepositoryRoot $_) -Algorithm SHA256).Hash.ToLowerInvariant() }
+        })
+        Write-ValidationAtomicJson -Path (Join-Path $state.Context.EvidenceRoot 'source-inputs.json') -Value ([pscustomobject]@{
+            source_snapshot_sha256 = $sourceDigest; files = $definition; locks = $lockDigests
+        }) -MaximumBytes 2097152
+    }
+    if ($Selector -in @('focused-manifest-preparation-concurrency', 'focused-startup-prefix-diagnostics', 'focused-inspection-cost-attribution',
+        'focused-hash-validation-publisher-attribution',
+        'focused-summary-critical-path-reassessment',
+        'focused-summary-degradation-projection', 'focused-direct-candidate-summary', 'focused-worker-memory-policy', 'focused-yaml-fact-lifecycle', 'focused-yaml-fact-v4-repair', 'focused-yaml-event-paths', 'focused-yaml-parser-modes', 'focused-yaml-event-boundary', 'focused-compact-parser-poc', 'focused-yaml-resource-profiles', 'focused-animation-subtree-policy', 'focused-animation-sample-diagnostic', 'focused-yaml-parser-cost', 'focused-preparation-writer', 'focused-preparation-writer-matrix', 'focused-parse-preparation-cost', 'focused-preparation-attribution', 'focused-ordinary-route-concurrency', 'focused-provider-scaling-diagnostic', 'focused-provider-cost-attribution', 'focused-provider-cost-ownership', 'focused-provider-fact-sizing', 'focused-provider-temporary-state', 'focused-provider-container-reuse')) {
         $memoryTranscript = Join-Path $state.Context.EvidenceRoot 'build-and-suite-transcript.log'
         $null = Assert-ValidationNoReparsePath -Path $state.Context.EvidenceRoot
         $null = Start-Transcript -LiteralPath $memoryTranscript -NoClobber
@@ -315,6 +510,11 @@ try {
     }
 
     if ($Selector -in @(
+            'focused-startup-prefix-diagnostics',
+            'focused-inspection-cost-attribution',
+        'focused-hash-validation-publisher-attribution',
+        'focused-summary-critical-path-reassessment',
+        'focused-summary-degradation-projection', 'focused-direct-candidate-summary',
             'focused-project-binding-admission',
             'focused-coverage-exclusion',
             'focused-manifest-projection-reuse',
@@ -331,6 +531,15 @@ try {
             'focused-candidate-cost-diagnostics',
             'focused-candidate-phase-attribution',
             'focused-manifest-preparation-cost',
+            'focused-manifest-observation-reuse',
+        'focused-manifest-preparation-concurrency',
+            'focused-yaml-fact-lifecycle',
+            'focused-yaml-event-paths', 'focused-yaml-parser-modes', 'focused-yaml-event-boundary', 'focused-compact-parser-poc', 'focused-yaml-resource-profiles', 'focused-animation-subtree-policy', 'focused-animation-sample-diagnostic', 'focused-yaml-parser-cost',
+            'focused-preparation-writer',
+            'focused-preparation-writer-matrix',
+            'focused-parse-preparation-cost',
+        'focused-preparation-attribution', 'focused-ordinary-route-concurrency', 'focused-provider-scaling-diagnostic', 'focused-provider-cost-attribution', 'focused-provider-cost-ownership', 'focused-provider-fact-sizing', 'focused-provider-temporary-state', 'focused-provider-container-reuse',
+            'focused-yaml-fact-v4-repair',
             'focused-candidate-write-cost',
             'focused-yaml-resource-cost',
             'focused-aggregator-timeout-diagnostics')) {
@@ -400,11 +609,79 @@ try {
     if (-not (Test-Path -LiteralPath $assembly -PathType Leaf)) {
         throw 'Project Service validation assembly is missing.'
     }
-    if ($Selector -ceq 'focused-candidate-write-cost') {
+    if ($Selector -in @('focused-yaml-event-boundary', 'focused-inspection-cost-attribution',
+        'focused-hash-validation-publisher-attribution',
+        'focused-summary-critical-path-reassessment',
+        'focused-summary-degradation-projection', 'focused-direct-candidate-summary', 'focused-candidate-write-cost', 'focused-yaml-fact-lifecycle', 'focused-yaml-event-paths', 'focused-yaml-parser-modes', 'focused-yaml-event-boundary', 'focused-compact-parser-poc', 'focused-yaml-resource-profiles', 'focused-animation-subtree-policy', 'focused-animation-sample-diagnostic', 'focused-yaml-parser-cost', 'focused-preparation-writer', 'focused-preparation-writer-matrix', 'focused-parse-preparation-cost', 'focused-preparation-attribution', 'focused-ordinary-route-concurrency', 'focused-provider-scaling-diagnostic', 'focused-provider-cost-attribution', 'focused-provider-cost-ownership', 'focused-provider-fact-sizing', 'focused-provider-temporary-state', 'focused-provider-container-reuse')) {
         $state.HarnessEnvironment['PROJECT_SERVICE_VALIDATION_HARNESS_BUILD_SHA256'] =
             (Get-FileHash -LiteralPath $assembly -Algorithm SHA256).Hash.ToLowerInvariant()
         $state.HarnessEnvironment['PROJECT_SERVICE_VALIDATION_PRODUCTION_BUILD_SHA256'] =
             (Get-FileHash -LiteralPath $productionSidecarPath -Algorithm SHA256).Hash.ToLowerInvariant()
+    }
+    if ($Selector -in @('focused-yaml-event-boundary', 'focused-inspection-cost-attribution',
+        'focused-hash-validation-publisher-attribution',
+        'focused-summary-critical-path-reassessment',
+        'focused-summary-degradation-projection', 'focused-direct-candidate-summary', 'focused-parse-preparation-cost', 'focused-preparation-attribution', 'focused-ordinary-route-concurrency', 'focused-provider-scaling-diagnostic', 'focused-provider-cost-attribution', 'focused-provider-cost-ownership', 'focused-provider-fact-sizing', 'focused-provider-temporary-state', 'focused-provider-container-reuse')) {
+        $builds = [ordered]@{}
+        foreach ($graph in @('Harness', 'Production')) {
+            $graphRoot = if ($graph -ceq 'Harness') { $state.Layout.HarnessGraphRoot } else { $state.Layout.ProductionGraphRoot }
+            $files = @(Get-ChildItem -LiteralPath $graphRoot -Recurse -File | Where-Object {
+                $_.FullName.Contains('\bin\') -and $_.Extension -in @('.dll', '.exe', '.json')
+            } | Sort-Object FullName | ForEach-Object {
+                [pscustomobject]@{ path = [IO.Path]::GetRelativePath($graphRoot, $_.FullName).Replace('\', '/'); sha256 = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant() }
+            })
+            $canonical = ($files | ForEach-Object { $_.path + "`0" + $_.sha256 }) -join "`n"
+            $graphDigest = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($canonical))).ToLowerInvariant()
+            $builds[$graph] = [pscustomobject]@{ sha256 = $graphDigest; files = $files; configuration = 'Release'; runtime = 'win-x64'; no_restore = $true; no_incremental = $true; build_references = $true; max_cpu_count = 1 }
+            $state.HarnessEnvironment['RESDB_PARSE_PREPARATION_' + $graph.ToUpperInvariant() + '_GRAPH_SHA256'] = $graphDigest
+        }
+        Write-ValidationAtomicJson -Path (Join-Path $state.Context.EvidenceRoot 'build-outputs.json') -Value $builds -MaximumBytes 2097152
+    }
+    if ($Selector -ceq 'focused-yaml-parser-cost') {
+        . (Join-Path $PSScriptRoot 'YamlParserCost.Common.ps1')
+        Build-YamlParserCostReader -State $state
+    }
+    if ($Selector -in @('focused-animation-sample-diagnostic', 'focused-yaml-parser-cost')) {
+        $archiveRoot = Join-Path $state.Context.EvidenceRoot 'frozen-build'
+        $null = New-Item -ItemType Directory -Path $archiveRoot
+        Copy-Item -Path (Join-Path (Split-Path -Parent $assembly) '*') -Destination $archiveRoot -Recurse
+        Write-ValidationAtomicJson -Path (Join-Path $state.Context.EvidenceRoot 'real-launch-environment.json') -Value $state.HarnessEnvironment -MaximumBytes 131072
+        $codeFiles = @(Get-ChildItem -LiteralPath $archiveRoot -File -Recurse | Sort-Object FullName | ForEach-Object {
+            [pscustomobject]@{ path = [IO.Path]::GetRelativePath($archiveRoot, $_.FullName); sha256 = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant() }
+        })
+        Write-ValidationAtomicJson -Path (Join-Path $state.Context.EvidenceRoot 'frozen-build-manifest.json') -Value $codeFiles -MaximumBytes 1048576
+    }
+    if ($Selector -ceq 'focused-provider-container-reuse') {
+        $archiveRoot = Join-Path $script:ProjectServiceRepositoryRoot ('.codex-artifacts/task118-attempt2/' + $RunId + '/builds')
+        if (Test-Path -LiteralPath $archiveRoot) { throw 'container_reuse_build_archive_exists' }
+        foreach ($graph in @('Harness', 'Production')) {
+            $graphRoot = if ($graph -ceq 'Harness') { $state.Layout.HarnessGraphRoot } else { $state.Layout.ProductionGraphRoot }
+            foreach ($file in @(Get-ChildItem -LiteralPath $graphRoot -Recurse -File | Where-Object { $_.FullName.Contains('\bin\') })) {
+                $relative = [IO.Path]::GetRelativePath($graphRoot, $file.FullName)
+                $target = Join-Path $archiveRoot ($graph + '/' + $relative)
+                $null = New-Item -ItemType Directory -Path (Split-Path -Parent $target) -Force
+                Copy-Item -LiteralPath $file.FullName -Destination $target
+            }
+        }
+    }
+    if ($Selector -ceq 'focused-provider-temporary-state') {
+        $archiveRoot = Join-Path $script:ProjectServiceRepositoryRoot ('.codex-artifacts/task117-development/' + $ProviderTemporaryStatePhase + '/builds')
+        if (Test-Path -LiteralPath $archiveRoot) { throw 'temporary_state_build_archive_exists' }
+        foreach ($graph in @('Harness', 'Production')) {
+            $graphRoot = if ($graph -ceq 'Harness') { $state.Layout.HarnessGraphRoot } else { $state.Layout.ProductionGraphRoot }
+            foreach ($file in @(Get-ChildItem -LiteralPath $graphRoot -Recurse -File | Where-Object { $_.FullName.Contains('\bin\') })) {
+                $relative = [IO.Path]::GetRelativePath($graphRoot, $file.FullName)
+                $target = Join-Path $archiveRoot ($graph + '/' + $relative)
+                $null = New-Item -ItemType Directory -Path (Split-Path -Parent $target) -Force
+                Copy-Item -LiteralPath $file.FullName -Destination $target
+            }
+        }
+    }
+    if ($Selector -ceq 'focused-provider-fact-sizing') {
+        $candidateAssembly = Join-Path $state.Layout.HarnessUnityYamlProviderArtifactsRoot 'bin/UnityResDB.UnityYamlProvider.Poc/Release/net10.0/UnityResDB.UnityYamlProvider.Poc.dll'
+        $state.HarnessEnvironment['RESDB_FACT_SIZING_PROVIDER_SHA256'] = (Get-FileHash -LiteralPath $candidateAssembly -Algorithm SHA256).Hash.ToLowerInvariant()
+        Copy-Item -LiteralPath $candidateAssembly -Destination (Join-Path $state.Context.EvidenceRoot 'candidate-provider.dll')
+        Copy-Item -LiteralPath $helperPath -Destination (Join-Path $state.Context.EvidenceRoot 'candidate-helper.cs')
     }
     if ($Selector -ceq 'focused-validation-storage-lifecycle') {
         $focusedRoot = Join-Path $state.Context.WorkRoot 'focused-validation-root'
@@ -472,9 +749,12 @@ try {
         $null = $process.Handle
     } finally {
         foreach ($name in $previousEnvironment.Keys) {
+            $previousValue = if ($null -eq $previousEnvironment[$name]) {
+                [System.Management.Automation.Language.NullString]::Value
+            } else { $previousEnvironment[$name] }
             [Environment]::SetEnvironmentVariable(
                 $name,
-                $previousEnvironment[$name],
+                $previousValue,
                 [EnvironmentVariableTarget]::Process)
         }
     }
@@ -511,6 +791,135 @@ try {
         throw "Project Service validation failed with exit code $($process.ExitCode)."
     }
     $validationChildSucceeded = $true
+    if ($Selector -ceq 'focused-provider-container-reuse') {
+        $artifactPath = Join-Path $syntheticProject ('Library/ResDB/poc/project-service-v1/runs/' + $RunId + '/provider-container-reuse.json')
+        $null = Assert-ValidationNoReparsePath -Path $artifactPath
+        $artifact = Get-Content -Raw -LiteralPath $artifactPath | ConvertFrom-Json -Depth 40
+        if ($artifact.complete -ne $true -or $artifact.phase -cne $ProviderContainerReusePhase -or @($artifact.cells).Count -ne 12 -or
+            $artifact.source_snapshot_sha256 -cne $sourceDigest -or
+            $artifact.harness_build_sha256 -cne $state.HarnessEnvironment['PROJECT_SERVICE_VALIDATION_HARNESS_BUILD_SHA256'] -or
+            $artifact.production_build_sha256 -cne $state.HarnessEnvironment['PROJECT_SERVICE_VALIDATION_PRODUCTION_BUILD_SHA256']) { throw 'container_reuse_artifact_identity_or_completion' }
+        if ($ProviderContainerReusePhase -ceq 'Accept' -and (@($artifact.checks).Count -ne 12 -or @($artifact.adjacent).Count -ne 9 -or @($artifact.adjacent | Where-Object { -not $_.Passed }).Count -ne 0)) { throw 'container_reuse_checks_incomplete' }
+    }
+    if ($Selector -ceq 'focused-provider-temporary-state') {
+        $artifactPath = Join-Path $syntheticProject ('Library/ResDB/poc/project-service-v1/runs/' + $RunId + '/provider-temporary-state.json')
+        $null = Assert-ValidationNoReparsePath -Path $artifactPath
+        $artifact = Get-Content -Raw -LiteralPath $artifactPath | ConvertFrom-Json -Depth 40
+        if ($artifact.complete -ne $true -or $artifact.phase -cne $ProviderTemporaryStatePhase -or @($artifact.cells).Count -ne 9 -or
+            $artifact.source_snapshot_sha256 -cne $sourceDigest -or
+            $artifact.harness_build_sha256 -cne $state.HarnessEnvironment['PROJECT_SERVICE_VALIDATION_HARNESS_BUILD_SHA256'] -or
+            $artifact.production_build_sha256 -cne $state.HarnessEnvironment['PROJECT_SERVICE_VALIDATION_PRODUCTION_BUILD_SHA256']) { throw 'temporary_state_artifact_identity_or_completion' }
+        if ($ProviderTemporaryStatePhase -ceq 'Accept' -and (@($artifact.checks).Count -ne 10 -or @($artifact.adjacent).Count -ne 9 -or @($artifact.adjacent | Where-Object { -not $_.Passed }).Count -ne 0)) { throw 'temporary_state_checks_incomplete' }
+    }
+    if ($Selector -ceq 'focused-provider-fact-sizing') {
+        $artifactPath = Join-Path $syntheticProject ('Library\ResDB\poc\project-service-v1\runs\' + $RunId + '\provider-fact-sizing.json')
+        if (-not (Test-ValidationPathDescendant -Path $artifactPath -Root $state.Context.RunRoot)) { throw 'fact_sizing_artifact_escape' }
+        $null = Assert-ValidationNoReparsePath -Path $artifactPath
+        if ((Get-Item -LiteralPath $artifactPath).Length -gt 2097152) { throw 'fact_sizing_artifact_bound' }
+        $artifact = Get-Content -Raw -LiteralPath $artifactPath | ConvertFrom-Json -Depth 40
+        if ($artifact.schema -cne 'provider-fact-sizing-v1' -or -not $artifact.complete -or $artifact.status -cne 'complete' -or
+            $artifact.phase -cne $ProviderFactSizingPhase -or @($artifact.checks).Count -ne 5 -or @($artifact.adjacent.completed).Count -ne 10 -or
+            $artifact.source_snapshot_sha256 -cne $sourceDigest -or
+            $artifact.repository_identity -cne $state.Context.RootState.RepositoryIdentity -or
+            $artifact.harness_build_sha256 -cne $state.HarnessEnvironment['PROJECT_SERVICE_VALIDATION_HARNESS_BUILD_SHA256'] -or
+            $artifact.production_build_sha256 -cne $state.HarnessEnvironment['PROJECT_SERVICE_VALIDATION_PRODUCTION_BUILD_SHA256'] -or
+            $artifact.helper_source_sha256 -cne $state.HarnessEnvironment['RESDB_FACT_SIZING_HELPER_SHA256'] -or
+            @($artifact.cells).Count -ne $(if ($ProviderFactSizingPhase -ceq 'Evaluate') {18} else {0})) { throw 'fact_sizing_artifact_identity_or_completion' }
+    }
+    if ($Selector -ceq 'focused-provider-cost-ownership') {
+        $artifactPath = Join-Path $syntheticProject ('Library\ResDB\poc\project-service-v1\runs\' + $RunId + '\provider-cost-ownership.json')
+        if (-not (Test-ValidationPathDescendant -Path $artifactPath -Root $state.Context.RunRoot)) { throw 'cost_ownership_artifact_escape' }
+        $null = Assert-ValidationNoReparsePath -Path $artifactPath
+        if ((Get-Item -LiteralPath $artifactPath).Length -gt 1048576) { throw 'cost_ownership_artifact_bound' }
+        $artifact = Get-Content -Raw -LiteralPath $artifactPath | ConvertFrom-Json -Depth 30
+        if ($artifact.schema -cne 'provider-cost-ownership-v1' -or -not $artifact.complete -or
+            $artifact.expected_count -ne 9 -or $artifact.passed_count -ne 9 -or
+            @($artifact.results).Count -ne 9 -or @($artifact.results | Where-Object { -not $_.passed }).Count -ne 0 -or
+            $artifact.source_snapshot_sha256 -cne $sourceDigest -or
+            $artifact.repository_identity -cne $state.Context.RootState.RepositoryIdentity -or
+            $artifact.harness_build_sha256 -cne $state.HarnessEnvironment['PROJECT_SERVICE_VALIDATION_HARNESS_BUILD_SHA256'] -or
+            $artifact.production_build_sha256 -cne $state.HarnessEnvironment['PROJECT_SERVICE_VALIDATION_PRODUCTION_BUILD_SHA256']) { throw 'cost_ownership_artifact_identity_or_completion' }
+        Copy-Item -LiteralPath $artifactPath -Destination (Join-Path $state.Context.EvidenceRoot 'provider-cost-ownership.json')
+    }
+    if ($Selector -ceq 'focused-provider-cost-attribution') {
+        $path = Join-Path $costEvidence 'comparison.json'
+        if ((Get-Item -LiteralPath $path).Length -gt 33554432) { throw 'cost_comparison_bound' }
+        $artifact = Get-Content -Raw -LiteralPath $path | ConvertFrom-Json -Depth 70
+        if ($artifact.schema -cne 'provider-cost-attribution-v1' -or -not $artifact.complete -or
+            $artifact.functional_verdict -cne 'PASS' -or @($artifact.observations).Count -ne 8 -or
+            @($artifact.trace_analyses).Count -ne 2) { throw 'cost_artifact_completion' }
+        foreach ($sample in $artifact.observations) {
+            if ($sample.SourceSha256 -cne $sourceDigest -or
+                $sample.HarnessSha256 -cne $state.HarnessEnvironment['PROJECT_SERVICE_VALIDATION_HARNESS_BUILD_SHA256'] -or
+                $sample.ProductionSha256 -cne $state.HarnessEnvironment['PROJECT_SERVICE_VALIDATION_PRODUCTION_BUILD_SHA256'] -or
+                @($sample.Traversals).Count -ne 16 -or -not $sample.Joined) { throw 'cost_artifact_binding' }
+        }
+        foreach ($analysis in $artifact.trace_analyses) {
+            if (-not $analysis.useful -or -not $analysis.events_lost_available) { throw 'cost_trace_analysis_completion' }
+        }
+    }
+    if ($Selector -ceq 'focused-provider-scaling-diagnostic') {
+        $artifact = Get-Content -Raw -LiteralPath (Join-Path $scalingEvidence 'comparison.json') | ConvertFrom-Json -Depth 60
+        $development = $env:RESDB_PROVIDER_SCALING_DEVELOPMENT -eq 'wiring'
+        if ($artifact.schema -cne 'provider-scaling-comparison-v1' -or
+            $artifact.functional_verdict -cne 'PASS' -or
+            [bool]$artifact.development_only -ne $development -or
+            @($artifact.observations).Count -ne $(if ($development) { 2 } else { 12 })) {
+            throw 'provider_scaling_artifact_completion'
+        }
+        foreach ($sample in $artifact.observations) {
+            if ($sample.SourceSha256 -cne $sourceDigest -or
+                $sample.HarnessSha256 -cne $state.HarnessEnvironment['PROJECT_SERVICE_VALIDATION_HARNESS_BUILD_SHA256'] -or
+                $sample.ProductionSha256 -cne $state.HarnessEnvironment['PROJECT_SERVICE_VALIDATION_PRODUCTION_BUILD_SHA256']) {
+                throw 'provider_scaling_artifact_binding'
+            }
+        }
+    }
+    if ($Selector -ceq 'focused-ordinary-route-concurrency') {
+        $artifactPath = Join-Path $syntheticProject ('Library\ResDB\poc\project-service-v1\runs\' + $RunId + '\ordinary-route-concurrency.json')
+        if (-not (Test-ValidationPathDescendant -Path $artifactPath -Root $state.Context.RunRoot)) { throw 'ordinary_concurrency_artifact_escape' }
+        $null = Assert-ValidationNoReparsePath -Path $artifactPath
+        if ((Get-Item -LiteralPath $artifactPath).Length -gt 1048576) { throw 'ordinary_concurrency_artifact_bound' }
+        $artifact = Get-Content -Raw -LiteralPath $artifactPath | ConvertFrom-Json -Depth 30
+        if ($artifact.schema -cne 'unity-resdb-ordinary-route-concurrency-v1' -or -not $artifact.complete -or
+            $artifact.source_snapshot_sha256 -cne $sourceDigest -or
+            $artifact.repository_identity -cne $state.Context.RootState.RepositoryIdentity -or
+            $artifact.harness_build_sha256 -cne $state.HarnessEnvironment['PROJECT_SERVICE_VALIDATION_HARNESS_BUILD_SHA256'] -or
+            $artifact.production_build_sha256 -cne $state.HarnessEnvironment['PROJECT_SERVICE_VALIDATION_PRODUCTION_BUILD_SHA256']) { throw 'ordinary_concurrency_artifact_identity' }
+        foreach ($group in @(@('primary', 19), @('governor', 12), @('meta_coverage', 3), @('ordinary_single_stream', 9))) {
+            $cases = @($artifact.groups.($group[0]))
+            if ($cases.Count -ne $group[1] -or @($cases | Where-Object { -not $_.Passed }).Count -ne 0) { throw 'ordinary_concurrency_artifact_counts' }
+        }
+        if ($artifact.generatedPairs -gt 256 -or $artifact.generatedBytes -gt 16777216) { throw 'ordinary_concurrency_corpus_bound' }
+        Copy-Item -LiteralPath $artifactPath -Destination (Join-Path $state.Context.EvidenceRoot 'ordinary-route-concurrency.json')
+    }
+    if ($Selector -ceq 'focused-yaml-fact-lifecycle') {
+        $artifactPath = Join-Path $syntheticProject (
+            'Library\ResDB\poc\project-service-v1\runs\' + $RunId + '\yaml-fact-lifecycle.json')
+        if (-not (Test-ValidationPathDescendant -Path $artifactPath -Root $state.Context.RunRoot)) {
+            throw 'yaml_fact_lifecycle_artifact_escape'
+        }
+        $null = Assert-ValidationNoReparsePath -Path $artifactPath
+        if ((Get-Item -LiteralPath $artifactPath).Length -gt 65536) {
+            throw 'yaml_fact_lifecycle_artifact_too_large'
+        }
+        $artifact = Get-Content -Raw -LiteralPath $artifactPath -Encoding UTF8 | ConvertFrom-Json -Depth 20
+        if ($artifact.schema -cne 'unity-resdb-yaml-fact-lifecycle-v1' -or
+            $artifact.repository_identity -cne $state.Context.RootState.RepositoryIdentity -or
+            $artifact.source_snapshot_sha256 -cne $sourceDigest -or
+            $artifact.harness_build_sha256 -cne $state.HarnessEnvironment['PROJECT_SERVICE_VALIDATION_HARNESS_BUILD_SHA256'] -or
+            $artifact.production_build_sha256 -cne $state.HarnessEnvironment['PROJECT_SERVICE_VALIDATION_PRODUCTION_BUILD_SHA256'] -or
+            $artifact.expected_primary_count -ne 16 -or
+            @($artifact.completed_primary_names).Count -ne 16 -or
+            @($artifact.adjacent_names).Count -ne 9 -or
+            $null -eq $artifact.allocation_evidence -or $null -eq $artifact.serialization_evidence) {
+            throw 'yaml_fact_lifecycle_artifact_invalid'
+        }
+        $retainedArtifact = Join-Path $state.Context.EvidenceRoot 'yaml-fact-lifecycle.json'
+        Write-ValidationAtomicJson -Path $retainedArtifact -Value $artifact
+        $logTail += "`nyaml_fact_lifecycle_artifact=yaml-fact-lifecycle.json;sha256=" +
+            (Get-FileHash -LiteralPath $retainedArtifact -Algorithm SHA256).Hash.ToLowerInvariant()
+    }
     Assert-ProjectServiceValidationDigestsEqual `
         -Expected $lockDigests `
         -Actual (Get-ProjectServiceValidationLockDigests) `
@@ -609,6 +1018,465 @@ try {
             } else {
                 $logTail += "`ncandidate_write_cost_artifact_error=" + $_.Exception.Message
             }
+        }
+    }
+    if ($Selector -ceq 'focused-yaml-event-boundary' -and $null -ne $process) {
+        try {
+            $artifactPath = Join-Path $syntheticProject ('Library/ResDB/poc/project-service-v1/runs/' + $RunId + '/yaml-event-boundary.json')
+            if (-not (Test-ValidationPathDescendant -Path $artifactPath -Root $state.Context.RunRoot)) { throw 'yaml_boundary_artifact_escape' }
+            if (Test-Path -LiteralPath $artifactPath -PathType Leaf) {
+                $null = Assert-ValidationNoReparsePath -Path $artifactPath
+                if ((Get-Item -LiteralPath $artifactPath).Length -gt 2097152) { throw 'yaml_boundary_artifact_bound' }
+                $artifact = Get-Content -Raw -LiteralPath $artifactPath -Encoding UTF8 | ConvertFrom-Json -Depth 30
+                Write-ValidationAtomicJson -Path (Join-Path $state.Context.EvidenceRoot 'yaml-event-boundary.json') -Value $artifact -MaximumBytes 2097152
+                if ($artifact.schema -cne 'unity-resdb-yaml-event-boundary-v1' -or
+                    $artifact.source_snapshot_sha256 -cne $sourceDigest -or
+                    $artifact.repository_identity -cne $state.Context.RootState.RepositoryIdentity -or
+                    $artifact.harness_build_sha256 -cne $state.HarnessEnvironment['PROJECT_SERVICE_VALIDATION_HARNESS_BUILD_SHA256'] -or
+                    $artifact.production_build_sha256 -cne $state.HarnessEnvironment['PROJECT_SERVICE_VALIDATION_PRODUCTION_BUILD_SHA256']) { throw 'yaml_boundary_artifact_identity' }
+                if ($validationChildSucceeded -and ($artifact.status -cne 'PASS' -or
+                    $artifact.completed_count -ne $artifact.planned_count)) { throw 'yaml_boundary_artifact_incomplete' }
+            } elseif ($validationChildSucceeded) { throw 'yaml_boundary_artifact_missing' }
+        } catch {
+            if ([string]::IsNullOrWhiteSpace($originalError)) {
+                $status = 'failure'; $originalError = $_.Exception.Message; $pendingError = $_
+            } else { $logTail += "`nyaml_boundary_artifact_error=" + $_.Exception.Message }
+        }
+    }
+    if ($Selector -ceq 'focused-yaml-parser-modes' -and $null -ne $process) {
+        try {
+            $artifactPath = Join-Path $syntheticProject ('Library/ResDB/poc/project-service-v1/runs/' + $RunId + '/yaml-parser-modes-primary.json')
+            if (-not (Test-ValidationPathDescendant -Path $artifactPath -Root $state.Context.RunRoot)) { throw 'yaml_parser_modes_artifact_escape' }
+            if (Test-Path -LiteralPath $artifactPath -PathType Leaf) {
+                $null = Assert-ValidationNoReparsePath -Path $artifactPath
+                if ((Get-Item -LiteralPath $artifactPath).Length -gt 65536) { throw 'yaml_parser_modes_artifact_bound' }
+                $artifact = Get-Content -Raw -LiteralPath $artifactPath -Encoding UTF8 | ConvertFrom-Json -Depth 20
+                if ($artifact.schema -cne 'unity-resdb-yaml-parser-modes-primary-v1' -or
+                    $artifact.source_snapshot_sha256 -cne $sourceDigest -or
+                    $artifact.repository_identity -cne $state.Context.RootState.RepositoryIdentity -or
+                    $artifact.harness_build_sha256 -cne $state.HarnessEnvironment['PROJECT_SERVICE_VALIDATION_HARNESS_BUILD_SHA256'] -or
+                    $artifact.production_build_sha256 -cne $state.HarnessEnvironment['PROJECT_SERVICE_VALIDATION_PRODUCTION_BUILD_SHA256'] -or
+                    $artifact.expected_primary_count -ne 8 -or @($artifact.completed_primary_names).Count -ne 8 -or
+                    @($artifact.completed_primary_names | Sort-Object -Unique).Count -ne 8 -or
+                    $null -eq $artifact.eliminated_work) { throw 'yaml_parser_modes_artifact_identity_or_count' }
+                Write-ValidationAtomicJson -Path (Join-Path $state.Context.EvidenceRoot 'yaml-parser-modes-primary.json') -Value $artifact
+            } elseif ($validationChildSucceeded) { throw 'yaml_parser_modes_artifact_missing' }
+        } catch {
+            if ([string]::IsNullOrWhiteSpace($originalError)) {
+                $status = 'failure'; $originalError = $_.Exception.Message; $pendingError = $_
+            } else { $logTail += "`nyaml_parser_modes_artifact_error=" + $_.Exception.Message }
+        }
+    }
+    if ($Selector -ceq 'focused-compact-parser-poc' -and $null -ne $process) {
+        try {
+            $artifactPath = Join-Path $syntheticProject ('Library/ResDB/poc/project-service-v1/runs/' + $RunId + '/compact-parser-poc.json')
+            if (-not (Test-ValidationPathDescendant -Path $artifactPath -Root $state.Context.RunRoot)) { throw 'compact_parser_poc_artifact_escape' }
+            if (-not (Test-Path -LiteralPath $artifactPath -PathType Leaf)) {
+                if ($validationChildSucceeded) { throw 'compact_parser_poc_artifact_missing' }
+            } else {
+                $null = Assert-ValidationNoReparsePath -Path $artifactPath
+                if ((Get-Item -LiteralPath $artifactPath).Length -gt 1048576) { throw 'compact_parser_poc_artifact_bound' }
+                $artifact = Get-Content -Raw -LiteralPath $artifactPath -Encoding UTF8 | ConvertFrom-Json -Depth 40
+                if ($artifact.schema -cne 'unity-resdb-compact-parser-poc-v1' -or
+                    $artifact.run_id -cne $RunId -or $artifact.status -cne 'complete' -or
+                    $artifact.functional_verdict -cne 'PASS' -or $artifact.fixture_count -ne 17 -or
+                    $artifact.passed_fixture_count -ne 17 -or @($artifact.results).Count -ne 17 -or
+                    @($artifact.samples).Count -ne 40 -or $artifact.no_production_routing_change -ne $true -or
+                    $artifact.no_fallback -ne $true) { throw 'compact_parser_poc_artifact_identity_or_count' }
+                Write-ValidationAtomicJson -Path (Join-Path $state.Context.EvidenceRoot 'compact-parser-poc.json') -Value $artifact -MaximumBytes 1048576
+            }
+        } catch {
+            if ([string]::IsNullOrWhiteSpace($originalError)) { $status = 'failure'; $originalError = $_.Exception.Message; $pendingError = $_ }
+            else { $logTail += "`ncompact_parser_poc_artifact_error=" + $_.Exception.Message }
+        }
+    }
+    if ($Selector -ceq 'focused-yaml-resource-profiles' -and $null -ne $process) {
+        try {
+            $artifactPath = Join-Path $syntheticProject ('Library/ResDB/poc/project-service-v1/runs/' + $RunId + '/yaml-resource-profiles.json')
+            if (-not (Test-ValidationPathDescendant -Path $artifactPath -Root $state.Context.RunRoot)) { throw 'yaml_resource_profiles_artifact_escape' }
+            if (Test-Path -LiteralPath $artifactPath -PathType Leaf) {
+                $null = Assert-ValidationNoReparsePath -Path $artifactPath
+                if ((Get-Item -LiteralPath $artifactPath).Length -gt 65536) { throw 'yaml_resource_profiles_artifact_bound' }
+                $artifact = Get-Content -Raw -LiteralPath $artifactPath -Encoding UTF8 | ConvertFrom-Json -Depth 20
+                if ($artifact.schema -cne 'unity-resdb-yaml-resource-profiles-v1' -or
+                    $artifact.source_snapshot_sha256 -cne $sourceDigest -or
+                    $artifact.repository_identity -cne $state.Context.RootState.RepositoryIdentity -or
+                    $artifact.harness_build_sha256 -cne $state.HarnessEnvironment['PROJECT_SERVICE_VALIDATION_HARNESS_BUILD_SHA256'] -or
+                    $artifact.production_build_sha256 -cne $state.HarnessEnvironment['PROJECT_SERVICE_VALIDATION_PRODUCTION_BUILD_SHA256'] -or
+                    $artifact.expected_fixture_count -ne 8 -or @($artifact.completed_fixture_names).Count -ne 8 -or
+                    @($artifact.completed_fixture_names | Sort-Object -Unique).Count -ne 8) { throw 'yaml_resource_profiles_artifact_identity_or_count' }
+                Write-ValidationAtomicJson -Path (Join-Path $state.Context.EvidenceRoot 'yaml-resource-profiles.json') -Value $artifact
+            } elseif ($validationChildSucceeded) { throw 'yaml_resource_profiles_artifact_missing' }
+        } catch {
+            if ([string]::IsNullOrWhiteSpace($originalError)) {
+                $status = 'failure'; $originalError = $_.Exception.Message; $pendingError = $_
+            } else { $logTail += "`nyaml_resource_profiles_artifact_error=" + $_.Exception.Message }
+        }
+    }
+    if ($Selector -in @('focused-animation-sample-diagnostic', 'focused-yaml-parser-cost') -and $null -ne $process) {
+        try {
+            $artifactPath = Join-Path $syntheticProject ('Library/ResDB/poc/project-service-v1/runs/' + $RunId + '/' + $(if ($Selector -ceq 'focused-yaml-parser-cost') { 'yaml-parser-cost-generated.json' } else { 'animation-sample-generated.json' }))
+            if (Test-Path -LiteralPath $artifactPath -PathType Leaf) {
+                $null = Assert-ValidationNoReparsePath -Path $artifactPath
+                if ((Get-Item -LiteralPath $artifactPath).Length -gt 65536) { throw 'animation_sample_artifact_bound' }
+                $a = Get-Content -Raw -LiteralPath $artifactPath | ConvertFrom-Json -Depth 20
+                if ($a.schema -cne $(if ($Selector -ceq 'focused-yaml-parser-cost') { 'task155-generated-v1' } else { 'animation-sample-generated-v1' }) -or -not $a.complete -or $a.expected_count -ne $(if ($Selector -ceq 'focused-yaml-parser-cost') { 17 } else { 6 }) -or @($a.completed_names | Sort-Object -Unique).Count -ne $a.expected_count -or
+                    $a.provenance.source_snapshot_sha256 -cne $sourceDigest -or $a.provenance.repository_identity -cne $state.Context.RootState.RepositoryIdentity -or
+                    $a.provenance.harness_build_sha256 -cne $state.HarnessEnvironment['PROJECT_SERVICE_VALIDATION_HARNESS_BUILD_SHA256'] -or
+                    $a.provenance.production_build_sha256 -cne $state.HarnessEnvironment['PROJECT_SERVICE_VALIDATION_PRODUCTION_BUILD_SHA256']) { throw 'animation_sample_artifact_identity' }
+                Write-ValidationAtomicJson -Path (Join-Path $state.Context.EvidenceRoot $(if ($Selector -ceq 'focused-yaml-parser-cost') { 'yaml-parser-cost-generated.json' } else { 'animation-sample-generated.json' })) -Value $a
+                if ($Selector -ceq 'focused-yaml-parser-cost') {
+                    foreach ($name in @('mismatch-preserved.json', 'original-provider-fields.failure.json')) {
+                        Copy-Item -LiteralPath (Join-Path (Split-Path -Parent $artifactPath) $name) -Destination (Join-Path $state.Context.EvidenceRoot $name)
+                    }
+                }
+            } elseif ($validationChildSucceeded) { throw 'animation_sample_artifact_missing' }
+        } catch {
+            if ([string]::IsNullOrWhiteSpace($originalError)) { $status = 'failure'; $originalError = $_.Exception.Message; $pendingError = $_ }
+            else { $logTail += "`nanimation_sample_artifact_error=" + $_.Exception.Message }
+        }
+    }
+    if ($Selector -ceq 'focused-animation-subtree-policy' -and $null -ne $process) {
+        try {
+            $artifactPath = Join-Path $syntheticProject ('Library/ResDB/poc/project-service-v1/runs/' + $RunId + '/animation-subtree-policy.json')
+            if (-not (Test-ValidationPathDescendant -Path $artifactPath -Root $state.Context.RunRoot)) { throw 'animation_subtree_policy_artifact_escape' }
+            if (Test-Path -LiteralPath $artifactPath -PathType Leaf) {
+                $null = Assert-ValidationNoReparsePath -Path $artifactPath
+                if ((Get-Item -LiteralPath $artifactPath).Length -gt 65536) { throw 'animation_subtree_policy_artifact_bound' }
+                $artifact = Get-Content -Raw -LiteralPath $artifactPath -Encoding UTF8 | ConvertFrom-Json -Depth 20
+                if ($artifact.schema -cne 'unity-resdb-animation-subtree-policy-v1' -or
+                    $artifact.source_snapshot_sha256 -cne $sourceDigest -or
+                    $artifact.repository_identity -cne $state.Context.RootState.RepositoryIdentity -or
+                    $artifact.harness_build_sha256 -cne $state.HarnessEnvironment['PROJECT_SERVICE_VALIDATION_HARNESS_BUILD_SHA256'] -or
+                    $artifact.production_build_sha256 -cne $state.HarnessEnvironment['PROJECT_SERVICE_VALIDATION_PRODUCTION_BUILD_SHA256'] -or
+                    $artifact.expected_fixture_count -ne 8 -or @($artifact.completed_fixture_names).Count -ne 8 -or
+                    @($artifact.completed_fixture_names | Sort-Object -Unique).Count -ne 8) { throw 'animation_subtree_policy_artifact_identity_or_count' }
+                Write-ValidationAtomicJson -Path (Join-Path $state.Context.EvidenceRoot 'animation-subtree-policy.json') -Value $artifact
+            } elseif ($validationChildSucceeded) { throw 'animation_subtree_policy_artifact_missing' }
+        } catch {
+            if ([string]::IsNullOrWhiteSpace($originalError)) {
+                $status = 'failure'; $originalError = $_.Exception.Message; $pendingError = $_
+            } else { $logTail += "`nanimation_subtree_policy_artifact_error=" + $_.Exception.Message }
+        }
+    }
+    if ($Selector -ceq 'focused-yaml-event-paths' -and $null -ne $process) {
+        try {
+            foreach ($kind in @('primary', 'adjacent')) {
+                $artifactPath = Join-Path $syntheticProject (
+                    'Library\ResDB\poc\project-service-v1\runs\' + $RunId + '\yaml-event-paths-' + $kind + '.json')
+                if (-not (Test-ValidationPathDescendant -Path $artifactPath -Root $state.Context.RunRoot)) {
+                    throw 'yaml_event_paths_artifact_escape'
+                }
+                if (-not (Test-Path -LiteralPath $artifactPath -PathType Leaf)) {
+                    if ($validationChildSucceeded) { throw 'yaml_event_paths_artifact_missing' }
+                    continue
+                }
+                $null = Assert-ValidationNoReparsePath -Path $artifactPath
+                if ((Get-Item -LiteralPath $artifactPath).Length -gt 65536) { throw 'yaml_event_paths_artifact_too_large' }
+                $artifact = Get-Content -Raw -LiteralPath $artifactPath -Encoding UTF8 | ConvertFrom-Json -Depth 20
+                if ($artifact.schema -cne ('unity-resdb-yaml-event-paths-' + $kind + '-v1') -or
+                    $artifact.source_snapshot_sha256 -cne $sourceDigest) { throw 'yaml_event_paths_artifact_identity' }
+                if ($kind -ceq 'primary') {
+                    if ($artifact.repository_identity -cne $state.Context.RootState.RepositoryIdentity -or
+                        $artifact.harness_build_sha256 -cnotmatch '^[0-9a-f]{64}$' -or
+                        $artifact.production_build_sha256 -cnotmatch '^[0-9a-f]{64}$' -or
+                        $artifact.harness_build_sha256 -cne $state.HarnessEnvironment['PROJECT_SERVICE_VALIDATION_HARNESS_BUILD_SHA256'] -or
+                        $artifact.production_build_sha256 -cne $state.HarnessEnvironment['PROJECT_SERVICE_VALIDATION_PRODUCTION_BUILD_SHA256'] -or
+                        $artifact.expected_primary_count -ne 14 -or @($artifact.completed_primary_names).Count -ne 14 -or
+                        @($artifact.completed_primary_names | Sort-Object -Unique).Count -ne 14 -or
+                        $null -eq $artifact.reduction_evidence) { throw 'yaml_event_paths_primary_incomplete' }
+                } elseif ($validationChildSucceeded -and
+                    (@($artifact.results).Count -ne 9 -or @($artifact.results | Where-Object { -not $_.passed }).Count -ne 0)) {
+                    throw 'yaml_event_paths_adjacent_incomplete'
+                }
+                $retainedArtifact = Join-Path $state.Context.EvidenceRoot ('yaml-event-paths-' + $kind + '.json')
+                Write-ValidationAtomicJson -Path $retainedArtifact -Value $artifact
+                $logTail += "`nyaml_event_paths_" + $kind + '_artifact_sha256=' +
+                    (Get-FileHash -LiteralPath $retainedArtifact -Algorithm SHA256).Hash.ToLowerInvariant()
+            }
+        } catch {
+            if ([string]::IsNullOrWhiteSpace($originalError)) {
+                $status = 'failure'; $originalError = $_.Exception.Message; $pendingError = $_
+            } else { $logTail += "`nyaml_event_paths_artifact_error=" + $_.Exception.Message }
+        }
+    }
+    if ($Selector -in @('focused-summary-degradation-projection', 'focused-direct-candidate-summary') -and $null -ne $process) {
+        try {
+            $artifactPath = Join-Path $syntheticProject ('Library/ResDB/poc/project-service-v1/runs/' + $RunId + '/summary-degradation-projection.json')
+            if (-not (Test-ValidationPathDescendant -Path $artifactPath -Root $state.Context.RunRoot)) { throw 'summary_projection_artifact_escape' }
+            if (Test-Path -LiteralPath $artifactPath -PathType Leaf) {
+                $null = Assert-ValidationNoReparsePath -Path $artifactPath
+                if ((Get-Item -LiteralPath $artifactPath).Length -gt 131072) { throw 'summary_projection_artifact_bound' }
+                $artifact = Get-Content -Raw -LiteralPath $artifactPath -Encoding UTF8 | ConvertFrom-Json -Depth 40
+                if ($artifact.schema -cne 'unity-resdb-summary-degradation-projection-v1' -or $artifact.run_id -cne $RunId -or
+                    $artifact.repository_identity -cne $state.Context.RootState.RepositoryIdentity -or
+                    $artifact.source_snapshot_sha256 -cne $sourceDigest -or
+                    $artifact.harness_build_sha256 -cne $state.HarnessEnvironment['PROJECT_SERVICE_VALIDATION_HARNESS_BUILD_SHA256'] -or
+                    $artifact.production_build_sha256 -cne $state.HarnessEnvironment['PROJECT_SERVICE_VALIDATION_PRODUCTION_BUILD_SHA256']) { throw 'summary_projection_artifact_identity' }
+                if ($validationChildSucceeded -and (-not $artifact.complete -or $artifact.expected_primary_count -ne 11 -or
+                    @($artifact.primary).Count -ne 11 -or @($artifact.primary | Where-Object { -not $_.passed }).Count -ne 0 -or
+                    @($artifact.adjacent).Count -ne $(if ($Selector -ceq 'focused-direct-candidate-summary') { 0 } else { 9 }) -or @($artifact.adjacent | Where-Object { -not $_.passed }).Count -ne 0)) { throw 'summary_projection_artifact_incomplete' }
+                Write-ValidationAtomicJson -Path (Join-Path $state.Context.EvidenceRoot 'summary-degradation-projection.json') -Value $artifact -MaximumBytes 131072
+            } elseif ($validationChildSucceeded) { throw 'summary_projection_artifact_missing' }
+        } catch {
+            if ([string]::IsNullOrWhiteSpace($originalError)) { $status = 'failure'; $originalError = $_.Exception.Message; $pendingError = $_ }
+            else { $logTail += "`nsummary_projection_artifact_error=" + $_.Exception.Message }
+        }
+    }
+    if ($Selector -ceq 'focused-direct-candidate-summary' -and $null -ne $process) {
+        try {
+            $artifactPath = Join-Path $syntheticProject ('Library/ResDB/poc/project-service-v1/runs/' + $RunId + '/direct-candidate-summary.json')
+            if (-not (Test-ValidationPathDescendant -Path $artifactPath -Root $state.Context.RunRoot)) { throw 'direct_summary_artifact_escape' }
+            if (Test-Path -LiteralPath $artifactPath -PathType Leaf) {
+                $null = Assert-ValidationNoReparsePath -Path $artifactPath
+                if ((Get-Item -LiteralPath $artifactPath).Length -gt 1048576) { throw 'direct_summary_artifact_bound' }
+                $artifact = Get-Content -Raw -LiteralPath $artifactPath -Encoding UTF8 | ConvertFrom-Json -Depth 50
+                if ($artifact.schema -cne 'unity-resdb-direct-candidate-summary-v1' -or $artifact.run_id -cne $RunId -or
+                    $artifact.repository_identity -cne $state.Context.RootState.RepositoryIdentity -or
+                    $artifact.source_snapshot_sha256 -cne $sourceDigest -or
+                    $artifact.harness_build_sha256 -cne $state.HarnessEnvironment['PROJECT_SERVICE_VALIDATION_HARNESS_BUILD_SHA256'] -or
+                    $artifact.production_build_sha256 -cne $state.HarnessEnvironment['PROJECT_SERVICE_VALIDATION_PRODUCTION_BUILD_SHA256']) { throw 'direct_summary_artifact_identity' }
+                if ($validationChildSucceeded -and (-not $artifact.complete -or @($artifact.primary).Count -ne $artifact.expected_primary_count -or
+                    @($artifact.primary | Where-Object { -not $_.passed }).Count -ne 0 -or
+                    @($artifact.adjacent).Count -ne 9 -or @($artifact.adjacent | Where-Object { -not $_.passed }).Count -ne 0 -or
+                    $artifact.ordinary_summary_observations -lt 1)) { throw 'direct_summary_artifact_incomplete' }
+                Write-ValidationAtomicJson -Path (Join-Path $state.Context.EvidenceRoot 'direct-candidate-summary.json') -Value $artifact -MaximumBytes 1048576
+            } elseif ($validationChildSucceeded) { throw 'direct_summary_artifact_missing' }
+        } catch {
+            if ([string]::IsNullOrWhiteSpace($originalError)) { $status = 'failure'; $originalError = $_.Exception.Message; $pendingError = $_ }
+            else { $logTail += "`ndirect_summary_artifact_error=" + $_.Exception.Message }
+        }
+    }
+    if ($Selector -ceq 'focused-summary-critical-path-reassessment' -and $null -ne $process) {
+        try {
+            $artifactPath = Join-Path $syntheticProject ('Library/ResDB/poc/project-service-v1/runs/' + $RunId + '/summary-critical-path-reassessment.json')
+            if (-not (Test-ValidationPathDescendant -Path $artifactPath -Root $state.Context.RunRoot)) { throw 'critical_path_artifact_escape' }
+            if (Test-Path -LiteralPath $artifactPath -PathType Leaf) {
+                $null = Assert-ValidationNoReparsePath -Path $artifactPath
+                if ((Get-Item -LiteralPath $artifactPath).Length -gt 2097152) { throw 'critical_path_artifact_bound' }
+                $artifact = Get-Content -Raw -LiteralPath $artifactPath -Encoding UTF8 | ConvertFrom-Json -Depth 60
+                if ($artifact.schema -cne 'unity-resdb-summary-critical-path-reassessment-v1' -or $artifact.run_id -cne $RunId -or
+                    $artifact.repository_identity -cne $state.Context.RootState.RepositoryIdentity -or
+                    $artifact.source_snapshot_sha256 -cne $sourceDigest -or
+                    $artifact.harness_build_sha256 -cne $state.HarnessEnvironment['PROJECT_SERVICE_VALIDATION_HARNESS_BUILD_SHA256'] -or
+                    $artifact.production_build_sha256 -cne $state.HarnessEnvironment['PROJECT_SERVICE_VALIDATION_PRODUCTION_BUILD_SHA256']) { throw 'critical_path_artifact_identity' }
+                if ($validationChildSucceeded -and (-not $artifact.complete -or @($artifact.cases).Count -ne 2 -or
+                    @($artifact.publications).Count -ne 1 -or @($artifact.checks).Count -ne 7)) { throw 'critical_path_artifact_incomplete' }
+                Write-ValidationAtomicJson -Path (Join-Path $state.Context.EvidenceRoot 'summary-critical-path-reassessment.json') -Value $artifact -MaximumBytes 2097152
+            } elseif ($validationChildSucceeded) { throw 'critical_path_artifact_missing' }
+        } catch {
+            if ([string]::IsNullOrWhiteSpace($originalError)) { $status = 'failure'; $originalError = $_.Exception.Message; $pendingError = $_ }
+            else { $logTail += "`ncritical_path_artifact_error=" + $_.Exception.Message }
+        }
+    }
+    if ($Selector -ceq 'focused-inspection-cost-attribution' -and $null -ne $process) {
+        try {
+            $artifactPath = Join-Path $syntheticProject ('Library/ResDB/poc/project-service-v1/runs/' + $RunId + '/inspection-cost-attribution.json')
+            if (-not (Test-ValidationPathDescendant -Path $artifactPath -Root $state.Context.RunRoot)) { throw 'inspection_artifact_escape' }
+            if (Test-Path -LiteralPath $artifactPath -PathType Leaf) {
+                $null = Assert-ValidationNoReparsePath -Path $artifactPath
+                if ((Get-Item -LiteralPath $artifactPath).Length -gt 1048576) { throw 'inspection_artifact_bound' }
+                $artifact = Get-Content -Raw -LiteralPath $artifactPath -Encoding UTF8 | ConvertFrom-Json -Depth 40
+                if ($artifact.schema -cne 'unity-resdb-inspection-cost-attribution-v1' -or $artifact.run_id -cne $RunId -or
+                    $artifact.repository_identity -cne $state.Context.RootState.RepositoryIdentity -or
+                    $artifact.source_snapshot_sha256 -cne $sourceDigest -or
+                    $artifact.harness_build_sha256 -cne $state.HarnessEnvironment['PROJECT_SERVICE_VALIDATION_HARNESS_BUILD_SHA256'] -or
+                    $artifact.production_build_sha256 -cne $state.HarnessEnvironment['PROJECT_SERVICE_VALIDATION_PRODUCTION_BUILD_SHA256']) { throw 'inspection_artifact_identity' }
+                if ($validationChildSucceeded -and (-not $artifact.complete -or @($artifact.cases).Count -ne 4 -or
+                    @($artifact.publications).Count -ne 3 -or @($artifact.checks).Count -ne 8 -or
+                    @($artifact.adjacent).Count -ne 9 -or @($artifact.adjacent | Where-Object { -not $_.passed }).Count -ne 0)) { throw 'inspection_artifact_incomplete' }
+                Write-ValidationAtomicJson -Path (Join-Path $state.Context.EvidenceRoot 'inspection-cost-attribution.json') -Value $artifact -MaximumBytes 1048576
+            } elseif ($validationChildSucceeded) { throw 'inspection_artifact_missing' }
+        } catch {
+            if ([string]::IsNullOrWhiteSpace($originalError)) { $status = 'failure'; $originalError = $_.Exception.Message; $pendingError = $_ }
+            else { $logTail += "`ninspection_artifact_error=" + $_.Exception.Message }
+        }
+    }
+    if ($Selector -ceq 'focused-hash-validation-publisher-attribution' -and $null -ne $process) {
+        try {
+            $artifactPath = Join-Path $syntheticProject ('Library/ResDB/poc/project-service-v1/runs/' + $RunId + '/hash-validation-publisher-attribution.json')
+            if (-not (Test-ValidationPathDescendant -Path $artifactPath -Root $state.Context.RunRoot)) { throw 'hash_validation_attribution_artifact_escape' }
+            if (Test-Path -LiteralPath $artifactPath -PathType Leaf) {
+                $null = Assert-ValidationNoReparsePath -Path $artifactPath
+                if ((Get-Item -LiteralPath $artifactPath).Length -gt 2097152) { throw 'hash_validation_attribution_artifact_bound' }
+                $artifact = Get-Content -Raw -LiteralPath $artifactPath -Encoding UTF8 | ConvertFrom-Json -Depth 60
+                if ($artifact.schema -cne 'unity-resdb-hash-validation-publisher-attribution-v1' -or $artifact.run_id -cne $RunId -or
+                    $artifact.repository_identity -cne $state.Context.RootState.RepositoryIdentity -or
+                    $artifact.source_snapshot_sha256 -cne $sourceDigest -or
+                    $artifact.harness_build_sha256 -cne $state.HarnessEnvironment['PROJECT_SERVICE_VALIDATION_HARNESS_BUILD_SHA256'] -or
+                    $artifact.production_build_sha256 -cne $state.HarnessEnvironment['PROJECT_SERVICE_VALIDATION_PRODUCTION_BUILD_SHA256']) { throw 'hash_validation_attribution_artifact_identity' }
+                if ($validationChildSucceeded -and (-not $artifact.complete -or @($artifact.cases).Count -ne 2 -or
+                    @($artifact.publications).Count -ne 3 -or @($artifact.checks).Count -ne 5)) { throw 'hash_validation_attribution_artifact_incomplete' }
+                Write-ValidationAtomicJson -Path (Join-Path $state.Context.EvidenceRoot 'hash-validation-publisher-attribution.json') -Value $artifact -MaximumBytes 2097152
+            } elseif ($validationChildSucceeded) { throw 'hash_validation_attribution_artifact_missing' }
+        } catch {
+            if ([string]::IsNullOrWhiteSpace($originalError)) { $status = 'failure'; $originalError = $_.Exception.Message; $pendingError = $_ }
+            else { $logTail += "`nhash_validation_attribution_artifact_error=" + $_.Exception.Message }
+        }
+    }
+    if ($Selector -in @('focused-preparation-writer', 'focused-preparation-writer-matrix') -and $null -ne $process) {
+        try {
+            $kinds = if ($Selector -ceq 'focused-preparation-writer') { @('writer-progress', 'primary', 'adjacent') } else { @('writer-progress') }
+            foreach ($kind in $kinds) {
+                $artifactPath = Join-Path $syntheticProject (
+                    'Library\ResDB\poc\project-service-v1\runs\' + $RunId + '\preparation-writer-' + $kind + '.json')
+                if (-not (Test-ValidationPathDescendant -Path $artifactPath -Root $state.Context.RunRoot)) { throw 'preparation_writer_artifact_escape' }
+                if (-not (Test-Path -LiteralPath $artifactPath -PathType Leaf)) {
+                    if ($validationChildSucceeded) { throw 'preparation_writer_artifact_missing' }
+                    continue
+                }
+                $null = Assert-ValidationNoReparsePath -Path $artifactPath
+                if ((Get-Item -LiteralPath $artifactPath).Length -gt 131072) { throw 'preparation_writer_artifact_bound' }
+                $artifact = Get-Content -Raw -LiteralPath $artifactPath -Encoding UTF8 | ConvertFrom-Json -Depth 30
+                if ($artifact.schema -cne ('unity-resdb-preparation-writer-' + $kind + '-v1') -or
+                    $artifact.run_id -cne $RunId -or $artifact.source_snapshot_sha256 -cne $sourceDigest -or
+                    $artifact.repository_identity -cne $state.Context.RootState.RepositoryIdentity -or
+                    $artifact.harness_build_sha256 -cne $state.HarnessEnvironment['PROJECT_SERVICE_VALIDATION_HARNESS_BUILD_SHA256'] -or
+                    $artifact.production_build_sha256 -cne $state.HarnessEnvironment['PROJECT_SERVICE_VALIDATION_PRODUCTION_BUILD_SHA256']) { throw 'preparation_writer_artifact_identity' }
+                $expected = switch ($kind) { 'primary' { 22 } 'adjacent' { 9 } default { 10 } }
+                if ($artifact.expected_count -ne $expected -or @($artifact.results).Count -gt $expected -or
+                    @($artifact.results.name | Sort-Object -Unique).Count -ne @($artifact.results).Count) { throw 'preparation_writer_artifact_counts' }
+                if ($validationChildSucceeded -and (-not $artifact.complete -or @($artifact.results).Count -ne $expected -or
+                    @($artifact.results | Where-Object { -not $_.passed }).Count -ne 0)) { throw 'preparation_writer_artifact_incomplete' }
+                if ($validationChildSucceeded -and $kind -ceq 'primary' -and ($null -eq $artifact.observed.s1_work -or
+                    $null -eq $artifact.observed.s3_canonical -or $null -eq $artifact.observed.blocked_failure)) { throw 'preparation_writer_observed_evidence_missing' }
+                $retained = Join-Path $state.Context.EvidenceRoot ('preparation-writer-' + $kind + '.json')
+                Write-ValidationAtomicJson -Path $retained -Value $artifact -MaximumBytes 131072
+                $logTail += "`npreparation_writer_" + $kind + '_sha256=' + (Get-FileHash -LiteralPath $retained -Algorithm SHA256).Hash.ToLowerInvariant()
+            }
+        } catch {
+            if ([string]::IsNullOrWhiteSpace($originalError)) { $status = 'failure'; $originalError = $_.Exception.Message; $pendingError = $_ }
+            else { $logTail += "`npreparation_writer_artifact_error=" + $_.Exception.Message }
+        }
+    }
+    if ($Selector -ceq 'focused-parse-preparation-cost' -and $null -ne $process) {
+        try {
+            $kinds = if ($ParsePreparationOperation -ceq 'CollectBaseline') { @('primary') } else { @('primary', 'adjacent') }
+            foreach ($kind in $kinds) {
+                $artifactPath = Join-Path $syntheticProject ('Library\ResDB\poc\project-service-v1\runs\' + $RunId + '\parse-preparation-cost-' + $kind + '.json')
+                if (-not (Test-ValidationPathDescendant -Path $artifactPath -Root $state.Context.RunRoot)) { throw 'parse_preparation_artifact_escape' }
+                if (-not (Test-Path -LiteralPath $artifactPath -PathType Leaf)) {
+                    if ($validationChildSucceeded) { throw 'parse_preparation_artifact_missing' }
+                    continue
+                }
+                $null = Assert-ValidationNoReparsePath -Path $artifactPath
+                if ((Get-Item -LiteralPath $artifactPath).Length -gt 2097152) { throw 'parse_preparation_artifact_bound' }
+                $artifact = Get-Content -Raw -LiteralPath $artifactPath -Encoding UTF8 | ConvertFrom-Json -Depth 40
+                if ($artifact.schema -cne ('unity-resdb-parse-preparation-cost-' + $kind + '-v1')) { throw 'parse_preparation_artifact_schema' }
+                if ($kind -ceq 'primary') {
+                    if ($artifact.source_snapshot_sha256 -cne $sourceDigest -or
+                        $artifact.repository_identity -cne $state.Context.RootState.RepositoryIdentity -or
+                        $artifact.harness_build_sha256 -cne $state.HarnessEnvironment['PROJECT_SERVICE_VALIDATION_HARNESS_BUILD_SHA256'] -or
+                        $artifact.production_build_sha256 -cne $state.HarnessEnvironment['PROJECT_SERVICE_VALIDATION_PRODUCTION_BUILD_SHA256'] -or
+                        $artifact.operation -cne $ParsePreparationOperation) { throw 'parse_preparation_artifact_identity' }
+                    if ($validationChildSucceeded -and (@($artifact.results).Count -ne 13 -or @($artifact.samples).Count -ne 108 -or
+                        @($artifact.manifest).Count -ne 56 -or @($artifact.envelope_work).Count -ne 4)) { throw 'parse_preparation_artifact_counts' }
+                } elseif ($validationChildSucceeded -and @($artifact.results).Count -ne 9) { throw 'parse_preparation_adjacent_counts' }
+                if ($validationChildSucceeded -and -not $artifact.complete) { throw 'parse_preparation_incomplete' }
+                $retained = Join-Path $state.Context.EvidenceRoot ('parse-preparation-cost-' + $kind + '.json')
+                $null = Assert-ValidationNoReparsePath -Path $state.Context.EvidenceRoot
+                Copy-Item -LiteralPath $artifactPath -Destination $retained
+                $logTail += "`nparse_preparation_" + $kind + '_sha256=' + (Get-FileHash -LiteralPath $retained -Algorithm SHA256).Hash.ToLowerInvariant()
+            }
+        } catch {
+            if ([string]::IsNullOrWhiteSpace($originalError)) { $status = 'failure'; $originalError = $_.Exception.Message; $pendingError = $_ }
+            else { $logTail += "`nparse_preparation_artifact_error=" + $_.Exception.Message }
+        }
+    }
+    if ($Selector -ceq 'focused-preparation-attribution' -and $null -ne $process) {
+        try {
+            $kinds = if ($PreparationAttributionOperation -ceq 'CollectBaseline') { @('primary') } else { @('primary', 'adjacent') }
+            foreach ($kind in $kinds) {
+                $artifactPath = Join-Path $syntheticProject ('Library\ResDB\poc\project-service-v1\runs\' + $RunId + '\preparation-attribution-' + $kind + '.json')
+                if (-not (Test-ValidationPathDescendant -Path $artifactPath -Root $state.Context.RunRoot)) { throw 'preparation_attribution_artifact_escape' }
+                if (-not (Test-Path -LiteralPath $artifactPath -PathType Leaf)) {
+                    if ($validationChildSucceeded) { throw 'preparation_attribution_artifact_missing' }
+                    continue
+                }
+                $null = Assert-ValidationNoReparsePath -Path $artifactPath
+                if ((Get-Item -LiteralPath $artifactPath).Length -gt 2097152) { throw 'preparation_attribution_artifact_bound' }
+                $artifact = Get-Content -Raw -LiteralPath $artifactPath -Encoding UTF8 | ConvertFrom-Json -Depth 40
+                if ($artifact.schema -cne ('unity-resdb-preparation-attribution-' + $kind + '-v1')) { throw 'preparation_attribution_artifact_schema' }
+                if ($kind -ceq 'primary') {
+                    if ($artifact.source_snapshot_sha256 -cne $sourceDigest -or
+                        $artifact.repository_identity -cne $state.Context.RootState.RepositoryIdentity -or
+                        $artifact.harness_build_sha256 -cne $state.HarnessEnvironment['PROJECT_SERVICE_VALIDATION_HARNESS_BUILD_SHA256'] -or
+                        $artifact.production_build_sha256 -cne $state.HarnessEnvironment['PROJECT_SERVICE_VALIDATION_PRODUCTION_BUILD_SHA256'] -or
+                        $artifact.operation -cne $PreparationAttributionOperation) { throw 'preparation_attribution_artifact_identity' }
+                    if ($validationChildSucceeded -and (@($artifact.results).Count -ne 18 -or @($artifact.samples).Count -ne 100 -or
+                        @($artifact.manifest).Count -ne 40)) { throw 'preparation_attribution_artifact_counts' }
+                } elseif ($validationChildSucceeded -and @($artifact.results).Count -ne 9) { throw 'preparation_attribution_adjacent_counts' }
+                if ($validationChildSucceeded -and -not $artifact.complete) { throw 'preparation_attribution_incomplete' }
+                $retained = Join-Path $state.Context.EvidenceRoot ('preparation-attribution-' + $kind + '.json')
+                $null = Assert-ValidationNoReparsePath -Path $state.Context.EvidenceRoot
+                Copy-Item -LiteralPath $artifactPath -Destination $retained
+                $logTail += "`npreparation_attribution_" + $kind + '_sha256=' + (Get-FileHash -LiteralPath $retained -Algorithm SHA256).Hash.ToLowerInvariant()
+            }
+        } catch {
+            if ([string]::IsNullOrWhiteSpace($originalError)) { $status = 'failure'; $originalError = $_.Exception.Message; $pendingError = $_ }
+            else { $logTail += "`npreparation_attribution_artifact_error=" + $_.Exception.Message }
+        }
+    }
+    if ($Selector -ceq 'focused-ordinary-route-concurrency' -and $null -ne $process) {
+        try {
+            $artifactPath = Join-Path $syntheticProject ('Library\ResDB\poc\project-service-v1\runs\' + $RunId + '\ordinary-route-concurrency.json')
+            if (-not (Test-ValidationPathDescendant -Path $artifactPath -Root $state.Context.RunRoot)) { throw 'ordinary_concurrency_artifact_escape' }
+            if (Test-Path -LiteralPath $artifactPath -PathType Leaf) {
+                $null = Assert-ValidationNoReparsePath -Path $artifactPath
+                if ((Get-Item -LiteralPath $artifactPath).Length -gt 1048576) { throw 'ordinary_concurrency_artifact_bound' }
+                $artifact = Get-Content -Raw -LiteralPath $artifactPath | ConvertFrom-Json -Depth 30
+                if ($artifact.source_snapshot_sha256 -cne $sourceDigest) { throw 'ordinary_concurrency_artifact_source' }
+                Copy-Item -LiteralPath $artifactPath -Destination (Join-Path $state.Context.EvidenceRoot 'ordinary-route-concurrency.json') -Force
+            } elseif ($validationChildSucceeded) { throw 'ordinary_concurrency_artifact_missing' }
+        } catch {
+            if ([string]::IsNullOrWhiteSpace($originalError)) { $status = 'failure'; $originalError = $_.Exception.Message; $pendingError = $_ }
+            else { $logTail += "`nordinary_concurrency_artifact_error=" + $_.Exception.Message }
+        }
+    }
+    if ($Selector -ceq 'focused-provider-container-reuse' -and $null -ne $process) {
+        try {
+            foreach ($name in @('provider-container-reuse.json', 'provider-container-reuse-primary.json')) {
+                $artifactPath = Join-Path $syntheticProject ('Library/ResDB/poc/project-service-v1/runs/' + $RunId + '/' + $name)
+                if (-not (Test-ValidationPathDescendant -Path $artifactPath -Root $state.Context.RunRoot)) { throw 'container_reuse_artifact_escape' }
+                if (Test-Path -LiteralPath $artifactPath -PathType Leaf) {
+                    $null = Assert-ValidationNoReparsePath -Path $artifactPath
+                    if ((Get-Item -LiteralPath $artifactPath).Length -gt 4194304) { throw 'container_reuse_artifact_bound' }
+                    Copy-Item -LiteralPath $artifactPath -Destination (Join-Path $state.Context.EvidenceRoot $name)
+                } elseif ($validationChildSucceeded -and ($name -ceq 'provider-container-reuse.json' -or $ProviderContainerReusePhase -ceq 'Accept')) { throw 'container_reuse_artifact_missing' }
+            }
+        } catch {
+            if ([string]::IsNullOrWhiteSpace($originalError)) { $status = 'failure'; $originalError = $_.Exception.Message; $pendingError = $_ }
+            else { $logTail += "`ncontainer_reuse_artifact_error=" + $_.Exception.Message }
+        }
+    }
+    if ($Selector -ceq 'focused-provider-temporary-state' -and $null -ne $process) {
+        try {
+            foreach ($name in @('provider-temporary-state.json', 'provider-temporary-state-primary.json')) {
+                $artifactPath = Join-Path $syntheticProject ('Library/ResDB/poc/project-service-v1/runs/' + $RunId + '/' + $name)
+                if (-not (Test-ValidationPathDescendant -Path $artifactPath -Root $state.Context.RunRoot)) { throw 'temporary_state_artifact_escape' }
+                if (Test-Path -LiteralPath $artifactPath -PathType Leaf) {
+                    $null = Assert-ValidationNoReparsePath -Path $artifactPath
+                    if ((Get-Item -LiteralPath $artifactPath).Length -gt 4194304) { throw 'temporary_state_artifact_bound' }
+                    Copy-Item -LiteralPath $artifactPath -Destination (Join-Path $state.Context.EvidenceRoot $name)
+                } elseif ($validationChildSucceeded -and ($name -ceq 'provider-temporary-state.json' -or $ProviderTemporaryStatePhase -ceq 'Accept')) { throw 'temporary_state_artifact_missing' }
+            }
+        } catch {
+            if ([string]::IsNullOrWhiteSpace($originalError)) { $status = 'failure'; $originalError = $_.Exception.Message; $pendingError = $_ }
+            else { $logTail += "`ntemporary_state_artifact_error=" + $_.Exception.Message }
+        }
+    }
+    if ($Selector -ceq 'focused-provider-fact-sizing' -and $null -ne $process) {
+        try {
+            $artifactPath = Join-Path $syntheticProject ('Library\ResDB\poc\project-service-v1\runs\' + $RunId + '\provider-fact-sizing.json')
+            if (-not (Test-ValidationPathDescendant -Path $artifactPath -Root $state.Context.RunRoot)) { throw 'fact_sizing_artifact_escape' }
+            if (Test-Path -LiteralPath $artifactPath -PathType Leaf) {
+                $null = Assert-ValidationNoReparsePath -Path $artifactPath
+                if ((Get-Item -LiteralPath $artifactPath).Length -gt 2097152) { throw 'fact_sizing_artifact_bound' }
+                Copy-Item -LiteralPath $artifactPath -Destination (Join-Path $state.Context.EvidenceRoot 'provider-fact-sizing.json')
+            } elseif ($validationChildSucceeded) { throw 'fact_sizing_artifact_missing' }
+        } catch {
+            if ([string]::IsNullOrWhiteSpace($originalError)) { $status = 'failure'; $originalError = $_.Exception.Message; $pendingError = $_ }
+            else { $logTail += "`nfact_sizing_artifact_error=" + $_.Exception.Message }
         }
     }
     $environmentOutcome = 'unchanged'

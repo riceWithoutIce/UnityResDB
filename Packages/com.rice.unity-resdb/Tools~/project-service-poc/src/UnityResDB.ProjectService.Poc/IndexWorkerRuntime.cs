@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text;
 using Aggregator = Rice.UnityResDB.FactAggregator;
@@ -353,6 +353,30 @@ internal sealed record IndexWorkerRuntimeMetricsSnapshot(
 
 internal sealed class IndexWorkerRuntimeMetrics
 {
+    internal AsyncLocal<StartupRouteWork?>? DiagnosticRouteWork;
+    internal void RecordDiagnosticFacts(long count)
+    { if (DiagnosticRouteWork?.Value is { } work) work.Facts += count; }
+    internal void RecordProviderDiagnostics(
+        YamlProvider.UnityYamlProviderDiagnosticsSnapshot? diagnostics)
+    {
+        if (diagnostics == null || DiagnosticRouteWork?.Value is not { } work) return;
+        work.ParserEventCount += diagnostics.ParserEventCount;
+        work.ScalarCount += diagnostics.ScalarCount;
+        work.ProjectedEventCount += diagnostics.ProjectedEventCount;
+        work.SuppressedEventCount += diagnostics.SuppressedEventCount;
+        work.ReferenceCandidateFieldCount += diagnostics.ReferenceCandidateFieldCount;
+        work.DocumentCount += diagnostics.DocumentCount;
+        work.ClassIds = diagnostics.ClassIds;
+        work.ClassIdsTruncated |= diagnostics.ClassIdsTruncated;
+    }
+    internal void MarkDiagnosticFactsPartial()
+    { if (DiagnosticRouteWork?.Value is { } work) work.FactsPartial = true; }
+    internal Action? OrdinaryProviderCompletedObserver;
+    internal void ObserveOrdinaryProviderCompleted()
+    {
+        try { Interlocked.Exchange(ref OrdinaryProviderCompletedObserver, null)?.Invoke(); }
+        catch { } // Opt-in observational instrumentation cannot fail the provider.
+    }
     public CandidatePhaseAttributionMetrics PhaseAttribution { get; }
     public ManifestPreparationMeasurement ManifestPreparation { get; }
     private long processedRecordCount;
@@ -427,6 +451,7 @@ internal sealed class IndexWorkerRuntimeMetrics
 
     public void RecordProviderAttempt()
     {
+        if (DiagnosticRouteWork?.Value is { } work) work.Attempts++;
         Interlocked.Increment(ref providerAttemptCount);
     }
 
@@ -455,6 +480,8 @@ internal sealed class IndexWorkerRuntimeMetrics
             }
         }
 
+        if (DiagnosticRouteWork?.Value is { } work)
+        { work.ReadBytes += sourceBytes; work.SourceReadMicroseconds += sourceMicroseconds; }
         Interlocked.Add(ref stableReaderSourceReadBytes, sourceBytes);
         Interlocked.Add(ref stableReaderSourceReadMicroseconds, sourceMicroseconds);
         Interlocked.Add(ref stableReaderMetaReadBytes, metaBytes);
@@ -489,6 +516,8 @@ internal sealed class IndexWorkerRuntimeMetrics
             throw new ArgumentOutOfRangeException(nameof(microseconds));
         }
 
+        if (DiagnosticRouteWork?.Value is { } work)
+        { work.ReadBytes += bytes; work.SourceReadMicroseconds += microseconds; }
         Interlocked.Add(ref ordinaryProviderSourceReadBytes, bytes);
         Interlocked.Add(ref ordinaryProviderSourceReadMicroseconds, microseconds);
     }
@@ -505,6 +534,7 @@ internal sealed class IndexWorkerRuntimeMetrics
             throw new ArgumentOutOfRangeException(nameof(microseconds));
         }
 
+        if (DiagnosticRouteWork?.Value is { } work) work.ExecutionMicroseconds += microseconds;
         Interlocked.Add(ref ordinaryProviderExecutionMicroseconds, microseconds);
     }
 
@@ -990,7 +1020,8 @@ internal static partial class IndexWorkerProcess
             paths.CandidateDatabasePath,
             limits,
             baseline,
-            cancellationToken))
+            cancellationToken,
+            resultMode: Aggregator.AggregatorResultMode.Summary))
         {
             metrics.AttachAggregator(aggregator);
             try
@@ -1062,9 +1093,11 @@ internal static partial class IndexWorkerProcess
         guard.Checkpoint("candidate_validated");
         metrics.MeasureCorrectness(() =>
         {
-            ValidateCandidateDegradationPolicy(candidate.Database, request);
+            ValidateCandidateDegradationPolicy(
+                candidate.Degradation,
+                request.Limits.YamlFileTimeoutMilliseconds);
             if (request.RequireCompleteCandidate &&
-                !string.Equals(candidate.Database.CandidateStatus, "valid_complete", StringComparison.Ordinal))
+                !string.Equals(candidate.Summary.CandidateStatus, "valid_complete", StringComparison.Ordinal))
             {
                 throw new IndexWorkerContractException(
                     "candidate_not_complete",
@@ -1093,7 +1126,7 @@ internal static partial class IndexWorkerProcess
             Published: true,
             FailureCode: null,
             FailureMessage: null,
-            candidate.Database.CandidateStatus,
+            candidate.Summary.CandidateStatus,
             activeBefore?.Generation,
             published.Generation,
             manifest.Descriptor.RecordCount,
@@ -1112,7 +1145,13 @@ internal static partial class IndexWorkerProcess
             guard.ElapsedMilliseconds,
             guard.PeakWorkingSetBytes,
             v4Receipts.Snapshot(),
-            snapshot.ToPerformance(heartbeatMetrics));
+            snapshot.ToPerformance(heartbeatMetrics))
+#if RESDB_PROVIDER_VALIDATION_HARNESS
+        {
+            DirectCandidateSummaryEvidence = DirectCandidateSummaryEvidence.From(snapshot.Aggregator)
+        }
+#endif
+            ;
     }
 
     private static async Task<StableReader.AssetReadOutcome> ReadStablePairAsync(
@@ -1455,6 +1494,10 @@ internal static partial class IndexWorkerProcess
         long serializedBytes = 0;
         try
         {
+#if RESDB_PROVIDER_VALIDATION_HARNESS
+            if (OrdinaryRouteConcurrencyHarnessControl.MetaStarted.Value is { } metaStarted)
+                await metaStarted(record.LogicalPath, cancellationToken).ConfigureAwait(false);
+#endif
             for (var index = 0; index < edges.Count; index++)
             {
                 var edge = edges[index];
@@ -1661,6 +1704,8 @@ internal static partial class IndexWorkerProcess
                                 "Unity YAML file exceeded its configured parsing deadline."
                         }
                         : message;
+                if (message is YamlProvider.FileCompleted && metrics.OrdinaryProviderCompletedObserver != null)
+                    metrics.ObserveOrdinaryProviderCompleted();
                 return;
             }
 
@@ -1697,6 +1742,7 @@ internal static partial class IndexWorkerProcess
                     record,
                     preparation.ExternalObjectEdges,
                     cancellationToken).ConfigureAwait(false);
+                metrics.RecordDiagnosticFacts(preparation.ExternalObjectEdges.Count);
                 metaFactsPublished = true;
             }
             finalizationToken.ThrowIfCancellationRequested();
@@ -1716,6 +1762,7 @@ internal static partial class IndexWorkerProcess
             {
                 await FinalizeIdentityAndMetaAsync(cancellationToken).ConfigureAwait(false);
                 PublishTimeoutFailure(timeout);
+                metrics.MarkDiagnosticFactsPartial();
                 return;
             }
 
@@ -1728,7 +1775,17 @@ internal static partial class IndexWorkerProcess
         try
         {
             using var phase = attemptMeasurement.Phases.BeginProviderCore();
-            run = new YamlProvider.UnityYamlReferenceProvider().Execute(
+#if RESDB_PROVIDER_VALIDATION_HARNESS
+            using var concurrencyObservation = OrdinaryRouteConcurrencyHarnessControl.EnterProvider.Value?.Invoke(
+                record.LogicalPath, fileToken);
+#endif
+            var providerDiagnostics = metrics.DiagnosticRouteWork?.Value != null
+                ? new YamlProvider.UnityYamlProviderDiagnostics()
+                : null;
+            var provider = providerDiagnostics == null
+                ? new YamlProvider.UnityYamlReferenceProvider()
+                : new YamlProvider.UnityYamlReferenceProvider(providerDiagnostics);
+            run = provider.Execute(
                 reader,
                 attemptId,
                 record.LogicalPath,
@@ -1737,6 +1794,25 @@ internal static partial class IndexWorkerProcess
                 Accept,
                 _ => diagnosticCount++,
                 fileToken);
+            metrics.RecordProviderDiagnostics(run.Diagnostics);
+#if RESDB_PROVIDER_VALIDATION_HARNESS
+            // Deterministic branch injection after the real provider has emitted
+            // its batches; excluded from the production graph entirely.
+            var injectedTimeout = StartupPrefixDiagnosticsContractTests.SceneTimeoutAfterProvider.Value?.Invoke(
+                record.LogicalPath, bridge.FactCount);
+            if (injectedTimeout == "local")
+            {
+                fileCancellation.Cancel();
+                throw new OperationCanceledException(fileToken);
+            }
+            if (injectedTimeout == "provider")
+            {
+                deferredTerminal = new YamlProvider.FileFailed(attemptId, record.LogicalPath,
+                    "file_timeout", "Generated provider timeout after emitted facts.",
+                    Cancelled: true, bridge.BatchCount, bridge.FactCount);
+                run = run with { Success = false, FailureCode = "file_timeout" };
+            }
+#endif
         }
         catch (OperationCanceledException) when (IsLocalTimeout())
         {
@@ -1786,6 +1862,7 @@ internal static partial class IndexWorkerProcess
             {
                 await FinalizeIdentityAndMetaAsync(cancellationToken).ConfigureAwait(false);
                 PublishTimeoutFailure(failed);
+                metrics.MarkDiagnosticFactsPartial();
                 return;
             }
 
@@ -1809,6 +1886,7 @@ internal static partial class IndexWorkerProcess
             await FinalizeIdentityAndMetaAsync(fileToken).ConfigureAwait(false);
             fileToken.ThrowIfCancellationRequested();
             PublishBridge(completion, Evidence());
+            metrics.RecordDiagnosticFacts(bridge.FactCount);
         }
         catch (OperationCanceledException) when (IsLocalTimeout())
         {
@@ -2053,10 +2131,22 @@ internal static partial class IndexWorkerProcess
             aggregatorReceipt);
     }
 
-    private static void ValidateCandidateDegradationPolicy(
-        Aggregator.StagingDatabaseSnapshot candidate,
-        IndexWorkerRequest request)
+    internal static void ValidateCandidateDegradationPolicy(
+        Aggregator.DegradationView candidate,
+        int yamlFileTimeoutMilliseconds)
     {
+        if (candidate == null ||
+            candidate.ProvisionalFactCount < 0 ||
+            candidate.Assets == null ||
+            candidate.Attempts == null ||
+            candidate.Assets.Any(value => value == null || string.IsNullOrWhiteSpace(value.SourcePath)) ||
+            candidate.Attempts.Any(value => value == null || string.IsNullOrWhiteSpace(value.SourcePath)))
+        {
+            throw new IndexWorkerContractException(
+                "candidate_degradation_projection_invalid",
+                "The candidate degradation projection is missing or malformed.");
+        }
+
         var incompleteAttempts = candidate.Attempts
             .Where(value => !string.Equals(value.State, "completed", StringComparison.Ordinal))
             .ToArray();
@@ -2085,7 +2175,7 @@ internal static partial class IndexWorkerProcess
                 candidate.CandidateStatus,
                 "valid_degraded",
                 StringComparison.Ordinal) &&
-            request.Limits.YamlFileTimeoutMilliseconds > 0 &&
+            yamlFileTimeoutMilliseconds > 0 &&
             incompleteAttempts.Length > 0 &&
             candidate.ProvisionalFactCount == 0 &&
             degradedAssets.SetEquals(degradedAttemptPaths) &&
@@ -2225,7 +2315,8 @@ internal static partial class IndexWorkerProcess
             long priorExecutionMicroseconds)
         {
             this.metrics = metrics ?? throw new ArgumentNullException(nameof(metrics));
-            Phases = new OrdinaryYamlPhaseMeasurement(metrics.PhaseAttribution);
+            Phases = new OrdinaryYamlPhaseMeasurement(metrics.PhaseAttribution,
+                diagnosticWork: metrics.DiagnosticRouteWork?.Value);
             BridgeWait = metrics.PhaseAttribution.Enabled
                 ? new Aggregator.ProviderBridgeWaitMeasurement() : null;
             this.priorExecutionMicroseconds = priorExecutionMicroseconds >= 0

@@ -45,14 +45,14 @@ internal sealed record GlobalCapacityLimits(
         }
     }
 
-    public static GlobalCapacityLimits From(IndexWorkerLimits limits)
+    public static GlobalCapacityLimits From(IndexWorkerLimits limits, bool ordinaryV2 = false)
     {
         ArgumentNullException.ThrowIfNull(limits);
         limits.Validate();
         return new GlobalCapacityLimits(
             // Metadata can overlap a single source-heavy route with identity-only work.
             MetadataIoCapacity: 2,
-            ContentStreamCapacity: 1,
+            ContentStreamCapacity: ordinaryV2 ? OrdinaryRouteScheduling.Width(limits) : 1,
             ParserCapacity: limits.ParserConcurrency,
             MemoryCapacity: Math.Max(1, limits.MaximumOpenAttempts));
     }
@@ -252,9 +252,9 @@ internal sealed class GlobalCapacityGovernor : IDisposable
         getTimestamp = timestampProvider ?? new Func<long>(Stopwatch.GetTimestamp);
     }
 
-    public static GlobalCapacityGovernor ForWorker(IndexWorkerLimits limits)
+    public static GlobalCapacityGovernor ForWorker(IndexWorkerLimits limits, bool ordinaryV2 = false)
     {
-        return new GlobalCapacityGovernor(GlobalCapacityLimits.From(limits));
+        return new GlobalCapacityGovernor(GlobalCapacityLimits.From(limits, ordinaryV2));
     }
 
     internal GlobalCapacityLimits Limits => limits;

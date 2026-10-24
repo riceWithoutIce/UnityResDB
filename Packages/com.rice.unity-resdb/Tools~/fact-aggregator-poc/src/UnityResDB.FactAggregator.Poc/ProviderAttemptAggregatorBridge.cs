@@ -108,9 +108,11 @@ internal sealed class ProviderAttemptAggregatorBridge
                 "Provider FactBatch sequences must be contiguous and zero-based.");
         }
 
-        message.Batch.SerializeCanonical();
+        message.Batch.ValidateCanonicalSize();
         var facts = message.Batch.Facts.Select(ConvertFact).ToArray();
-        var batch = FactBatchInput.Create(message.Batch.Sequence, facts)
+        // ConvertFact has already materialized a private array for this bridge;
+        // transfer that ownership instead of copying the same array again.
+        var batch = FactBatchInput.CreateOwned(message.Batch.Sequence, facts)
             .Validate(aggregatorFactLimits);
         Publish(new FactBatchProduced(message.AttemptId, message.SourcePath, batch));
         nextBatchSequence++;

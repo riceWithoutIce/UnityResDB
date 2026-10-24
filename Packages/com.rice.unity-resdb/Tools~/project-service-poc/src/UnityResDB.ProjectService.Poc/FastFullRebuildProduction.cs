@@ -173,8 +173,16 @@ internal sealed record FastFullRebuildWorkerResult(
         new("fast_full_rebuild_result_invalid", message);
 }
 
+internal sealed record FastCandidateCleanupEvidence(string JobId, string WorkerLaunchId,
+    long? WorkerProcessId, long? WorkerProcessStartUtcTicks, bool WorkerExitConfirmed,
+    bool WorkerLockAcquired, bool PublicationGuardsChecked, bool OwnershipVerified,
+    bool CandidateDeleted, string Reason);
+
 internal static partial class IndexWorkerProtocol
 {
+    internal static void WriteFastCleanupEvidence(ProjectServicePaths paths, string path,
+        FastCandidateCleanupEvidence evidence) => WriteCanonical(paths, path, evidence, replace: true);
+
     public static void WriteFastResult(
         ProjectServicePaths paths,
         string path,
@@ -216,18 +224,38 @@ internal static partial class IndexWorkerProtocol
     }
 }
 
-internal sealed class FastFullRebuildProgressObserver : ISourceEpochProductionObserver
+internal sealed class FastFullRebuildProgressObserver :
+    ISourceEpochProductionObserver, ISourceEpochWorkerPhaseObserver
 {
     private readonly object sync = new();
     private string phase = "reconciling";
     private long processedRecords;
     private long totalRecords;
+    private readonly Action<FastWorkerStatusSnapshot>? publish;
+    private DateTimeOffset? cancellationObservedUtc;
+    private string? cancellationObservedPhase;
+    private bool terminal;
+    private bool statusWriteFailed;
+    private readonly StartupPrefixDiagnostics? diagnostics;
+
+    public FastFullRebuildProgressObserver(
+        Action<FastWorkerStatusSnapshot>? publish = null,
+        StartupPrefixDiagnostics? diagnostics = null)
+    {
+        this.publish = publish;
+        this.diagnostics = diagnostics;
+    }
+
+    public bool StatusWriteFailed { get { lock (sync) return statusWriteFailed; } }
 
     public void Observe(SourceEpochProductionObservation observation)
     {
         ArgumentNullException.ThrowIfNull(observation);
-        lock (sync)
+        EnterSync(diagnostics == null ? "observation" : "observation." + observation.Phase);
+        try
         {
+            if (terminal) return;
+            var previous = phase;
             phase = observation.Phase switch
             {
                 SourceEpochProductionPhases.InventoryCapture => "validating_manifest",
@@ -237,23 +265,112 @@ internal sealed class FastFullRebuildProgressObserver : ISourceEpochProductionOb
                     SourceEpochProductionPhases.RouteCompleted or
                     SourceEpochProductionPhases.Progress or
                     SourceEpochProductionPhases.AggregatorStarted => "building_candidate",
-                SourceEpochProductionPhases.AggregatorCompleted => "publishing",
-                SourceEpochProductionPhases.SessionDisposed => "publishing",
+                SourceEpochProductionPhases.AggregatorCompleted => "candidate_validation_completed",
+                SourceEpochProductionPhases.CandidateFinalization => "candidate_finalization",
+                SourceEpochProductionPhases.CandidateValidation => "candidate_validation",
+                SourceEpochProductionPhases.CandidateValidationCompleted => "candidate_validation_completed",
+                SourceEpochProductionPhases.CandidateDispose => "candidate_dispose",
+                SourceEpochProductionPhases.CandidateDisposeCompleted => "candidate_dispose_completed",
+                SourceEpochProductionPhases.SessionDisposed => "candidate_dispose_completed",
+                SourceEpochProductionPhases.CandidateOwnership => "candidate_ownership",
+                SourceEpochProductionPhases.CandidateReceipt => "candidate_receipt",
+                SourceEpochProductionPhases.CandidatePublication => "candidate_publication",
                 _ => phase
             };
             processedRecords = Math.Max(processedRecords, observation.ProcessedRecords);
             totalRecords = Math.Max(totalRecords, observation.TotalRecords);
+            if (previous != phase) PublishNoLock();
         }
+        finally { Monitor.Exit(sync); }
+    }
+
+    public void Observe(string nextPhase)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(nextPhase);
+        EnterSync("phase");
+        try
+        {
+            if (terminal) return;
+            phase = nextPhase;
+            PublishNoLock();
+        }
+        finally { Monitor.Exit(sync); }
+    }
+
+    public void AcknowledgeCancellation()
+    {
+        EnterSync("cancellation");
+        try
+        {
+            if (terminal || cancellationObservedUtc != null) return;
+            cancellationObservedUtc = DateTimeOffset.UtcNow;
+            cancellationObservedPhase = phase;
+            PublishNoLock();
+        }
+        finally { Monitor.Exit(sync); }
+    }
+
+    public void PublishHeartbeat()
+    {
+        EnterSync("heartbeat");
+        try { if (!terminal) PublishNoLock(); }
+        finally { Monitor.Exit(sync); }
+    }
+
+    public void PublishTerminal(FastFullRebuildWorkerResult result)
+    {
+        EnterSync("terminal");
+        try
+        {
+            terminal = true;
+            phase = result.Outcome switch
+            {
+                SourceEpochOutcome.Converged => "completed",
+                SourceEpochOutcome.Cancelled => "cancelled",
+                SourceEpochOutcome.Blocked => "blocked",
+                _ => "failed"
+            };
+            processedRecords = result.ProcessedRecords;
+            totalRecords = result.TotalRecords;
+            PublishNoLock();
+        }
+        finally { Monitor.Exit(sync); }
+    }
+
+    private void PublishNoLock()
+    {
+        try
+        {
+            FastWorkerStatusSnapshot snapshot;
+            using (var measured = diagnostics?.Measure("status.snapshot", cpu: false))
+            {
+                snapshot = new(phase, processedRecords, Math.Max(processedRecords, totalRecords),
+                    cancellationObservedUtc, cancellationObservedPhase);
+                measured?.Complete();
+            }
+            publish?.Invoke(snapshot);
+        }
+        catch { statusWriteFailed = true; } // Diagnostic I/O must not replace the initiating failure.
     }
 
     public (string Phase, long ProcessedRecords, long TotalRecords) Capture()
     {
-        lock (sync)
-        {
-            return (phase, processedRecords, totalRecords);
-        }
+        EnterSync("capture");
+        try { return (phase, processedRecords, totalRecords); }
+        finally { Monitor.Exit(sync); }
+    }
+
+    private void EnterSync(string callbackKind)
+    {
+        var started = diagnostics != null ? Stopwatch.GetTimestamp() : 0;
+        Monitor.Enter(sync);
+        if (diagnostics != null)
+            diagnostics.RecordStatusLockWait(callbackKind, Stopwatch.GetTimestamp() - started);
     }
 }
+
+internal sealed record FastWorkerStatusSnapshot(string Phase, long ProcessedRecords, long TotalRecords,
+    DateTimeOffset? CancellationObservedUtc, string? CancellationObservedPhase);
 
 internal sealed class FastWorkerPhaseBoundaries
 {
@@ -331,7 +448,8 @@ internal sealed class FastWorkerPhaseBoundaries
     }
 }
 
-internal sealed class FastWorkerProductionPhaseObserver : ISourceEpochProductionObserver
+internal sealed class FastWorkerProductionPhaseObserver :
+    ISourceEpochProductionObserver, ISourceEpochWorkerPhaseObserver
 {
     private readonly ISourceEpochProductionObserver inner;
     private readonly FastWorkerPhaseBoundaries boundaries;
@@ -348,6 +466,12 @@ internal sealed class FastWorkerProductionPhaseObserver : ISourceEpochProduction
     {
         boundaries.Observe(observation.Phase);
         inner.Observe(observation);
+    }
+
+    public void Observe(string phase)
+    {
+        if (inner is ISourceEpochWorkerPhaseObserver phaseObserver)
+            phaseObserver.Observe(phase);
     }
 }
 
@@ -384,6 +508,12 @@ internal static class FastFullRebuildWorkerProcess
         var handoff = handoffEvidence.Handoff;
         var sourceEpochPaths = new SourceEpochWorkerPaths(paths, handoff.JobId);
         var workerPaths = new IndexWorkerPaths(paths, handoff.JobId);
+        using var startupDiagnostics = StartupPrefixDiagnostics.TryCreate(
+            handoff.JobId,
+            handoff.WorkerLaunchId,
+            handoffEvidence.Sha256,
+            workerPaths.StartupPrefixDiagnosticsPath);
+        startupDiagnostics?.Bind(handoff);
         using var workerLock = new FileStream(
             workerPaths.WorkerLockPath,
             FileMode.OpenOrCreate,
@@ -391,12 +521,16 @@ internal static class FastFullRebuildWorkerProcess
             FileShare.None);
         using var process = Process.GetCurrentProcess();
         var processStartUtcTicks = process.StartTime.ToUniversalTime().Ticks;
-        var progress = new FastFullRebuildProgressObserver();
+        var heartbeatSequence = 0L;
+        var progress = new FastFullRebuildProgressObserver(PublishStatus, startupDiagnostics);
         var cancellationEvidence = new FirstObservedCancellation("worker:" + handoff.WorkerLaunchId);
         using var cancellation = new CancellationTokenSource();
         using var budgetCancellation = new CancellationTokenSource();
         using var budgetObservation = budgetCancellation.Token.Register(() =>
-            cancellationEvidence.Observe("run_budget_expired", progress.Capture().Phase));
+        {
+            cancellationEvidence.Observe("run_budget_expired", progress.Capture().Phase);
+            progress.AcknowledgeCancellation();
+        });
         if (handoff.RunBudget != null)
         {
             var remaining = handoff.RunBudget.RemainingMilliseconds(DateTimeOffset.UtcNow);
@@ -410,12 +544,16 @@ internal static class FastFullRebuildWorkerProcess
             budgetCancellation.Token);
         var phaseTimer = IndexJobPhaseTimer.TryStart(IndexJobPhaseTimingContract.WorkerPhases);
         var phaseBoundaries = new FastWorkerPhaseBoundaries(phaseTimer);
-        var heartbeatSequence = 0L;
         var stopwatch = Stopwatch.StartNew();
         var phaseTerminalEntered = false;
         IndexWorkerRuntimeMetricsSnapshot? diagnosticMetrics = null;
         GlobalCapacityTelemetrySnapshot? diagnosticCapacity = null;
-        var monitor = MonitorCancellationAsync(workerPaths.CancelPath, cancellation, cancellationEvidence, progress);
+        var monitor = MonitorCancellationAsync(
+            workerPaths.CancelPath,
+            cancellation,
+            cancellationEvidence,
+            progress,
+            progress.AcknowledgeCancellation);
         var heartbeat = PublishHeartbeatAsync();
         FastFullRebuildWorkerResult result;
         try
@@ -433,7 +571,12 @@ internal static class FastFullRebuildWorkerProcess
                     publicationObserver: new FastWorkerPublicationPhaseObserver(
                         phaseBoundaries), memoryProbe: memoryProbe,
                     memoryClock: memoryClock, memoryTimerFactory: memoryTimerFactory,
-                    resourceCancellationObserver: code => cancellationEvidence.Observe("resource_guard:" + code, progress.Capture().Phase))
+                    startupDiagnostics: startupDiagnostics,
+                    resourceCancellationObserver: code =>
+                    {
+                        cancellationEvidence.Observe("resource_guard:" + code, progress.Capture().Phase);
+                        progress.AcknowledgeCancellation();
+                    })
                 .RunAsync(handoffPath, operationCancellation.Token)
                 .ConfigureAwait(false);
             var activeAfter = publisher.ReadActive()?.Generation ?? "";
@@ -524,7 +667,7 @@ internal static class FastFullRebuildWorkerProcess
             {
                 FailureAttribution = FullRebuildFailureDiagnostics.Create(
                     FullRebuildFailureDiagnostics.FromReason(result.Reason,
-                        FastFullRebuildStageNames.SourceEpochConvergence),
+                        FastFullRebuildStageNames.FromWorkerPhase(observed.Phase)),
                     Array.Empty<FullRebuildFailureDetail>(), handoff)
             };
         }
@@ -543,66 +686,64 @@ internal static class FastFullRebuildWorkerProcess
         if (result.Outcome == SourceEpochOutcome.Cancelled && cancellationEvidence.Capture() == null)
             cancellationEvidence.Observe("unknown", progress.Capture().Phase);
         result = result with { FirstObservedCancellation = cancellationEvidence.Capture() };
+        progress.PublishTerminal(result);
+        if (progress.StatusWriteFailed)
+        {
+            result = result with { FailureAttribution = FullRebuildFailureDiagnostics.Create(
+                result.FailureAttribution?.Initiating,
+                (result.FailureAttribution?.Secondary ?? Array.Empty<FullRebuildFailureDetail>())
+                    .Append(FullRebuildFailureDiagnostics.FromReason("worker_status_diagnostics_failed",
+                        FastFullRebuildStageNames.CleanupRecovery)).ToArray(), handoff) };
+        }
         WriteTerminalResultAndCandidateDiagnostics(
             paths,
             handoff,
             result,
             diagnosticMetrics,
             diagnosticCapacity);
+        _ = startupDiagnostics?.TryWriteTerminal(paths, result, diagnosticMetrics, diagnosticCapacity);
         if (!phaseTerminalEntered)
         {
             phaseBoundaries.EnterTerminalWriteCleanup();
         }
         var phaseSnapshot = phaseTimer?.Stop();
         _ = TryPublishWorkerTiming(paths, handoff, result, phaseSnapshot);
-        var finalProgress = progress.Capture();
-        IndexWorkerProtocol.WriteStatus(
-            paths,
-            workerPaths.StatusPath,
-            new IndexWorkerStatus(
-                IndexWorkerStatus.ExpectedSchema,
-                handoff.JobId,
-                handoff.WorkerLaunchId,
-                process.Id,
-                processStartUtcTicks,
-                result.Outcome switch
-                {
-                    SourceEpochOutcome.Converged => "completed",
-                    SourceEpochOutcome.Cancelled => "cancelled",
-                    SourceEpochOutcome.Blocked => "blocked",
-                    _ => "failed"
-                },
-                ++heartbeatSequence,
-                DateTimeOffset.UtcNow,
-                result.ProcessedRecords,
-                result.TotalRecords,
-                result.Outcome == SourceEpochOutcome.Cancelled));
         return result.Published ? 0 : result.Outcome == SourceEpochOutcome.Cancelled ? 2 : 1;
 
         async Task PublishHeartbeatAsync()
         {
             while (!cancellation.IsCancellationRequested)
             {
-                var observed = progress.Capture();
-                IndexWorkerProtocol.WriteStatus(
-                    paths,
-                    workerPaths.StatusPath,
-                    new IndexWorkerStatus(
-                        IndexWorkerStatus.ExpectedSchema,
-                        handoff.JobId,
-                        handoff.WorkerLaunchId,
-                        process.Id,
-                        processStartUtcTicks,
-                        observed.Phase,
-                        ++heartbeatSequence,
-                        DateTimeOffset.UtcNow,
-                        observed.ProcessedRecords,
-                        Math.Max(observed.ProcessedRecords, observed.TotalRecords),
-                        cancellation.IsCancellationRequested));
+                progress.PublishHeartbeat();
                 await Task.Delay(
                     handoff.ExecutionProfile.Limits.HeartbeatIntervalMilliseconds,
                     cancellation.Token).ConfigureAwait(false);
             }
+        }
+
+        void PublishStatus(FastWorkerStatusSnapshot observed)
+        {
+            IndexWorkerProtocol.WriteStatus(
+                paths,
+                workerPaths.StatusPath,
+                new IndexWorkerStatus(
+                    IndexWorkerStatus.ExpectedSchema,
+                    handoff.JobId,
+                    handoff.WorkerLaunchId,
+                    process.Id,
+                    processStartUtcTicks,
+                    observed.Phase,
+                    ++heartbeatSequence,
+                    DateTimeOffset.UtcNow,
+                    observed.ProcessedRecords,
+                    Math.Max(observed.ProcessedRecords, observed.TotalRecords),
+                    observed.CancellationObservedUtc != null)
+                {
+                    CancellationObservedUtc = observed.CancellationObservedUtc,
+                    CancellationObservedPhase = observed.CancellationObservedPhase
+                }, startupDiagnostics == null
+                    ? null
+                    : new Action<StartupPrefixStatusWriteTiming>(startupDiagnostics.RecordStatusWrite));
         }
     }
 
@@ -724,23 +865,34 @@ internal static class FastFullRebuildWorkerProcess
     }
 
     private sealed class CompositeMemoryProductionObserver(ISourceEpochProductionObserver progress,
-        ISourceEpochProductionObserver? observer) : ISourceEpochProductionObserver
+        ISourceEpochProductionObserver? observer) :
+        ISourceEpochProductionObserver, ISourceEpochWorkerPhaseObserver
     {
         public void Observe(SourceEpochProductionObservation observation)
         { progress.Observe(observation); observer?.Observe(observation); }
+
+        public void Observe(string phase)
+        {
+            if (progress is ISourceEpochWorkerPhaseObserver progressPhase)
+                progressPhase.Observe(phase);
+            if (observer is ISourceEpochWorkerPhaseObserver observerPhase)
+                observerPhase.Observe(phase);
+        }
     }
 
     private static async Task MonitorCancellationAsync(
         string cancelPath,
         CancellationTokenSource cancellation,
         FirstObservedCancellation evidence,
-        FastFullRebuildProgressObserver progress)
+        FastFullRebuildProgressObserver progress,
+        Action cancellationAcknowledged)
     {
         while (!cancellation.IsCancellationRequested)
         {
             if (File.Exists(cancelPath))
             {
                 evidence.Observe("service_signal_observed", progress.Capture().Phase);
+                cancellationAcknowledged();
                 cancellation.Cancel();
                 return;
             }
@@ -1053,13 +1205,18 @@ internal static class ProductionFastFullRebuildJob
         var launchDiagnosticState = launchDiagnosticSink == null
             ? null
             : new FastFullRebuildLaunchDiagnosticState();
+        IndexWorkerLaunchObservation? launchedWorker = null;
         try
         {
             return await new FastFullRebuildWorkerLauncher(paths, assemblyPath)
                 .ExecuteAsync(
                     handoff,
                     cancellationToken,
-                    launchObserver,
+                    observation =>
+                    {
+                        launchedWorker = observation;
+                        launchObserver?.Invoke(observation);
+                    },
                     duplicateLaunchRejected,
                     launchDiagnosticState, incident, cancellationEvidence)
                 .ConfigureAwait(false);
@@ -1094,7 +1251,27 @@ internal static class ProductionFastFullRebuildJob
                 IndexWorkerContractException worker => worker.Code,
                 _ => "fast_full_rebuild_launch_failure"
             };
-            var lastProgress = ReadLastWorkerProgress(paths, handoff);
+            var lastProgress = ReadLastWorkerStatus(paths, handoff);
+            var secondary = new List<FullRebuildFailureDetail>();
+            if (!File.Exists(new IndexWorkerPaths(paths, handoff.JobId).WorkerPhaseTimingPath))
+            {
+                secondary.Add(FullRebuildFailureDiagnostics.FromReason(
+                    "worker_timing_missing",
+                    FastFullRebuildStageNames.FromWorkerPhase(lastProgress.Phase)));
+            }
+            if (!File.Exists(fastPaths.CostDiagnosticsPath))
+            {
+                secondary.Add(FullRebuildFailureDiagnostics.FromReason(
+                    "candidate_cost_diagnostics_missing",
+                    FastFullRebuildStageNames.FromWorkerPhase(lastProgress.Phase)));
+            }
+            TryCleanupOwnedCandidateAfterWorkerExit(
+                paths,
+                fastPaths,
+                active,
+                handoff,
+                launchedWorker,
+                secondary);
             var failed = new FastFullRebuildWorkerResult(
                 FastFullRebuildWorkerResult.SchemaFor(handoff),
                 handoff.CommandIdentity,
@@ -1124,8 +1301,8 @@ internal static class ProductionFastFullRebuildJob
             {
                 FailureAttribution = FullRebuildFailureDiagnostics.Create(
                     FullRebuildFailureDiagnostics.Capture(exception, failed.Reason,
-                        FastFullRebuildStageNames.AdmissionIdentity),
-                    Array.Empty<FullRebuildFailureDetail>(), handoff)
+                        FastFullRebuildStageNames.FromWorkerPhase(lastProgress.Phase)),
+                    secondary, handoff)
             };
             IndexWorkerProtocol.WriteFastResult(paths, fastPaths.ResultPath, failed, handoff);
             return failed;
@@ -1215,20 +1392,124 @@ internal static class ProductionFastFullRebuildJob
         ProjectServicePaths paths,
         SourceEpochWorkerFastHandoff handoff)
     {
+        var status = ReadLastWorkerStatus(paths, handoff);
+        return (status.ProcessedRecords, status.TotalRecords);
+    }
+
+    private static (long ProcessedRecords, long TotalRecords, string? Phase) ReadLastWorkerStatus(
+        ProjectServicePaths paths,
+        SourceEpochWorkerFastHandoff handoff)
+    {
         try
         {
             var status = IndexWorkerProtocol.ReadStatus(
                 paths,
                 new IndexWorkerPaths(paths, handoff.JobId).StatusPath);
             if (status.JobId != handoff.JobId || status.LaunchId != handoff.WorkerLaunchId)
-                return (0, 0);
-            return (status.ProcessedRecords, Math.Max(status.ProcessedRecords, status.TotalRecords));
+                return (0, 0, null);
+            return (status.ProcessedRecords, Math.Max(status.ProcessedRecords, status.TotalRecords), status.Phase);
         }
         catch (Exception exception) when (
             exception is IOException or InvalidDataException or ProjectServiceContractException)
         {
-            return (0, 0);
+            return (0, 0, null);
         }
+    }
+
+    internal static void TryCleanupOwnedCandidateAfterWorkerExit(
+        ProjectServicePaths paths,
+        SourceEpochWorkerPaths workerPaths,
+        string activeGeneration,
+        SourceEpochWorkerFastHandoff handoff,
+        IndexWorkerLaunchObservation? workerIdentity,
+        List<FullRebuildFailureDetail> secondary)
+    {
+        var evidence = new FastCandidateCleanupEvidence(handoff.JobId, handoff.WorkerLaunchId,
+            workerIdentity?.ProcessId, workerIdentity?.ProcessStartUtcTicks,
+            false, false, false, false, false, "source_epoch_candidate_exit_unproven");
+        try
+        {
+            Cleanup();
+        }
+        catch (Exception exception)
+        {
+            evidence = evidence with { Reason = "source_epoch_candidate_cleanup_failed" };
+            secondary.Add(FullRebuildFailureDiagnostics.Capture(
+                exception,
+                evidence.Reason,
+                FastFullRebuildStageNames.CleanupRecovery));
+        }
+        if (evidence.Reason != "none" && evidence.Reason != "source_epoch_candidate_cleanup_failed")
+            secondary.Add(FullRebuildFailureDiagnostics.FromReason(evidence.Reason,
+                FastFullRebuildStageNames.CleanupRecovery));
+        try
+        {
+            IndexWorkerProtocol.WriteFastCleanupEvidence(paths, workerPaths.ResultPath + ".cleanup.json", evidence);
+        }
+        catch (Exception exception)
+        {
+            secondary.Add(FullRebuildFailureDiagnostics.Capture(exception,
+                "source_epoch_cleanup_diagnostics_failed", FastFullRebuildStageNames.CleanupRecovery));
+        }
+
+        void Cleanup()
+        {
+            if (workerIdentity == null || workerIdentity.LaunchId != handoff.WorkerLaunchId ||
+                !ConfirmedWorkerExited(workerIdentity)) return;
+            evidence = evidence with { WorkerExitConfirmed = true };
+            var lockPath = new IndexWorkerPaths(paths, handoff.JobId).WorkerLockPath;
+            paths.AssertOwned(lockPath);
+            FileStream lease;
+            try { lease = new FileStream(lockPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None); }
+            catch (IOException)
+            {
+                evidence = evidence with { Reason = "source_epoch_candidate_worker_lock_unavailable" };
+                return;
+            }
+            using (lease)
+            {
+                evidence = evidence with { WorkerLockAcquired = true };
+                // Revalidate all publication/terminal guards while owning the worker slot.
+                if (!ConfirmedWorkerExited(workerIdentity)) return;
+                var current = new Aggregator.ImmutableGenerationPublisher(paths.RunRoot, paths.PublicationRoot)
+                    .ObserveActiveControl()?.Generation ?? "";
+                if (current == handoff.Generation || current != activeGeneration ||
+                    ControlFileExists(workerPaths.ResultPath) || ControlFileExists(workerPaths.ReceiptPath))
+                {
+                    evidence = evidence with { Reason = "source_epoch_candidate_recovery_evidence_present" };
+                    return;
+                }
+                evidence = evidence with { PublicationGuardsChecked = true };
+                if (Directory.Exists(workerPaths.CandidateRoot))
+                {
+                    var storage = new SourceEpochWorkerCandidateStorage();
+                    storage.VerifyOwnership(paths, workerPaths);
+                    evidence = evidence with { OwnershipVerified = true };
+                    storage.DeleteOwned(paths, workerPaths);
+                    evidence = evidence with { CandidateDeleted = true };
+                }
+                evidence = evidence with { Reason = "none" };
+            }
+        }
+    }
+
+    private static bool ControlFileExists(string path)
+    {
+        try { _ = File.GetAttributes(path); return true; }
+        catch (FileNotFoundException) { return false; }
+        catch (DirectoryNotFoundException) { return false; }
+    }
+
+    private static bool ConfirmedWorkerExited(IndexWorkerLaunchObservation identity)
+    {
+        if (identity.ProcessId is <= 0 or > int.MaxValue || identity.ProcessStartUtcTicks <= 0) return false;
+        try
+        {
+            using var process = Process.GetProcessById((int)identity.ProcessId);
+            return process.HasExited || process.StartTime.ToUniversalTime().Ticks != identity.ProcessStartUtcTicks;
+        }
+        catch (ArgumentException) { return true; } // The exact PID no longer exists.
+        catch { return false; } // Access/probe uncertainty is not an exit proof.
     }
 
     private static string BoundedOwnedRelativePath(ProjectServicePaths paths, string path)
@@ -1349,6 +1630,31 @@ internal static class ProductionFastFullRebuildJob
                 "index_worker_recovery_publication_mismatch",
                 "The Fast candidate became active without a terminal result; retirement is unsafe.");
         }
+        var recoverySecondary = new List<FullRebuildFailureDetail>();
+        if (!File.Exists(new IndexWorkerPaths(paths, handoff.JobId).WorkerPhaseTimingPath))
+        {
+            recoverySecondary.Add(FullRebuildFailureDiagnostics.FromReason(
+                "worker_timing_missing",
+                FastFullRebuildStageNames.FromWorkerPhase(
+                    ReadLastWorkerStatus(paths, handoff).Phase)));
+        }
+        if (!File.Exists(fastPaths.CostDiagnosticsPath))
+        {
+            recoverySecondary.Add(FullRebuildFailureDiagnostics.FromReason(
+                "candidate_cost_diagnostics_missing",
+                FastFullRebuildStageNames.FromWorkerPhase(
+                    ReadLastWorkerStatus(paths, handoff).Phase)));
+        }
+        TryCleanupOwnedCandidateAfterWorkerExit(
+            paths,
+            fastPaths,
+            active,
+            handoff,
+            lifecycle.SuccessfulLaunchCount == 1
+                ? new IndexWorkerLaunchObservation(lifecycle.WorkerLaunchId,
+                    lifecycle.WorkerProcessId, lifecycle.WorkerProcessStartUtcTicks)
+                : null,
+            recoverySecondary);
         var blocked = new FastFullRebuildWorkerResult(
             FastFullRebuildWorkerResult.SchemaFor(handoff),
             handoff.CommandIdentity,
@@ -1367,7 +1673,16 @@ internal static class ProductionFastFullRebuildJob
             handoffEvidence.Sha256,
             "",
             0, 0, 0, 0, 0, 0, 0,
-            handoff.CoveragePolicyIdentity);
+            handoff.CoveragePolicyIdentity)
+        {
+            FailureAttribution = FullRebuildFailureDiagnostics.Create(
+                FullRebuildFailureDiagnostics.FromReason(
+                    "index_worker_result_missing_after_handoff",
+                    FastFullRebuildStageNames.FromWorkerPhase(
+                        ReadLastWorkerStatus(paths, handoff).Phase)),
+                recoverySecondary,
+                handoff)
+        };
         IndexWorkerProtocol.WriteFastResult(paths, fastPaths.ResultPath, blocked, handoff);
         return blocked;
     }

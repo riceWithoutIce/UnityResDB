@@ -91,6 +91,12 @@ internal sealed class ProviderFileAttempt
 
     public int BufferedFactCount => batchBuilder.BufferedFactCount;
 
+    public int EmittedBatchCount => emittedBatchCount;
+
+    public int EmittedFactCount => emittedFactCount;
+
+    public long EmittedSerializedFactBytes => emittedSerializedBytes;
+
     public void WriteFact(NormalizedReferenceFact fact)
     {
         EnsureActive();
@@ -222,7 +228,7 @@ internal sealed class ProviderAttemptLifecycleValidator
                     "FactBatch exceeded its configured count or serialized-byte limit.");
             }
 
-            produced.Batch.SerializeCanonical();
+            produced.Batch.ValidateCanonicalSize();
             batchCount++;
             factCount = checked(factCount + produced.Batch.Facts.Count);
             serializedFactBytes = checked(

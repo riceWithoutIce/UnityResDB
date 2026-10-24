@@ -43,6 +43,13 @@ internal sealed record MetaParserAssembly(
 
 internal sealed class MetaYamlAdapter
 {
+    // Meta decoding has its own bounded buffer. Do not change the shared file
+    // reader buffer or retain caller content; parsing still consumes the stream.
+    private const int MetaDecodingBufferSize = 4 * 1024;
+#if RESDB_PROVIDER_VALIDATION_HARNESS
+    // Bounded comparison only; no override or profiling state exists in Production.
+    internal static readonly AsyncLocal<int?> HarnessDecodingBufferSize = new();
+#endif
     private static readonly UTF8Encoding StrictUtf8 = new(false, true);
     private static readonly Regex UnityGuidPattern = new(
         "^[0-9a-fA-F]{32}$",
@@ -118,7 +125,11 @@ internal sealed class MetaYamlAdapter
             content,
             StrictUtf8,
             detectEncodingFromByteOrderMarks: true,
-            bufferSize: StableFileReader.BufferSize,
+            bufferSize:
+#if RESDB_PROVIDER_VALIDATION_HARNESS
+                HarnessDecodingBufferSize.Value ??
+#endif
+                MetaDecodingBufferSize,
             leaveOpen: true);
         var cursor = new EventCursor(new Parser(reader));
         cursor.MoveRequired();

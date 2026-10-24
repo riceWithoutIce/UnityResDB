@@ -272,7 +272,8 @@ internal sealed class DocumentRangeV4IntegrityReductionSession
                 AcceptMessage,
                 AcceptDiagnostic,
                 cancellationToken,
-                created.Map);
+                created.Map,
+                retainDocumentSummaries: true);
             Interlocked.Exchange(ref parserBytes[lane.WorkerIndex], rangeStream.BytesRead);
             if (!provider.Success || terminal is not { CanCommit: true })
             {

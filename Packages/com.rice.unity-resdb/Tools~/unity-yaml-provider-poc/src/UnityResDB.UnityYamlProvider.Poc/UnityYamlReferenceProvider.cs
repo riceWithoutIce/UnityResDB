@@ -9,21 +9,42 @@ internal sealed record UnityYamlProviderRunResult(
     int FactCount,
     int DiagnosticCount,
     int MaximumRetainedContainerDepth,
-    int MaximumRetainedReferenceScalars);
+    int MaximumRetainedReferenceScalars,
+    UnityYamlProviderDiagnosticsSnapshot? Diagnostics = null)
+{
+    public int BatchCount { get; init; }
+    public long SerializedFactBytes { get; init; }
+    public int PathMaterializationCount { get; init; }
+    public int SkippedValueEventCount { get; init; }
+}
 
 internal sealed class UnityYamlReferenceProvider
 {
     private readonly YamlDotNetUnitySyntaxParser syntaxParser;
+    private readonly UnityYamlProviderDiagnostics? diagnostics;
 
     public UnityYamlReferenceProvider()
-        : this(new YamlDotNetUnitySyntaxParser())
+        : this(new YamlDotNetUnitySyntaxParser(), null)
+    {
+    }
+
+    internal UnityYamlReferenceProvider(UnityYamlProviderDiagnostics diagnostics)
+        : this(new YamlDotNetUnitySyntaxParser(), diagnostics)
     {
     }
 
     internal UnityYamlReferenceProvider(YamlDotNetUnitySyntaxParser syntaxParser)
+        : this(syntaxParser, null)
+    {
+    }
+
+    private UnityYamlReferenceProvider(
+        YamlDotNetUnitySyntaxParser syntaxParser,
+        UnityYamlProviderDiagnostics? diagnostics)
     {
         this.syntaxParser = syntaxParser ?? throw new ArgumentNullException(
             nameof(syntaxParser));
+        this.diagnostics = diagnostics;
     }
 
     public UnityYamlProviderRunResult Execute(
@@ -57,7 +78,9 @@ internal sealed class UnityYamlReferenceProvider
         Action<ProviderFileMessage> messageSink,
         Action<ReferenceDiagnostic>? diagnosticSink,
         CancellationToken cancellationToken,
-        UnityYamlCoordinateMap? coordinateMap)
+        UnityYamlCoordinateMap? coordinateMap,
+        bool retainDocumentSummaries = false,
+        UnityYamlResourceProfile resourceProfile = UnityYamlResourceProfile.Default)
     {
         ArgumentNullException.ThrowIfNull(source);
         var route = UnityYamlExtensionRegistry.Select(sourcePath);
@@ -81,23 +104,25 @@ internal sealed class UnityYamlReferenceProvider
             sourcePath,
             new ReferenceFactNormalizer(),
             attempt.WriteFact,
-            diagnosticSink ?? (_ => { }));
+            diagnosticSink ?? (_ => { }),
+            diagnostics);
         UnityYamlParseOutcome syntaxOutcome;
         try
         {
-            syntaxOutcome = syntaxParser.Parse(
+            syntaxOutcome = syntaxParser.ParseReferences(
                 source,
                 coordinateMap == null
                     ? consumer.Accept
                     : value => consumer.Accept(coordinateMap.Transform(value)),
                 cancellationToken,
-                captureDiagnosticFingerprint: false,
-                retainDocumentSummaries: false);
+                retainDocumentSummaries: retainDocumentSummaries,
+                providerDiagnostics: diagnostics,
+                resourceProfile: resourceProfile);
         }
         catch (ProviderContractException exception)
         {
             attempt.Fail(exception.Code, exception.Message);
-            return Failed(exception.Code, exception.Message, consumer);
+            return Failed(exception.Code, exception.Message, consumer, attempt, diagnostics);
         }
 
         if (!syntaxOutcome.Success)
@@ -108,7 +133,7 @@ internal sealed class UnityYamlReferenceProvider
                 failureCode,
                 failureMessage,
                 cancelled: string.Equals(failureCode, "cancelled", StringComparison.Ordinal));
-            return Failed(failureCode, failureMessage, consumer);
+            return Failed(failureCode, failureMessage, consumer, attempt, diagnostics);
         }
 
         attempt.Complete();
@@ -121,13 +146,22 @@ internal sealed class UnityYamlReferenceProvider
             consumer.FactCount,
             consumer.DiagnosticCount,
             consumer.MaximumRetainedContainerDepth,
-            consumer.MaximumRetainedReferenceScalars);
+            consumer.MaximumRetainedReferenceScalars,
+            diagnostics?.Snapshot())
+        {
+            BatchCount = attempt.EmittedBatchCount,
+            SerializedFactBytes = checked((int)attempt.EmittedSerializedFactBytes),
+            PathMaterializationCount = consumer.PathMaterializationCount,
+            SkippedValueEventCount = consumer.SkippedValueEventCount
+        };
     }
 
     private static UnityYamlProviderRunResult Failed(
         string failureCode,
         string failureMessage,
-        UnityYamlReferenceEventConsumer consumer)
+        UnityYamlReferenceEventConsumer consumer,
+        ProviderFileAttempt attempt,
+        UnityYamlProviderDiagnostics? diagnostics)
     {
         return new UnityYamlProviderRunResult(
             false,
@@ -138,6 +172,13 @@ internal sealed class UnityYamlReferenceProvider
             consumer.FactCount,
             consumer.DiagnosticCount,
             consumer.MaximumRetainedContainerDepth,
-            consumer.MaximumRetainedReferenceScalars);
+            consumer.MaximumRetainedReferenceScalars,
+            diagnostics?.Snapshot())
+        {
+            BatchCount = attempt.EmittedBatchCount,
+            SerializedFactBytes = attempt.EmittedSerializedFactBytes,
+            PathMaterializationCount = consumer.PathMaterializationCount,
+            SkippedValueEventCount = consumer.SkippedValueEventCount
+        };
     }
 }

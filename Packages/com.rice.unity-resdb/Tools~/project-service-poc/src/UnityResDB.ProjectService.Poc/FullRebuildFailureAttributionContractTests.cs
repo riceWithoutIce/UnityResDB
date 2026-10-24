@@ -7,13 +7,17 @@ namespace Rice.UnityResDB.ProjectService;
 
 internal static class FullRebuildFailureAttributionContractTests
 {
-    public const int ExpectedFixtureCount = 15;
+    public const int ExpectedFixtureCount = 19;
     private const string Secret = "PRIVATE_RESOURCE_BODY_";
 
     public static IReadOnlyList<ContractFixtureResult> RunFocused(ProjectServicePaths paths)
     {
         var cases = new (string Name, Action Run)[]
         {
+            ("tail_durable_boundaries_ack_and_serialized_heartbeat", () => CandidateTailRecoveryContractTests.DurablePhaseAndAck(paths)),
+            ("tail_validation_follows_writer_drain", () => CandidateTailRecoveryContractTests.ValidationFollowsDrain(paths)),
+            ("tail_cleanup_requires_exit_identity_lock_and_publication_guards", () => CandidateTailRecoveryContractTests.OwnedRecoveryGuards(paths)),
+            ("tail_failure_stage_preserved", CandidateTailRecoveryContractTests.TailFailureAttribution),
             ("io_failure_coordinator_worker_codec_service_ack", () => FailureChain(paths, "io", new IOException(Secret), "io_failure")),
             ("data_invalid_coordinator_worker_codec_service_ack", () => FailureChain(paths, "data", new InvalidDataException(Secret), "data_invalid")),
             ("resource_failure_coordinator_worker_codec_service_ack", () => FailureChain(paths, "resource", new IndexWorkerContractException("resource_input_bytes", Secret), "resource_failure")),

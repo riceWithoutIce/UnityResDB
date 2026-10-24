@@ -19,6 +19,20 @@ internal sealed record SessionResourceReceipt(IReadOnlyList<SessionResourceCount
 
 internal sealed record UnityYamlCoordinateMap(int DocumentIndexOffset, long SourceLineOffset)
 {
+    public UnityYamlReferenceEvent Transform(UnityYamlReferenceEvent value)
+    {
+        return value with
+        {
+            DocumentIndex = value.DocumentIndex < 0 ? value.DocumentIndex :
+                checked(value.DocumentIndex + DocumentIndexOffset),
+            StartLine = checked(value.StartLine + SourceLineOffset),
+            Envelope = value.Envelope == null ? null : value.Envelope with
+            {
+                SourceLine = checked(value.Envelope.SourceLine + SourceLineOffset)
+            }
+        };
+    }
+
     public UnityYamlSyntaxEvent Transform(UnityYamlSyntaxEvent value)
     {
         ArgumentNullException.ThrowIfNull(value);

@@ -11,6 +11,19 @@ internal static partial class IndexWorkerContractTests
     public static IReadOnlyList<ContractFixtureResult> RunOrdinaryYamlSingleStreamFocused(
         ProjectServicePaths paths)
     {
+        return RunOrdinaryYamlSingleStreamFocused(paths, repairOnly: false);
+    }
+
+    public static IReadOnlyList<ContractFixtureResult> RunOrdinaryYamlSingleStreamRepairFocused(
+        ProjectServicePaths paths)
+    {
+        return RunOrdinaryYamlSingleStreamFocused(paths, repairOnly: true);
+    }
+
+    private static IReadOnlyList<ContractFixtureResult> RunOrdinaryYamlSingleStreamFocused(
+        ProjectServicePaths paths,
+        bool repairOnly)
+    {
         using var context = new IndexWorkerContractContext(
             paths,
             "ordinary-yaml-single-stream");
@@ -35,7 +48,28 @@ internal static partial class IndexWorkerContractTests
             ("v4_admission_rejects_same_fingerprint_source_replacement",
                 V4AdmissionRejectsSourceReplacementAsync)
         };
-        return fixtures.Select(value => RunOneAsync(context, value.Name, value.Run)
+        var selectedFixtures = repairOnly
+            ? new[] { fixtures[2], fixtures[7], fixtures[8] }
+            : fixtures;
+        if (repairOnly)
+        {
+            var results = new List<ContractFixtureResult>();
+            foreach (var fixture in selectedFixtures)
+            {
+                var result = RunOneAsync(context, fixture.Name, fixture.Run)
+                    .GetAwaiter()
+                    .GetResult();
+                results.Add(result);
+                if (!result.Passed)
+                {
+                    break;
+                }
+            }
+
+            return results;
+        }
+
+        return selectedFixtures.Select(value => RunOneAsync(context, value.Name, value.Run)
                 .GetAwaiter()
                 .GetResult())
             .ToArray();
@@ -201,6 +235,9 @@ internal static partial class IndexWorkerContractTests
                 MaximumSourceBytes = source.LongLength
             });
         var result = await worker.Launcher.ExecuteAsync(request).ConfigureAwait(false);
+#if RESDB_PROVIDER_VALIDATION_HARNESS
+        DirectCandidateSummaryEvidenceObserver.Capture?.Invoke(result);
+#endif
         var active = worker.CreatePublisher().ReadActive() ??
             throw new InvalidOperationException("Ordinary YAML did not publish a generation.");
         using var connection = OpenReadOnly(active.DatabasePath);
