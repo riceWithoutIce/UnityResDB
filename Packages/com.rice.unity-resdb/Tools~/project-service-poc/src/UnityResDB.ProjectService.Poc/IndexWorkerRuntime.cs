@@ -1262,14 +1262,24 @@ internal static partial class IndexWorkerProcess
         IndexWorkerRuntimeMetrics metrics,
         CancellationToken cancellationToken)
     {
+#if RESDB_PROVIDER_VALIDATION_HARNESS
+        using (WorkerInputPreparationAttribution.Measure("F"))
+        {
+#endif
         ValidateFingerprint(metrics, physicalPath, record.SourceFingerprint!, "source");
         ValidateFingerprint(metrics, physicalPath + ".meta", record.MetaFingerprint!, "meta");
+#if RESDB_PROVIDER_VALIDATION_HARNESS
+        }
+#endif
         StableReader.StableReadResult? metaRead = null;
         StableReader.MetaIdentity? parsedIdentity = CreateProjectedMetaIdentity(record.MetaProjection);
         StableReader.FileSeal metaSeal;
         StableReader.StrongFileIdentityLease? metaLease = null;
         if (parsedIdentity == null)
         {
+#if RESDB_PROVIDER_VALIDATION_HARNESS
+            WorkerInputPreparationAttribution.NoteFallback();
+#endif
             metaRead = await stableFileReader.ReadStrongAsync(
                 physicalPath + ".meta",
                 new StableReader.StableReadRequest(
@@ -1300,9 +1310,16 @@ internal static partial class IndexWorkerProcess
         }
         else
         {
+#if RESDB_PROVIDER_VALIDATION_HARNESS
+            using var metaPreparationCost = WorkerInputPreparationAttribution.Measure("M");
+            WorkerInputPreparationAttribution.NoteMetaLeaseOpen();
+#endif
             metaLease = stableFileReader.OpenStrongIdentityLease(
                 physicalPath + ".meta",
                 cancellationToken);
+#if RESDB_PROVIDER_VALIDATION_HARNESS
+            WorkerInputPreparationAttribution.NoteMetaLeaseValidate();
+#endif
             var signature = metaLease.Validate(cancellationToken);
             if (record.MetaProjection!.StrongIdentitySha256 != StableReader.StrongIdentityEvidence.ComputeDigest(signature))
             {
@@ -1337,6 +1354,10 @@ internal static partial class IndexWorkerProcess
                     "The ordinary YAML meta identity changed after its single content pass.");
             }
 
+#if RESDB_PROVIDER_VALIDATION_HARNESS
+            using (WorkerInputPreparationAttribution.Measure("S"))
+            {
+#endif
             sourceSession = StableReader.LockedSourceTextSession.Open(
                 new StableReader.LockedSourceTextRequest(
                     physicalPath,
@@ -1346,6 +1367,9 @@ internal static partial class IndexWorkerProcess
                     Probe: null,
                     ObserveWorkingSet: StableReader.YamlResourceCostExperiment.LegacyReaderWorkingSetSampling),
                 cancellationToken);
+#if RESDB_PROVIDER_VALIDATION_HARNESS
+            }
+#endif
             var prefix = sourceSession.ReadPrefix(
                 YamlProvider.DocumentRangeV4UnityYamlPrefixClassifier.MaximumPrefixProbeBytes);
             var route = v4Executor.SelectRoute(
@@ -2733,6 +2757,9 @@ internal sealed class IndexWorkerSourceResolver
 
     public ResolvedWorkerSource Resolve(ManifestRecord record)
     {
+#if RESDB_PROVIDER_VALIDATION_HARNESS
+        using var resolverCost = WorkerInputPreparationAttribution.Measure("R");
+#endif
         var root = roots.Single(value =>
             ManifestInvariant.PathsEqual(value.LogicalRoot, record.ScopeRoot));
         var relative = record.LogicalPath[(root.LogicalRoot.Length + 1)..]
@@ -2748,8 +2775,19 @@ internal sealed class IndexWorkerSourceResolver
                 "Manifest logical path escaped its bound physical root.");
         }
 
-        RequireNoReparsePoints(sourcePath);
-        RequireNoReparsePoints(sourcePath + ".meta");
+#if RESDB_PROVIDER_VALIDATION_HARNESS
+        if (PairedPathObservationScreening.ShareAncestors)
+        {
+            RequireNoReparsePoints(Path.GetDirectoryName(sourcePath)!);
+            RequirePairedLeafNoReparse(sourcePath);
+            RequirePairedLeafNoReparse(sourcePath + ".meta");
+        }
+        else
+#endif
+        {
+            RequireNoReparsePoints(sourcePath);
+            RequireNoReparsePoints(sourcePath + ".meta");
+        }
         return new ResolvedWorkerSource(
             sourcePath,
             root.SyntheticYamlReadDelayMilliseconds);
@@ -2821,8 +2859,12 @@ internal sealed class IndexWorkerSourceResolver
             StringSplitOptions.RemoveEmptyEntries))
         {
             current = Path.Combine(current, segment);
+#if RESDB_PROVIDER_VALIDATION_HARNESS
+            if (PairedNodeIsReparse(current))
+#else
             if ((File.Exists(current) || Directory.Exists(current)) &&
                 (File.GetAttributes(current) & FileAttributes.ReparsePoint) != 0)
+#endif
             {
                 throw new IndexWorkerContractException(
                     "source_reparse_boundary",
@@ -2830,6 +2872,18 @@ internal sealed class IndexWorkerSourceResolver
             }
         }
     }
+
+#if RESDB_PROVIDER_VALIDATION_HARNESS
+    private static bool PairedNodeIsReparse(string current) =>
+        (PairedPathObservationScreening.FileExists(current) || PairedPathObservationScreening.DirectoryExists(current)) &&
+        (PairedPathObservationScreening.Attributes(current) & FileAttributes.ReparsePoint) != 0;
+
+    private static void RequirePairedLeafNoReparse(string path)
+    {
+        if (PairedNodeIsReparse(path))
+            throw new IndexWorkerContractException("source_reparse_boundary", "Index Worker source path crosses a reparse point.");
+    }
+#endif
 }
 
 internal sealed record ResolvedWorkerSource(

@@ -6,9 +6,20 @@ namespace Rice.UnityResDB.UnityYamlProvider;
 // semantic policy; no reference event, path or Fact is constructed here.
 internal sealed class UnityYamlValidationState(UnityYamlResourceProfile resourceProfile = UnityYamlResourceProfile.Default)
 {
+#if RESDB_PROVIDER_VALIDATION_HARNESS
+    internal static readonly AsyncLocal<Action<FrameSnapshot>?> FrameObserver = new();
+    internal sealed record FrameSnapshot(int Created, int Reused, int ActivePeak,
+        int IdlePeak, int Discarded, int MaximumIdleKeyCapacity, bool IdleCleared,
+        int ClearedFrames, int MaximumDiscardedKeyCapacity);
+    private readonly bool observeFrames = FrameObserver.Value != null;
+    private int frameCreated = 0, frameReused = 0, frameActivePeak = 0, frameIdlePeak = 0, frameDiscarded = 0, frameMaximumIdleCapacity = 0;
+    private bool frameIdleCleared = true;
+    private int frameCleared = 0, frameMaximumDiscardedCapacity = 0;
+#endif
     private readonly Stack<UnityYamlSyntaxEventKind> containers = new Stack<UnityYamlSyntaxEventKind>();
     private readonly Stack<UnityYamlMaterialContext> materialContexts = new Stack<UnityYamlMaterialContext>();
     private readonly Stack<MappingFrame> mappings = new Stack<MappingFrame>();
+    private readonly Stack<MappingFrame> idleMappingFrames = new Stack<MappingFrame>();
     private readonly Stack<UnityYamlAnimationContext>? animationContexts =
         resourceProfile == UnityYamlResourceProfile.ValueDenseCandidate ? new() : null;
     private DocumentContext? document;
@@ -135,7 +146,17 @@ internal sealed class UnityYamlValidationState(UnityYamlResourceProfile resource
                     containers.Push(UnityYamlSyntaxEventKind.MappingStart);
                     materialContexts.Push(materialContext);
                     animationContexts?.Push(animationContext);
-                    mappings.Push(new MappingFrame(containers.Count, isRoot, materialContext));
+                    var frame = idleMappingFrames.Count > 0
+                        ? idleMappingFrames.Pop().Reset(containers.Count, isRoot, materialContext)
+                        : new MappingFrame(containers.Count, isRoot, materialContext);
+                    mappings.Push(frame);
+#if RESDB_PROVIDER_VALIDATION_HARNESS
+                    if (observeFrames) {
+                        if (frame.WasReused) frameReused++; else frameCreated++;
+                        frameActivePeak = Math.Max(frameActivePeak, mappings.Count);
+                        frameIdlePeak = Math.Max(frameIdlePeak, idleMappingFrames.Count);
+                    }
+#endif
                     break;
                 }
             case UnityYamlRawEventKind.MappingEnd:
@@ -160,6 +181,34 @@ internal sealed class UnityYamlValidationState(UnityYamlResourceProfile resource
                     containers.Pop();
                     materialContexts.Pop();
                     animationContexts?.Pop();
+                    var keyCapacity = mapping.Keys.EnsureCapacity(0);
+                    mapping.ResetForIdle();
+#if RESDB_PROVIDER_VALIDATION_HARNESS
+                    if (observeFrames)
+                    {
+                        frameCleared++;
+                        frameIdleCleared &= mapping.Depth == 0 && !mapping.IsDocumentRoot &&
+                            mapping.ExpectingKey && mapping.PendingKey == null &&
+                            mapping.MaterialContext == UnityYamlMaterialContext.Other && mapping.Keys.Count == 0;
+                    }
+#endif
+                    if (keyCapacity <= 521)
+                    {
+#if RESDB_PROVIDER_VALIDATION_HARNESS
+                        if (observeFrames) frameMaximumIdleCapacity = Math.Max(frameMaximumIdleCapacity, keyCapacity);
+#endif
+                        idleMappingFrames.Push(mapping);
+#if RESDB_PROVIDER_VALIDATION_HARNESS
+                        if (observeFrames) frameIdlePeak = Math.Max(frameIdlePeak, idleMappingFrames.Count);
+#endif
+                    }
+#if RESDB_PROVIDER_VALIDATION_HARNESS
+                    else if (observeFrames)
+                    {
+                        frameDiscarded++;
+                        frameMaximumDiscardedCapacity = Math.Max(frameMaximumDiscardedCapacity, keyCapacity);
+                    }
+#endif
                     normalized = CreateSimple(
                         UnityYamlSyntaxEventKind.MappingEnd,
                         value,
@@ -298,6 +347,11 @@ internal sealed class UnityYamlValidationState(UnityYamlResourceProfile resource
         if (document != null || containers.Count != 0 || mappings.Count != 0)
             throw new UnityYamlParseException("unbalanced_stream",
                 "YAML parser stopped with an open Unity document or container.");
+#if RESDB_PROVIDER_VALIDATION_HARNESS
+        if (observeFrames) FrameObserver.Value?.Invoke(new(frameCreated, frameReused,
+            frameActivePeak, frameIdlePeak, frameDiscarded, frameMaximumIdleCapacity, frameIdleCleared,
+            frameCleared, frameMaximumDiscardedCapacity));
+#endif
     }
 
     private static DocumentContext RequireDocument(DocumentContext? document)
@@ -414,22 +468,54 @@ internal sealed class UnityYamlValidationState(UnityYamlResourceProfile resource
     {
         public MappingFrame(int depth, bool isDocumentRoot, UnityYamlMaterialContext materialContext)
         {
-            Depth = depth;
-            IsDocumentRoot = isDocumentRoot;
-            MaterialContext = materialContext;
+            Reset(depth, isDocumentRoot, materialContext);
+#if RESDB_PROVIDER_VALIDATION_HARNESS
+            WasReused = false;
+#endif
         }
 
-        public int Depth { get; }
+        public int Depth { get; private set; }
 
-        public bool IsDocumentRoot { get; }
+        public bool IsDocumentRoot { get; private set; }
 
         public bool ExpectingKey { get; set; } = true;
 
         public string? PendingKey { get; set; }
 
-        public UnityYamlMaterialContext MaterialContext { get; }
+        public UnityYamlMaterialContext MaterialContext { get; private set; }
 
         public HashSet<string> Keys { get; } = new(StringComparer.Ordinal);
+
+#if RESDB_PROVIDER_VALIDATION_HARNESS
+        public bool WasReused { get; private set; }
+#endif
+
+        public MappingFrame Reset(int depth, bool isDocumentRoot, UnityYamlMaterialContext materialContext)
+        {
+            Depth = depth;
+            IsDocumentRoot = isDocumentRoot;
+            ExpectingKey = true;
+            PendingKey = null;
+            MaterialContext = materialContext;
+            Keys.Clear();
+#if RESDB_PROVIDER_VALIDATION_HARNESS
+            WasReused = true;
+#endif
+            return this;
+        }
+
+        public void ResetForIdle()
+        {
+            Depth = 0;
+            IsDocumentRoot = false;
+            MaterialContext = UnityYamlMaterialContext.Other;
+            ExpectingKey = true;
+            PendingKey = null;
+            Keys.Clear();
+#if RESDB_PROVIDER_VALIDATION_HARNESS
+            WasReused = false;
+#endif
+        }
     }
 
     internal sealed class DocumentContext

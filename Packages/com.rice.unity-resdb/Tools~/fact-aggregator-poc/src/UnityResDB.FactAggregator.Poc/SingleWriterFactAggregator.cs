@@ -294,6 +294,7 @@ internal sealed class SingleWriterFactAggregator : IAsyncDisposable
         Action<bool>? candidateValidationObserver = null
 #if RESDB_PROVIDER_VALIDATION_HARNESS
         , Action? backpressureWaitStarted = null
+        , bool inplaceResultStorage = false
 #endif
         )
     {
@@ -332,7 +333,11 @@ internal sealed class SingleWriterFactAggregator : IAsyncDisposable
             , backpressureWaitStarted
 #endif
             );
-        database = new AggregatorDatabase(databasePath, baseline, coverageSchema, storagePolicy);
+        database = new AggregatorDatabase(databasePath, baseline, coverageSchema, storagePolicy
+#if RESDB_PROVIDER_VALIDATION_HARNESS
+            , inplaceResultStorage
+#endif
+            );
         identityCount = database.InitialIdentityCount;
 #if RESDB_PROVIDER_VALIDATION_HARNESS
         CandidateWriteCostHarnessControl.AggregatorCreated.Value?.Invoke(consumerCollectionPolicy, baseline != null);

@@ -44,7 +44,7 @@ param(
         'focused-candidate-phase-attribution',
         'focused-manifest-preparation-cost',
         'focused-manifest-observation-reuse',
-        'focused-manifest-preparation-concurrency',
+        'focused-paired-path-observation-ab', 'focused-worker-input-preparation-attribution', 'focused-inplace-result-storage', 'focused-preparation-parser-overlap', 'focused-source-identity-parser-mode', 'focused-manifest-preparation-concurrency',
         'focused-yaml-fact-lifecycle',
         'focused-yaml-event-paths', 'focused-yaml-parser-modes', 'focused-yaml-event-boundary', 'focused-compact-parser-poc', 'focused-yaml-resource-profiles', 'focused-animation-subtree-policy', 'focused-animation-sample-diagnostic', 'focused-yaml-parser-cost',
         'focused-inspection-cost-attribution',
@@ -54,7 +54,7 @@ param(
         'focused-preparation-writer',
         'focused-preparation-writer-matrix',
         'focused-parse-preparation-cost',
-        'focused-preparation-attribution', 'focused-ordinary-route-concurrency', 'focused-provider-scaling-diagnostic', 'focused-provider-cost-attribution', 'focused-provider-cost-ownership', 'focused-provider-fact-sizing', 'focused-provider-temporary-state', 'focused-provider-container-reuse', 'focused-provider-combined-cost',
+        'focused-preparation-attribution', 'focused-ordinary-route-concurrency', 'focused-provider-scaling-diagnostic', 'focused-provider-cost-attribution', 'focused-provider-cost-ownership', 'focused-provider-fact-sizing', 'focused-provider-temporary-state', 'focused-validation-frame-reuse', 'focused-provider-container-reuse', 'focused-provider-combined-cost',
         'focused-yaml-fact-v4-repair',
         'focused-candidate-write-cost',
         'focused-yaml-resource-cost',
@@ -78,7 +78,7 @@ param(
 $inspectionAttemptClock = if ($Selector -in @('focused-inspection-cost-attribution',
         'focused-hash-validation-publisher-attribution',
         'focused-summary-critical-path-reassessment',
-        'focused-summary-degradation-projection', 'focused-direct-candidate-summary', 'focused-yaml-event-paths', 'focused-yaml-parser-modes', 'focused-yaml-event-boundary', 'focused-compact-parser-poc', 'focused-yaml-resource-profiles', 'focused-animation-subtree-policy', 'focused-animation-sample-diagnostic', 'focused-yaml-parser-cost')) { [Diagnostics.Stopwatch]::StartNew() } else { $null }
+        'focused-summary-degradation-projection', 'focused-direct-candidate-summary', 'focused-yaml-event-paths', 'focused-yaml-parser-modes', 'focused-yaml-event-boundary', 'focused-compact-parser-poc', 'focused-yaml-resource-profiles', 'focused-animation-subtree-policy', 'focused-animation-sample-diagnostic', 'focused-yaml-parser-cost', 'focused-source-identity-parser-mode', 'focused-worker-input-preparation-attribution', 'focused-paired-path-observation-ab')) { [Diagnostics.Stopwatch]::StartNew() } else { $null }
 $inspectionDeadline = if ($null -ne $inspectionAttemptClock) { [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() + ($HardTimeoutSeconds * 1000L) } else { 0L }
 . (Join-Path $PSScriptRoot 'ProjectService.Common.ps1')
 if (-not [string]::IsNullOrWhiteSpace($ProjectRoot)) {
@@ -129,6 +129,8 @@ $candidateWriteCostStagingPath = $null
 $validationChildSucceeded = $false
 $persistentEnvironmentBefore = Get-ResDBPersistentEnvironmentSnapshot
 $memoryTranscript = $null
+$workerInputEvidence = $null
+$pairedEvidence = $null
 
 function Read-BoundedDiagnosticTail {
     param([string[]] $Paths)
@@ -323,6 +325,21 @@ try {
             })
         }) -MaximumBytes 2097152
     }
+    if ($Selector -ceq 'focused-validation-frame-reuse') {
+        $phase = [Environment]::GetEnvironmentVariable('RESDB_FRAME_REUSE_PHASE', 'Process')
+        if ($phase -notin @('CollectBaseline', 'Accept', 'Repair')) { throw 'frame_reuse_explicit_phase' }
+        $state.HarnessEnvironment['RESDB_FRAME_REUSE_PHASE'] = $phase
+        $state.HarnessEnvironment['RESDB_FRAME_REUSE_EVIDENCE'] = $state.Context.EvidenceRoot
+        $state.HarnessEnvironment['RESDB_FRAME_REUSE_HELPER'] = Join-Path $script:ProjectServiceToolRoot 'src/UnityResDB.ProjectService.Poc/ValidationFrameReuseScreening.cs'
+        $state.HarnessEnvironment['RESDB_PROVIDER_SCALING_DEADLINE_UNIX_MS'] = [string]([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() + ($HardTimeoutSeconds * 1000L) - 10000)
+        if ($phase -ceq 'Accept') {
+            $baseline = Join-Path (Split-Path -Parent $state.Context.EvidenceRoot) 'task168-baseline-b/validation-frame-reuse.json'
+            $null = Assert-ValidationNoReparsePath -Path $baseline
+            $receipt = Get-Content -Raw -LiteralPath (Join-Path (Split-Path -Parent $baseline) 'result.json') | ConvertFrom-Json
+            if ($receipt.status -cne 'success') { throw 'frame_reuse_baseline_receipt' }
+            $state.HarnessEnvironment['RESDB_FRAME_REUSE_BASELINE'] = $baseline
+        }
+    }
     if ($Selector -ceq 'focused-provider-container-reuse') {
         if ([string]::IsNullOrWhiteSpace($ProviderContainerReusePhase)) { throw 'container_reuse_explicit_phase_required' }
         $deadline = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() + ($HardTimeoutSeconds * 1000L) - 10000
@@ -426,7 +443,7 @@ try {
             source_snapshot_sha256 = $sourceDigest; files = $definition; locks = $lockDigests
         }) -MaximumBytes 2097152
     }
-    if ($Selector -in @('focused-ordinary-route-concurrency', 'focused-provider-scaling-diagnostic', 'focused-provider-cost-attribution', 'focused-provider-cost-ownership', 'focused-provider-fact-sizing', 'focused-provider-temporary-state', 'focused-provider-container-reuse')) {
+    if ($Selector -in @('focused-ordinary-route-concurrency', 'focused-provider-scaling-diagnostic', 'focused-provider-cost-attribution', 'focused-provider-cost-ownership', 'focused-provider-fact-sizing', 'focused-provider-temporary-state', 'focused-validation-frame-reuse', 'focused-provider-container-reuse')) {
         $definition = @(Get-ProjectServiceValidationSourcePaths | ForEach-Object {
             [pscustomobject]@{ path = $_; sha256 = (Get-FileHash -LiteralPath (Join-Path $script:ProjectServiceRepositoryRoot $_) -Algorithm SHA256).Hash.ToLowerInvariant() }
         })
@@ -452,10 +469,10 @@ try {
             source_snapshot_sha256 = $sourceDigest; files = $definition; locks = $lockDigests
         }) -MaximumBytes 2097152
     }
-    if ($Selector -in @('focused-manifest-preparation-concurrency', 'focused-startup-prefix-diagnostics', 'focused-inspection-cost-attribution',
+    if ($Selector -in @('focused-paired-path-observation-ab', 'focused-worker-input-preparation-attribution', 'focused-inplace-result-storage', 'focused-preparation-parser-overlap', 'focused-source-identity-parser-mode', 'focused-manifest-preparation-concurrency', 'focused-startup-prefix-diagnostics', 'focused-inspection-cost-attribution',
         'focused-hash-validation-publisher-attribution',
         'focused-summary-critical-path-reassessment',
-        'focused-summary-degradation-projection', 'focused-direct-candidate-summary', 'focused-worker-memory-policy', 'focused-yaml-fact-lifecycle', 'focused-yaml-fact-v4-repair', 'focused-yaml-event-paths', 'focused-yaml-parser-modes', 'focused-yaml-event-boundary', 'focused-compact-parser-poc', 'focused-yaml-resource-profiles', 'focused-animation-subtree-policy', 'focused-animation-sample-diagnostic', 'focused-yaml-parser-cost', 'focused-preparation-writer', 'focused-preparation-writer-matrix', 'focused-parse-preparation-cost', 'focused-preparation-attribution', 'focused-ordinary-route-concurrency', 'focused-provider-scaling-diagnostic', 'focused-provider-cost-attribution', 'focused-provider-cost-ownership', 'focused-provider-fact-sizing', 'focused-provider-temporary-state', 'focused-provider-container-reuse')) {
+        'focused-summary-degradation-projection', 'focused-direct-candidate-summary', 'focused-worker-memory-policy', 'focused-yaml-fact-lifecycle', 'focused-yaml-fact-v4-repair', 'focused-yaml-event-paths', 'focused-yaml-parser-modes', 'focused-yaml-event-boundary', 'focused-compact-parser-poc', 'focused-yaml-resource-profiles', 'focused-animation-subtree-policy', 'focused-animation-sample-diagnostic', 'focused-yaml-parser-cost', 'focused-preparation-writer', 'focused-preparation-writer-matrix', 'focused-parse-preparation-cost', 'focused-preparation-attribution', 'focused-ordinary-route-concurrency', 'focused-provider-scaling-diagnostic', 'focused-provider-cost-attribution', 'focused-provider-cost-ownership', 'focused-provider-fact-sizing', 'focused-provider-temporary-state', 'focused-validation-frame-reuse', 'focused-provider-container-reuse')) {
         $memoryTranscript = Join-Path $state.Context.EvidenceRoot 'build-and-suite-transcript.log'
         $null = Assert-ValidationNoReparsePath -Path $state.Context.EvidenceRoot
         $null = Start-Transcript -LiteralPath $memoryTranscript -NoClobber
@@ -532,13 +549,13 @@ try {
             'focused-candidate-phase-attribution',
             'focused-manifest-preparation-cost',
             'focused-manifest-observation-reuse',
-        'focused-manifest-preparation-concurrency',
+        'focused-paired-path-observation-ab', 'focused-worker-input-preparation-attribution', 'focused-inplace-result-storage', 'focused-preparation-parser-overlap', 'focused-source-identity-parser-mode', 'focused-manifest-preparation-concurrency',
             'focused-yaml-fact-lifecycle',
             'focused-yaml-event-paths', 'focused-yaml-parser-modes', 'focused-yaml-event-boundary', 'focused-compact-parser-poc', 'focused-yaml-resource-profiles', 'focused-animation-subtree-policy', 'focused-animation-sample-diagnostic', 'focused-yaml-parser-cost',
             'focused-preparation-writer',
             'focused-preparation-writer-matrix',
             'focused-parse-preparation-cost',
-        'focused-preparation-attribution', 'focused-ordinary-route-concurrency', 'focused-provider-scaling-diagnostic', 'focused-provider-cost-attribution', 'focused-provider-cost-ownership', 'focused-provider-fact-sizing', 'focused-provider-temporary-state', 'focused-provider-container-reuse',
+        'focused-preparation-attribution', 'focused-ordinary-route-concurrency', 'focused-provider-scaling-diagnostic', 'focused-provider-cost-attribution', 'focused-provider-cost-ownership', 'focused-provider-fact-sizing', 'focused-provider-temporary-state', 'focused-validation-frame-reuse', 'focused-provider-container-reuse',
             'focused-yaml-fact-v4-repair',
             'focused-candidate-write-cost',
             'focused-yaml-resource-cost',
@@ -609,19 +626,19 @@ try {
     if (-not (Test-Path -LiteralPath $assembly -PathType Leaf)) {
         throw 'Project Service validation assembly is missing.'
     }
-    if ($Selector -in @('focused-yaml-event-boundary', 'focused-inspection-cost-attribution',
+    if ($Selector -in @('focused-paired-path-observation-ab', 'focused-worker-input-preparation-attribution', 'focused-inplace-result-storage', 'focused-preparation-parser-overlap', 'focused-source-identity-parser-mode', 'focused-yaml-event-boundary', 'focused-inspection-cost-attribution',
         'focused-hash-validation-publisher-attribution',
         'focused-summary-critical-path-reassessment',
-        'focused-summary-degradation-projection', 'focused-direct-candidate-summary', 'focused-candidate-write-cost', 'focused-yaml-fact-lifecycle', 'focused-yaml-event-paths', 'focused-yaml-parser-modes', 'focused-yaml-event-boundary', 'focused-compact-parser-poc', 'focused-yaml-resource-profiles', 'focused-animation-subtree-policy', 'focused-animation-sample-diagnostic', 'focused-yaml-parser-cost', 'focused-preparation-writer', 'focused-preparation-writer-matrix', 'focused-parse-preparation-cost', 'focused-preparation-attribution', 'focused-ordinary-route-concurrency', 'focused-provider-scaling-diagnostic', 'focused-provider-cost-attribution', 'focused-provider-cost-ownership', 'focused-provider-fact-sizing', 'focused-provider-temporary-state', 'focused-provider-container-reuse')) {
+        'focused-summary-degradation-projection', 'focused-direct-candidate-summary', 'focused-candidate-write-cost', 'focused-yaml-fact-lifecycle', 'focused-yaml-event-paths', 'focused-yaml-parser-modes', 'focused-yaml-event-boundary', 'focused-compact-parser-poc', 'focused-yaml-resource-profiles', 'focused-animation-subtree-policy', 'focused-animation-sample-diagnostic', 'focused-yaml-parser-cost', 'focused-preparation-writer', 'focused-preparation-writer-matrix', 'focused-parse-preparation-cost', 'focused-preparation-attribution', 'focused-ordinary-route-concurrency', 'focused-provider-scaling-diagnostic', 'focused-provider-cost-attribution', 'focused-provider-cost-ownership', 'focused-provider-fact-sizing', 'focused-provider-temporary-state', 'focused-validation-frame-reuse', 'focused-provider-container-reuse')) {
         $state.HarnessEnvironment['PROJECT_SERVICE_VALIDATION_HARNESS_BUILD_SHA256'] =
             (Get-FileHash -LiteralPath $assembly -Algorithm SHA256).Hash.ToLowerInvariant()
         $state.HarnessEnvironment['PROJECT_SERVICE_VALIDATION_PRODUCTION_BUILD_SHA256'] =
             (Get-FileHash -LiteralPath $productionSidecarPath -Algorithm SHA256).Hash.ToLowerInvariant()
     }
-    if ($Selector -in @('focused-yaml-event-boundary', 'focused-inspection-cost-attribution',
+    if ($Selector -in @('focused-paired-path-observation-ab', 'focused-worker-input-preparation-attribution', 'focused-inplace-result-storage', 'focused-preparation-parser-overlap', 'focused-source-identity-parser-mode', 'focused-yaml-event-boundary', 'focused-inspection-cost-attribution',
         'focused-hash-validation-publisher-attribution',
         'focused-summary-critical-path-reassessment',
-        'focused-summary-degradation-projection', 'focused-direct-candidate-summary', 'focused-parse-preparation-cost', 'focused-preparation-attribution', 'focused-ordinary-route-concurrency', 'focused-provider-scaling-diagnostic', 'focused-provider-cost-attribution', 'focused-provider-cost-ownership', 'focused-provider-fact-sizing', 'focused-provider-temporary-state', 'focused-provider-container-reuse')) {
+        'focused-summary-degradation-projection', 'focused-direct-candidate-summary', 'focused-parse-preparation-cost', 'focused-preparation-attribution', 'focused-ordinary-route-concurrency', 'focused-provider-scaling-diagnostic', 'focused-provider-cost-attribution', 'focused-provider-cost-ownership', 'focused-provider-fact-sizing', 'focused-provider-temporary-state', 'focused-validation-frame-reuse', 'focused-provider-container-reuse')) {
         $builds = [ordered]@{}
         foreach ($graph in @('Harness', 'Production')) {
             $graphRoot = if ($graph -ceq 'Harness') { $state.Layout.HarnessGraphRoot } else { $state.Layout.ProductionGraphRoot }
@@ -650,6 +667,18 @@ try {
             [pscustomobject]@{ path = [IO.Path]::GetRelativePath($archiveRoot, $_.FullName); sha256 = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant() }
         })
         Write-ValidationAtomicJson -Path (Join-Path $state.Context.EvidenceRoot 'frozen-build-manifest.json') -Value $codeFiles -MaximumBytes 1048576
+    }
+    if ($Selector -ceq 'focused-validation-frame-reuse') {
+        $archiveRoot = Join-Path $state.Context.EvidenceRoot 'frozen-build'
+        $null = New-Item -ItemType Directory -Path $archiveRoot
+        foreach ($graph in @('Harness', 'Production')) {
+            $graphRoot = if ($graph -ceq 'Harness') { $state.Layout.HarnessGraphRoot } else { $state.Layout.ProductionGraphRoot }
+            foreach ($file in @(Get-ChildItem -LiteralPath $graphRoot -Recurse -File | Where-Object { $_.FullName.Contains('\bin\') })) {
+                $target = Join-Path $archiveRoot ($graph + '/' + [IO.Path]::GetRelativePath($graphRoot, $file.FullName))
+                $null = New-Item -ItemType Directory -Path (Split-Path -Parent $target) -Force
+                Copy-Item -LiteralPath $file.FullName -Destination $target
+            }
+        }
     }
     if ($Selector -ceq 'focused-provider-container-reuse') {
         $archiveRoot = Join-Path $script:ProjectServiceRepositoryRoot ('.codex-artifacts/task118-attempt2/' + $RunId + '/builds')
@@ -726,6 +755,70 @@ try {
             '--run-id', $RunId)
     }
 
+    if ($Selector -ceq 'focused-inplace-result-storage') {
+        $inplaceEvidence = Join-Path $state.Context.EvidenceRoot 'inplace'
+        $null = New-Item -ItemType Directory -Path $inplaceEvidence -ErrorAction Stop
+        $null = Assert-ValidationNoReparsePath -Path $inplaceEvidence
+        $state.HarnessEnvironment['RESDB_INPLACE_EVIDENCE'] = $inplaceEvidence
+        $state.HarnessEnvironment['RESDB_INPLACE_WORK'] = $state.Context.WorkRoot
+        $definition = @(Get-ProjectServiceValidationSourcePaths | ForEach-Object {
+            [pscustomobject]@{ path = $_; sha256 = (Get-FileHash -LiteralPath (Join-Path $script:ProjectServiceRepositoryRoot $_) -Algorithm SHA256).Hash.ToLowerInvariant() }
+        })
+        Write-ValidationAtomicJson -Path (Join-Path $inplaceEvidence 'source-inputs.json') -Value ([pscustomobject]@{
+            source_snapshot_sha256 = $sourceDigest; files = $definition; locks = $lockDigests
+        }) -MaximumBytes 2097152
+    }
+    if ($Selector -ceq 'focused-source-identity-parser-mode') {
+        $indexEvidence = Join-Path $state.Context.EvidenceRoot 'source-identity-parser-mode'
+        $null = New-Item -ItemType Directory -Path $indexEvidence -ErrorAction Stop
+        $null = Assert-ValidationNoReparsePath -Path $indexEvidence
+        $state.HarnessEnvironment['RESDB_SOURCE_IDENTITY_INDEX_EVIDENCE'] = $indexEvidence
+        $definition = @(Get-ProjectServiceValidationSourcePaths | ForEach-Object {
+            [pscustomobject]@{ path = $_; sha256 = (Get-FileHash -LiteralPath (Join-Path $script:ProjectServiceRepositoryRoot $_) -Algorithm SHA256).Hash.ToLowerInvariant() }
+        })
+        Write-ValidationAtomicJson -Path (Join-Path $indexEvidence 'source-inputs.json') -Value ([pscustomobject]@{
+            source_snapshot_sha256 = $sourceDigest; files = $definition; locks = $lockDigests
+        }) -MaximumBytes 2097152
+    }
+    if ($Selector -ceq 'focused-preparation-parser-overlap') {
+        $overlapEvidence = Join-Path $state.Context.EvidenceRoot 'overlap'
+        $null = New-Item -ItemType Directory -Path $overlapEvidence -ErrorAction Stop
+        $null = Assert-ValidationNoReparsePath -Path $overlapEvidence
+        $state.HarnessEnvironment['RESDB_OVERLAP_EVIDENCE'] = $overlapEvidence
+        $state.HarnessEnvironment['RESDB_OVERLAP_WORK'] = $state.Context.WorkRoot
+        $definition = @(Get-ProjectServiceValidationSourcePaths | ForEach-Object {
+            [pscustomobject]@{ path = $_; sha256 = (Get-FileHash -LiteralPath (Join-Path $script:ProjectServiceRepositoryRoot $_) -Algorithm SHA256).Hash.ToLowerInvariant() }
+        })
+        Write-ValidationAtomicJson -Path (Join-Path $overlapEvidence 'source-inputs.json') -Value ([pscustomobject]@{
+            source_snapshot_sha256 = $sourceDigest; files = $definition; locks = $lockDigests
+        }) -MaximumBytes 2097152
+    }
+    if ($Selector -ceq 'focused-paired-path-observation-ab') {
+        $pairedEvidence = Join-Path $state.Context.EvidenceRoot 'paired-path-observation'
+        $null = New-Item -ItemType Directory -Path $pairedEvidence -ErrorAction Stop
+        $null = Assert-ValidationNoReparsePath -Path $pairedEvidence
+        $state.HarnessEnvironment['RESDB_PAIRED_PATH_EVIDENCE'] = $pairedEvidence
+        $definition = @(Get-ProjectServiceValidationSourcePaths | ForEach-Object {
+            [pscustomobject]@{ path = $_; sha256 = (Get-FileHash -LiteralPath (Join-Path $script:ProjectServiceRepositoryRoot $_) -Algorithm SHA256).Hash.ToLowerInvariant() }
+        })
+        Write-ValidationAtomicJson -Path (Join-Path $pairedEvidence 'source-inputs.json') -Value ([pscustomobject]@{ source_snapshot_sha256=$sourceDigest; files=$definition; locks=$lockDigests }) -MaximumBytes 2097152
+    }
+    if ($Selector -ceq 'focused-paired-path-observation-ab') {
+        $state.HarnessEnvironment['RESDB_PAIRED_PATH_REMAINING_MS'] = [string][Math]::Max(1L, ($HardTimeoutSeconds * 1000L) - $stopwatch.ElapsedMilliseconds)
+    }
+    if ($Selector -ceq 'focused-worker-input-preparation-attribution') {
+        $workerInputEvidence = Join-Path $state.Context.EvidenceRoot 'worker-input-preparation'
+        $null = New-Item -ItemType Directory -Path $workerInputEvidence -ErrorAction Stop
+        $null = Assert-ValidationNoReparsePath -Path $workerInputEvidence
+        $state.HarnessEnvironment['RESDB_WORKER_INPUT_PREPARATION_EVIDENCE'] = $workerInputEvidence
+        $state.HarnessEnvironment['RESDB_WORKER_INPUT_PREPARATION_REMAINING_MS'] = [string][Math]::Max(1L, ($HardTimeoutSeconds * 1000L) - $stopwatch.ElapsedMilliseconds)
+        $definition = @(Get-ProjectServiceValidationSourcePaths | ForEach-Object {
+            [pscustomobject]@{ path = $_; sha256 = (Get-FileHash -LiteralPath (Join-Path $script:ProjectServiceRepositoryRoot $_) -Algorithm SHA256).Hash.ToLowerInvariant() }
+        })
+        Write-ValidationAtomicJson -Path (Join-Path $workerInputEvidence 'source-inputs.json') -Value ([pscustomobject]@{
+            source_snapshot_sha256 = $sourceDigest; files = $definition; locks = $lockDigests
+        }) -MaximumBytes 2097152
+    }
     $stdoutPath = Join-Path $state.Layout.LogsRoot "$RunId.stdout.log"
     $stderrPath = Join-Path $state.Layout.LogsRoot "$RunId.stderr.log"
     $previousEnvironment = @{}
@@ -790,7 +883,149 @@ try {
         }
         throw "Project Service validation failed with exit code $($process.ExitCode)."
     }
+    if ($Selector -ceq 'focused-preparation-parser-overlap') {
+        $artifactPath = Join-Path $overlapEvidence 'comparison.json'
+        $null = Assert-ValidationNoReparsePath -Path $artifactPath
+        if ((Get-Item -LiteralPath $artifactPath).Length -gt 1048576) { throw 'overlap_artifact_cap' }
+        $artifact = Get-Content -Raw -LiteralPath $artifactPath -Encoding UTF8 | ConvertFrom-Json -Depth 30
+        if ($artifact.schema -cne 'unity-resdb-preparation-parser-overlap-v1' -or
+            $artifact.status -cne 'complete' -or $artifact.functional_verdict -cne 'PASS' -or
+            $artifact.source_snapshot -cne $sourceDigest -or
+            $artifact.harness_hash -cne $state.HarnessEnvironment['PROJECT_SERVICE_VALIDATION_HARNESS_BUILD_SHA256'] -or
+            $artifact.production_hash -cne $state.HarnessEnvironment['PROJECT_SERVICE_VALIDATION_PRODUCTION_BUILD_SHA256'] -or
+            @($artifact.cells).Count -ne 6 -or -not $artifact.all_caller_outputs_closed -or
+            -not $artifact.input_tree_removed -or -not $artifact.no_active_publication -or
+            $artifact.comparison_elapsed_seconds -ge 600) { throw 'overlap_artifact_binding_or_completion' }
+    }
+    if ($Selector -ceq 'focused-inplace-result-storage') {
+        $artifactPath = Join-Path $inplaceEvidence 'comparison.json'
+        $null = Assert-ValidationNoReparsePath -Path $artifactPath
+        if ((Get-Item -LiteralPath $artifactPath).Length -gt 2097152) { throw 'inplace_artifact_cap' }
+        $artifact = Get-Content -Raw -LiteralPath $artifactPath -Encoding UTF8 | ConvertFrom-Json -Depth 40
+        if ($artifact.schema -cne 'unity-resdb-inplace-result-storage-v1' -or
+            $artifact.status -cne 'complete' -or $artifact.functional_verdict -cne 'PASS' -or
+            $artifact.source_snapshot -cne $sourceDigest -or
+            $artifact.harness_hash -cne $state.HarnessEnvironment['PROJECT_SERVICE_VALIDATION_HARNESS_BUILD_SHA256'] -or
+            $artifact.production_hash -cne $state.HarnessEnvironment['PROJECT_SERVICE_VALIDATION_PRODUCTION_BUILD_SHA256'] -or
+            @($artifact.cells).Count -ne 12 -or -not $artifact.all_caller_outputs_closed -or
+            -not $artifact.all_cell_databases_removed -or -not $artifact.no_active_publication -or
+            $artifact.comparison_elapsed_seconds -ge 600) { throw 'inplace_artifact_binding_or_completion' }
+    }
+    if ($Selector -ceq 'focused-source-identity-parser-mode') {
+        $artifactPath = Join-Path $indexEvidence 'source-identity-parser-mode.json'
+        $null = Assert-ValidationNoReparsePath -Path $artifactPath
+        if ((Get-Item -LiteralPath $artifactPath).Length -gt 2097152) { throw 'source_identity_index_artifact_cap' }
+        $artifact = Get-Content -Raw -LiteralPath $artifactPath -Encoding UTF8 | ConvertFrom-Json -Depth 40
+        if ($artifact.schema -cne 'unity-resdb-source-identity-parser-mode-v1' -or
+            $artifact.complete -ne $true -or $artifact.source_snapshot_sha256 -cne $sourceDigest -or
+            $artifact.harness_build_sha256 -cne $state.HarnessEnvironment['PROJECT_SERVICE_VALIDATION_HARNESS_BUILD_SHA256'] -or
+            $artifact.production_build_sha256 -cne $state.HarnessEnvironment['PROJECT_SERVICE_VALIDATION_PRODUCTION_BUILD_SHA256'] -or
+            $artifact.fixture_count -ne 5 -or $artifact.case_count -ne 33 -or
+            $artifact.passed_case_count -ne 33) { throw 'source_identity_index_artifact_binding_or_completion' }
+    }
+    if ($Selector -ceq 'focused-worker-input-preparation-attribution') {
+        $artifactPath = Join-Path $workerInputEvidence 'attribution.json'
+        $recipePath = Join-Path $workerInputEvidence 'recipe.json'
+        $mechanismPath = Join-Path $workerInputEvidence 'mechanisms.json'
+        foreach ($path in @($artifactPath, $recipePath, $mechanismPath)) {
+            $null = Assert-ValidationNoReparsePath -Path $path
+            if ((Get-Item -LiteralPath $path).Length -gt 2097152) { throw 'task166_artifact_cap' }
+        }
+        $a = Get-Content -Raw -LiteralPath $artifactPath -Encoding UTF8 | ConvertFrom-Json -Depth 40
+        $r = Get-Content -Raw -LiteralPath $recipePath -Encoding UTF8 | ConvertFrom-Json -Depth 40
+        $m = Get-Content -Raw -LiteralPath $mechanismPath -Encoding UTF8 | ConvertFrom-Json -Depth 40
+        $recipeHash = (Get-FileHash -LiteralPath $recipePath -Algorithm SHA256).Hash.ToLowerInvariant()
+        if ($a.schema -cne 'unity-resdb-worker-input-preparation-v1' -or -not $a.complete -or
+            $a.run_id -cne $RunId -or $r.run_id -cne $RunId -or $m.run_id -cne $RunId -or
+            $a.source_snapshot_sha256 -cne $sourceDigest -or $m.source_snapshot_sha256 -cne $sourceDigest -or
+            $a.harness_build_sha256 -cne $state.HarnessEnvironment['PROJECT_SERVICE_VALIDATION_HARNESS_BUILD_SHA256'] -or
+            $a.production_build_sha256 -cne $state.HarnessEnvironment['PROJECT_SERVICE_VALIDATION_PRODUCTION_BUILD_SHA256'] -or
+            $a.recipe_sha256 -cne $recipeHash -or $m.recipe_sha256 -cne $recipeHash -or
+            $a.input_sha256 -cne $r.input_sha256 -or $m.input_sha256 -cne $r.input_sha256 -or
+            @($r.files).Count -ne 864 -or @($m.results).Count -ne 5 -or @($m.results | Where-Object { -not $_.Passed }).Count -ne 0 -or
+            $a.mechanism_count -ne 5 -or @($a.cells).Count -ne 18 -or @($a.observations).Count -ne 2592 -or
+            $a.measured_attempts -ne 2592 -or $a.warmup_attempts -ne 864) { throw 'task166_artifact_binding_or_completion' }
+        $expected = @('0:2:32','1:2:256','2:8:32','3:8:256','4:16:32','5:16:256')
+        $seen = @{}
+        foreach ($cell in $a.cells) {
+            if ($cell.Group -lt 0 -or $cell.Group -gt 5 -or
+                ($cell.Group.ToString() + ':' + $cell.Depth + ':' + $cell.Count) -cne $expected[$cell.Group] -or
+                $cell.Repetition -lt 1 -or $cell.Repetition -gt 3) { throw 'task166_cell_identity' }
+            $key = $cell.Group.ToString() + ':' + $cell.Repetition
+            if ($seen.ContainsKey($key)) { throw 'task166_duplicate_cell' }
+            $seen[$key] = $true
+        }
+        $closed = [Diagnostics.Stopwatch]::GetTimestamp()
+        $closedSeconds = ($closed - $a.main_started_stopwatch_ticks) / [double][Diagnostics.Stopwatch]::Frequency
+        if ($a.main_started_stopwatch_ticks -le 0 -or $closedSeconds -ge 600 -or $stopwatch.Elapsed.TotalSeconds -ge $HardTimeoutSeconds) { throw 'task166_closed_budget' }
+        Write-ValidationAtomicJson -Path (Join-Path $workerInputEvidence 'caller-output-closure.json') -Value ([pscustomobject]@{
+            run_id=$RunId; child_pid=$process.Id; child_exit_code=$process.ExitCode; child_has_exited=$process.HasExited
+            closed_stopwatch_ticks=$closed; stopwatch_frequency=[Diagnostics.Stopwatch]::Frequency
+            main_start_to_caller_closed_seconds=$closedSeconds; runner_seconds_at_closure=$stopwatch.Elapsed.TotalSeconds
+            source_snapshot_sha256=$sourceDigest; recipe_sha256=$recipeHash
+        }) -MaximumBytes 2097152
+    }
+    if ($Selector -ceq 'focused-paired-path-observation-ab') {
+        $artifactPath = Join-Path $pairedEvidence 'comparison.json'
+        $null = Assert-ValidationNoReparsePath -Path $artifactPath
+        if ((Get-Item -LiteralPath $artifactPath).Length -gt 2097152) { throw 'paired_path_artifact_cap' }
+        $a = Get-Content -Raw -LiteralPath $artifactPath -Encoding UTF8 | ConvertFrom-Json -Depth 40
+        if ($a.schema -cne 'unity-resdb-paired-path-observation-v1' -or -not $a.complete -or
+            $a.run_id -cne $RunId -or $a.source_snapshot_sha256 -cne $sourceDigest -or
+            $a.harness_build_sha256 -cne $state.HarnessEnvironment['PROJECT_SERVICE_VALIDATION_HARNESS_BUILD_SHA256'] -or
+            $a.production_build_sha256 -cne $state.HarnessEnvironment['PROJECT_SERVICE_VALIDATION_PRODUCTION_BUILD_SHA256'] -or
+            $a.measured_cells -ne 72 -or $a.warmup_cells -ne 24 -or $a.measured_attempts -ne 10368 -or
+            $a.warmup_attempts -ne 3456 -or @($a.cells).Count -ne 72 -or $a.mechanism_count -ne 7 -or
+            $a.main_started_stopwatch_ticks -le 0 -or $a.main_last_measurement_stopwatch_ticks -le $a.main_started_stopwatch_ticks) {
+            throw 'paired_path_artifact_binding_or_completion'
+        }
+        Write-ValidationAtomicJson -Path (Join-Path $pairedEvidence 'caller-output-closure.json') -Value ([pscustomobject]@{
+            run_id=$RunId; child_pid=$process.Id; child_exit_code=$process.ExitCode; child_has_exited=$process.HasExited
+            source_snapshot_sha256=$sourceDigest; harness_build_sha256=$state.HarnessEnvironment['PROJECT_SERVICE_VALIDATION_HARNESS_BUILD_SHA256']
+            production_build_sha256=$state.HarnessEnvironment['PROJECT_SERVICE_VALIDATION_PRODUCTION_BUILD_SHA256']
+        }) -MaximumBytes 2097152
+    }
     $validationChildSucceeded = $true
+    if ($Selector -ceq 'focused-validation-frame-reuse') {
+        $artifactPath = Join-Path $state.Context.EvidenceRoot 'validation-frame-reuse.json'
+        $null = Assert-ValidationNoReparsePath -Path $artifactPath
+        $artifact = Get-Content -Raw -LiteralPath $artifactPath | ConvertFrom-Json -Depth 50
+        if (-not $artifact.complete -or $artifact.phase -cne $state.HarnessEnvironment['RESDB_FRAME_REUSE_PHASE'] -or
+            @($artifact.checks).Count -ne 11 -or
+            $artifact.source -cne $sourceDigest -or
+            $artifact.harness_build -cne $state.HarnessEnvironment['PROJECT_SERVICE_VALIDATION_HARNESS_BUILD_SHA256'] -or
+            $artifact.production_build -cne $state.HarnessEnvironment['PROJECT_SERVICE_VALIDATION_PRODUCTION_BUILD_SHA256']) { throw 'frame_reuse_result_binding' }
+        if ($artifact.phase -ceq 'Repair') {
+            if (@($artifact.cells).Count -ne 0 -or $null -ne $artifact.comparison -or
+                @($artifact.conformance).Count -ne 15 -or @($artifact.capacity_boundaries).Count -ne 2 -or
+                @($artifact.adjacent).Count -ne 9 -or @($artifact.adjacent | Where-Object { -not $_.Passed }).Count -ne 0) { throw 'frame_reuse_repair_completeness' }
+            $lowerBoundary = $artifact.capacity_boundaries[0]
+            $upperBoundary = $artifact.capacity_boundaries[1]
+            if ($lowerBoundary.DistinctKeys -ne 431 -or $lowerBoundary.Capacity -ne 431 -or
+                $lowerBoundary.MaximumIdleKeyCapacity -ne 431 -or $lowerBoundary.MaximumDiscardedKeyCapacity -ne 0 -or
+                $lowerBoundary.Discarded -ne 0 -or $lowerBoundary.Created -ne 3 -or $lowerBoundary.Reused -ne 2 -or
+                $lowerBoundary.ClearedFrames -ne 5 -or -not $lowerBoundary.Cleared -or
+                $upperBoundary.DistinctKeys -ne 432 -or $upperBoundary.Capacity -ne 919 -or
+                $upperBoundary.MaximumIdleKeyCapacity -ne 3 -or $upperBoundary.MaximumDiscardedKeyCapacity -ne 919 -or
+                $upperBoundary.Discarded -ne 1 -or $upperBoundary.Created -ne 4 -or $upperBoundary.Reused -ne 1 -or
+                $upperBoundary.ClearedFrames -ne 5 -or -not $upperBoundary.Cleared) { throw 'frame_reuse_repair_boundary' }
+            foreach ($boundary in @($lowerBoundary, $upperBoundary)) {
+                $boundaryPath = Join-Path $state.Context.EvidenceRoot ('boundary-' + $boundary.DistinctKeys + '.yaml')
+                $null = Assert-ValidationNoReparsePath -Path $boundaryPath
+                if ((Get-FileHash -LiteralPath $boundaryPath -Algorithm SHA256).Hash.ToLowerInvariant() -cne $boundary.Utf8Sha256) { throw 'frame_reuse_repair_input_binding' }
+            }
+            $primaryPath = Join-Path $state.Context.EvidenceRoot 'repair-primary.json'
+            $null = Assert-ValidationNoReparsePath -Path $primaryPath
+            $primary = Get-Content -Raw -LiteralPath $primaryPath | ConvertFrom-Json -Depth 50
+            if ($primary.status -cne 'primary_complete' -or $primary.phase -cne 'Repair' -or $primary.complete -or
+                $null -ne $primary.adjacent -or $null -ne $primary.comparison -or @($primary.cells).Count -ne 0 -or
+                @($primary.conformance).Count -ne 15 -or @($primary.checks).Count -ne 11 -or
+                ($primary.capacity_boundaries | ConvertTo-Json -Depth 20 -Compress) -cne ($artifact.capacity_boundaries | ConvertTo-Json -Depth 20 -Compress) -or
+                $primary.source -cne $artifact.source -or $primary.harness_build -cne $artifact.harness_build -or
+                $primary.production_build -cne $artifact.production_build) { throw 'frame_reuse_repair_primary_binding' }
+        } elseif (@($artifact.cells).Count -ne 12) { throw 'frame_reuse_result_binding' }
+        if ($artifact.phase -ceq 'Accept' -and (@($artifact.adjacent).Count -ne 9 -or @($artifact.adjacent | Where-Object { -not $_.Passed }).Count -ne 0)) { throw 'frame_reuse_adjacent_count' }
+    }
     if ($Selector -ceq 'focused-provider-container-reuse') {
         $artifactPath = Join-Path $syntheticProject ('Library/ResDB/poc/project-service-v1/runs/' + $RunId + '/provider-container-reuse.json')
         $null = Assert-ValidationNoReparsePath -Path $artifactPath
@@ -1479,6 +1714,13 @@ try {
             else { $logTail += "`nfact_sizing_artifact_error=" + $_.Exception.Message }
         }
     }
+    if ($Selector -ceq 'focused-validation-frame-reuse') {
+        foreach ($path in @($stdoutPath, $stderrPath)) {
+            if ($null -ne $path -and (Test-Path -LiteralPath $path -PathType Leaf)) {
+                Copy-Item -LiteralPath $path -Destination (Join-Path $state.Context.EvidenceRoot ([IO.Path]::GetFileName($path)))
+            }
+        }
+    }
     $environmentOutcome = 'unchanged'
     try {
         if ((Get-ResDBPersistentEnvironmentSnapshot) -cne $persistentEnvironmentBefore) {
@@ -1498,6 +1740,23 @@ try {
         }
     }
     $logTail += "`npersistent_environment=" + $environmentOutcome
+    if ($Selector -ceq 'focused-paired-path-observation-ab' -and $null -ne $pairedEvidence) {
+        foreach ($path in @($stdoutPath, $stderrPath)) {
+            if (Test-Path -LiteralPath $path -PathType Leaf) { Copy-Item -LiteralPath $path -Destination (Join-Path $pairedEvidence ([IO.Path]::GetFileName($path))) }
+        }
+    }
+    if ($Selector -ceq 'focused-worker-input-preparation-attribution' -and $null -ne $workerInputEvidence) {
+        try {
+            foreach ($path in @($stdoutPath, $stderrPath)) {
+                if ($null -ne $path -and (Test-Path -LiteralPath $path -PathType Leaf)) {
+                    Copy-Item -LiteralPath $path -Destination (Join-Path $workerInputEvidence ([IO.Path]::GetFileName($path)))
+                }
+            }
+        } catch {
+            if ([string]::IsNullOrWhiteSpace($originalError)) { $status='failure'; $originalError=$_.Exception.Message; $pendingError=$_ }
+            else { $logTail += "`ntask166_log_copy_error=" + $_.Exception.Message }
+        }
+    }
     if ($null -ne $memoryTranscript) {
         try {
             $null = Stop-Transcript

@@ -228,7 +228,7 @@ internal static class SqliteRuntime
     }
 }
 
-internal sealed class AggregatorDatabase : IDisposable
+internal sealed partial class AggregatorDatabase : IDisposable
 {
     public const int ApplicationId = 0x52534442;
     public const int SchemaVersion = 5;
@@ -457,7 +457,11 @@ internal sealed class AggregatorDatabase : IDisposable
         string databasePath,
         BaselineGenerationInput? baseline = null,
         string coverageSchema = CoverageSchema,
-        AggregatorStoragePolicy storagePolicy = AggregatorStoragePolicy.DurableDefault)
+        AggregatorStoragePolicy storagePolicy = AggregatorStoragePolicy.DurableDefault
+#if RESDB_PROVIDER_VALIDATION_HARNESS
+        , bool inplaceResultStorage = false
+#endif
+        )
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(databasePath);
         var preserveBaseline = baseline?.PreserveUnchangedContributions == true;
@@ -482,6 +486,11 @@ internal sealed class AggregatorDatabase : IDisposable
         }
 
         this.coverageSchema = coverageSchema;
+#if RESDB_PROVIDER_VALIDATION_HARNESS
+        this.inplaceResultStorage = inplaceResultStorage;
+        if (inplaceResultStorage && baseline != null)
+            throw new AggregatorContractException("inplace_baseline_out_of_scope", "Experimental layout accepts no external baseline.");
+#endif
         this.storagePolicy = storagePolicy;
         this.databasePath = Path.GetFullPath(databasePath);
         if (File.Exists(this.databasePath))
@@ -618,6 +627,9 @@ internal sealed class AggregatorDatabase : IDisposable
         Interlocked.Exchange(ref transactionStopwatchTicks, 0);
         Interlocked.Exchange(ref commitStopwatchTicks, 0);
 
+#if RESDB_PROVIDER_VALIDATION_HARNESS
+        if (inplaceResultStorage) InitializeInplaceStorage();
+#endif
         provisionalInsertCommand = connection.CreateCommand();
         provisionalInsertCommand.CommandText = """
             INSERT INTO provisional_reference_facts(
@@ -637,6 +649,9 @@ internal sealed class AggregatorDatabase : IDisposable
               $file_id, $serialized_type,
               $meta_type, $meta_assembly, $meta_name);
             """;
+#if RESDB_PROVIDER_VALIDATION_HARNESS
+        if (inplaceResultStorage) provisionalInsertCommand.CommandText = InplaceInsertSql;
+#endif
         foreach (var name in new[]
         {
             "$attempt", "$batch", "$ordinal", "$source", "$target", "$relation", "$state",
@@ -1092,6 +1107,9 @@ internal sealed class AggregatorDatabase : IDisposable
         command.Parameters.AddWithValue("$guid", message.SourceGuid);
         command.Parameters.AddWithValue("$path", message.SourcePath);
         ExecuteConstrainedInCurrentBoundary(command, "start file attempt");
+#if RESDB_PROVIDER_VALIDATION_HARNESS
+        if (inplaceResultStorage) StartInplaceResult(message);
+#endif
     }
 
     public void WriteBatch(
@@ -1132,6 +1150,9 @@ internal sealed class AggregatorDatabase : IDisposable
         ProviderFileStarted started,
         ProviderFileCompleted message)
     {
+#if RESDB_PROVIDER_VALIDATION_HARNESS
+        if (inplaceResultStorage) { CompleteInplaceResult(started, message); return; }
+#endif
         EnsureWritable();
         using var scope = BeginOperationTransaction();
         var transaction = scope.Transaction;
@@ -1207,6 +1228,9 @@ internal sealed class AggregatorDatabase : IDisposable
         ProviderFileStarted started,
         ProviderFileFailed message)
     {
+#if RESDB_PROVIDER_VALIDATION_HARNESS
+        if (inplaceResultStorage) { FailInplaceResult(started, message); return; }
+#endif
         EnsureWritable();
         using var scope = BeginOperationTransaction();
         var transaction = scope.Transaction;
@@ -1327,6 +1351,9 @@ internal sealed class AggregatorDatabase : IDisposable
     public CandidateInspection ValidateCandidate(AggregatorResultMode mode)
     {
         EnsureWritable();
+#if RESDB_PROVIDER_VALIDATION_HARNESS
+        if (inplaceResultStorage) ValidateInplaceResults();
+#endif
         var costs = new InspectionCostDiagnostics();
         var preflightStarted = Stopwatch.GetTimestamp();
         if (ScalarLong("SELECT count(*) FROM provisional_reference_facts;") != 0 ||
@@ -1522,6 +1549,9 @@ internal sealed class AggregatorDatabase : IDisposable
 
     private void ResolveTargetStates(InspectionCostDiagnostics costs)
     {
+#if RESDB_PROVIDER_VALIDATION_HARNESS
+        if (inplaceResultStorage) { ResolveInplaceTargets(costs); return; }
+#endif
         using (var timing = costs.Start("validation.target_resolution", "overlap_check"))
         {
             if (ScalarLong(
@@ -2677,7 +2707,11 @@ internal sealed class AggregatorDatabase : IDisposable
     {
         var applicationId = ScalarLong(connection, "PRAGMA application_id;");
         var schemaVersion = checked((int)ScalarLong(connection, "PRAGMA user_version;"));
-        if (applicationId != ApplicationId)
+        if (applicationId != ApplicationId
+#if RESDB_PROVIDER_VALIDATION_HARNESS
+            && !IsInplaceDatabase(connection, applicationId)
+#endif
+            )
         {
             throw new InvalidDataException("SQLite staging application identity changed.");
         }

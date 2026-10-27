@@ -9,6 +9,50 @@ internal static class Program
         try
         {
 #if RESDB_PROVIDER_VALIDATION_HARNESS
+            if (args.Length != 0 && args[0] == "focused-paired-path-observation-ab")
+            {
+                var pairedOptions = PocOptions.Parse(args[1..]);
+                var pairedPaths = new ProjectServicePaths(pairedOptions.ProjectRoot, pairedOptions.RunId);
+                pairedPaths.AssertOwned(pairedPaths.RunRoot);
+                Directory.CreateDirectory(pairedPaths.RunRoot);
+                return PairedPathObservationScreening.Run(pairedPaths);
+            }
+            if (args.Length != 0 && args[0] == "focused-worker-input-preparation-attribution")
+            {
+                var preparationOptions = PocOptions.Parse(args[1..]);
+                var preparationPaths = new ProjectServicePaths(preparationOptions.ProjectRoot, preparationOptions.RunId);
+                preparationPaths.AssertOwned(preparationPaths.RunRoot);
+                Directory.CreateDirectory(preparationPaths.RunRoot);
+                return WorkerInputPreparationAttribution.Run(preparationPaths);
+            }
+            if (args.Length != 0 && args[0] == "inplace-result-storage-child")
+                return InplaceResultStorage.Child(args[1..]);
+            if (args.Length != 0 && args[0] == "focused-inplace-result-storage")
+            {
+                var inplaceOptions = PocOptions.Parse(args[1..]);
+                var inplacePaths = new ProjectServicePaths(inplaceOptions.ProjectRoot, inplaceOptions.RunId);
+                inplacePaths.AssertOwned(inplacePaths.RunRoot);
+                Directory.CreateDirectory(inplacePaths.RunRoot);
+                return InplaceResultStorage.Run(inplacePaths);
+            }
+            if (args.Length != 0 && args[0] == "focused-source-identity-parser-mode")
+            {
+                var indexOptions = PocOptions.Parse(args[1..]);
+                var indexPaths = new ProjectServicePaths(indexOptions.ProjectRoot, indexOptions.RunId);
+                indexPaths.AssertOwned(indexPaths.RunRoot);
+                Directory.CreateDirectory(indexPaths.RunRoot);
+                return SourceIdentityParserModeIndex.Run(indexPaths);
+            }
+            if (args.Length != 0 && args[0] == "preparation-parser-overlap-child")
+                return PreparationParserOverlap.Child(args[1..]);
+            if (args.Length != 0 && args[0] == "focused-preparation-parser-overlap")
+            {
+                var overlapOptions = PocOptions.Parse(args[1..]);
+                var overlapPaths = new ProjectServicePaths(overlapOptions.ProjectRoot, overlapOptions.RunId);
+                overlapPaths.AssertOwned(overlapPaths.RunRoot);
+                Directory.CreateDirectory(overlapPaths.RunRoot);
+                return PreparationParserOverlap.Run(overlapPaths);
+            }
             if (args.Length != 0 && args[0] == "focused-yaml-event-boundary")
             {
                 var boundaryOptions = PocOptions.Parse(args[1..]);
@@ -262,6 +306,13 @@ internal static class Program
                         : (Environment.GetEnvironmentVariable("RESDB_COMBINED_OPERATION") ?? "evaluate"));
             }
 
+            if (args.Length != 0 && args[0] == "focused-validation-frame-reuse")
+            {
+                var frameReuseOptions = PocOptions.Parse(args[1..]);
+                var frameReusePaths = new ProjectServicePaths(frameReuseOptions.ProjectRoot, frameReuseOptions.RunId);
+                frameReusePaths.AssertOwned(frameReusePaths.RunRoot); Directory.CreateDirectory(frameReusePaths.RunRoot);
+                return ValidationFrameReuseScreening.Run(frameReusePaths);
+            }
             if (args.Length != 0 && args[0] == "focused-provider-container-reuse")
             {
                 var temporaryOptions = PocOptions.Parse(args[1..]);

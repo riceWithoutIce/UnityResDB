@@ -1,7 +1,7 @@
 {
   "dependencies": {
     "com.coplaydev.unity-mcp": {
-      "version": "https://github.com/CoplayDev/unity-mcp.git?path=/MCPForUnity#v10.1.0",
+      "version": "https://github.com/CoplayDev/unity-mcp.git?path=/MCPForUnity#main",
       "depth": 0,
       "source": "git",
       "dependencies": {
@@ -18,7 +18,7 @@
       "hash": "c14de1e6dc01ab42d2bb358730cff954bce0ce6b"
     },
     "com.rice.unity-resdb": {
-      "version": "file:../../Packages/com.rice.unity-resdb",
+      "version": "file:../../dist/0.3.0-preview.1-task076-s5-20261009/package/com.rice.unity-resdb",
       "depth": 0,
       "source": "local",
       "dependencies": {}
