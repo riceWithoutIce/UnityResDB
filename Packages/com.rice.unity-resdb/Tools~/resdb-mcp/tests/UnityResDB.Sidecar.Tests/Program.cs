@@ -15,6 +15,12 @@ internal static partial class Program
 {
     public static int Main(string[] args)
     {
+        if (args.Length == 4 && args[0] == "--focused-task189-mcp" && args[2] == "--sidecar")
+            return Task189McpControls.Run(Path.GetFullPath(args[1]), Path.GetFullPath(args[3]));
+
+        if (args.Length == 4 && args[0] == "--focused-task188-mcp" && args[2] == "--sidecar")
+            return Task188McpControls.Run(Path.GetFullPath(args[1]), Path.GetFullPath(args[3]));
+
         if (args.Length == 3 &&
             string.Equals(args[0], "--focused-representative-cli", StringComparison.Ordinal) &&
             string.Equals(args[1], "--sidecar", StringComparison.Ordinal))

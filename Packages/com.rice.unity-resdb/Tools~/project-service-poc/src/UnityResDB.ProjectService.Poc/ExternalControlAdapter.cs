@@ -1118,16 +1118,16 @@ internal sealed class ExternalProjectServiceAdapter
         PublishStatus(forceFailed: true);
     }
 
-    public bool ProcessOnce()
+    public bool ProcessOnce(string? ownedIndexCommandId = null)
     {
         lastError = "";
         try
         {
             ObserveEditorSession();
-            ProcessCancel();
+            ProcessCancel(ownedIndexCommandId);
             ProcessRunControl();
             ProcessProfileActivation();
-            ProcessIndex();
+            ProcessIndex(ownedIndexCommandId);
             PublishStatus(forceFailed: false);
             return true;
         }
@@ -1645,6 +1645,22 @@ internal sealed class ExternalProjectServiceAdapter
         return disposition;
     }
 
+    // Formal maintenance still builds a complete Full candidate; the coordinator's
+    // automatic origin uses Incremental solely to preserve its existing admission rules.
+    public IndexRequestDisposition SignalFormalBaseMaintenance()
+    {
+        var snapshot = coordinator.Snapshot();
+        if (!editorOpen || snapshot.Paused || snapshot.Phase != ServicePhase.Idle ||
+            !snapshot.HasCompleteActiveIndex) return IndexRequestDisposition.Rejected;
+        var id = Guid.NewGuid().ToString("D");
+        var timing = ServiceIndexJobTimingSession.TryStart("job-" + Guid.Parse(id).ToString("N"),
+            IndexJobKind.Incremental, "internal", timingClock);
+        var disposition = coordinator.RequestIndex(IndexJobKind.Incremental, IndexRequestOrigin.AutomaticMaintenance);
+        if (disposition == IndexRequestDisposition.Started) StartInternalJob(id, timing);
+        PublishStatus(forceFailed: false);
+        return disposition;
+    }
+
     public bool StartTailMaintenance()
     {
         if (!editorOpen)
@@ -1730,7 +1746,7 @@ internal sealed class ExternalProjectServiceAdapter
         }
     }
 
-    private void ProcessCancel()
+    private void ProcessCancel(string? ownedIndexCommandId)
     {
         if (store.PeekCommand(ExternalCommandSlot.Cancel, configuration) == null)
         {
@@ -1744,6 +1760,10 @@ internal sealed class ExternalProjectServiceAdapter
         var pendingIndex = store.PeekCommand(ExternalCommandSlot.Index, configuration);
         var terminal = pendingIndex == null
             ? WorkerTerminalObservation.NotLaunched
+            : IsOwnedIndexCommand(pendingIndex, ownedIndexCommandId) &&
+                !File.Exists(new IndexWorkerPaths(store.ProjectPaths,
+                    "job-" + Guid.Parse(pendingIndex.CommandId).ToString("N")).ResultPath)
+            ? WorkerTerminalObservation.Live
             : EnsurePostLaunchResultAvailable(pendingIndex);
         if (terminal == WorkerTerminalObservation.TerminalResultReady)
         {
@@ -1844,11 +1864,18 @@ internal sealed class ExternalProjectServiceAdapter
         store.CompleteClaim(command, configuration, "completed", clock.UtcNow);
     }
 
-    private void ProcessIndex()
+    private bool IsOwnedIndexCommand(ExternalEditorCommand command, string? ownedIndexCommandId) =>
+        ownedIndexCommandId != null && command.CommandId == ownedIndexCommandId &&
+        activeIndexCommand?.CommandId == ownedIndexCommandId && coordinator.Snapshot().ActiveWorkers == 1;
+
+    private void ProcessIndex(string? ownedIndexCommandId)
     {
         if (activeIndexCommand != null)
         {
-            _ = EnsurePostLaunchResultAvailable(activeIndexCommand);
+            // The host's pending task and launcher supervise this exact worker, including startup.
+            // All callers without that ownership retain strict orphan/heartbeat reconciliation.
+            if (!IsOwnedIndexCommand(activeIndexCommand, ownedIndexCommandId))
+                _ = EnsurePostLaunchResultAvailable(activeIndexCommand);
             return;
         }
 

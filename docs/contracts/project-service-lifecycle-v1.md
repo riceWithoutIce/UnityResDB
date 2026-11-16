@@ -21,6 +21,30 @@ semantics.
 
 ## Service ownership
 
+Owner snapshot publication and correctness-critical reads cooperate through
+`UnityResDBOwnerSnapshot` (TASK275). This Windows session-local named kernel mutex
+is separate from the exclusive `service.lock` lease. Its name is
+`Local\UnityResDB.OwnerSnapshot.v1.` plus SHA256 of the normalized absolute owner
+path, folded by Windows `CharUpperBuffW`, encoded as UTF-16LE. Ordinary and extended
+drive/UNC spellings, separators and case share the same name. The shared Python
+candidate uses the same algorithm. Reparse inputs and foreign caller scopes remain
+rejected; this coordination is not protection against a noncooperating writer.
+
+Acquisition waits at most a 250 ms kernel wait request. Timeout or abandoned
+ownership fails closed; an abandoned acquisition is released before returning the
+error. Validation/existence checks and the complete snapshot open/copy run while
+held. First publication, heartbeat `File.Replace`, and stopped publication also
+run while held. Existing open snapshots remain immutable. Readers do not retry
+file reads, excuse absence or change the 1 s / 5 s observation clocks. All mutex
+ownership and handles close lexically, preserving primary and cleanup diagnostics.
+
+This requires matching participating writer and readers in one Windows session.
+Creating a mutex does not establish that an installed older runtime participates.
+TASK275 verifies local source only; installed runtime and historical evidence stay
+unchanged. The selected candidate preflight explicitly refuses operation until a
+matching runtime distribution is separately bound and verified. Owner JSON schema,
+identity, heartbeat and freshness semantics are unchanged.
+
 One checkout owns at most one Project Service lease. The operating-system file
 lease is authoritative while held. The persisted owner descriptor contains:
 
@@ -44,6 +68,14 @@ heartbeat fails closed and is not overwritten.
 A clean stop records `lease_state=stopped` before releasing the lease. A crash
 may leave `lease_state=active`; the next owner retains the previous descriptor
 as recovery evidence when it acquires the otherwise-free lease.
+
+Editor observation first validates the complete descriptor and matching project/
+instance. A valid stopped owner is historical and needs no process inspection.
+An active owner whose process is missing/exited or whose start time provably
+differs is absent; inaccessible/unknown identity or a wrong executable remains
+uncertain. Observation is read-only and absence never proves lease availability.
+Stopped/stale bytes remain prior-owner evidence until a compatible successor
+actually acquires the exclusive lease; lock-file existence alone is not a lock.
 
 ## Lifecycle states
 

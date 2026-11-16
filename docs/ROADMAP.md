@@ -1,13 +1,161 @@
 # UnityResDB 路线图
 
-> 当前产品基线使用项目外部只读解析 `.meta` 与 allowlisted Unity YAML 的
-> source-visible reference graph。旧的逐资源 AssetDatabase 全量生产路线已停止
-> 作为生产方案；其中已经验证的查询、SQLite、MCP、隔离和恢复能力只有在符合
-> 当前外部源契约时才复用。
+> **当前工程计划（2026-11-11）：以 [工程基线计划](ENGINEERING_PLAN.md) 为准。**
+> 近期目标是 Material／Animation 完整构建与查询基线，下一任务为跨运行时集成基线收敛；
+> 人工 Full 的有界大工程路线不以完整自动维护为无条件前置。
+> 下方原第 0 节及后续阶段记录保留为 **2026-11-04 历史快照**，其中“当前／下一步”
+> 不覆盖新计划，也不新增现场授权。
+
+> 当前开发主线为外部源解析 → 完整 Base → 不可变快照发布 → 只读查询，
+> 详细语义按实际需求另行增强。首批正式类型为 Material / Animation。
+> 项目总体状态以 [当前进度](PROJECT_STATUS.md) 和下方第 0 节为准；历史图契约、
+> 默认路线及性能实验不自动代表新 Base 路线已交付。
 
 本文只记录通用产品边界、阶段和验收方法。具体消费者名称、资源路径、运行 ID、
 哈希、进程或实例身份、端点和现场性能数据不进入版本库，统一保存在忽略的
 `Library/ResDB` 报告或外部验收记录中。
+
+## 0. 当前总体进度（2026-11-04）
+
+最新增量：[G片诊断v2分发](tasks/TASK-189-g-heartbeat-diagnostic-distribution-20261104.md)
+已通过本地离线候选清单和生成MCP控制。首次在线NuGet下载超时单独保留；新候选绑定
+F片88项诊断/31项观察回归，不调整五秒阈值或gap拒绝。用户同意后已完成备份安装：
+安装后wrapper漏算ownership文件的STOP保留，精确只读核对后沿用原授权仅补完package
+指针，无重装或现场调用重试。新启动10秒观察通过后，v2记录producer心跳未推进
+超过五秒而STOP；Service当次仍约240ms采样。原Base/输入/历史诊断保持，新增真实
+调用/Full/worker均0；下一片先定位Unity端心跳路径停顿，freshness仍未通过。
+
+[H片producer诊断](tasks/TASK-189-h-producer-heartbeat-diagnostics-20261104.md)已实现：固定
+阶段/间隔及前次Tick上下文、实际entry身份和新建/复用三态，异常同epoch首次落盘。
+95项producer检查、31项观察回归、88项Service诊断回归及18项Heartbeat配fixture分支
+控制通过；66源Unity实际引用静态编译与正式配置构建通过。开发失败与修正均保留。
+仍保留原五秒和gap锁存，不以后台线程存活替代import callback进度；未分发或重开
+现场尝试，G的STOP及freshness未验收状态保持。下一步先准备新候选和有界现场卡。
+
+TASK-189 I 已完成绑定H源码的新候选本地校验（152 package/244 runtime，无Harness）、14次
+生成SDK/8次fake-pipe及采证组件离线控制；producer/Service诊断原文保留、完整worker
+起点和精确ownership均有对应控制。真实baseline、身份pins、phase gates和安装包装尚需
+获准后静默生成，完整现场admission并未完成。新安装/有界现场范围待确认，G仍STOP；
+不把本地分发或工具fixture视为freshness证据。
+
+I片后续获授权并完成一次备份安装、用户正常重开。新启动尚未完成10秒推进窗口即因
+新Service gap停止；Service仍及时采样，producer诊断记录update入口间隔超过五秒，
+而心跳Tick内部阶段耗时较短。证据缩小到Unity回调未及时执行，具体暂停来源未定。
+晚到诊断另行封存；无新增工具调用/Full/worker，原Base/输入/旧诊断及完整worker集合
+保持，自有观察器已退出。下一步先对齐update暂停的观察契约，不自动续跑、清gap或
+放宽五秒阈值；freshness及自动维护仍未验收。
+
+[J片显式恢复草案](tasks/TASK-189-j-explicit-observation-recovery-proposal-20261104.md)提出
+保留原失效规则，增加同进程显式新epoch及后续人工Full的恢复路径，先补可用性缺口。
+该阶段仅源码分析和方案文档，没有产品或现场操作。
+
+用户随后同意[J本地实施](tasks/TASK-189-j-observation-recovery-execution-card-20261104.md)，
+显式入口、Service调度屏障和Editor一次性新epoch已接线，恢复在线后仍要求用户Full。
+119项恢复控制/31项观察回归、3次生成普通worker及67源Unity引用静态编译通过，正式
+Service构建通过；锁竞争、部分写入、重放/过期、重启和历史回执已覆盖。未安装或新增
+现场调用，下一步准备新候选；现场恢复和freshness仍待独立验收。
+
+[K片恢复候选](tasks/TASK-189-k-recovery-distribution-and-live-card-20261104.md)已通过本地
+离线分发：154个package文件/244个runtime清单项、14次生成SDK/8次fake-pipe控制，
+J源码与新候选精确绑定，原dirty及无关文件保持。现场提案限定一次安装/正常重开、
+一次显式恢复、新epoch另行人工Full及四调用；当前未获该新增范围授权，未访问消费者。
+下一步先确认现场范围，并在任何外部变更前完成恢复gate/driver适配及当次pins；
+旧STOP不续跑，新epoch新gap立即停止，不以本地候选或Service Ready替代freshness。
+
+K范围已获授权并完成正常退出确认、34项备份和一次安装，363项保全及原代保持。
+离线恢复/观察/驱动/安装工具及29项实际配置pins核对后，只读观察器已就绪，等待用户
+正常重开；本次查询、显式恢复和Full仍为零，现场恢复与freshness尚未通过。
+
+项目处于“工程底座和首批 Base 真实闭环完成，产品能力继续完善”阶段。
+原目标仍是资源搜索、依赖与反向引用及可持续维护的工程索引；按 GUID 读取 Base
+是当前基础交付，不能据此宣布整个产品完成，也不按任务编号或历史 PASS 数估算完成百分比。
+
+| 主线 | 已有交付 | 当前边界 |
+| --- | --- | --- |
+| 工程底座 | 项目隔离、Service/Worker 所有权、绑定、安装、预算及退出机制 | 各阶段证据有自己的源码和运行范围，不等于全部异常/长期运行已验收 |
+| 资源策略 | Material / Animation 的引用边界、身份、诊断及延期描述；生成和封存真实样本验证 | 其他类型的新 Base 接入与部分特殊引用真实覆盖尚未完成 |
+| 正式存储与发布 | 既有单写入器、完整候选、身份/内容校验及原子 generation 发布 | SQLite 原生 user_version=5 与正式 Base schema_version=1 分别承担职责 |
+| 首批真实链路 | 窄范围两资源构建、发布、Unity status/get_base 和正常退出通过 | 不代表整工程、真实 MCP 消费、freshness、性能或发布验收 |
+| 首个 Base 消费入口 | TASK-187 目标 AI 注册工具五调用与独立协议验证分别通过；readiness 窄修复及用户截图确认 | 只覆盖现有两类型 Base；无 freshness 维护、长期稳定性或其他查询能力验收 |
+| 产品查询 | TASK-188 搜索、公共分页及一跳依赖/反向引用已实现；消费者升级、窄范围实际协议12调用、三项用户UI及目标AI五工具12调用分别通过；v2保留、旧入口拒绝 | 真实覆盖仍为原两资源；没有递归图、整工程规模、性能或 freshness 验收 |
+| 持续维护与规模 | TASK-189 A更新/替换、C观察/确认/v4核心及C2普通host单次正常生命周期生成控制完成 | 未做真实Unity捕获/维护、重启/kill crash现场；代表性规模、性能及长期运行仍需单独验证 |
+| 按需增强 | 职责及延期数据已有设计和存储能力 | 无增强执行器交付，不用增强补齐基础引用缺失 |
+
+首个 Base 消费入口与使用状态已按有界范围收口；建议后续完善必要类型、图查询和持续维护，
+之后逐步扩大代表性规模验收。增强由具体消费者需求驱动。后续顺序是规划，
+不构成已完成状态或真实工程操作指令。详细缺口和证据层级见 [当前进度](PROJECT_STATUS.md)。
+
+[TASK-188](tasks/TASK-188-execution-card-20261103.md) 的冻结契约已完成开发与隔离验证，
+随后按[现场执行卡](tasks/TASK-188-distribution-and-live-acceptance-20261103.md)完成本地
+升级、窄范围协议及用户UI检查；目标AI新五工具12调用也已通过，保存的完整响应、调用
+计划及前后保护证据经离线复核一致。本任务按有界范围收口；整工程性能、freshness、
+长期稳定性和正式发布验收仍未完成。
+
+下一阶段已形成 [TASK-189 更新与 freshness 提案](tasks/TASK-189-formal-base-refresh-freshness-proposal-20261103.md)：
+先验证隔离小范围的完整候选替换正确性，再处理观察/确认、实时 freshness 与自动维护。
+用户同意后，[A片](tasks/TASK-189-a-refresh-execution-card-20261103.md)已完成隔离小范围的
+10组控制/17次实际普通worker执行，验证更新、旧代保持及空Base，现有产品无需修复。
+[B片](tasks/TASK-189-b-observation-confirmation-contract-20261103.md)现已完成观察epoch、
+外置发布应用凭据、查询A/B稳定性及v4证明包装契约设计，仅文档收口。
+[C核心](tasks/TASK-189-c-maintenance-execution-card-20261103.md)现已实现观察/发布确认、
+合并Full调度和五操作v4证明，并通过本卡记录的生成控制；旧v2/v3保持原契约。
+该结果不等于完整Service循环、真实Unity捕获、实际安装、现场自动维护或长期/规模验收。
+
+[C2生成host](tasks/TASK-189-c2-generated-host-lifecycle-20261103.md)随后另完成1个普通
+Service、5个普通worker/4代及11次实际v4 pipe控制，验证单host自动合并、暂停/恢复、
+失败保持/同head抑制、新epoch基线和正常退出；4库及导出摘要经离线开发自检。
+没有产品修复或真实工程操作；重启、kill crash、真实捕获/维护与分发现场仍需后续验收。
+
+[D片执行卡](tasks/TASK-189-d-distribution-live-maintenance-20261103.md)已冻结并完成本地
+不可变候选与生成SDK验证。D1–D4获授权后已备份并安装，用户确认Ready及注册正常；
+D2首次准入因启动首心跳超过5秒、producer锁存gap停止。实际工具调用/Index/新增worker
+均为0，探针未创建，原Base及保护文件保持。需先解决启动观察边界，再继续现场维护；
+当前不代表freshness验收通过，首失败及观察器文件竞态分别留证。
+
+随后获同意的[启动观察窄修复](tasks/TASK-189-d-startup-observation-repair-20261103.md)已完成
+源码、隔离维护/查询、Editor静态及观察器离线验证；新不可变本地候选校验通过。真实
+升级已在用户正常退出后完成备份与安装，现等Unity重开重新准入；现场freshness尚未
+通过，运行期gap契约未放宽。退出观察容量停止与当前退出快照分别留证。
+
+新启动观察准入已通过，协议第一调用因驱动参数与status工具schema不符而停止。
+[驱动及计划修正](tasks/TASK-189-d-protocol-plan-correction-20261103.md)已离线通过，真实
+累计13次调用预算已获确认。新尝试2调用通过，唯一显式Full已发布新代并生成applied；
+文件绑定和封存库原资源对比通过。取证读取异常后协议停止，累计3/13调用，显式Full
+已用1/1，自动Full/UI/探针未用；freshness查询仍未执行。
+[停止与续跑边界](tasks/TASK-189-d-post-full-evidence-stop-20261103.md)单列工具缺口及
+剩余10调用新连接提案，不能将文件凭据核对替代现场freshness或持续维护验收。
+用户授权该连接后，首个status数据完整匹配，但freshness返回observation_gap，已停止，
+累计4/13调用，launcher正常退出。原代/资源/进程保护保持，无新增自动worker/UI/探针。
+现有产品未保留首次gap锁存原因，下一步先做首因诊断与隔离复现，再决定行为修复。
+
+后续[首因诊断片](tasks/TASK-189-d-observation-gap-diagnostics-20261104.md)已获同意并完成：
+45项诊断检查及31项既有观察回归通过，保留首次阶段、路径、异常、时间和已知身份；
+不改变五秒阈值或gap拒绝。诊断版尚未安装，旧现场首因仍不可回溯，freshness仍未通过。
+后续应先对齐新的有界现场观察范围，不沿用失败attempt补写成功结果。
+
+[E片执行卡](tasks/TASK-189-e-diagnostic-distribution-observation-card-20261104.md)的本地
+诊断候选内容及实际候选生成SDK控制已通过。新现场拟限安装/新epoch、一次新增Full
+及最多四调用；探针和自动维护
+暂不推进。真实范围待候选校验后确认，不修改原STOP或声称首因已经定位。
+
+随后用户明确同意E1–E3，正常退出后诊断版备份安装完成，原Base/输入/scope/profile/
+注册及封存不可变文件保持。观察器已在请求重开前启动，尚待Ready/Validate确认；
+新增Full与真实工具调用仍为0，不代表freshness或自动维护通过，旧失败证据保留。
+
+E片后续已STOP；关闭后取得本次会话首条Service诊断，定位至心跳间隔超限锁存分支，
+尚不能据此区分生产者和采样侧延迟。观察器到期及旧基线误判分别留证，工具修正版
+仅完成离线控制。当前不重开、不Full、不查询，先分析该分支原因；freshness仍未通过。
+
+后续正式DLL隔离探针确认Service读取中断可在生产者及时心跳时触发同类gap；现场
+时序仍不完整，尚未定位具体停顿。建议仅增强前后序号/采样/推进诊断，保持五秒阈值
+及锁存，提案未实施；无新增真实访问、Full或产品行为修复。
+
+用户继续后，[F片](tasks/TASK-189-f-heartbeat-capture-diagnostics-20261104.md)完成诊断v2及
+隔离验证：两处分支和前后采样/心跳上下文可区分，88项诊断与31项观察回归通过，
+正式编译零警告零错误。未改变五秒/锁存或执行新现场操作，具体停顿和freshness仍待验证。
+
+后文保留长期目标、既有契约及历史阶段记录。与当前工具列表、类型范围或验收状态
+不一致的早期表述，应按历史上下文阅读，不能覆盖本节及对应的最新收口结果。
 
 ## 1. 产品目标
 
@@ -85,6 +233,9 @@ AI client
 
 ### 2.3 源范围与图语义
 
+本节记录外部引用图的总体覆盖目标。当前正式 Base 首批只声明 Material / Animation；
+下述初始 allowlist、可搜索节点及图遍历语义不代表所有类型已接入新路线。
+
 - `.meta` 提供资源身份以及明确纳入契约的外部对象引用。
 - 版本化 Unity YAML allowlist 的初始强制集合包含 `.prefab`、`.unity`、`.mat`、
   `.asset`、`.anim` 和 `.controller`。
@@ -155,8 +306,9 @@ GUID 是文件级主身份，逻辑路径是可变属性。Provider 只产生临
 - 已知的回调写入/队列失败才进入错误处理；没有回调本身不产生 stale 或 unknown 诊断。
   用户怀疑遗漏时，显式手动 Full Rebuild 是 v2 恢复路径。
 
-当前已激活的 Full Rebuild v1 仍遵守其历史 Watcher、最终 Inventory 和有界收敛合同。
-本节描述 v2 未激活的产品目标，不改变现有 Runtime 行为。
+历史 Full Rebuild v1 的 Watcher、最终 Inventory 和有界收敛结论归属其原路线。
+当前正式 Base 已有显式 full_rebuild_v2 的窄范围真实构建证据；这不代表本节的
+自动维护、更新队列和 freshness 已在新路线整体验收。
 
 ### 4.3 恢复与停止
 
@@ -170,21 +322,24 @@ GUID 是文件级主身份，逻辑路径是可变属性。Provider 只产生临
 
 ## 5. MCP 契约
 
-首期只读工具：
+当前正式 Base bridge 只暴露两个只读工具：
 
 - `resdb_status`
-- `res_search`
-- `res_get`
-- `res_dependencies`
-- `res_references`
+- `res_get_base`
 
-查询使用固定项目、批量优先、有界成员数、有界结果、有界深度、稳定排序和
-generation-bound cursor。查询不能接收项目切换、绝对路径、SQL、shell、build、refresh、
-reconcile 或 repair 请求，也不能调用或等待 Unity/AssetDatabase。
+当前 v2 operation 为 `status` / `get_base`，首批按 GUID 读取一个 Material 或 Animation，
+返回同一 generation 的完整身份、Facts、Diagnostics 和延期描述。正式契约及实施来源
+见 [Base 消费者契约](analysis/task186-minimal-base-consumer-contract-draft-20261030.md)
+和 [当前进度](PROJECT_STATUS.md)。真实 Unity 查询已验证，真实 MCP consumer 验收仍待完成。
 
-replacement build 期间继续读取旧完整 generation。`require_fresh=true` 是快速读前置条件，
-不等待新 generation。队列溢出、超时和取消必须返回稳定错误，不能通过增加进程、连接、
-线程或无界任务缓解压力。
+旧 `res_search` / `res_get` / `res_dependencies` / `res_references` 以及旧协议入口
+明确退役，不做静默 fallback。搜索、批量、图遍历和 generation-bound cursor 是后续
+产品能力，不能从历史五工具契约推导为当前 Base 已支持。
+
+查询不能接收项目切换、绝对路径、SQL、shell、build、refresh、reconcile 或 repair
+请求，也不能调用或等待 Unity/AssetDatabase。当前 watermark=`not_observed`，
+`require_fresh=true` 明确拒绝，不等待或触发更新。大小、队列、超时及取消均保持有界，
+不能通过增加进程、连接、线程或无界任务缓解压力。
 
 ## 6. 大型结构化 YAML 决策
 
@@ -455,6 +610,9 @@ headroom；通过后不能为一次失败提高上限、删除样本或隐式缩
 - tracked 文档、配置或报告包含具体消费者身份、资源内容或现场运行证据。
 
 ## 10. 当前决策状态
+
+本节及之后为历史决策/实验记录，保留原阶段语境。当前总体状态见第 0 节和
+[当前进度](PROJECT_STATUS.md)，不能将下列“当前/已激活”等历史措辞当作新的 Base 验收。
 
 当前生产方向是外部只读 Stable Reader + 单一 managed Parser + Provider + Aggregator +
 SQLite publication，由 Project Service 管理单 Worker 和共享 Query Manager。旧

@@ -1,3 +1,4 @@
+using RiceWithoutIce.UnityResDB.Editor;
 using System.Diagnostics;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -320,7 +321,10 @@ internal sealed class ProjectServiceLease : IDisposable
         }
     }
 
-    private static ServiceOwnerDescriptor? ReadDescriptor(string path)
+    private static ServiceOwnerDescriptor? ReadDescriptor(string path) =>
+        UnityResDBOwnerSnapshot.With(path, () => ReadDescriptorHeld(path));
+
+    private static ServiceOwnerDescriptor? ReadDescriptorHeld(string path)
     {
         if (!File.Exists(path))
         {
@@ -329,8 +333,12 @@ internal sealed class ProjectServiceLease : IDisposable
 
         try
         {
-            var bytes = File.ReadAllBytes(path);
-            var descriptor = JsonSerializer.Deserialize<ServiceOwnerDescriptor>(bytes, JsonOptions)
+            using var stream = new FileStream(
+                path,
+                FileMode.Open,
+                FileAccess.Read,
+                FileShare.ReadWrite | FileShare.Delete);
+            var descriptor = JsonSerializer.Deserialize<ServiceOwnerDescriptor>(stream, JsonOptions)
                 ?? throw new InvalidDataException("Owner descriptor was null.");
             if (!string.Equals(descriptor.Schema, OwnerSchema, StringComparison.Ordinal) ||
                 string.IsNullOrWhiteSpace(descriptor.ProjectId) ||
@@ -356,7 +364,10 @@ internal sealed class ProjectServiceLease : IDisposable
         }
     }
 
-    private static void WriteDescriptor(string path, ServiceOwnerDescriptor descriptor)
+    private static void WriteDescriptor(string path, ServiceOwnerDescriptor descriptor) =>
+        UnityResDBOwnerSnapshot.With(path, () => { WriteDescriptorHeld(path, descriptor); return true; });
+
+    private static void WriteDescriptorHeld(string path, ServiceOwnerDescriptor descriptor)
     {
         var directory = Path.GetDirectoryName(path)
             ?? throw new InvalidOperationException("Owner descriptor has no directory.");
@@ -380,7 +391,17 @@ internal sealed class ProjectServiceLease : IDisposable
                 stream.Flush(flushToDisk: true);
             }
 
-            File.Move(temporaryPath, path, overwrite: true);
+            if (File.Exists(path))
+            {
+                // Windows Move(overwrite) cannot replace an open owner file even
+                // when its reader permits deletion. Replace preserves the atomic
+                // snapshot contract used by the Editor's shared owner reader.
+                File.Replace(temporaryPath, path, destinationBackupFileName: null);
+            }
+            else
+            {
+                File.Move(temporaryPath, path);
+            }
         }
         finally
         {

@@ -88,198 +88,74 @@ internal sealed record ExternalMcpBridgeProject(
 
 internal sealed class ExternalMcpBridgeClient : IDisposable
 {
-    private readonly ExternalQueryPipeClient client;
+    private readonly ExternalMcpBridgeProject project;
+    private readonly FormalBaseQueryPipeClient client;
 
     public ExternalMcpBridgeClient(ExternalMcpBridgeProject project)
     {
-        ArgumentNullException.ThrowIfNull(project);
-        client = new ExternalQueryPipeClient(project.Identity);
+        this.project = project ?? throw new ArgumentNullException(nameof(project));
+        client = new FormalBaseQueryPipeClient(project.Identity);
     }
 
-    public Task<JsonElement> StatusAsync(CancellationToken cancellationToken)
-    {
-        return InvokeAsync(
-            ExternalQueryOperations.Status,
-            ExternalQueryWireProtocol.SerializeToElement(Array.Empty<object>()),
-            requireFresh: false,
-            cancellationToken);
-    }
+    public Task<JsonElement> StatusAsync(CancellationToken token) => InvokeAsync("status", null, false, token);
+    public Task<JsonElement> GetBaseAsync(string guid, bool requireFresh, CancellationToken token) =>
+        InvokeAsync("get_base", guid, requireFresh, token);
+    public Task<JsonElement> PageAsync(string operation, string? query, string? resourceType,
+        string? guid, int limit, string? cursor, bool requireFresh, CancellationToken token) =>
+        InvokePageAsync(operation, query, resourceType, guid, limit, cursor, requireFresh, token);
 
-    public Task<JsonElement> QueryAsync<T>(
-        string operation,
-        IReadOnlyList<T> requests,
-        bool requireFresh,
-        CancellationToken cancellationToken)
-    {
-        ArgumentNullException.ThrowIfNull(requests);
-        return InvokeAsync(
-            operation,
-            ExternalQueryWireProtocol.SerializeToElement(requests),
-            requireFresh,
-            cancellationToken);
-    }
-
-    public void Dispose()
-    {
-        client.Dispose();
-    }
-
-    private async Task<JsonElement> InvokeAsync(
-        string operation,
-        JsonElement requests,
-        bool requireFresh,
-        CancellationToken cancellationToken)
+    private async Task<JsonElement> InvokePageAsync(string operation, string? query, string? resourceType,
+        string? guid, int limit, string? cursor, bool requireFresh, CancellationToken token)
     {
         try
         {
-            var response = await client.CallAsync(
-                operation,
-                requests,
-                requireFresh,
-                cancellationToken).ConfigureAwait(false);
-            ValidateCoverageResponse(response);
-            return response;
+            var response = await client.CallObservedPageAsync(operation, query, resourceType, guid,
+                limit, cursor, requireFresh, token).ConfigureAwait(false);
+            var id = project.Identity;
+            return Rice.UnityResDB.ProjectService.ProjectServiceRuntime.ReadFormalBaseObservedPageResponse(
+                response.Bytes, response.RequestId, operation, id.ProjectId, id.InstanceId,
+                id.ConfigHash, query, resourceType, guid, limit, cursor, requireFresh);
         }
-        catch (OperationCanceledException)
+        catch (Rice.UnityResDB.ProjectService.FormalBaseRemoteException error)
         {
-            throw;
+            throw new ResDbMcpErrorException(error.Code, error.Message);
         }
-        catch (ExternalQueryRemoteException error)
+        catch (OperationCanceledException) { throw; }
+        catch (Exception error) when (error is InvalidDataException or ArgumentException)
         {
-            throw new ResDbMcpErrorException(error.Code, error.PublicMessage);
+            throw new ResDbMcpErrorException("invalid_arguments", "The Base query or response is invalid.");
         }
-        catch (Exception error) when (error is
-            IOException or TimeoutException or UnauthorizedAccessException)
+        catch (Exception error) when (error is IOException or TimeoutException or UnauthorizedAccessException)
         {
-            throw new ResDbMcpErrorException(
-                ResDbMcpErrorCodes.QueryUnavailable,
-                "The project Query Manager is unavailable.");
-        }
-        catch (Exception error) when (error is ArgumentException or InvalidDataException)
-        {
-            throw new ResDbMcpErrorException(
-                ResDbMcpErrorCodes.QueryFailed,
-                "The query bridge received an invalid project-service response.");
+            throw new ResDbMcpErrorException("query_unavailable", "The published Base service is unavailable.");
         }
     }
 
-    private static void ValidateCoverageResponse(JsonElement response)
+    public void Dispose() { } // Each request owns and closes its transport.
+
+    private async Task<JsonElement> InvokeAsync(string operation, string? guid, bool requireFresh, CancellationToken token)
     {
-        if (response.ValueKind != JsonValueKind.Object ||
-            !response.TryGetProperty("query_schema_version", out var schema) ||
-            !schema.TryGetInt32(out var version) || version is < 1 or > 3)
+        try
         {
-            throw new InvalidDataException("Query response schema is unsupported.");
+            var response = await client.CallObservedAsync(operation, guid, requireFresh, token: token).ConfigureAwait(false);
+            var id = project.Identity;
+            return Rice.UnityResDB.ProjectService.ProjectServiceRuntime.ReadFormalBaseObservedResponse(
+                response.Bytes, response.RequestId, operation, id.ProjectId, id.InstanceId, id.ConfigHash, guid, requireFresh);
         }
-        if (version == 1)
+        catch (Rice.UnityResDB.ProjectService.FormalBaseRemoteException error)
         {
-            if (response.TryGetProperty("coverage_policy", out _) ||
-                HasUnityUpdateMembers(response))
-            {
-                throw new InvalidDataException(
-                    "Legacy query response carries v2-only state.");
-            }
-            return;
+            throw new ResDbMcpErrorException(error.Code, error.Message);
         }
-
-        var expectedPolicy = version == 2
-            ? "full_rebuild_coverage_v1"
-            : "full_rebuild_coverage_v2";
-        if (!response.TryGetProperty("coverage_policy", out var policy) ||
-            policy.ValueKind != JsonValueKind.String ||
-            policy.GetString() != expectedPolicy)
+        catch (OperationCanceledException) { throw; }
+        catch (Exception error) when (error is InvalidDataException or ArgumentException)
         {
-            throw new InvalidDataException("Query response coverage policy is incompatible.");
+            throw new ResDbMcpErrorException("invalid_arguments", "The Base query or response is invalid.");
         }
-        if (version == 2)
+        catch (Exception error) when (error is IOException or TimeoutException or UnauthorizedAccessException)
         {
-            if (HasUnityUpdateMembers(response))
-            {
-                throw new InvalidDataException(
-                    "Query schema 2 carries v2 Unity update state.");
-            }
-        }
-        else
-        {
-            ValidateUnityUpdateState(response);
-        }
-        if (!response.TryGetProperty("results", out var results))
-        {
-            return;
-        }
-        foreach (var member in results.EnumerateArray())
-        {
-            var complete = member.GetProperty("analysis_complete").GetBoolean();
-            var reasons = member.GetProperty("incomplete_reasons").EnumerateArray()
-                .Select(value => value.GetString()).ToArray();
-            if (complete != (reasons.Length == 0) || reasons.Any(reason =>
-                    reason != "large_yaml_policy_disabled" &&
-                    (version != 3 || reason != "conflicted_meta_skipped")))
-            {
-                throw new InvalidDataException("Query response coverage evidence is invalid.");
-            }
+            throw new ResDbMcpErrorException("query_unavailable", "The published Base service is unavailable.");
         }
     }
-
-    private static bool HasUnityUpdateMembers(JsonElement response) =>
-        response.TryGetProperty("unity_update_state", out _) ||
-        response.TryGetProperty("unity_observed_watermark", out _) ||
-        response.TryGetProperty("unity_applied_watermark", out _);
-
-    private static void ValidateUnityUpdateState(JsonElement response)
-    {
-        if (!response.TryGetProperty("unity_update_state", out var stateElement) ||
-            stateElement.ValueKind != JsonValueKind.String ||
-            stateElement.GetString() is not { } state ||
-            !response.TryGetProperty("unity_observed_watermark", out var observedElement) ||
-            !response.TryGetProperty("unity_applied_watermark", out var appliedElement))
-        {
-            throw new InvalidDataException(
-                "Query schema 3 lacks explicit Unity update state.");
-        }
-
-        var observed = ReadOptionalWatermark(observedElement);
-        var applied = ReadOptionalWatermark(appliedElement);
-        var valid = state switch
-        {
-            "caught_up" => observed.HasValue && applied == observed,
-            "pending" => observed.HasValue && applied.HasValue &&
-                applied.Value < observed.Value,
-            "unavailable" => observed.HasValue == applied.HasValue &&
-                (!observed.HasValue ||
-                 applied.GetValueOrDefault() <= observed.GetValueOrDefault()),
-            _ => false
-        };
-        if (!valid || !response.TryGetProperty("freshness", out var freshness) ||
-            freshness.ValueKind != JsonValueKind.String ||
-            state != "caught_up" && freshness.GetString() == "fresh" ||
-            !response.TryGetProperty("freshness_reasons", out var reasons) ||
-            reasons.ValueKind != JsonValueKind.Array ||
-            state == "pending" && !ContainsReason(reasons, "pending_changes") ||
-            state == "unavailable" &&
-                !ContainsReason(reasons, "unity_updates_unavailable"))
-        {
-            throw new InvalidDataException("Query Unity update state is inconsistent.");
-        }
-    }
-
-    private static long? ReadOptionalWatermark(JsonElement value)
-    {
-        if (value.ValueKind == JsonValueKind.Null)
-        {
-            return null;
-        }
-        if (value.ValueKind != JsonValueKind.Number ||
-            !value.TryGetInt64(out var result) || result is < 0 or > 100_000)
-        {
-            throw new InvalidDataException("Query Unity update watermark is invalid.");
-        }
-        return result;
-    }
-
-    private static bool ContainsReason(JsonElement reasons, string expected) =>
-        reasons.EnumerateArray().Any(value =>
-            value.ValueKind == JsonValueKind.String && value.GetString() == expected);
 }
 
 internal static class ResDbMcpBridgeServer
@@ -319,6 +195,23 @@ internal static class ResDbMcpBridgeServer
                 filters.AddCallToolFilter(next => async (request, token) =>
                 {
                     var parameters = request.Params;
+                    if (parameters != null && FormalBaseMcpPageArguments.IsKnown(parameters.Name))
+                    {
+                        if (!FormalBaseMcpPageArguments.IsValid(parameters.Name, parameters.Arguments))
+                            return ResDbMcpArgumentValidator.CreateInvalidArgumentsResult();
+                        return await next(request, token).ConfigureAwait(false);
+                    }
+                    if (parameters?.Name == "res_get_base")
+                    {
+                        var arguments = parameters.Arguments;
+                        if (arguments == null || !arguments.TryGetValue("guid", out var guid) ||
+                            guid.ValueKind != JsonValueKind.String ||
+                            !FormalBaseQueryWireProtocol.Hex(guid.GetString(), 32) ||
+                            arguments.Keys.Any(k => k is not ("guid" or "require_fresh")) ||
+                            arguments.TryGetValue("require_fresh", out var fresh) &&
+                                fresh.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+                            return ResDbMcpArgumentValidator.CreateInvalidArgumentsResult();
+                    }
                     if (parameters != null &&
                         ResDbMcpArgumentValidator.IsKnownTool(parameters.Name) &&
                         !ResDbMcpArgumentValidator.IsValid(parameters))
@@ -365,103 +258,51 @@ internal sealed class ExternalResDbMcpTools
     }
 
     [McpServerTool(
-        Name = "res_search",
-        Title = "Search Unity resources",
-        ReadOnly = true,
-        Destructive = false,
-        Idempotent = true,
-        OpenWorld = false,
-        UseStructuredContent = true)]
-    [Description(
-        "Forwards one bounded Search batch to the fixed project's shared Query Manager.")]
-    public Task<JsonElement> Search(
-        [Description(
-            "One through 16 search requests in input order; their page limits must total at most 200.")]
-        IReadOnlyList<ResDbSearchRequest> requests,
-        [Description("Reject non-fresh data when true; never wait for a new generation.")]
-        bool require_fresh = false,
+        Name = "res_get_base", Title = "Get published resource Base",
+        ReadOnly = true, Destructive = false, Idempotent = true,
+        OpenWorld = false, UseStructuredContent = true)]
+    [Description("Reads the complete published Material or Animation Base by exact GUID, including coverage, diagnostics and deferred fields. Does not build or enrich.")]
+    public Task<JsonElement> GetBase(
+        [Description("One lowercase 32-character resource GUID.")] string guid,
+        [Description("Require a verified live Unity callback catch-up proof when true.")] bool require_fresh = false,
         CancellationToken cancellationToken = default)
     {
-        return ExecuteAsync(() => bridge.QueryAsync(
-            ExternalQueryOperations.Search,
-            requests,
-            require_fresh,
-            cancellationToken));
+        return ExecuteAsync(() => bridge.GetBaseAsync(guid, require_fresh, cancellationToken));
     }
 
-    [McpServerTool(
-        Name = "res_get",
-        Title = "Get Unity resources",
-        ReadOnly = true,
-        Destructive = false,
-        Idempotent = true,
-        OpenWorld = false,
-        UseStructuredContent = true)]
-    [Description(
-        "Forwards up to 128 exact GUIDs as one set-oriented batch to the shared Query Manager.")]
-    public Task<JsonElement> Get(
-        [Description("One through 128 exact GUID requests in input order.")]
-        IReadOnlyList<ResDbGetRequest> requests,
-        [Description("Reject non-fresh data when true; never wait for a new generation.")]
-        bool require_fresh = false,
-        CancellationToken cancellationToken = default)
-    {
-        return ExecuteAsync(() => bridge.QueryAsync(
-            ExternalQueryOperations.Get,
-            requests,
-            require_fresh,
-            cancellationToken));
-    }
+    [McpServerTool(Name = "res_search_base", Title = "Search published Base resources",
+        ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false, UseStructuredContent = true)]
+    [Description("Finds covered Material / Animation resources by case-sensitive literal logical-path substring. Pages one published generation; does not scan, build or enrich.")]
+    public Task<JsonElement> SearchBase(
+        [Description("Nonblank literal logical-path or filename fragment; at most 512 UTF-16 code units.")] string query,
+        [Description("Optional exact type Material or Animation.")] string? resource_type = null,
+        [Description("Page size 1 through 200.")] int limit = 50,
+        [Description("Opaque next_cursor from the previous page with unchanged arguments.")] string? cursor = null,
+        [Description("Require a verified live Unity callback catch-up proof when true.")] bool require_fresh = false,
+        CancellationToken cancellationToken = default) =>
+        ExecuteAsync(() => bridge.PageAsync("search_base", query, resource_type, null, limit, cursor, require_fresh, cancellationToken));
 
-    [McpServerTool(
-        Name = "res_dependencies",
-        Title = "Find Unity resource dependencies",
-        ReadOnly = true,
-        Destructive = false,
-        Idempotent = true,
-        OpenWorld = false,
-        UseStructuredContent = true)]
-    [Description(
-        "Forwards one bounded outgoing-reference batch to the shared Query Manager.")]
-    public Task<JsonElement> Dependencies(
-        [Description(
-            "One through eight dependency requests in input order; their page limits must total at most 200.")]
-        IReadOnlyList<ResDbGraphRequest> requests,
-        [Description("Reject non-fresh data when true; never wait for a new generation.")]
-        bool require_fresh = false,
-        CancellationToken cancellationToken = default)
-    {
-        return ExecuteAsync(() => bridge.QueryAsync(
-            ExternalQueryOperations.Dependencies,
-            requests,
-            require_fresh,
-            cancellationToken));
-    }
+    [McpServerTool(Name = "res_base_dependencies", Title = "Read direct Base reference evidence",
+        ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false, UseStructuredContent = true)]
+    [Description("Pages stored one-hop outgoing facts of one covered resource, preserving each field and FileID. Targets remain unresolved; this is not a recursive or fully resolved dependency graph.")]
+    public Task<JsonElement> BaseDependencies(
+        [Description("Covered lowercase 32-character resource GUID.")] string guid,
+        [Description("Page size 1 through 200.")] int limit = 50,
+        [Description("Opaque next_cursor with unchanged arguments.")] string? cursor = null,
+        [Description("Require a verified live Unity callback catch-up proof when true.")] bool require_fresh = false,
+        CancellationToken cancellationToken = default) =>
+        ExecuteAsync(() => bridge.PageAsync("base_dependencies", null, null, guid, limit, cursor, require_fresh, cancellationToken));
 
-    [McpServerTool(
-        Name = "res_references",
-        Title = "Find Unity resource references",
-        ReadOnly = true,
-        Destructive = false,
-        Idempotent = true,
-        OpenWorld = false,
-        UseStructuredContent = true)]
-    [Description(
-        "Forwards one bounded incoming-reference batch to the shared Query Manager.")]
-    public Task<JsonElement> References(
-        [Description(
-            "One through eight reverse-reference requests in input order; their page limits must total at most 200.")]
-        IReadOnlyList<ResDbGraphRequest> requests,
-        [Description("Reject non-fresh data when true; never wait for a new generation.")]
-        bool require_fresh = false,
-        CancellationToken cancellationToken = default)
-    {
-        return ExecuteAsync(() => bridge.QueryAsync(
-            ExternalQueryOperations.References,
-            requests,
-            require_fresh,
-            cancellationToken));
-    }
+    [McpServerTool(Name = "res_base_references", Title = "Read incoming Base reference evidence",
+        ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false, UseStructuredContent = true)]
+    [Description("Pages facts from covered Material / Animation sources pointing to a target GUID, even outside Base. Empty results do not mean unused across the project or safe to delete.")]
+    public Task<JsonElement> BaseReferences(
+        [Description("Lowercase 32-character target GUID; target need not be in Base.")] string guid,
+        [Description("Page size 1 through 200.")] int limit = 50,
+        [Description("Opaque next_cursor with unchanged arguments.")] string? cursor = null,
+        [Description("Require a verified live Unity callback catch-up proof when true.")] bool require_fresh = false,
+        CancellationToken cancellationToken = default) =>
+        ExecuteAsync(() => bridge.PageAsync("base_references", null, null, guid, limit, cursor, require_fresh, cancellationToken));
 
     private async Task<JsonElement> ExecuteAsync(Func<Task<JsonElement>> action)
     {
@@ -485,5 +326,57 @@ internal sealed class ExternalResDbMcpTools
             throw new McpException(
                 ResDbMcpErrorCodes.QueryFailed + ": The query could not be completed.");
         }
+    }
+}
+
+internal static class FormalBaseMcpPageArguments
+{
+    internal static bool IsKnown(string name) => name is "res_search_base" or "res_base_dependencies" or "res_base_references";
+
+    internal static bool IsValid(string name, IDictionary<string, JsonElement>? arguments)
+    {
+        if (!IsKnown(name) || arguments == null) return false;
+        var search = name == "res_search_base";
+        foreach (var item in arguments)
+        {
+            if (item.Key is "cursor" or "resource_type")
+            {
+                if (item.Key == "resource_type" && !search) return false;
+                if (item.Value.ValueKind is not (JsonValueKind.String or JsonValueKind.Null)) return false;
+            }
+            else if (item.Key == "require_fresh")
+            {
+                if (item.Value.ValueKind is not (JsonValueKind.True or JsonValueKind.False)) return false;
+            }
+            else if (item.Key == "limit")
+            {
+                if (item.Value.ValueKind != JsonValueKind.Number ||
+                    !item.Value.TryGetInt32(out var limit) || limit is < 1 or > 200) return false;
+            }
+            else if (item.Key != (search ? "query" : "guid")) return false;
+        }
+        if (!arguments.TryGetValue(search ? "query" : "guid", out var input) || input.ValueKind != JsonValueKind.String) return false;
+        var value = input.GetString()!;
+        if (search)
+        {
+            if (string.IsNullOrWhiteSpace(value) || value.Length > 512 || value.Contains('\0') || !ValidUnicode(value)) return false;
+            if (arguments.TryGetValue("resource_type", out var type) && type.ValueKind != JsonValueKind.Null &&
+                type.GetString() is not ("Material" or "Animation")) return false;
+        }
+        else if (!FormalBaseQueryWireProtocol.Hex(value, 32)) return false;
+        if (arguments.TryGetValue("cursor", out var cursor) && cursor.ValueKind != JsonValueKind.Null)
+        {
+            var text = cursor.GetString()!;
+            if (text.Length is < 1 or > 4096 || text.Any(c => !(c is >= 'A' and <= 'Z' or >= 'a' and <= 'z' or >= '0' and <= '9' or '-' or '_'))) return false;
+        }
+        return true;
+    }
+
+    private static bool ValidUnicode(string value)
+    {
+        for (var i = 0; i < value.Length; i++)
+            if (char.IsSurrogate(value[i]) && (!char.IsHighSurrogate(value[i]) ||
+                i + 1 >= value.Length || !char.IsLowSurrogate(value[++i]))) return false;
+        return true;
     }
 }

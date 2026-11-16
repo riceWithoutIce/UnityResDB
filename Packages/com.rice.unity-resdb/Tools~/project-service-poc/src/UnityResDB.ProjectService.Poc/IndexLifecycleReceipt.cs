@@ -154,7 +154,7 @@ internal sealed record IndexLifecycleReceipt(
                     FastFullRebuildWorkerResult.ScopedSchema or
                     FastFullRebuildWorkerResult.MetaCoverageSchema or
                     FastFullRebuildWorkerResult.MemorySchema or IndexWorkerResult.MemorySchema or
-                    IndexWorkerResult.ExpectedSchema or
+                    IndexWorkerResult.ExpectedSchema or IndexWorkerResult.FormalSchema or
                     IndexLifecycleServiceTerminal.ExpectedSchema) ||
                 (TerminalState == "blocked" &&
                     (Command is not ("fast_full_rebuild_v1" or "full_rebuild_v1" or
@@ -170,7 +170,7 @@ internal sealed record IndexLifecycleReceipt(
                     FastFullRebuildWorkerResult.ScopedSchema or
                     FastFullRebuildWorkerResult.MetaCoverageSchema or
                     FastFullRebuildWorkerResult.MemorySchema or IndexWorkerResult.MemorySchema or
-                    IndexWorkerResult.ExpectedSchema)))
+                    IndexWorkerResult.ExpectedSchema or IndexWorkerResult.FormalSchema)))
             {
                 throw Invalid("Terminal lifecycle receipt has an invalid result identity.");
             }

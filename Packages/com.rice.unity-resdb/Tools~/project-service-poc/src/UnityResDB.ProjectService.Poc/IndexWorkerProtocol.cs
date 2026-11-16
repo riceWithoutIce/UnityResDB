@@ -362,6 +362,9 @@ internal sealed record IndexWorkerRequest(
 {
     public const string ExpectedSchema = "resdb-index-worker-request-v3";
     public const string MemorySchema = "resdb-index-worker-request-v4";
+    public const string FormalSchema = "resdb-index-worker-request-v5";
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IndexWorkerFormalBaseHandoff? FormalBase { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public WorkerMemoryBudget? MemoryBudget { get; init; }
 
@@ -375,14 +378,14 @@ internal sealed record IndexWorkerRequest(
     public void Validate(ProjectServicePaths paths, bool routeOnly = false)
     {
         ArgumentNullException.ThrowIfNull(paths);
-        if ((Schema != ExpectedSchema && Schema != MemorySchema) || !IndexWorkerProtocol.IsJobId(JobId))
+        if ((Schema != ExpectedSchema && Schema != MemorySchema && Schema != FormalSchema) || !IndexWorkerProtocol.IsJobId(JobId))
         {
             throw new ProjectServiceContractException(
                 "index_worker_request_identity_invalid",
                 "Index Worker request schema or job identity is invalid.");
         }
 
-        if (paths.IsProduction || WorkerLaunchId.Length != 0)
+        if (paths.IsProduction || Schema == FormalSchema || WorkerLaunchId.Length != 0)
         {
             ExternalControlProtocol.RequireUuidV4(WorkerLaunchId, "worker_launch_id");
         }
@@ -397,8 +400,11 @@ internal sealed record IndexWorkerRequest(
         ExecutionProfile.Validate();
         if (!routeOnly && (ExecutionProfile.MemoryPolicy != null) != (MemoryBudget != null))
             throw WorkerMemoryPolicy.Invalid("Request policy/budget presence differs.");
-        if (!routeOnly && (Schema == MemorySchema) != (MemoryBudget != null))
+        if (!routeOnly && Schema != FormalSchema && (Schema == MemorySchema) != (MemoryBudget != null))
             throw WorkerMemoryPolicy.Invalid("Request schema/budget presence differs.");
+        if ((Schema == FormalSchema) != (FormalBase != null))
+            throw new ProjectServiceContractException("formal_base_request_schema", "Formal Base requires its independent v5 protocol.");
+        FormalBase?.Validate(this);
         MemoryBudget?.Validate(ExecutionProfile, JobId, WorkerLaunchId, Generation,
             ManifestReceipt.PlanHash);
         if (paths.IsProduction)
@@ -582,6 +588,9 @@ internal sealed record IndexWorkerResult(
 {
     public const string ExpectedSchema = "resdb-index-worker-result-v3";
     public const string MemorySchema = "resdb-index-worker-result-v4";
+    public const string FormalSchema = "resdb-index-worker-result-v5";
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IndexWorkerFormalBaseSummary? FormalBase { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public WorkerMemorySummary? MemorySummary { get; init; }
     public const string PreviousSchema = "resdb-index-worker-result-v2";
@@ -592,7 +601,7 @@ internal sealed record IndexWorkerResult(
 
     public void Validate()
     {
-        if ((Schema != ExpectedSchema && Schema != MemorySchema) || !IndexWorkerProtocol.IsJobId(JobId) ||
+        if ((Schema != ExpectedSchema && Schema != MemorySchema && Schema != FormalSchema) || !IndexWorkerProtocol.IsJobId(JobId) ||
             Published != (State == IndexWorkerTerminalState.Published) ||
             (Published && (FailureCode != null || ActiveGenerationAfter != Generation)) ||
             (!Published && string.IsNullOrWhiteSpace(FailureCode)) ||
@@ -625,10 +634,13 @@ internal sealed record IndexWorkerResult(
         DocumentRangeV4.Validate();
         MemorySummary?.Validate();
         MemorySummary?.ValidateTerminalReason(FailureCode);
-        if ((Schema == MemorySchema) != (MemorySummary != null) ||
+        if (Schema != FormalSchema && (Schema == MemorySchema) != (MemorySummary != null) ||
             MemorySummary != null && (MemorySummary.Budget.JobId != JobId ||
                 MemorySummary.Budget.Generation != Generation))
             throw WorkerMemoryPolicy.Invalid("Worker result memory identity differs.");
+        if ((Schema == FormalSchema) != (FormalBase != null))
+            throw new ProjectServiceContractException("formal_base_result_schema", "Formal Base result requires v5 identity.");
+        FormalBase?.Validate(Published);
         Performance.Validate();
         if (Performance.OrdinaryProviderAttemptCount > ProviderAttemptCount)
         {
@@ -792,7 +804,7 @@ internal static partial class IndexWorkerProtocol
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(jobId);
         var bytes = SHA256.HashData(Encoding.UTF8.GetBytes(jobId))[..16];
-        bytes[6] = (byte)((bytes[6] & 0x0f) | 0x40);
+        bytes[7] = (byte)((bytes[7] & 0x0f) | 0x40);
         bytes[8] = (byte)((bytes[8] & 0x3f) | 0x80);
         return new Guid(bytes).ToString("D");
     }

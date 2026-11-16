@@ -123,7 +123,8 @@ namespace RiceWithoutIce.UnityResDB.Editor
             string[] movedAssets,
             string[] movedFromAssetPaths,
             string resDbRootOverride = null,
-            Action recordedNotifier = null)
+            Action recordedNotifier = null,
+            Func<string, string> mutationWindowGuidResolver = null)
         {
             if (binding == null) throw new ArgumentNullException(nameof(binding));
             var paths = new UnityResDBExternalControlPaths(
@@ -142,24 +143,18 @@ namespace RiceWithoutIce.UnityResDB.Editor
             string reason;
             if (!TryResolve(binding, paths, out configuration, out outcome, out reason))
             {
+                if (reason == "capture_disabled") UnityResDBFormalObservationCapture.Suspend(paths.ResDbRoot);
                 return Result(outcome, reason);
             }
 
             try
             {
-                var writerConfiguration = new UnityResDBImportQueueV2Configuration(
-                    binding.ProjectRoot,
-                    paths.ResDbRoot,
-                    configuration.ProjectId,
-                    configuration.InstanceId,
-                    configuration.ConfigurationHash,
-                    configuration.Roots,
-                    configuration.Excludes);
-                var sequence = new UnityResDBImportQueueV2(writerConfiguration).Append(
+                var sequence = UnityResDBFormalObservationCapture.Record(paths, configuration,
                     importedAssets,
                     deletedAssets,
                     movedAssets,
-                    movedFromAssetPaths);
+                    movedFromAssetPaths,
+                    mutationWindowGuidResolver);
                 if (sequence == 0)
                 {
                     return Result(
@@ -305,6 +300,7 @@ namespace RiceWithoutIce.UnityResDB.Editor
             {
                 Entries.Remove(resDbRoot);
             }
+            UnityResDBFormalObservationCapture.Suspend(resDbRoot);
         }
 
         private sealed class CachedAdmission

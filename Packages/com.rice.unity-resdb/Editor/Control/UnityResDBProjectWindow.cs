@@ -3,6 +3,7 @@
 using System;
 using System.Globalization;
 using System.IO;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using UnityEditor;
@@ -47,25 +48,42 @@ namespace RiceWithoutIce.UnityResDB.Editor
         private string parallelSettingsRepairProjectId;
         private string parallelSettingsError;
         private string executionProfileError;
+        private string observationProducerEpoch;
+        private string observationProducerState;
+        private string observationRecoverySummary;
+        private string observationRecoveryError;
+        private bool observationRecoveryPending;
         private string actionMessage;
         private bool actionFailed;
         private bool parallelSettingsAdvancedExpanded;
         private bool parallelSettingsDraftDirty;
         private bool executionProfileAdvancedExpanded;
         private bool setupAdvancedExpanded;
+        private UnityResDBProjectBindingScopePreview scopeTransitionPreview;
         private bool serviceRetryAcknowledged;
         private string fullRebuildStopBudgetSeconds = string.Empty;
         private int selectedExecutionProfileIndex = -1;
-        private UnityResDBExternalQueryOperation queryOperation;
+        private static readonly string[] QueryModes =
+        {
+            "Resource Base", "Search Base", "Direct references", "Reverse references"
+        };
+        private int queryMode;
+        private int queryTypeFilter;
+        private int queryLimit = 50;
+        private string querySearch = string.Empty;
+        private string queryNextCursor;
+        private string queryGeneration;
+        private string queryRequestedCursor;
+        private bool queryPendingPage;
+        private bool queryStatusOnly;
         private string queryMembers = string.Empty;
-        private int queryTotalResultLimit = 50;
-        private int queryMaxDepth = 1;
         private bool queryRequireFresh;
         private string queryState = "Idle";
         private string queryError;
         private CancellationTokenSource queryCancellation;
-        private Task<UnityResDBExternalQueryRunResult> queryTask;
-        private UnityResDBExternalQueryRunResult queryResult;
+        private Task<string> queryTask;
+        private string queryResult;
+        private string queryObservationSummary;
         private string queryBindingRecordSha256;
         private int selectedTab;
         private Vector2 scroll;
@@ -92,6 +110,7 @@ namespace RiceWithoutIce.UnityResDB.Editor
 
         private void OnDisable()
         {
+            UnityResDBProjectServiceSupervisor.CancelScopeReplacement();
             if (queryCancellation == null)
             {
                 return;
@@ -156,6 +175,19 @@ namespace RiceWithoutIce.UnityResDB.Editor
             }
 
             EditorGUILayout.Space(5f);
+            var scopeOperation = UnityResDBProjectServiceSupervisor.ScopeOperation;
+            if (scopeOperation != null)
+            {
+                EditorGUILayout.HelpBox(scopeOperation.State + "\n" + (scopeOperation.Error ?? string.Empty),
+                    scopeOperation.Error == null ? MessageType.Info : MessageType.Error);
+                if (scopeOperation.SuppressesLaunch && GUILayout.Button("Cancel Scope Replacement"))
+                    UnityResDBProjectServiceSupervisor.CancelScopeReplacement();
+                if (UnityResDBProjectServiceSupervisor.ScopeOperationBusy)
+                {
+                    EditorGUILayout.LabelField("Scope operation " + scopeOperation.OperationId + " owns Service supervision. Other actions are disabled.");
+                    return;
+                }
+            }
             DrawSharedSummary();
             selectedTab = GUILayout.Toolbar(selectedTab, TabNames, GUILayout.Height(24f));
             EditorGUILayout.Space(8f);
@@ -234,10 +266,62 @@ namespace RiceWithoutIce.UnityResDB.Editor
                     DrawValue("Providers", string.Join(", ", configuration.Providers));
                     DrawValue("Limits", configuration.LimitsProfile);
                 }
+                DrawScopeTransition();
                 EditorGUILayout.Space(14f);
                 DrawParallelSettings();
                 EditorGUILayout.Space(14f);
                 DrawExecutionProfile();
+            }
+        }
+
+        private void DrawScopeTransition()
+        {
+            EditorGUILayout.Space(10f);
+            DrawSectionTitle("Change Resource Scope");
+            EditorGUILayout.HelpBox(
+                "After changing roots/excludes in ProjectSettings, preview and explicitly apply the new scope. " +
+                "Apply admits and gracefully stops only this project's idle Service, waits for exit and exclusive leases, " +
+                "then restores supervision. Pending commands and active workers are refused. Existing Base generations are retained. " +
+                "Affected queue/control state is archived. Reactivate the Build Profile and submit a new Full separately.",
+                MessageType.Info);
+            if (GUILayout.Button("Preview Scope Transition"))
+            {
+                RunAction(() =>
+                {
+                    scopeTransitionPreview = null;
+                    scopeTransitionPreview = File.Exists(UnityResDBAtomicFile.GetFileSystemPath(
+                        UnityResDBProjectRuntime.GetActiveGenerationPath(controlStore.Paths.ProjectRoot)))
+                        ? controlStore.PreviewPublishedScopeReplacement(Application.unityVersion)
+                        : controlStore.PreviewScopeTransition(Application.unityVersion);
+                    actionMessage = "Scope preview prepared. Review the old and new coverage before applying.";
+                });
+            }
+            var preview = scopeTransitionPreview;
+            if (preview == null) return;
+            DrawValue("Old roots", string.Join(", ", preview.Source.Roots));
+            DrawValue("Old excludes", string.Join(", ", preview.Source.Excludes));
+            DrawValue("New roots", string.Join(", ", preview.Target.Roots));
+            DrawValue("New excludes", string.Join(", ", preview.Target.Excludes));
+            DrawValue("New settings hash", preview.Target.SettingsHash);
+            DrawValue("Retained published generation", preview.PublishedGeneration ?? "None; pre-first-Base transition");
+            DrawValue("After apply", "Explicit Build Profile reactivation and new Full baseline required; neither is automatic.");
+            if (GUILayout.Button("Apply Reviewed Scope Transition"))
+            {
+                if (!EditorUtility.DisplayDialog("Apply Scope Transition",
+                        "Apply the displayed coverage to this project identity?\n\n" +
+                        "Queue and incremental state will be reset after an archive is verified. " +
+                        "Old service acknowledgements and Build Profile activation will be retired. " +
+                        "Published generation is retained: " + (preview.PublishedGeneration ?? "none") + ".\n" +
+                        "The idle Service will exit gracefully and supervision will resume. " +
+                        "Select and activate the Build Profile again, then submit a new Full explicitly.", "Apply", "Cancel"))
+                    return;
+                RunAction(() =>
+                {
+                    UnityResDBProjectServiceSupervisor.BeginScopeReplacement(preview);
+                    scopeTransitionPreview = null;
+                    InvalidateQueryEvidence();
+                    actionMessage = "Reviewed scope operation submitted; observing graceful exit, commit and Service readiness.";
+                });
             }
         }
 
@@ -690,12 +774,15 @@ namespace RiceWithoutIce.UnityResDB.Editor
 
             DrawControlErrors();
             EditorGUILayout.Space(10f);
+            DrawObservationRecovery();
+            EditorGUILayout.Space(10f);
 
             var firstFullComplete = serviceStatus != null && serviceStatus.FirstFullComplete;
             var bindingReason = HasFormalConfiguration()
                 ? null : configurationError ?? "Initialize a valid formal project binding on Setup first.";
             var startReason = bindingReason ??
-                (indexRequest != null ? "An index request already occupies the fixed request slot." :
+                (observationRecoveryPending ? "Wait for observation recovery to finish before submitting Full Rebuild." :
+                 indexRequest != null ? "An index request already occupies the fixed request slot." :
                  indexClaim != null ? "An unfinished index claim must finish or be cancelled/recovered first." :
                  !hasStopBudget ? "Enter a positive finite stop budget (at most 2147483.647 seconds)." : null);
             var label = firstFullComplete ? "Full Rebuild" : "First Full Index";
@@ -704,7 +791,8 @@ namespace RiceWithoutIce.UnityResDB.Editor
                 Enqueue(UnityResDBExternalCommandKind.FastFullRebuild, stopBudgetMilliseconds);
             }
             var incrementalReason = bindingReason ??
-                (!firstFullComplete ? "Incremental requires a confirmed completed first index." :
+                (observationRecoveryPending ? "Wait for observation recovery to finish before submitting an index." :
+                 !firstFullComplete ? "Incremental requires a confirmed completed first index." :
                  indexRequest != null ? "An index request already occupies the fixed request slot." : null);
             if (DrawActionButton("Incremental", incrementalReason, 26f))
             {
@@ -762,6 +850,102 @@ namespace RiceWithoutIce.UnityResDB.Editor
         {
             return serviceStatus != null &&
                 (serviceStatus.ServiceState == "running" || serviceStatus.ServiceState == "draining");
+        }
+
+        private void DrawObservationRecovery()
+        {
+            DrawSectionTitle("Observation Recovery");
+            DrawValue("Service readiness", UnityResDBProjectPresentation.Service(
+                UnityResDBProjectServiceSupervisor.State,
+                UnityResDBProjectServiceSupervisor.LastError, HasFormalConfiguration()));
+            DrawValue("Callback observation", observationProducerState == "gap"
+                ? "Unavailable; continuity was lost"
+                : observationProducerState == "starting"
+                    ? "Starting; waiting for heartbeat confirmation"
+                    : observationProducerState == "observing"
+                        ? "Observing; query freshness must still be checked"
+                        : observationProducerState == "closing"
+                            ? "Closing; observation unavailable"
+                            : "Unavailable / not observed");
+            if (observationRecoveryPending)
+                EditorGUILayout.HelpBox("Observation recovery submitted; waiting for Service and Editor confirmation. No Full Rebuild is started automatically.", MessageType.Info);
+            if (!string.IsNullOrEmpty(observationRecoverySummary))
+                DrawValue("Last recovery", observationRecoverySummary);
+            DrawDisabledReason(observationRecoveryError, MessageType.Warning);
+
+            var reason = !HasFormalConfiguration()
+                ? "Initialize a valid formal project binding first."
+                : configuration.CaptureEnabled != true ? "Enable formal capture before requesting observation recovery."
+                : EditorApplication.isCompiling || EditorApplication.isUpdating ? "Wait for Unity compilation and import to finish."
+                : !string.IsNullOrEmpty(observationRecoveryError) ? "Resolve the observation read error before requesting recovery."
+                : observationRecoveryPending ? "An observation recovery is already pending."
+                : indexRequest != null || indexClaim != null || IsObservedRunning() ? "Wait for the active or queued index operation to finish."
+                : executionProfileRequest != null || executionProfileClaim != null ? "Wait for the Build Profile change to finish."
+                : runControlRequest != null || cancelRequest != null ? "Wait for pending control requests to finish."
+                : serviceStatus == null || !string.IsNullOrEmpty(statusError) ||
+                    !UnityResDBProjectServiceSupervisor.State.StartsWith("Service ready", StringComparison.Ordinal)
+                    ? "An available matching Service must be ready before recovery."
+                : observationProducerState != "gap" && observationProducerState != "observing"
+                    ? "Recovery requires an existing observing or unavailable observation session."
+                : null;
+            if (DrawActionButton("Re-establish Observation", reason, 26f) &&
+                EditorUtility.DisplayDialog("Re-establish Observation",
+                    "Start a new observation session while preserving the current Base and prior evidence?" +
+                    Environment.NewLine + Environment.NewLine +
+                    "The existing Base remains readable. Recovery does not make it fresh and does not start an index." +
+                    Environment.NewLine +
+                    "After observation is confirmed, submit Full Rebuild separately to establish a new baseline.",
+                    "Request Recovery", "Cancel"))
+            {
+                var expectedEpoch = observationProducerEpoch;
+                RunAction(() =>
+                {
+                    UnityResDBFormalObservationCapture.RequestRecovery(
+                        controlStore.Paths, configuration, expectedEpoch);
+                    actionMessage = "Observation recovery requested. Wait for confirmation, then submit Full Rebuild separately; no index was started.";
+                });
+            }
+            EditorGUILayout.HelpBox("Service Ready and callback observation do not prove freshness. A new observation session requires its own Full Rebuild baseline.", MessageType.Info);
+        }
+
+        private void RefreshObservationRecovery()
+        {
+            observationProducerEpoch = null;
+            observationProducerState = null;
+            observationRecoverySummary = null;
+            observationRecoveryError = null;
+            observationRecoveryPending = false;
+            if (!HasFormalConfiguration()) return;
+            try
+            {
+                var journal = new UnityResDBFormalObservationJournal(controlStore.Paths.ResDbRoot,
+                    configuration.ProjectId, configuration.InstanceId, configuration.ConfigurationHash);
+                var producer = journal.ReadProducer();
+                observationProducerEpoch = UnityResDBFormalObservationJournal.S(producer, "producer_epoch");
+                observationProducerState = UnityResDBFormalObservationJournal.S(producer, "state");
+                var recovery = new UnityResDBFormalObservationRecovery(journal);
+                observationRecoveryPending = File.Exists(recovery.RequestPath) || File.Exists(recovery.ClaimPath);
+                var result = recovery.ObserveResult();
+                if (result == null) return;
+                var outcome = UnityResDBFormalObservationJournal.S(result, "outcome");
+                var reason = UnityResDBFormalObservationJournal.S(result, "reason");
+                var newEpoch = result.TryGetValue("new_producer_epoch", out var value) ? value as string : null;
+                var appliesToCurrent = UnityResDBFormalObservationJournal.S(result, "config_hash") == configuration.ConfigurationHash &&
+                    (newEpoch == observationProducerEpoch ||
+                    UnityResDBFormalObservationJournal.S(result, "producer_epoch") == observationProducerEpoch);
+                observationRecoverySummary = (appliesToCurrent ? string.Empty : "Earlier session: ") +
+                    (outcome == "baseline_required"
+                        ? "Observation re-established; a separate Full baseline was required at completion."
+                        : outcome + ": " + reason);
+            }
+            catch (Exception exception) when (
+                exception is IOException || exception is UnauthorizedAccessException ||
+                exception is InvalidDataException || exception is ArgumentException ||
+                exception is InvalidOperationException || exception is System.Text.DecoderFallbackException ||
+                exception is OverflowException)
+            {
+                observationRecoveryError = exception.Message;
+            }
         }
 
         private void DrawOperationProgress()
@@ -1034,196 +1218,126 @@ namespace RiceWithoutIce.UnityResDB.Editor
 
         private void DrawQuery()
         {
-            DrawSectionTitle("Read-only Query");
-            EditorGUILayout.LabelField(GetIndexSummary(), EditorStyles.wordWrappedLabel);
-            if (serviceStatus == null || string.IsNullOrEmpty(serviceStatus.ActiveGeneration))
+            DrawSectionTitle("Published resource Base");
+            EditorGUILayout.HelpBox("Read published Material / Animation Base and stored one-hop references. Empty reverse results only describe the reported coverage; they do not prove a resource is unused.", MessageType.Info);
+            DrawValue("Status", queryState);
+            using (new EditorGUI.DisabledScope(queryTask != null))
             {
-                EditorGUILayout.HelpBox(
-                    "Queries need a published baseline. An absent baseline requires First Full Index; " +
-                    "an unconfirmed observation requires Service/status diagnosis. Run Batch keeps the " +
-                    "existing read-only Query Manager admission and reports its authoritative reason.", MessageType.Info);
-            }
-            DrawValue("Query Manager", queryState);
-            DrawValue("Write authority", "None");
-
-            EditorGUILayout.Space(10f);
-            queryOperation = (UnityResDBExternalQueryOperation)EditorGUILayout.EnumPopup(
-                "Operation",
-                queryOperation);
-            EditorGUILayout.LabelField("Members");
-            queryMembers = EditorGUILayout.TextArea(
-                queryMembers ?? string.Empty,
-                GUILayout.MinHeight(96f));
-            if (queryOperation != UnityResDBExternalQueryOperation.Get)
-            {
-                queryTotalResultLimit = EditorGUILayout.IntSlider(
-                    "Total result limit",
-                    queryTotalResultLimit,
-                    1,
-                    UnityResDBExternalQueryBatch.MaximumTotalResultLimit);
-            }
-
-            if (UnityResDBExternalQueryOperations.IsGraph(queryOperation))
-            {
-                queryMaxDepth = EditorGUILayout.IntSlider(
-                    "Maximum depth",
-                    queryMaxDepth,
-                    1,
-                    UnityResDBExternalQueryBatch.MaximumDepth);
-            }
-
-            queryRequireFresh = EditorGUILayout.Toggle("Require fresh", queryRequireFresh);
-            EditorGUILayout.Space(8f);
-            using (new EditorGUILayout.HorizontalScope())
-            {
-                using (new EditorGUI.DisabledScope(
-                    !HasFormalConfiguration() || queryTask != null))
+                EditorGUI.BeginChangeCheck();
+                queryMode = EditorGUILayout.Popup("Query", queryMode, QueryModes);
+                if (queryMode == 0)
                 {
-                    if (GUILayout.Button("Run Batch", GUILayout.Height(30f)))
-                    {
-                        StartQuery();
-                    }
+                    queryStatusOnly = EditorGUILayout.Toggle("Status only", queryStatusOnly);
+                    if (!queryStatusOnly) queryMembers = EditorGUILayout.TextField("Resource GUID", queryMembers ?? string.Empty);
                 }
-
-                using (new EditorGUI.DisabledScope(
-                    queryTask == null || queryCancellation == null ||
-                    queryCancellation.IsCancellationRequested))
+                else if (queryMode == 1)
                 {
-                    if (GUILayout.Button("Cancel", GUILayout.Width(100f), GUILayout.Height(30f)))
-                    {
-                        queryCancellation.Cancel();
-                        queryState = "Cancelling";
-                    }
+                    querySearch = EditorGUILayout.TextField("Path fragment", querySearch ?? string.Empty);
+                    queryTypeFilter = EditorGUILayout.Popup("Resource type", queryTypeFilter, new[] { "All supported", "Material", "Animation" });
                 }
+                else queryMembers = EditorGUILayout.TextField(queryMode == 2 ? "Source GUID" : "Target GUID", queryMembers ?? string.Empty);
+                if (queryMode != 0) queryLimit = EditorGUILayout.IntField("Page size (1-200)", queryLimit);
+                queryRequireFresh = EditorGUILayout.Toggle("Require fresh", queryRequireFresh);
+                if (EditorGUI.EndChangeCheck()) ClearQueryPagination();
             }
-            DrawDisabledReason(!HasFormalConfiguration() ? "Run Batch: initialize a valid formal project binding first." :
-                queryTask != null ? "Run Batch: a query is already running." : null);
-            DrawDisabledReason(queryTask == null || queryCancellation == null
-                ? "Cancel Query: no running query." : queryCancellation.IsCancellationRequested
-                    ? "Cancel Query: cancellation has already been requested." : null);
-
-            if (!string.IsNullOrEmpty(queryError))
-            {
-                EditorGUILayout.HelpBox(queryError, MessageType.Error);
-            }
-
-            if (queryResult != null)
-            {
-                EditorGUILayout.Space(10f);
-                DrawValue("Run", queryResult.RunId);
-                DrawValue("Status", queryResult.Status);
-                DrawValue(
-                    "Elapsed",
-                    (queryResult.ElapsedMicroseconds / 1000d).ToString(
-                        "0.### ms",
-                        CultureInfo.InvariantCulture));
-                DrawValue(
-                    "Results",
-                    queryResult.ResultCount.ToString(CultureInfo.InvariantCulture));
-                DrawValue(
-                    "Truncated members",
-                    queryResult.TruncatedMemberCount.ToString(CultureInfo.InvariantCulture));
-                DrawValue(
-                    "Analysis complete",
-                    queryResult.Generation == null
-                        ? "Unavailable"
-                        : queryResult.AnalysisComplete ? "Yes" : "No");
-                DrawValue("Freshness", queryResult.Freshness ?? "Unavailable");
-                if (!string.IsNullOrEmpty(queryResult.MarkdownReportPath))
-                {
-                    DrawValue(
-                        "Report",
-                        MakeProjectRelative(queryResult.MarkdownReportPath));
-                    if (GUILayout.Button("Reveal Report", GUILayout.Height(26f)))
-                    {
-                        EditorUtility.RevealInFinder(queryResult.MarkdownReportPath);
-                    }
-                }
-            }
+            using (new EditorGUI.DisabledScope(!HasFormalConfiguration() || queryTask != null))
+                if (GUILayout.Button(queryMode == 0 ? "Read Base" : "Read first page", GUILayout.Height(30f))) StartQuery();
+            using (new EditorGUI.DisabledScope(!HasFormalConfiguration() || queryTask != null || queryMode == 0 || queryNextCursor == null))
+                if (GUILayout.Button("Next page")) StartQuery(true);
+            using (new EditorGUI.DisabledScope(queryTask == null || queryCancellation == null))
+                if (GUILayout.Button("Cancel")) { ClearQueryPagination(); queryCancellation.Cancel(); }
+            if (!string.IsNullOrEmpty(queryError)) EditorGUILayout.HelpBox(queryError, MessageType.Error);
+            if (queryObservationSummary != null) EditorGUILayout.HelpBox(queryObservationSummary, MessageType.Info);
+            if (queryResult != null) EditorGUILayout.TextArea(queryResult, GUILayout.MinHeight(180f));
         }
 
-        private void StartQuery()
+        private void ClearQueryPagination()
+        {
+            queryNextCursor = null;
+            queryGeneration = null;
+        }
+
+        private void StartQuery(bool nextPage = false)
         {
             try
             {
-                var batch = UnityResDBExternalQueryBatch.Create(
-                    queryOperation,
-                    queryMembers,
-                    queryTotalResultLimit,
-                    queryMaxDepth,
-                    queryRequireFresh);
+                var cursor = nextPage ? queryNextCursor : null;
+                var generation = nextPage ? queryGeneration : null;
+                if (nextPage && (queryMode == 0 || cursor == null || generation == null))
+                    throw new InvalidDataException("No matching next page is available.");
+                if (!nextPage) ClearQueryPagination();
+                queryRequestedCursor = cursor;
                 queryCancellation = new CancellationTokenSource();
-                queryTask = UnityResDBExternalQueryRunner.Start(
-                    controlStore.Paths.ProjectRoot,
-                    configuration,
-                    batch,
-                    queryCancellation.Token);
+                queryPendingPage = queryMode != 0;
+                if (queryPendingPage)
+                {
+                    var operation = queryMode == 1 ? "search_base" : queryMode == 2 ? "base_dependencies" : "base_references";
+                    queryTask = UnityResDBFormalBaseQueryRunner.StartPage(controlStore.Paths.ProjectRoot, configuration,
+                        operation, queryMode == 1 ? querySearch : null,
+                        queryMode != 1 || queryTypeFilter == 0 ? null : queryTypeFilter == 1 ? "Material" : "Animation",
+                        queryMode == 1 ? null : queryMembers, queryLimit, cursor, queryRequireFresh,
+                        queryCancellation.Token, expectedGeneration: generation);
+                }
+                else queryTask = UnityResDBFormalBaseQueryRunner.Start(controlStore.Paths.ProjectRoot,
+                    configuration, queryStatusOnly ? null : queryMembers, queryRequireFresh, queryCancellation.Token);
                 queryBindingRecordSha256 = configuration.RecordSha256;
-                queryResult = null;
-                queryError = null;
-                queryState = "Running " + batch.OperationName + " batch";
+                queryResult = null; queryObservationSummary = null; queryError = null; queryState = "Reading published Base";
             }
-            catch (Exception exception) when (
-                exception is InvalidDataException ||
-                exception is ArgumentException ||
-                exception is OverflowException)
+            catch (Exception error)
             {
-                queryCancellation?.Dispose();
-                queryCancellation = null;
-                queryTask = null;
-                queryBindingRecordSha256 = null;
-                queryState = "Input rejected";
-                queryError = exception.Message;
+                ClearQueryPagination();
+                queryCancellation?.Dispose(); queryCancellation = null; queryTask = null;
+                queryState = "Rejected"; queryError = error.Message;
             }
         }
 
         private void ObserveQueryCompletion()
         {
-            if (queryTask == null || !queryTask.IsCompleted)
-            {
-                return;
-            }
-
-            var completed = queryTask;
-            queryTask = null;
+            if (queryTask == null || !queryTask.IsCompleted) return;
+            var completed = queryTask; queryTask = null;
             try
             {
-                var completedResult = completed.GetAwaiter().GetResult();
-                if (!controlStore.TryReadConfiguration(
-                        out var currentConfiguration,
-                        out _) ||
-                    currentConfiguration == null ||
-                    currentConfiguration.RecordSha256 != queryBindingRecordSha256)
+                var result = completed.GetAwaiter().GetResult();
+                if (!controlStore.TryReadConfiguration(out var current, out _) || current == null ||
+                    current.RecordSha256 != queryBindingRecordSha256)
                 {
-                    queryResult = null;
-                    queryState = "Discarded";
-                    queryError =
-                        "The completed query belongs to a superseded project binding.";
-                    return;
+                    ClearQueryPagination(); queryResult = null; queryState = "Discarded";
+                    queryError = "The project binding changed."; return;
                 }
-                queryResult = completedResult;
-                queryState = queryResult.Status == "succeeded"
-                    ? "Completed"
-                    : queryResult.Status == "cancelled" ? "Cancelled" : "Failed";
-                queryError = queryResult.ErrorMessage;
+                var root = UnityResDBJson.RequireObject(UnityResDBJson.Parse(Encoding.UTF8.GetBytes(result)), "Base");
+                var observed = UnityResDBJson.RequireObject(root["result"], "Base");
+                var data = UnityResDBJson.RequireObject(observed["data"], "Base");
+                var proof = UnityResDBJson.RequireObject(observed["freshness"], "Base");
+                queryObservationSummary = "Live observation: " + UnityResDBJson.RequireString(proof, "state", "Base") +
+                    " (" + UnityResDBJson.RequireString(proof, "reason", "Base") + ")\nBasis: " +
+                    UnityResDBJson.RequireString(proof, "basis", "Base") + "\nObserved / applied: " +
+                    (proof["observed_watermark"]?.ToString() ?? "unknown") + " / " +
+                    (proof["applied_watermark"]?.ToString() ?? "unknown") +
+                    "\nStored coverage watermark: not_observed (static generation metadata).";
+                if (queryPendingPage)
+                {
+                    var page = data;
+                    queryGeneration = UnityResDBJson.RequireString(page, "generation", "Base");
+                    queryNextCursor = page["next_cursor"] as string;
+                    if (queryNextCursor != null && queryNextCursor == queryRequestedCursor)
+                        throw new InvalidDataException("The service repeated the page cursor.");
+                }
+                queryResult = result; queryState = "Completed"; queryError = null;
             }
-            catch (Exception exception)
-            {
-                queryResult = null;
-                queryState = "Failed";
-                queryError = "The background query task failed: " + exception.Message;
-            }
+            catch (OperationCanceledException) { ClearQueryPagination(); queryState = "Cancelled"; queryError = null; }
+            catch (Exception error) { ClearQueryPagination(); queryResult = null; queryObservationSummary = null; queryState = "Failed"; queryError = error.Message; }
             finally
             {
-                queryCancellation?.Dispose();
-                queryCancellation = null;
-                queryBindingRecordSha256 = null;
+                queryCancellation?.Dispose(); queryCancellation = null; queryBindingRecordSha256 = null;
+                queryRequestedCursor = null;
             }
         }
 
         private void InvalidateQueryEvidence()
         {
+            ClearQueryPagination();
             queryResult = null;
+            queryObservationSummary = null;
             queryBindingRecordSha256 = null;
             if (queryTask == null || queryCancellation == null)
             {
@@ -1663,6 +1777,7 @@ namespace RiceWithoutIce.UnityResDB.Editor
 
             RefreshParallelSettings();
             RefreshExecutionProfile();
+            RefreshObservationRecovery();
 
             if (configuration == null)
             {

@@ -418,6 +418,7 @@ internal sealed class IndexWorkerRuntimeMetrics
     }
 
     public long IdentityCount => Interlocked.Read(ref identityCount);
+    internal IndexWorkerFormalBuildState? FormalBuild;
 
     public void AttachAggregator(Aggregator.SingleWriterFactAggregator value)
     {
@@ -811,6 +812,7 @@ internal static partial class IndexWorkerProcess
             request.Limits.HeartbeatIntervalMilliseconds,
             launchId: request.WorkerLaunchId);
         var metrics = new IndexWorkerRuntimeMetrics();
+        if (request.FormalBase != null) metrics.FormalBuild = new(request.FormalBase);
         using var cancellation = new CancellationTokenSource();
         using var v4SessionGate = new SemaphoreSlim(1, 1);
         var v4Executor = new IndexWorkerDocumentRangeV4Executor(v4SessionGate);
@@ -825,11 +827,14 @@ internal static partial class IndexWorkerProcess
             memoryProbe: memoryProbe,
             memoryClock: memoryClock,
             timerFactory: memoryTimerFactory);
-        var activeAtStart = TryReadActiveGeneration(projectPaths, paths);
+        string? activeAtStart = null;
         var recoveredStagingCount = 0;
         IndexWorkerResult result;
         try
         {
+            activeAtStart = ObserveWorkerActiveGeneration(projectPaths, paths, request, metrics, before: true);
+            if (metrics.FormalBuild?.Summary.ActiveObservationFailure != null)
+                throw new IndexWorkerContractException("formal_base_active_observation_failed", metrics.FormalBuild.Summary.ActiveObservationFailure);
             v4Receipts.PrepareForRun();
             heartbeat.Update("recovering", 0, cancellation.IsCancellationRequested);
             recoveredStagingCount = RecoverOwnedStaging(projectPaths, paths);
@@ -864,7 +869,7 @@ internal static partial class IndexWorkerProcess
                     v4Receipts.Snapshot(),
                     recoveredStagingCount,
                     activeAtStart,
-                    TryReadActiveGeneration(projectPaths, paths));
+                    ObserveWorkerActiveGeneration(projectPaths, paths, request, metrics));
             }
             else
             {
@@ -879,7 +884,7 @@ internal static partial class IndexWorkerProcess
                     v4Receipts.Snapshot(),
                     recoveredStagingCount,
                     activeAtStart,
-                    TryReadActiveGeneration(projectPaths, paths));
+                    ObserveWorkerActiveGeneration(projectPaths, paths, request, metrics));
             }
         }
         catch (IndexWorkerContractException exception)
@@ -895,7 +900,7 @@ internal static partial class IndexWorkerProcess
                 v4Receipts.Snapshot(),
                 recoveredStagingCount,
                 activeAtStart,
-                TryReadActiveGeneration(projectPaths, paths));
+                ObserveWorkerActiveGeneration(projectPaths, paths, request, metrics));
         }
         catch (Exception exception)
         {
@@ -910,7 +915,7 @@ internal static partial class IndexWorkerProcess
                 v4Receipts.Snapshot(),
                 recoveredStagingCount,
                 activeAtStart,
-                TryReadActiveGeneration(projectPaths, paths));
+                ObserveWorkerActiveGeneration(projectPaths, paths, request, metrics));
         }
         finally
         {
@@ -932,10 +937,16 @@ internal static partial class IndexWorkerProcess
             result.ProcessedRecordCount,
             result.State == IndexWorkerTerminalState.Cancelled);
         var heartbeatMetrics = heartbeat.CaptureMetrics();
+        if (request.FormalBase != null)
+        {
+            ObserveWorkerActiveGeneration(projectPaths, paths, request, metrics);
+            metrics.FormalBuild!.Save(paths);
+        }
         result = result with
         {
             MemorySummary = guard.MemorySummary,
-            Schema = request.MemoryBudget == null ? IndexWorkerResult.ExpectedSchema : IndexWorkerResult.MemorySchema,
+            Schema = request.FormalBase != null ? IndexWorkerResult.FormalSchema : request.MemoryBudget == null ? IndexWorkerResult.ExpectedSchema : IndexWorkerResult.MemorySchema,
+            FormalBase = metrics.FormalBuild?.Summary,
             HeartbeatSequence = heartbeatMetrics.Sequence,
             Performance = result.Performance with
             {
@@ -974,6 +985,9 @@ internal static partial class IndexWorkerProcess
         int recoveredStagingCount,
         CancellationToken cancellationToken)
     {
+        if (request.FormalBase != null)
+            return await ExecuteFormalBaseBuildAsync(projectPaths, paths, request, heartbeat, guard,
+                v4Executor, v4Receipts, v4EngineBinaryHash, metrics, phaseTimer, recoveredStagingCount, cancellationToken).ConfigureAwait(false);
         guard.Checkpoint("manifest_open");
         heartbeat.Update("validating_manifest", 0, cancellationToken.IsCancellationRequested);
         var manifest = ReconcileManifestStore.Open(
@@ -2577,7 +2591,10 @@ internal static partial class IndexWorkerProcess
                     CancellationRequested: false));
         }
 
-        var active = TryReadActiveGeneration(projectPaths, paths);
+        var earlyMetrics = new IndexWorkerRuntimeMetrics();
+        if (request.FormalBase != null) earlyMetrics.FormalBuild = new(request.FormalBase);
+        var active = ObserveWorkerActiveGeneration(projectPaths, paths, request, earlyMetrics, before: true);
+        ObserveWorkerActiveGeneration(projectPaths, paths, request, earlyMetrics);
         var result = new IndexWorkerResult(
             IndexWorkerResult.ExpectedSchema,
             request.JobId,
@@ -2605,7 +2622,11 @@ internal static partial class IndexWorkerProcess
             ElapsedMilliseconds: 0,
             PeakWorkingSetBytes: 0,
             v4Summary,
-            IndexWorkerPerformanceMetrics.Empty());
+            IndexWorkerPerformanceMetrics.Empty())
+        {
+            Schema = request.FormalBase != null ? IndexWorkerResult.FormalSchema : IndexWorkerResult.ExpectedSchema,
+            FormalBase = earlyMetrics.FormalBuild?.Summary
+        };
         IndexWorkerProtocol.WriteResult(projectPaths, paths.ResultPath, result);
         return result;
     }

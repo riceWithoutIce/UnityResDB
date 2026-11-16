@@ -68,6 +68,9 @@ internal static partial class IndexWorkerProcess
             bool deferLargeYaml = false)
     {
         ArgumentNullException.ThrowIfNull(record);
+        if (request.FormalBase != null)
+            return await ExecuteFormalResourceAsync(request, aggregator, limits, stableFileReader,
+                metrics, record, cancellationToken).ConfigureAwait(false);
         if (record.State != ManifestRecordState.Indexed)
         {
             return null;

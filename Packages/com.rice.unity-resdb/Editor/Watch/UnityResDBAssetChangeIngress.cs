@@ -163,12 +163,14 @@ namespace RiceWithoutIce.UnityResDB.Editor
             string[] importedAssets,
             string[] deletedAssets,
             string[] movedAssets,
-            string[] movedFromAssetPaths)
+            string[] movedFromAssetPaths,
+            Func<string, string> mutationWindowGuidResolver = null)
         {
             if (settings.ProtocolSchemaVersion == UnityResDBProtocol.ReferenceTargetSchemaVersion)
             {
                 return RecordImportObservation(
-                    importedAssets, deletedAssets, movedAssets, movedFromAssetPaths);
+                    importedAssets, deletedAssets, movedAssets, movedFromAssetPaths,
+                    mutationWindowGuidResolver);
             }
             if (!stateStore.TryLoadExisting(out var previous) || previous.Active == null)
             {
@@ -297,7 +299,8 @@ namespace RiceWithoutIce.UnityResDB.Editor
             string[] importedAssets,
             string[] deletedAssets,
             string[] movedAssets,
-            string[] movedFromAssetPaths)
+            string[] movedFromAssetPaths,
+            Func<string, string> mutationWindowGuidResolver)
         {
             var result = UnityResDBFormalImportCapture.Record(
                 new UnityResDBFormalCaptureBinding(
@@ -312,7 +315,8 @@ namespace RiceWithoutIce.UnityResDB.Editor
                 movedAssets,
                 movedFromAssetPaths,
                 importQueueRootOverride,
-                pendingNotifier);
+                pendingNotifier,
+                mutationWindowGuidResolver);
             switch (result.Outcome)
             {
                 case UnityResDBCaptureOutcome.Recorded:

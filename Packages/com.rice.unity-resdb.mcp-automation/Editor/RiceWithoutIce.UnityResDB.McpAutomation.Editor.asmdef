@@ -1,0 +1,14 @@
+{
+  "name": "RiceWithoutIce.UnityResDB.McpAutomation.Editor",
+  "rootNamespace": "RiceWithoutIce.UnityResDB.McpAutomation",
+  "references": ["MCPForUnity.Editor"],
+  "includePlatforms": ["Editor"],
+  "excludePlatforms": [],
+  "allowUnsafeCode": false,
+  "overrideReferences": true,
+  "precompiledReferences": ["Newtonsoft.Json.dll"],
+  "autoReferenced": false,
+  "defineConstraints": [],
+  "versionDefines": [],
+  "noEngineReferences": false
+}

@@ -1,0 +1,8 @@
+{
+  "name": "com.rice.unity-resdb.mcp-automation",
+  "version": "0.1.0-preview.1",
+  "displayName": "Unity ResDB optional MCP automation",
+  "description": "Explicit opt-in precompiled guarded Material copy and owned outcome reads.",
+  "unity": "2022.3",
+  "dependencies": {}
+}

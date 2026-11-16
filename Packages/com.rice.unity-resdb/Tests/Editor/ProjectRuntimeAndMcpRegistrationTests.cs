@@ -114,6 +114,10 @@ namespace RiceWithoutIce.UnityResDB.Editor.Tests
             Assert.That(configured, Does.Contain("FixtureProject\\\\Library\\\\ResDB"));
             Assert.That(configured, Does.Contain("\"-ProjectRoot\""));
             Assert.That(configured, Does.Contain("\"FixtureProject\""));
+            foreach (var tool in new[] { "resdb_status", "res_get_base", "res_search_base", "res_base_dependencies", "res_base_references" })
+                Assert.That(configured, Does.Contain("\"" + tool + "\""));
+            foreach (var retired in new[] { "res_search", "res_get", "res_dependencies", "res_references" })
+                Assert.That(configured, Does.Not.Contain("\"" + retired + "\""));
 
             File.WriteAllText(
                 configPath,

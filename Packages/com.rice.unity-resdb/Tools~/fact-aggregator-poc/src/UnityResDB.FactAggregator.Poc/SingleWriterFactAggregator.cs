@@ -191,6 +191,7 @@ internal sealed record AggregatorRunResult
 
 internal sealed class SingleWriterFactAggregator : IAsyncDisposable
 {
+    private readonly FormalBaseSnapshotStore? formalBaseStore;
     private readonly AggregatorResultMode resultMode;
     private readonly AggregatorLimits limits;
     private readonly BoundedAggregatorQueue queue;
@@ -200,6 +201,10 @@ internal sealed class SingleWriterFactAggregator : IAsyncDisposable
     private readonly AggregatorBatchFillSettings batchFillSettings;
     private readonly AggregatorProducerBatchSettings producerBatchSettings;
     private readonly AggregatorConsumerCollectionPolicy consumerCollectionPolicy;
+#if RESDB_PROVIDER_VALIDATION_HARNESS
+    private readonly ResourceBaseSnapshotStore? resourceBaseStore;
+    private readonly ResourceBaseRunIdentity resourceBaseRunIdentity;
+#endif
     private readonly SemaphoreSlim producerGate = new(1, 1);
     private readonly List<AggregatorMessage> producerBuffer = new();
     private readonly Task writerStartGate;
@@ -291,15 +296,23 @@ internal sealed class SingleWriterFactAggregator : IAsyncDisposable
         AggregatorStoragePolicy storagePolicy = AggregatorStoragePolicy.DurableDefault,
         AggregatorConsumerCollectionPolicy consumerCollectionPolicy = AggregatorConsumerCollectionPolicy.ImmediateDrain,
         AggregatorResultMode resultMode = AggregatorResultMode.Detailed,
-        Action<bool>? candidateValidationObserver = null
+        Action<bool>? candidateValidationObserver = null,
+        FormalBaseWriteContext? formalBaseContext = null
 #if RESDB_PROVIDER_VALIDATION_HARNESS
         , Action? backpressureWaitStarted = null
         , bool inplaceResultStorage = false
+        , ResourceBaseRunIdentity? resourceBaseRunIdentity = null
 #endif
         )
     {
+        formalBaseContext = formalBaseContext?.Freeze();
+        if (formalBaseContext != null && (baseline != null || coverageSchema != AggregatorDatabase.CoverageSchema))
+            throw new InvalidDataException("formal_base_context_conflict");
         if (!Enum.IsDefined(resultMode)) throw new ArgumentOutOfRangeException(nameof(resultMode));
         this.resultMode = resultMode;
+#if RESDB_PROVIDER_VALIDATION_HARNESS
+        this.resourceBaseRunIdentity = (resourceBaseRunIdentity ?? ResourceBaseRunIdentity.Generated).Validate();
+#endif
         this.limits = (limits ?? throw new ArgumentNullException(nameof(limits))).Validate();
         this.cancellationToken = cancellationToken;
         this.transactionBatchPolicy = (transactionBatchPolicy ??
@@ -338,6 +351,17 @@ internal sealed class SingleWriterFactAggregator : IAsyncDisposable
             , inplaceResultStorage
 #endif
             );
+#if RESDB_PROVIDER_VALIDATION_HARNESS
+        if (coverageSchema == ResourceBaseSchema.CoverageSchema)
+        {
+            resourceBaseStore = database.AttachResourceBaseStore(
+                this.resourceBaseRunIdentity.ProjectId,
+                this.resourceBaseRunIdentity.InstanceId,
+                this.resourceBaseRunIdentity.ConfigHash,
+                this.resourceBaseRunIdentity.BuildEpoch);
+        }
+#endif
+        if (formalBaseContext != null) formalBaseStore = database.AttachFormalBaseStore(formalBaseContext, cancellationToken);
         identityCount = database.InitialIdentityCount;
 #if RESDB_PROVIDER_VALIDATION_HARNESS
         CandidateWriteCostHarnessControl.AggregatorCreated.Value?.Invoke(consumerCollectionPolicy, baseline != null);
@@ -495,6 +519,9 @@ internal sealed class SingleWriterFactAggregator : IAsyncDisposable
         }
         finally
         {
+#if RESDB_PROVIDER_VALIDATION_HARNESS
+            resourceBaseStore?.Dispose();
+#endif
             process.Dispose();
         }
     }
@@ -676,6 +703,23 @@ internal sealed class SingleWriterFactAggregator : IAsyncDisposable
             {
                 candidateValidationObserver?.Invoke(false);
                 cancellationToken.ThrowIfCancellationRequested();
+#if RESDB_PROVIDER_VALIDATION_HARNESS
+                // ValidateCandidate closes the writer connection as part of
+                // its existing immutable candidate handoff. Seal the Base
+                // payload while the shared writer connection is still open;
+                // publication remains a separate later step.
+                resourceBaseStore?.Complete(
+                    resourceBaseRunIdentity.ProjectId,
+                    resourceBaseRunIdentity.InstanceId,
+                    resourceBaseRunIdentity.ConfigHash);
+#endif
+                if (formalBaseStore != null)
+                {
+                    using var seal = database.BeginWriterBatch();
+                    formalBaseStore.Complete();
+                    cancellationToken.ThrowIfCancellationRequested();
+                    seal.Commit();
+                }
                 snapshot = InWriterOperation(
                     AggregatorWriterOperationKind.Validation,
                     () => database.ValidateCandidate(resultMode));
@@ -935,6 +979,31 @@ internal sealed class SingleWriterFactAggregator : IAsyncDisposable
                         "AssetIdentityAccepted requires an identity.")));
                 Interlocked.Increment(ref identityCount);
                 return;
+            case FormalBaseResultMessage formalResult:
+                RequireFormalBase().AddCompletion(formalResult); return;
+            case FormalBaseFactMessage formalFact:
+                RequireFormalBase().AddFact(formalFact.Value); return;
+            case FormalBaseDiagnosticMessage formalDiagnostic:
+                RequireFormalBase().AddDiagnostic(formalDiagnostic.Value); return;
+            case FormalBaseDeferredMessage formalDeferred:
+                RequireFormalBase().AddDeferred(formalDeferred.Value); return;
+#if RESDB_PROVIDER_VALIDATION_HARNESS
+            case ResourceBaseExpectedMessage expected:
+                resourceBaseStore?.AddExpected(expected.Value);
+                return;
+            case ResourceBaseResultMessage result:
+                resourceBaseStore?.AddResult(result.Value);
+                return;
+            case ResourceBaseFactMessage fact:
+                resourceBaseStore?.AddFact(fact.Value);
+                return;
+            case ResourceBaseDiagnosticMessage diagnostic:
+                resourceBaseStore?.AddDiagnostic(diagnostic.Value);
+                return;
+            case ResourceBaseDeferredMessage deferred:
+                resourceBaseStore?.AddDeferredField(deferred.Value);
+                return;
+#endif
             case ProvisionalAssetIdentityAccepted provisional:
                 RequireCandidateCatalogOpen();
                 var pending = provisional.Identity ?? throw new AggregatorContractException(
@@ -1020,6 +1089,8 @@ internal sealed class SingleWriterFactAggregator : IAsyncDisposable
                     $"Unsupported Aggregator message: {message.GetType().Name}");
         }
     }
+
+    private FormalBaseSnapshotStore RequireFormalBase() => formalBaseStore ?? throw new InvalidDataException("formal_base_context_required");
 
     private void AcceptTargetCatalogBatch(TargetCatalogBatchAccepted message)
     {

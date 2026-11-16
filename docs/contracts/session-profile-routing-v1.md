@@ -29,7 +29,8 @@ New dispatches must use the registered model and the reasoning resolution below.
 
 ## Task declaration
 
-Each task declares its execution mode and both routing choices once:
+Each task records its execution mode and participating routing choices as its
+current execution plan:
 
 ```markdown
 ## Execution Profiles
@@ -45,14 +46,22 @@ Use `none` when a role does not participate. `subagent` is the default and norma
 
 The task declares the reasoning policy and any separate setting with its role/level/reason; its Results retain the actual execution model/reasoning. Do not store runtime thread ID, host ID, endpoint, lease or session state in the task; those bindings remain local.
 
+Record the parent task/authorized stage and authorization source alongside the
+inherited target, effects and protected state. A card or role declaration does
+not grant new effects or create another approval gate. Necessary in-scope role
+handoffs and prospective plan adjustments may proceed under that authority;
+disclose routing changes before dispatch and preserve executed history. Exact
+Profile/model/reasoning, explicit-user session selection, writer ownership and
+stable read-only review rules still apply. Do not silently substitute a route.
+
 `standard` is the default routing name. Planner may retain `deep` for architecture, concurrency, persistence, recovery, cross-module behavior, release safety, conflicting evidence or repeated failure. These routing names do not select reasoning strength; both follow the reasoning policy above. Coder and Verifier may recommend a separately disclosed setting, but must not silently change profiles, models, reasoning levels or create sessions.
 
 ## Subagent dispatch
 
-- A single User/Planner authorization for a task covers its Coder stage, the task's bounded in-scope development self-checks, and the subsequent declared Verifier stage in `subagent` mode. Routine compile/wiring/fixture corrections within the declared allowance need no per-error approval; follow [workflow responsibility and verification rules](../workflows/lightweight-development-workflow-v1.md#responsibilities-and-trust). This does not authorize scope expansion, a new frozen acceptance attempt outside the grant, commit/push, Unity or other external operations. Existing explicit single-run/first-failure grants retain their stop conditions until revised. The parent starts only authorized roles/stages and waits for completion without reviewing a running Coder or duplicating stable-result review.
+- Applicable User authority, including an approved parent stage, covers its in-scope Coder implementation/debugging/self-checks, participating Verifier handoff and automatic narrow repairs/rechecks in `subagent` mode. A task split, new ID, role handoff, necessary direct dependency or ordinary correction does not require renewed approval. Routine compile/fixture/path/pin/output wiring corrections and AI-authored local run/time estimates are not new approval gates; explicit user hard limits remain binding. Follow [workflow responsibility and verification rules](../workflows/lightweight-development-workflow-v1.md#responsibilities-and-trust) and the [authorization envelope](../workflows/lightweight-development-workflow-v1.md#authorization-envelope--2026-11-06). Effects already authorized need no later-stage reapproval; UI assistance and missing decisive information are distinct from new authorization. Scope expansion and Unity/external/publication effects or live attempts outside that envelope remain unauthorized. Each live attempt retains first-anomaly STOP and independent evidence/fresh budget; its closure does not revoke wider stage authority, whose aggregate limits still govern further attempts. Never resume a stopped attempt or infer unlimited retries. Explicit historical counts/budgets and forbidden actions remain binding. The parent starts only covered roles/stages and waits for completion without reviewing a running Coder or duplicating stable-result review.
 - Use the registered model and resolve reasoning from the main session unless a separate setting was explicitly disclosed. Select a dispatch mechanism that preserves both; do not override reasoning merely because a Profile is named `standard` or `deep`. Use the task card, applicable repository rules and minimal bounded context.
 - When both roles participate, start one Coder as the sole writer, then a separate read-only Verifier only after a stable Result satisfies the task's review-admission checks. A Verifier-only task uses its declared stable snapshot/evidence without inserting a Coder. The parent relays results and appends the returned Verifier report without duplicating review.
-- Verifier must not modify implementation, configuration, task cards, or existing evidence, and must not dispatch Coder. Findings return once to User/Planner for repair, deferral, or risk acceptance.
+- Verifier must not modify implementation, configuration, task cards, or existing evidence, and must not dispatch Coder. Findings return to Planner, which autonomously routes in-scope repair and narrow recheck for an authorized development/fix task. Standalone independent review remains review-only. Required-behavior deferral, risk acceptance, contract changes and unapproved effects return to the user; Verifier never dispatches Coder itself.
 - Keep the profile-to-agent handle in the parent's runtime state. No session-title lookup, pre-created pool, persistent Controller, or new repository registry is required.
 - Use completion notifications or the provided wait mechanism. Do not interrupt an executing Coder, continuously inspect its work, or start another writer if its completion or ownership is uncertain.
 - On agent loss or restart, preserve task/evidence history and establish the last stable result and writer state before an authorized resume. Automatic crash or cross-day recovery is not assumed.

@@ -13,6 +13,8 @@ namespace RiceWithoutIce.UnityResDB.Editor.Tests
             "7aa849f1f125fed55f10cd03f96c08c4c3908bc66933eb16f565db9774319043";
         private const string DevelopmentHash =
             "f3ba4c90ae76950ec804ae4f40a74d0c661a69f62f6ef51689b3090eebc0a9b9";
+        private const string FormalBaseHash =
+            "ed85f7627aac8fd938415ed455066a1e4a321f15593b88c4a4fe7d5031fbd307";
 
         private string projectRoot;
         private string resDbRoot;
@@ -40,6 +42,53 @@ namespace RiceWithoutIce.UnityResDB.Editor.Tests
             {
                 Directory.Delete(resDbRoot, recursive: true);
             }
+        }
+
+        [Test]
+        public void FormalBaseIsExplicitlySelectableAndKeepsExistingProfiles()
+        {
+            var profiles = UnityResDBProductionExecutionProfileRegistry.Profiles;
+            Assert.That(profiles.Count, Is.EqualTo(4));
+            Assert.That(profiles[0].Target.Matches(BootstrapProfile.CreateIdentity(0)), Is.True);
+            Assert.That(profiles[1].Target.Matches(DevelopmentProfile.CreateIdentity(0)), Is.True);
+            Assert.That(profiles[2].Target.ProfileId, Is.EqualTo("development_validation"));
+            Assert.That(profiles[2].Target.ProfileVersion, Is.EqualTo(2));
+            Assert.That(profiles[3].Target.Matches(FormalBaseProfile.CreateIdentity(0)), Is.True);
+            Assert.That(FormalBaseProfile.Target.ConfigurationSha256, Is.EqualTo(FormalBaseHash));
+            Assert.Throws<InvalidDataException>(() =>
+                UnityResDBProductionExecutionProfileRegistry.Resolve(
+                    new UnityResDBProductionExecutionProfileTarget("formal_base", 1, new string('0', 64))));
+            Assert.Throws<InvalidDataException>(() =>
+                UnityResDBProductionExecutionProfileRegistry.Resolve("formal_base", 2));
+        }
+
+        [Test]
+        public void FormalBaseEnqueuePinsCurrentDevelopmentProfileWithoutActivatingIt()
+        {
+            var configuration = WriteConfiguration();
+            var current = UnityResDBProductionExecutionProfileRegistry.Resolve(
+                "development_validation", 2).CreateIdentity(1);
+            var original = WriteActive(current);
+
+            var request = controlStore.EnqueueProductionExecutionProfileActivation(
+                FormalBaseProfile.Target, Application.unityVersion, DateTime.UtcNow);
+
+            Assert.That(request.Matches(configuration), Is.True);
+            Assert.That(request.ExpectedActive.Matches(current), Is.True);
+            Assert.That(request.Target.Matches(FormalBaseProfile.CreateIdentity(2)), Is.True);
+            CollectionAssert.AreEqual(original, File.ReadAllBytes(profileStore.ActivePath));
+        }
+
+        [Test]
+        public void FormalBaseActiveAndActivationAckAreReadableByEditor()
+        {
+            var configuration = WriteConfiguration();
+            var active = FormalBaseProfile.CreateIdentity(2);
+            WriteActive(active);
+
+            Assert.That(profileStore.ObserveActive().Matches(active), Is.True);
+            AssertAckRoundTrip(CreateAck(configuration, active, FormalBaseProfile.Target,
+                "activated"), configuration);
         }
 
         [Test]
@@ -302,6 +351,10 @@ namespace RiceWithoutIce.UnityResDB.Editor.Tests
             UnityResDBProductionExecutionProfileRegistry.Resolve(
                 UnityResDBProductionExecutionProfileRegistry.DevelopmentValidationProfileId,
                 UnityResDBProductionExecutionProfileRegistry.DevelopmentValidationProfileVersion);
+
+        private static UnityResDBProductionExecutionProfileDescriptor FormalBaseProfile =>
+            UnityResDBProductionExecutionProfileRegistry.Resolve(
+                UnityResDBProductionExecutionProfileRegistry.FormalBaseProfileId, 1);
 
         private static byte[] Utf8(string value)
         {

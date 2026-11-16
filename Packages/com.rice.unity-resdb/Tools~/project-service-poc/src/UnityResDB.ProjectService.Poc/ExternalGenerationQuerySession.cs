@@ -236,6 +236,21 @@ internal sealed class ExternalGenerationQuerySession : IDisposable
         identity = (identity ?? throw new ArgumentNullException(nameof(identity))).Validate();
         ArgumentNullException.ThrowIfNull(generation);
         cancellationToken.ThrowIfCancellationRequested();
+#if RESDB_PROVIDER_VALIDATION_HARNESS
+        // TASK-186 Base snapshots use their dedicated query surface. This
+        // legacy entry point must reject them before opening the database.
+        if (string.Equals(generation.CoverageSchema,
+                "task186-resource-scope-dev-v1", StringComparison.Ordinal) ||
+            string.Equals(generation.StagingSchema,
+                "task186-resource-base-dev-v1", StringComparison.Ordinal) ||
+            string.Equals(generation.CoverageSchema,
+                "task186-resource-scope-dev-v2", StringComparison.Ordinal) ||
+            string.Equals(generation.StagingSchema,
+                "task186-resource-base-dev-v2", StringComparison.Ordinal))
+        {
+            throw new InvalidDataException("legacy_query_entry_retired_for_task186_base");
+        }
+#endif
         Aggregator.SqliteRuntime.Initialize();
         var connection = new SqliteConnection(new SqliteConnectionStringBuilder
         {

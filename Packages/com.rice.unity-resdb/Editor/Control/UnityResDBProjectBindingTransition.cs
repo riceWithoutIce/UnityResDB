@@ -18,7 +18,8 @@ namespace RiceWithoutIce.UnityResDB.Editor
         BeforeAuxiliaryRetirement,
         AfterCommandAckDiscarded,
         AfterProfileActiveRetired,
-        AfterAuxiliaryRetirement
+        AfterAuxiliaryRetirement,
+        AfterScopeBackupPreserved
     }
 
     internal sealed class UnityResDBProjectBindingTransitionResult
@@ -27,13 +28,19 @@ namespace RiceWithoutIce.UnityResDB.Editor
             UnityResDBExternalProjectConfiguration configuration,
             bool bindingCommitted,
             bool auxiliaryStateChanged,
-            IEnumerable<string> retirementDiagnostics = null)
+            IEnumerable<string> retirementDiagnostics = null,
+            bool publishedScopeReplacement = false,
+            bool requiresFullBaseline = false,
+            bool requiresProfileReactivation = false)
         {
             Configuration = configuration ??
                 throw new ArgumentNullException(nameof(configuration));
             BindingCommitted = bindingCommitted;
             AuxiliaryStateChanged = auxiliaryStateChanged;
             RetirementDiagnostics = (retirementDiagnostics ?? new string[0]).ToArray();
+            PublishedScopeReplacement = publishedScopeReplacement;
+            RequiresFullBaseline = requiresFullBaseline;
+            RequiresProfileReactivation = requiresProfileReactivation;
         }
 
         public UnityResDBExternalProjectConfiguration Configuration { get; }
@@ -45,6 +52,12 @@ namespace RiceWithoutIce.UnityResDB.Editor
         public IReadOnlyList<string> RetirementDiagnostics { get; }
 
         public bool AuxiliaryStateComplete => true;
+
+        public bool PublishedScopeReplacement { get; }
+
+        public bool RequiresFullBaseline { get; }
+
+        public bool RequiresProfileReactivation { get; }
     }
 
     /// <summary>
@@ -55,6 +68,9 @@ namespace RiceWithoutIce.UnityResDB.Editor
     internal sealed class UnityResDBProjectBindingTransition
     {
         private const int MaximumApplicationEvidenceBytes = 256 * 1024;
+        private const int MaximumScopeBackupEntries = 4096;
+        private const int MaximumScopeBackupFileBytes = 1024 * 1024;
+        private const long MaximumScopeBackupTotalBytes = 32L * 1024 * 1024;
 
         private readonly UnityResDBExternalControlPaths paths;
         private readonly string historyRoot;
@@ -69,6 +85,7 @@ namespace RiceWithoutIce.UnityResDB.Editor
         private readonly string applicationOutcomesRoot;
         private readonly string applicationLockPath;
         private readonly string serviceOwnerPath;
+        private bool allowPublishedScopeReplacement;
 
         public UnityResDBProjectBindingTransition(UnityResDBExternalControlPaths paths)
         {
@@ -131,7 +148,8 @@ namespace RiceWithoutIce.UnityResDB.Editor
         public UnityResDBProjectBindingTransitionResult Complete(
             byte[] currentBytes,
             UnityResDBExternalProjectConfiguration target,
-            Action<UnityResDBProjectBindingTransitionPoint> faultInjector = null)
+            Action<UnityResDBProjectBindingTransitionPoint> faultInjector = null,
+            bool reviewedScopeTransition = false)
         {
             if (target == null)
             {
@@ -157,6 +175,10 @@ namespace RiceWithoutIce.UnityResDB.Editor
             {
                 initialSource = UnityResDBExternalProjectConfiguration.ParseCanonical(
                     currentBytes);
+            }
+            if (reviewedScopeTransition)
+            {
+                RequireReviewedScopeIdentity(initialSource, target);
             }
             var initialKnown = LoadKnownPriorBindings(initialSource, target);
             var initialAuxiliary = InspectAuxiliaryState(target, initialKnown);
@@ -220,6 +242,8 @@ namespace RiceWithoutIce.UnityResDB.Editor
                 using (AcquireOwnedExclusive(
                     applicationLockPath,
                     "An incremental application writer is active; binding transition is not quiescent."))
+                using (var handover = allowPublishedScopeReplacement
+                    ? UnityResDBScopeHandover.Prepare(paths.ResDbRoot, currentBytes, targetBytes) : null)
                 {
                     RequireControlSlotsEmpty();
                     ValidateApplicationResetLayout();
@@ -236,6 +260,18 @@ namespace RiceWithoutIce.UnityResDB.Editor
                     {
                         faultInjector?.Invoke(
                             UnityResDBProjectBindingTransitionPoint.BeforeDestructiveReset);
+                    }
+
+                    if (reviewedScopeTransition)
+                    {
+                        if (!allowPublishedScopeReplacement)
+                        {
+                            RequireNoPublishedBase();
+                        }
+                        PreserveScopeTransitionState(source, target);
+                        handover?.Preserve();
+                        faultInjector?.Invoke(
+                            UnityResDBProjectBindingTransitionPoint.AfterScopeBackupPreserved);
                     }
 
                     if (source != null)
@@ -294,14 +330,264 @@ namespace RiceWithoutIce.UnityResDB.Editor
                         faultInjector?.Invoke(
                             UnityResDBProjectBindingTransitionPoint.AfterAuxiliaryRetirement);
                     }
+                    handover?.RetireProducer();
+                    handover?.Dispose();
                     UnityResDBFormalImportCapture.Invalidate(paths.ResDbRoot);
                     return new UnityResDBProjectBindingTransitionResult(
                         ReadCommitted(targetBytes),
                         bindingCommitted,
                         auxiliaryChanged,
-                        auxiliary.RetirementDiagnostics);
+                        auxiliary.RetirementDiagnostics,
+                        publishedScopeReplacement: allowPublishedScopeReplacement,
+                        requiresFullBaseline: allowPublishedScopeReplacement,
+                        requiresProfileReactivation: allowPublishedScopeReplacement);
                 }
             }
+        }
+
+        /// <summary>
+        /// Explicit published-scope replacement. The old immutable Base and its
+        /// readers remain owned and readable; the caller must perform a new Full.
+        /// </summary>
+        public UnityResDBProjectBindingTransitionResult CompletePublishedScopeReplacement(
+            byte[] currentBytes,
+            UnityResDBExternalProjectConfiguration target,
+            Action<UnityResDBProjectBindingTransitionPoint> faultInjector = null)
+        {
+            allowPublishedScopeReplacement = true;
+            try
+            {
+                return Complete(currentBytes, target, faultInjector, reviewedScopeTransition: true);
+            }
+            finally
+            {
+                allowPublishedScopeReplacement = false;
+            }
+        }
+
+        private static void RequireReviewedScopeIdentity(
+            UnityResDBExternalProjectConfiguration source,
+            UnityResDBExternalProjectConfiguration target)
+        {
+            if (source == null || !source.IsFormalBinding ||
+                source.ProjectId != target.ProjectId ||
+                source.InstanceId != target.InstanceId ||
+                source.UnityVersion != target.UnityVersion ||
+                source.PackageVersion != target.PackageVersion ||
+                source.InitializedUtc != target.InitializedUtc ||
+                source.InstanceRuleVersion != target.InstanceRuleVersion ||
+                source.CaptureEnabled != target.CaptureEnabled ||
+                source.LimitsProfile != target.LimitsProfile ||
+                !source.Providers.SequenceEqual(target.Providers) ||
+                source.Roots.SequenceEqual(target.Roots) &&
+                source.Excludes.SequenceEqual(target.Excludes))
+            {
+                throw new InvalidOperationException(
+                    "Reviewed scope transition requires the same formal identity and a changed scope only.");
+            }
+        }
+
+        private void RequireNoPublishedBase()
+        {
+            // ProjectServicePaths.Production.PublicationRoot and the immutable
+            // publisher place the production pointer at this exact location.
+            var activePath = Owned(Path.Combine(
+                paths.ResDbRoot, "service", "external-v1", "runtime", "worker",
+                "index", "active-generation.json"), "published Base pointer");
+            paths.RequireSafe(activePath, "published Base pointer");
+            var fileSystemPath = UnityResDBAtomicFile.GetFileSystemPath(activePath);
+            if (File.Exists(fileSystemPath) || Directory.Exists(fileSystemPath))
+            {
+                throw new InvalidOperationException(
+                    "Reviewed scope transition is available only before the first published Base.");
+            }
+        }
+
+        private void PreserveScopeTransitionState(
+            UnityResDBExternalProjectConfiguration source,
+            UnityResDBExternalProjectConfiguration target)
+        {
+            var archive = Owned(Path.Combine(paths.ControlRoot, "scope-transition-history",
+                source.RecordSha256, target.RecordSha256), "scope transition archive");
+            paths.RequireSafe(archive, "scope transition archive");
+            if (Directory.Exists(UnityResDBAtomicFile.GetFileSystemPath(archive)) ||
+                File.Exists(UnityResDBAtomicFile.GetFileSystemPath(archive)))
+            {
+                throw new InvalidOperationException(
+                    "This scope transition already has a retained archive; inspect it before another attempt.");
+            }
+
+            var snapshot = CaptureScopeTransitionState();
+            var pending = Owned(archive + ".pending-" + Guid.NewGuid().ToString("N"),
+                "pending scope transition archive");
+            paths.RequireSafe(pending, "pending scope transition archive");
+            Directory.CreateDirectory(UnityResDBAtomicFile.GetFileSystemPath(pending));
+            foreach (var entry in snapshot)
+            {
+                if (entry.Bytes == null)
+                {
+                    continue;
+                }
+                var destination = Owned(Path.Combine(pending, "files",
+                    entry.RelativePath.Replace('/', Path.DirectorySeparatorChar)),
+                    "scope transition backup file");
+                paths.RequireSafe(destination, "scope transition backup file");
+                UnityResDBAtomicFile.WriteNew(paths.ResDbRoot, destination, entry.Bytes);
+                if (!ReadScopeBackupFile(destination).SequenceEqual(entry.Bytes))
+                {
+                    throw new InvalidDataException("Scope transition backup verification failed.");
+                }
+            }
+            var manifest = ScopeBackupManifest(source, target, snapshot);
+            var manifestPath = Owned(Path.Combine(pending, "manifest.json"),
+                "scope transition backup manifest");
+            UnityResDBAtomicFile.WriteNew(paths.ResDbRoot, manifestPath, manifest);
+            if (!File.ReadAllBytes(UnityResDBAtomicFile.GetFileSystemPath(manifestPath))
+                    .SequenceEqual(manifest) ||
+                !ScopeBackupManifest(source, target, CaptureScopeTransitionState())
+                    .SequenceEqual(manifest))
+            {
+                throw new InvalidOperationException(
+                    "Scope transition source state changed while preserving its backup.");
+            }
+            if (!allowPublishedScopeReplacement)
+            {
+                RequireNoPublishedBase();
+            }
+            paths.RequireSafe(archive, "scope transition archive");
+            UnityResDBAtomicFile.MoveDirectory(paths.ResDbRoot, pending, archive);
+        }
+
+        private List<ScopeBackupEntry> CaptureScopeTransitionState()
+        {
+            var queueRoot = Owned(Path.Combine(paths.ResDbRoot, "control", "import-queue-v2"),
+                "scope transition queue root");
+            var profileStore = new UnityResDBProductionExecutionProfileStore(
+                paths.ProjectRoot, paths.ResDbRoot);
+            var roots = new[]
+            {
+                paths.ConfigurationPath,
+                Path.Combine(queueRoot, "observations"),
+                Path.Combine(queueRoot, "acknowledgements"),
+                Path.Combine(queueRoot, "fences"),
+                Path.Combine(queueRoot, "head.json"),
+                applicationIntentsRoot,
+                applicationOutcomesRoot,
+                paths.GetAckPath(UnityResDBExternalCommandSlot.Index),
+                paths.GetAckPath(UnityResDBExternalCommandSlot.Cancel),
+                paths.GetAckPath(UnityResDBExternalCommandSlot.RunControl),
+                paths.ProfileActivationAckPath,
+                paths.ServiceStatusPath,
+                paths.EditorSessionPath,
+                serviceOwnerPath,
+                profileStore.ActivePath,
+                profileRetirementPath,
+                new UnityResDBParallelSettingsStore(paths.ProjectRoot, paths.ResDbRoot).SettingsPath
+            };
+            var result = new List<ScopeBackupEntry>();
+            long totalBytes = 0;
+            foreach (var root in roots)
+            {
+                CaptureScopeBackupEntry(root, result, ref totalBytes, 0);
+            }
+            return result.OrderBy(value => value.RelativePath, StringComparer.Ordinal).ToList();
+        }
+
+        private void CaptureScopeBackupEntry(
+            string path, List<ScopeBackupEntry> entries, ref long totalBytes, int depth)
+        {
+            path = Owned(path, "scope transition backup source");
+            paths.RequireSafe(path, "scope transition backup source");
+            if (entries.Count >= MaximumScopeBackupEntries || depth > 8)
+            {
+                throw new InvalidDataException("Scope transition backup entry budget exceeded.");
+            }
+            var fileSystemPath = UnityResDBAtomicFile.GetFileSystemPath(path);
+            var relative = path.Substring(paths.ResDbRoot.TrimEnd('\\', '/').Length + 1)
+                .Replace('\\', '/');
+            if (Directory.Exists(fileSystemPath))
+            {
+                entries.Add(new ScopeBackupEntry(relative, "directory", null));
+                foreach (var child in Directory.EnumerateFileSystemEntries(fileSystemPath))
+                {
+                    CaptureScopeBackupEntry(child, entries, ref totalBytes, depth + 1);
+                }
+            }
+            else if (File.Exists(fileSystemPath))
+            {
+                var bytes = ReadScopeBackupFile(path);
+                totalBytes += bytes.Length;
+                if (totalBytes > MaximumScopeBackupTotalBytes)
+                {
+                    throw new InvalidDataException("Scope transition backup byte budget exceeded.");
+                }
+                entries.Add(new ScopeBackupEntry(relative, "file", bytes));
+            }
+            else
+            {
+                entries.Add(new ScopeBackupEntry(relative, "missing", null));
+            }
+        }
+
+        private byte[] ReadScopeBackupFile(string path)
+        {
+            paths.RequireSafe(path, "scope transition backup file");
+            var fileSystemPath = UnityResDBAtomicFile.GetFileSystemPath(path);
+            using (var stream = new FileStream(fileSystemPath, FileMode.Open,
+                FileAccess.Read, FileShare.Read))
+            {
+                if (stream.Length > MaximumScopeBackupFileBytes)
+                {
+                    throw new InvalidDataException("Scope transition backup file is oversized.");
+                }
+                var bytes = new byte[checked((int)stream.Length)];
+                var offset = 0;
+                while (offset < bytes.Length)
+                {
+                    var read = stream.Read(bytes, offset, bytes.Length - offset);
+                    if (read == 0)
+                    {
+                        throw new EndOfStreamException("Scope transition backup source changed.");
+                    }
+                    offset += read;
+                }
+                if (stream.ReadByte() != -1)
+                {
+                    throw new InvalidDataException("Scope transition backup source grew while reading.");
+                }
+                return bytes;
+            }
+        }
+
+        private static byte[] ScopeBackupManifest(
+            UnityResDBExternalProjectConfiguration source,
+            UnityResDBExternalProjectConfiguration target,
+            IEnumerable<ScopeBackupEntry> entries)
+        {
+            return UnityResDBJson.Serialize(UnityResDBJson.OrderedObject(
+                UnityResDBJson.Member("schema", "resdb-scope-transition-backup-v1"),
+                UnityResDBJson.Member("source_record_sha256", source.RecordSha256),
+                UnityResDBJson.Member("target_record_sha256", target.RecordSha256),
+                UnityResDBJson.Member("entries", entries.Select(entry =>
+                    UnityResDBJson.OrderedObject(
+                        UnityResDBJson.Member("relative_path", entry.RelativePath),
+                        UnityResDBJson.Member("kind", entry.Kind),
+                        UnityResDBJson.Member("byte_count", entry.Bytes == null ? 0 : entry.Bytes.Length),
+                        UnityResDBJson.Member("sha256", entry.Bytes == null ? "" :
+                            UnityResDBJson.Sha256Hex(entry.Bytes)))).ToList())), appendLf: true);
+        }
+
+        private sealed class ScopeBackupEntry
+        {
+            public ScopeBackupEntry(string relativePath, string kind, byte[] bytes)
+            {
+                RelativePath = relativePath;
+                Kind = kind;
+                Bytes = bytes;
+            }
+            public string RelativePath { get; }
+            public string Kind { get; }
+            public byte[] Bytes { get; }
         }
 
         private UnityResDBExternalProjectConfiguration ReadCommitted(byte[] expectedBytes)
@@ -679,7 +965,7 @@ namespace RiceWithoutIce.UnityResDB.Editor
             IReadOnlyList<UnityResDBExternalProjectConfiguration> knownPriorBindings,
             AuxiliaryRetirementPlan plan)
         {
-            var bytes = ReadOptional(serviceOwnerPath, "Project Service owner");
+            var bytes = UnityResDBOwnerSnapshot.With(serviceOwnerPath, () => ReadOptional(serviceOwnerPath, "Project Service owner"));
             if (bytes == null)
             {
                 return;

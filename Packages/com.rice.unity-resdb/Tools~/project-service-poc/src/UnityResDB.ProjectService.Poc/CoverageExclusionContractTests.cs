@@ -198,6 +198,14 @@ internal static class CoverageExclusionContractTests
             settings.Roots,
             settings.Excludes);
         var editorPaths = new EditorControlPaths(root);
+        // Initialization may prepare empty legacy directories. Capture must preserve
+        // that exact old-queue file state, rather than requiring directories absent.
+        var legacyQueueRoot = Path.Combine(editorPaths.ResDbRoot, "control", "import-queue-v2");
+        string[] LegacyQueueFiles() => !Directory.Exists(legacyQueueRoot) ? Array.Empty<string>() :
+            Directory.EnumerateFiles(legacyQueueRoot, "*", SearchOption.AllDirectories)
+                .Order(StringComparer.Ordinal).Select(path => Path.GetRelativePath(legacyQueueRoot, path) + ":" +
+                    Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(path)))).ToArray();
+        var legacyQueueBefore = LegacyQueueFiles();
         EditorFormalCapture.ClearForTests();
         var result = EditorFormalCapture.Record(
             binding,
@@ -229,27 +237,32 @@ internal static class CoverageExclusionContractTests
         var productionPaths = ProjectServicePaths.Production(root);
         var productionConfiguration = new ExternalControlStore(productionPaths)
             .ReadFormalConfiguration();
-        var pending = new FullRebuildImportQueueV2(
-                productionPaths,
-                productionConfiguration)
-            .ReadPending();
-        var observation = pending.Single().Observation;
+        var journal = new RiceWithoutIce.UnityResDB.Editor.UnityResDBFormalObservationJournal(
+            editorPaths.ResDbRoot, productionConfiguration.ProjectId, productionConfiguration.InstanceId,
+            productionConfiguration.ConfigurationHash);
+        var producer = journal.ReadProducer();
+        var head = journal.ValidateHead(producer);
+        var epoch = RiceWithoutIce.UnityResDB.Editor.UnityResDBFormalObservationJournal.S(producer, "queue_epoch");
+        var observation = journal.Read(journal.ObservationPath(epoch, 1), "resdb-formal-base-observation-v1",
+            RiceWithoutIce.UnityResDB.Editor.UnityResDBFormalObservationJournal.MaximumObservationBytes,
+            "sequence", "imported", "deleted", "moved");
+        var moves = RiceWithoutIce.UnityResDB.Editor.UnityResDBJson.RequireArray(observation["moved"], "moved")
+            .Select(value => RiceWithoutIce.UnityResDB.Editor.UnityResDBJson.RequireObject(value, "move")).ToArray();
         Require(result.Outcome == RiceWithoutIce.UnityResDB.Editor.UnityResDBCaptureOutcome.Recorded &&
                 initialized.Configuration.Excludes.SequenceEqual(new[] { RecursiveRule }) &&
-                observation.Imported.SequenceEqual(new[]
-                {
-                    "Assets/AIWorker/IncludedImport.asset",
-                    "Assets/Ordinary/Entered.asset"
-                }) &&
-                observation.Deleted.SequenceEqual(new[]
-                {
-                    "Assets/Ordinary/Exited.asset",
-                    "Assets/Ordinary/IncludedDelete.asset"
-                }) &&
-                observation.Moved.Count == 1 &&
-                observation.Moved[0].FromPath == "Assets/Ordinary/MovedOld.asset" &&
-                observation.Moved[0].ToPath == "Assets/Ordinary/MovedNew.asset",
-            "Formal callback filtering lost excluded-only or cross-boundary move semantics.");
+                RiceWithoutIce.UnityResDB.Editor.UnityResDBFormalObservationJournal.N(head, "high_watermark") == 1 &&
+                RiceWithoutIce.UnityResDB.Editor.UnityResDBJson.RequireStringArray(observation, "imported", "observation")
+                    .SequenceEqual(new[] { "Assets/AIWorker/IncludedImport.asset" }) &&
+                RiceWithoutIce.UnityResDB.Editor.UnityResDBJson.RequireStringArray(observation, "deleted", "observation")
+                    .SequenceEqual(new[] { "Assets/Ordinary/IncludedDelete.asset" }) &&
+                moves.Select(value => RiceWithoutIce.UnityResDB.Editor.UnityResDBFormalObservationJournal.S(value, "from_path"))
+                    .SequenceEqual(new[] { "Assets/AIWork/Entered.asset", "Assets/Ordinary/Exited.asset", "Assets/Ordinary/MovedOld.asset" }) &&
+                moves.Select(value => RiceWithoutIce.UnityResDB.Editor.UnityResDBFormalObservationJournal.S(value, "to_path"))
+                    .SequenceEqual(new[] { "Assets/Ordinary/Entered.asset", "Assets/Feature/AIWork/Exited.asset", "Assets/Ordinary/MovedNew.asset" }) &&
+                legacyQueueBefore.SequenceEqual(LegacyQueueFiles()) &&
+                (!Directory.Exists(Path.Combine(legacyQueueRoot, "observations")) ||
+                    !Directory.EnumerateFileSystemEntries(Path.Combine(legacyQueueRoot, "observations")).Any()),
+            "Formal journal filtering lost exclusions, original cross-boundary move pairs, or isolated queue routing.");
     }
 
     private static void MalformedAndUnboundedRulesFailClosed(ProjectServicePaths parent)

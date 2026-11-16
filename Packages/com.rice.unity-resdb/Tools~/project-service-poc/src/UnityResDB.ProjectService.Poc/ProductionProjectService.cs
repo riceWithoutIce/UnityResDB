@@ -9,7 +9,12 @@ using EditorCoverageMatcher = RiceWithoutIce.UnityResDB.Editor.UnityResDBCoverag
 
 namespace Rice.UnityResDB.ProjectService;
 
-public static class ProjectServiceRuntime
+public sealed class FormalBaseRemoteException(string code, string message) : IOException(message)
+{
+    public string Code { get; } = code;
+}
+
+public static partial class ProjectServiceRuntime
 {
     public static int RunProjectionRouteEvidencePlan(string[] args)
     {
@@ -20,12 +25,136 @@ public static class ProjectServiceRuntime
     public static Task<int> RunHostAsync(
         string projectRoot,
         CancellationToken cancellationToken = default,
-        bool recoverPublishedCommand = false)
+        bool recoverPublishedCommand = false,
+        bool formalBase = false)
     {
+        if (!formalBase)
+            throw new InvalidOperationException("operation_retired: explicitly select --formal-base for the published Base service.");
         return ProductionProjectServiceHost.RunAsync(
             projectRoot,
             cancellationToken,
-            recoverPublishedCommand: recoverPublishedCommand);
+            recoverPublishedCommand: recoverPublishedCommand,
+            formalBase: formalBase);
+    }
+
+    // Share explicit mode and recovery options with the Editor launcher.
+    public static Task<int> RunServiceAsync(string[] args, CancellationToken token = default)
+    {
+        var options = RiceWithoutIce.UnityResDB.Editor.UnityResDBServiceCommandOptions.Parse(args);
+        return RunHostAsync(
+            options.ProjectRoot,
+            token,
+            options.RecoverPublishedCommand,
+            options.FormalBase);
+    }
+
+    public static JsonElement ReadFormalBaseResponse(byte[] bytes, string requestId,
+        string operation, string project, string instance, string config, string? guid = null)
+    {
+        var envelope = FormalBaseQueryCodec.Decode(bytes, new());
+        if (envelope.Schema != FormalBaseQueryCodec.Schema || envelope.RequestId != requestId)
+            throw new InvalidDataException("formal_base_response_request_mismatch");
+        if (!envelope.Ok)
+            throw new FormalBaseRemoteException(envelope.Error!.Code, envelope.Error.Message);
+        var matches = envelope.Result switch
+        {
+            FormalBaseWireStatus s => operation == "status" && s.ProjectId == project &&
+                s.InstanceId == instance && s.ConfigHash == config,
+            FormalBaseWireResource r => operation == "get_base" && r.ProjectId == project &&
+                r.InstanceId == instance && r.ConfigHash == config && r.Identity.ResourceGuid == guid,
+            _ => false
+        };
+        if (!matches) throw new InvalidDataException("formal_base_response_identity_mismatch");
+        using var document = JsonDocument.Parse(bytes);
+        return document.RootElement.GetProperty("result").Clone();
+    }
+
+    public static JsonElement ReadFormalBasePageResponse(byte[] bytes, string requestId,
+        string operation, string project, string instance, string config, string? query = null,
+        string? resourceType = null, string? guid = null, int limit = 50, string? cursor = null)
+    {
+        var envelope = FormalBaseQueryCodec.Decode(bytes, new());
+        if (envelope.Schema != FormalBaseQueryCodec.PageSchema || envelope.RequestId != requestId)
+            throw new InvalidDataException("formal_base_page_response_request_mismatch");
+        if (!envelope.Ok)
+            throw new FormalBaseRemoteException(envelope.Error!.Code, envelope.Error.Message);
+        if (envelope.Result is not FormalBaseWirePage page || page.Operation != operation ||
+            page.ProjectId != project || page.InstanceId != instance || page.ConfigHash != config ||
+            page.Query != query || page.ResourceType != resourceType || page.Guid != guid || page.Limit != limit)
+            throw new InvalidDataException("formal_base_page_response_identity_mismatch");
+        if (operation == "search_base" && (string.IsNullOrWhiteSpace(query) || query.Length > 512 || query.Contains('\0') ||
+                resourceType is not (null or "Material" or "Animation") || guid != null || page.TargetInBase != null) ||
+            operation is "base_dependencies" or "base_references" &&
+                (query != null || resourceType != null || !QueryTransport.FormalBaseQueryWireProtocol.Hex(guid, 32)))
+            throw new InvalidDataException("formal_base_page_response_conditions");
+        FormalBasePageCursor? input = null;
+        if (cursor != null)
+        {
+            input = FormalBasePageCursor.Decode(cursor);
+            MatchCursor(input);
+        }
+        FormalBaseWirePageItem? previous = null;
+        foreach (var item in page.Items)
+        {
+            if (operation == "search_base")
+            {
+                if (item.Fact != null || !item.Identity.LogicalPath.Contains(query!, StringComparison.Ordinal) ||
+                    resourceType != null && item.Identity.ResourceType != resourceType)
+                    throw new InvalidDataException("formal_base_page_response_search_item");
+            }
+            else if (item.Fact == null || item.Fact.ResourceGuid != item.Identity.ResourceGuid || item.Fact.Ordinal < 0 ||
+                operation == "base_dependencies" && item.Identity.ResourceGuid != guid ||
+                operation == "base_references" && item.Fact.TargetGuid != guid)
+                throw new InvalidDataException("formal_base_page_response_fact_item");
+            if (previous != null && CompareItems(previous, item) >= 0 || input != null && CompareCursor(input, item) >= 0)
+                throw new InvalidDataException("formal_base_page_response_order");
+            previous = item;
+        }
+        if (page.NextCursor != null)
+        {
+            var next = FormalBasePageCursor.Decode(page.NextCursor);
+            MatchCursor(next);
+            if (previous == null || CompareCursor(next, previous) != 0)
+                throw new InvalidDataException("formal_base_page_response_cursor_key");
+        }
+        using var document = JsonDocument.Parse(bytes);
+        return document.RootElement.GetProperty("result").Clone();
+
+        void MatchCursor(FormalBasePageCursor value)
+        {
+            if (value.Operation != operation || value.ProjectId != project || value.InstanceId != instance ||
+                value.ConfigHash != config || value.Generation != page.Generation || value.Query != query ||
+                value.ResourceType != resourceType || value.Guid != guid || value.Limit != limit ||
+                value.SortVersion != FormalBasePageCursor.Sort || value.Version != FormalBasePageCursor.CurrentVersion ||
+                operation == "search_base" && (value.LastPath == null || value.LastGuid == null || value.LastOrdinal != null) ||
+                operation != "search_base" && (value.LastPath != null || value.LastGuid == null || value.LastOrdinal == null) ||
+                operation == "base_dependencies" && value.LastGuid != guid)
+                throw new InvalidDataException("formal_base_page_response_cursor_context");
+        }
+        int CompareItems(FormalBaseWirePageItem left, FormalBaseWirePageItem right)
+        {
+            if (operation == "search_base")
+            {
+                var path = Binary(left.Identity.LogicalPath, right.Identity.LogicalPath);
+                return path != 0 ? path : Binary(left.Identity.ResourceGuid, right.Identity.ResourceGuid);
+            }
+            if (operation == "base_dependencies") return left.Fact!.Ordinal.CompareTo(right.Fact!.Ordinal);
+            var source = Binary(left.Identity.ResourceGuid, right.Identity.ResourceGuid);
+            return source != 0 ? source : left.Fact!.Ordinal.CompareTo(right.Fact!.Ordinal);
+        }
+        int CompareCursor(FormalBasePageCursor left, FormalBaseWirePageItem right)
+        {
+            if (operation == "search_base")
+            {
+                var path = Binary(left.LastPath!, right.Identity.LogicalPath);
+                return path != 0 ? path : Binary(left.LastGuid!, right.Identity.ResourceGuid);
+            }
+            if (operation == "base_dependencies") return left.LastOrdinal!.Value.CompareTo(right.Fact!.Ordinal);
+            var source = Binary(left.LastGuid!, right.Identity.ResourceGuid);
+            return source != 0 ? source : left.LastOrdinal!.Value.CompareTo(right.Fact!.Ordinal);
+        }
+        static int Binary(string left, string right) => Encoding.UTF8.GetBytes(left).AsSpan()
+            .SequenceCompareTo(Encoding.UTF8.GetBytes(right));
     }
 
     public static Task<int> RunWorkerAsync(
@@ -41,7 +170,12 @@ public static class ProjectServiceRuntime
                 runId ?? throw new ArgumentNullException(nameof(runId)));
         if (production)
         {
-            _ = new ExternalControlStore(paths).ReadFormalConfiguration();
+            var configuration = new ExternalControlStore(paths).ReadFormalConfiguration();
+            var request = IndexWorkerProtocol.ReadRequest(paths, Path.GetFullPath(requestPath));
+            if (request.FormalBase is { } h &&
+                (h.ProjectId != configuration.ProjectId || h.InstanceId != configuration.InstanceId ||
+                 h.ConfigHash != configuration.ConfigurationHash))
+                throw new InvalidDataException("formal_base_worker_binding_mismatch");
         }
         return IndexWorkerProcess.RunAsync(paths, Path.GetFullPath(requestPath));
     }
@@ -229,8 +363,12 @@ internal static class ProductionProjectServiceHost
         string projectRoot,
         CancellationToken cancellationToken,
         IImportQueueIncrementalSinkV2? v2IncrementalSink = null,
-        bool recoverPublishedCommand = false)
+        bool recoverPublishedCommand = false,
+        bool formalBase = false)
     {
+        if (formalBase)
+            return await RunFormalAsync(projectRoot, cancellationToken, recoverPublishedCommand)
+                .ConfigureAwait(false);
         var paths = ProjectServicePaths.Production(projectRoot);
         var store = new ExternalControlStore(paths);
         var configuration = store.ReadFormalConfiguration();
@@ -308,6 +446,10 @@ internal static class ProductionProjectServiceHost
         {
             while (!cancellationToken.IsCancellationRequested)
             {
+                if (ScopeServiceStopAdmission.TryAccept(store, configuration, lease,
+                    indexTask == null && fastIndexTask == null && adapter.Snapshot().Service.ActiveWorkers == 0 &&
+                    adapter.Snapshot().Service.Phase is ServicePhase.Idle or ServicePhase.Stopped && !adapter.Snapshot().Service.Paused && !adapter.Snapshot().EditorClosing,
+                    DateTime.UtcNow)) return 0;
                 if (indexTask == null && fastIndexTask == null)
                 {
                     try
@@ -630,6 +772,367 @@ internal static class ProductionProjectServiceHost
         }
     }
 
+    private static async Task<int> RunFormalAsync(string projectRoot, CancellationToken token,
+        bool recoverPublishedCommand)
+    {
+        var paths = ProjectServicePaths.Production(projectRoot);
+        var store = new ExternalControlStore(paths);
+        var configuration = store.ReadFormalConfiguration();
+        var identity = new QueryTransport.ExternalQueryWireIdentity(configuration.ProjectId,
+            configuration.InstanceId, configuration.ConfigurationHash);
+        var generation = ObserveFormalGeneration(paths, configuration, token);
+        if (!recoverPublishedCommand && File.Exists(store.Paths.GetClaimPath(ExternalCommandSlot.Index)))
+            throw new InvalidDataException("formal_base_recovery_required: a prior index claim requires explicit recovery before starting this service.");
+        using var lease = ProjectServiceLease.Acquire(paths, store.Paths.ServiceStateRoot,
+            identity.ProjectId, identity.InstanceId, DateTimeOffset.UtcNow);
+        var recoveryJournal = new RiceWithoutIce.UnityResDB.Editor.UnityResDBFormalObservationJournal(paths.GeneratedRoot,
+            configuration.ProjectId, configuration.InstanceId, configuration.ConfigurationHash);
+        var observationRecovery = new RiceWithoutIce.UnityResDB.Editor.UnityResDBFormalObservationRecovery(recoveryJournal);
+        var recoveryAdmission = Stopwatch.StartNew();
+        while (!observationRecovery.RevokePriorGrant())
+        {
+            if (recoveryAdmission.ElapsedMilliseconds >= RiceWithoutIce.UnityResDB.Editor.UnityResDBFormalObservationRecovery.BudgetMilliseconds)
+                throw new TimeoutException("formal_recovery_startup_barrier_timeout");
+            lease.Heartbeat(DateTimeOffset.UtcNow);
+            await Task.Delay(PollInterval, token).ConfigureAwait(false);
+        }
+        var adapter = new ExternalProjectServiceAdapter(store, generation,
+            serviceIdentity: new IndexLifecycleServiceIdentity(lease.Descriptor.LaunchId,
+                lease.Descriptor.ProcessId, lease.Descriptor.ProcessStartUtcTicks),
+            allowKnownPriorAckRetirement: recoverPublishedCommand);
+        if (recoverPublishedCommand)
+            RecoverPublishedFormalClaim(paths, store, configuration, adapter, token);
+        var observation = new FormalBaseObservationStore(paths, configuration);
+        if (recoverPublishedCommand)
+        {
+            try { observation.RecoverPublishedActive(token); }
+            catch (Exception exception) when (exception is IOException or InvalidDataException or UnauthorizedAccessException or JsonException)
+            {
+                // The immutable generation remains readable even if its observation epoch cannot be recovered.
+                var recoveryPath = Path.Combine(store.Paths.ServiceStateRoot, "formal-observation-recovery-" +
+                    lease.Descriptor.LaunchId + ".json");
+                ExternalControlProtocol.WriteCanonical(store.Paths, recoveryPath,
+                    new { schema = "resdb-formal-base-confirmation-failed-v1", job_id = (string?)null,
+                        publication_state = "published_unconfirmed", failure = exception.GetType().Name }, replace: false);
+            }
+        }
+        await using var dispatcher = new FormalBaseQueryDispatcher(identity, paths.PublicationRoot, observation: observation);
+        await using var broker = new ExternalQueryPipeBroker(identity, dispatcher);
+        Task<IndexWorkerResult>? pending = null;
+        string? attemptedObservation = null;
+        void ConfirmObservation(string jobId)
+        {
+            try { if (observation.ReadFence(jobId) != null) observation.ConfirmPublished(jobId); }
+            catch (Exception exception) when (exception is IOException or InvalidDataException or UnauthorizedAccessException or JsonException)
+            {
+                // Publication already committed. Record failed confirmation without pretending rollback.
+                var path = Path.Combine(store.Paths.ServiceStateRoot, jobId + ".formal-confirmation-failed.json");
+                if (!File.Exists(path)) ExternalControlProtocol.WriteCanonical(store.Paths, path,
+                    new { schema = "resdb-formal-base-confirmation-failed-v1", job_id = jobId,
+                        publication_state = "published_unconfirmed", failure = exception.GetType().Name }, replace: false);
+            }
+        }
+        string? ownedIndexCommandId = null;
+        CancellationTokenSource? cancellation = null;
+        void Complete(IndexWorkerResult result)
+        {
+            var current = ObserveFormalGeneration(paths, configuration, CancellationToken.None);
+            if (result.Published && current != result.Generation)
+                throw new InvalidDataException("formal_base_publication_identity_mismatch");
+            if (result.Published) ConfirmObservation(result.JobId);
+            var hasError = !result.Published && result.State != IndexWorkerTerminalState.Cancelled;
+            adapter.CompleteActiveIndex(result.Published ? "published" :
+                    result.State == IndexWorkerTerminalState.Cancelled ? "cancelled" : "failed",
+                result.Published ? result.Generation : null,
+                result.ProcessedRecordCount, result.ManifestRecordCount, result.IdentityCount,
+                result.FactCount, result.Published ? new FileInfo(Path.Combine(paths.PublicationRoot,
+                    "generations", result.Generation, "resdb.sqlite")).Length : 0,
+                hasError ? result.FailureCode ?? "index_job_failed" : "",
+                hasError ? BoundMessage(result.FailureMessage) : "", result);
+        }
+        try
+        {
+            while (!token.IsCancellationRequested)
+            {
+                if (ScopeServiceStopAdmission.TryAccept(store, configuration, lease,
+                    pending == null && adapter.Snapshot().Service.ActiveWorkers == 0 &&
+                    adapter.Snapshot().Service.Phase is ServicePhase.Idle or ServicePhase.Stopped && !adapter.Snapshot().Service.Paused && !adapter.Snapshot().EditorClosing, DateTime.UtcNow)) return 0;
+                // Re-admit authoritative identity before command/status writes.
+                var observed = store.ReadFormalConfiguration();
+                if (observed.ConfigurationHash != configuration.ConfigurationHash ||
+                    observed.ProjectId != configuration.ProjectId || observed.InstanceId != configuration.InstanceId)
+                    throw new InvalidDataException("formal_base_service_binding_changed");
+                if (observationRecovery.ServiceStep(lease.Descriptor.LaunchId, lease.Descriptor.ProcessId,
+                    lease.Descriptor.ProcessStartUtcTicks,
+                    pending == null && adapter.Snapshot().Service.ActiveWorkers == 0, (epoch, queue) =>
+                    {
+                        var state = observation.CaptureSnapshot(token);
+                        return state.Online && state.Reason == "baseline_required" &&
+                            state.ProducerEpoch == epoch && state.QueueEpoch == queue;
+                    }))
+                {
+                    lease.Heartbeat(DateTimeOffset.UtcNow);
+                    await Task.Delay(PollInterval, token).ConfigureAwait(false);
+                    continue;
+                }
+                adapter.ProcessOnce(pending == null ? null : ownedIndexCommandId);
+                var snapshot = adapter.Snapshot();
+                var observedState = observation.CaptureSnapshot(token);
+                var observationKey = observedState.QueueEpoch + ":" + observedState.ObservedWatermark;
+                if (pending == null && observedState is { State: "pending", Online: true } &&
+                    observedState.AppliedGeneration == ObserveFormalGeneration(paths, configuration, token) &&
+                    attemptedObservation != observationKey && snapshot.Service.ActiveWorkers == 0)
+                {
+                    if (adapter.SignalFormalBaseMaintenance() == IndexRequestDisposition.Started)
+                    { attemptedObservation = observationKey; snapshot = adapter.Snapshot(); }
+                }
+                if (pending == null && snapshot.Service.ActiveWorkers == 1 &&
+                    snapshot.ActiveIndexCommandId is { } command && snapshot.Service.ActiveJobKind is { } kind)
+                {
+                    cancellation = CancellationTokenSource.CreateLinkedTokenSource(token);
+                    ownedIndexCommandId = command;
+                    var jobId = "job-" + Guid.Parse(command).ToString("N");
+                    if (observedState.State == "pending") attemptedObservation = observationKey;
+                    Task<IndexWorkerResult> Execute(CancellationToken executionToken) => ProductionIndexJob.RunAsync(
+                        paths, configuration, command, kind,
+                        typeof(ProjectServiceRuntime).Assembly.Location, executionToken,
+                        launchObserver: launched => adapter.RecordWorkerLaunched(command, launched),
+                        duplicateLaunchRejected: () => adapter.RecordDuplicateWorkerLaunchRejected(command),
+                        jobTiming: adapter.GetActiveJobTiming(command), formalBase: true);
+                    var internalMaintenance = snapshot.ActiveIndexCommand == null;
+                    if (internalMaintenance) cancellation.CancelAfter(TimeSpan.FromSeconds(60));
+                    pending = RunFormalObservedIndexAsync(() =>
+                        {
+                            if (observedState.Online)
+                                observation.EstablishFence(jobId, ObserveFormalGeneration(paths, configuration, token));
+                        }, cancellation.Token, executionToken => internalMaintenance ? Execute(executionToken) :
+                            RunFormalIndexWithBudgetAsync(paths, configuration, command, executionToken, Execute));
+                }
+                if (snapshot.Service.CancellationRequested) cancellation?.Cancel();
+                if (pending is { IsCompleted: true })
+                {
+                    Complete(await ObserveResultAsync(pending).ConfigureAwait(false));
+                    pending = null; ownedIndexCommandId = null; cancellation?.Dispose(); cancellation = null;
+                    snapshot = adapter.Snapshot();
+                }
+                lease.Heartbeat(DateTimeOffset.UtcNow);
+                if (snapshot.EditorClosing && snapshot.Service.Phase == ServicePhase.Stopped && pending == null)
+                    return 0;
+                await Task.Delay(PollInterval, token).ConfigureAwait(false);
+            }
+            return 0;
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { return 0; }
+        finally
+        {
+            cancellation?.Cancel();
+            try { if (pending != null) Complete(await ObserveResultAsync(pending).ConfigureAwait(false)); }
+            finally { cancellation?.Dispose(); }
+        }
+    }
+
+    internal static async Task<IndexWorkerResult> RunFormalObservedIndexAsync(Action establishFence,
+        CancellationToken token, Func<CancellationToken, Task<IndexWorkerResult>> execute)
+    {
+        token.ThrowIfCancellationRequested();
+        try { establishFence(); }
+        catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or JsonException)
+        {
+            // Capture can disappear after the online snapshot. Fail this job through the normal
+            // terminal path so the coordinator releases ownership and the query broker stays alive.
+            return ProductionIndexJob.Failed("formal_base_observation_unavailable",
+                "Formal observation could not establish the admitted build fence.", cancelled: false);
+        }
+        return await execute(token).ConfigureAwait(false);
+    }
+
+    internal static async Task<IndexWorkerResult> RunFormalIndexWithBudgetAsync(
+        ProjectServicePaths paths, ExternalProjectConfiguration configuration,
+        string commandId, CancellationToken token,
+        Func<CancellationToken, Task<IndexWorkerResult>> execute)
+    {
+        ArgumentNullException.ThrowIfNull(paths);
+        ArgumentNullException.ThrowIfNull(configuration);
+        ArgumentNullException.ThrowIfNull(execute);
+        ExternalControlProtocol.RequireUuidV4(commandId, nameof(commandId));
+        if (!paths.IsProduction)
+            return await execute(token).ConfigureAwait(false);
+
+        var store = new ExternalControlStore(paths);
+        var claim = store.ReadClaimForTerminalRecovery(ExternalCommandSlot.Index, configuration);
+        if (claim == null || claim.CommandId != commandId)
+            throw FormalBudgetNotConfigured();
+        // The legacy full_index command has no stop-budget field. Keep that
+        // compatibility explicit instead of silently inventing a new deadline.
+        if (claim.Command == "full_index")
+            return await execute(token).ConfigureAwait(false);
+
+        var jobId = "job-" + Guid.Parse(commandId).ToString("N");
+        var lifecycle = new IndexLifecycleReceiptStore(paths, jobId).Read(configuration);
+        var claimHash = IndexLifecycleReceiptStore.Hash(claim.ToCanonicalBytes());
+        if (claim.Command is not ("full_rebuild_v1" or "full_rebuild_v2") ||
+            claim.StopBudgetMilliseconds <= 0 || lifecycle == null ||
+            lifecycle.Stage is not ("claimed" or "worker_launched") ||
+            lifecycle.Origin != "external" || lifecycle.CommandId != commandId ||
+            lifecycle.Command != claim.Command || lifecycle.Authority != claim.Authority ||
+            lifecycle.RequestSha256 != claimHash || lifecycle.ClaimSha256 != claimHash)
+            throw FormalBudgetNotConfigured();
+
+        var budget = FullRebuildRunBudget.Create(claim.StopBudgetMilliseconds, lifecycle.ClaimUtc);
+        var monotonic = new FullRebuildMonotonicBudget(budget, DateTimeOffset.UtcNow);
+        var initialRemaining = monotonic.RemainingMilliseconds;
+        using var activity = new CancellationTokenSource();
+        using var timer = new CancellationTokenSource();
+        var firstCancellation = 0; // 1 caller/service/manual; 2 stop budget.
+        using var callerRegistration = token.Register(() =>
+        {
+            Interlocked.CompareExchange(ref firstCancellation, 1, 0);
+            activity.Cancel();
+        });
+        using var timerRegistration = timer.Token.Register(() =>
+        {
+            Interlocked.CompareExchange(ref firstCancellation, 2, 0);
+            activity.Cancel();
+        });
+
+        var handedOff = false;
+        IndexWorkerResult? result = null;
+        Exception? executionFailure = null;
+        try
+        {
+            token.ThrowIfCancellationRequested();
+            var remaining = monotonic.RemainingMilliseconds;
+            if (remaining == 0)
+            {
+                timer.Cancel();
+                return result = ProductionIndexJob.Failed("stop_budget_expired",
+                    "Formal Full Rebuild exhausted its admitted stop budget before execution.",
+                    cancelled: false);
+            }
+            timer.CancelAfter(checked((int)remaining));
+            activity.Token.ThrowIfCancellationRequested();
+            handedOff = true;
+            // Cancellation propagates through Manifest generation and the real
+            // launcher. Its existing grace and missing-result rules still apply.
+            result = await execute(activity.Token).ConfigureAwait(false);
+            return result;
+        }
+        catch (Exception exception)
+        {
+            executionFailure = exception;
+            throw;
+        }
+        finally
+        {
+            timer.CancelAfter(Timeout.Infinite);
+            try
+            {
+                var workerPaths = new IndexWorkerPaths(paths, jobId);
+                var auditPath = Path.Combine(workerPaths.ControlRoot,
+                    jobId + ".formal-stop-budget.json");
+                var audit = new FormalStopBudgetAudit(
+                    "resdb-formal-stop-budget-audit-v1", jobId, commandId, claim.Command,
+                    claimHash, budget.AdmissionUtc, budget.DeadlineUnixMilliseconds,
+                    budget.StopBudgetMilliseconds, initialRemaining,
+                    Volatile.Read(ref firstCancellation) switch
+                    { 1 => "caller", 2 => "stop_budget", _ => "none" },
+                    timer.IsCancellationRequested || monotonic.IsExpired, handedOff,
+                    result?.State.ToString().ToLowerInvariant(),
+                    File.Exists(workerPaths.ResultPath)
+                        ? IndexWorkerProtocol.ComputeSha256(workerPaths.ResultPath) : null,
+                    executionFailure switch
+                    {
+                        ProjectServiceContractException contract => contract.Code,
+                        IndexWorkerContractException worker => worker.Code,
+                        OperationCanceledException => "index_cancelled",
+                        null => null,
+                        _ => "index_job_failed"
+                    });
+                ExternalControlProtocol.WriteCanonical(store.Paths, auditPath, audit, replace: false);
+            }
+            catch (Exception auditFailure) when (executionFailure != null)
+            {
+                // Preserve the first execution error and its recovery boundary.
+                // A missing audit must never replace it with a synthetic success.
+                executionFailure.Data["formal_stop_budget_audit_failure"] = auditFailure.ToString();
+            }
+        }
+    }
+
+    private static ProjectServiceContractException FormalBudgetNotConfigured() => new(
+        "full_rebuild_stop_budget_not_configured",
+        "Formal Full Rebuild requires a matching finite budget and durable claimed lifecycle origin.");
+
+    private sealed record FormalStopBudgetAudit(
+        string Schema, string JobId, string CommandId, string Command,
+        string ClaimSha256, string AdmissionUtc, long DeadlineUnixMilliseconds,
+        long StopBudgetMilliseconds, long InitialRemainingMilliseconds,
+        string FirstCancellationCause, bool RunBudgetExpired, bool HandedOff,
+        string? WorkerState, string? WorkerResultSha256, string? ExecutionExceptionCode);
+
+    private static void RecoverPublishedFormalClaim(ProjectServicePaths paths,
+        ExternalControlStore store, ExternalProjectConfiguration configuration,
+        ExternalProjectServiceAdapter adapter, CancellationToken token)
+    {
+        var claim = store.ReadClaimForTerminalRecovery(ExternalCommandSlot.Index, configuration);
+        if (claim == null) return;
+        if (claim.Command != "full_index")
+            throw new InvalidDataException("formal_base_recovery_command_unsupported");
+        var workerPaths = new IndexWorkerPaths(paths, "job-" + Guid.Parse(claim.CommandId).ToString("N"));
+        // These are the existing shared worker slot locks, held until terminal bookkeeping completes.
+        using var launchLock = new FileStream(workerPaths.LaunchLockPath,
+            FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+        using var workerLock = new FileStream(workerPaths.WorkerLockPath,
+            FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+        token.ThrowIfCancellationRequested();
+        var recovered = ProductionIndexJob.ReadRecoveredResult(paths, configuration, claim.CommandId);
+        if (recovered.Request.Schema != IndexWorkerRequest.FormalSchema ||
+            recovered.Result.Schema != IndexWorkerResult.FormalSchema ||
+            !recovered.Result.Published || recovered.Result.State != IndexWorkerTerminalState.Published ||
+            recovered.Request.FormalBase == null)
+            throw new InvalidDataException("formal_base_recovery_published_result_required");
+        using (var reader = FormalResourceBaseQuerySession.OpenActive(paths.PublicationRoot,
+            configuration.ProjectId, configuration.InstanceId, configuration.ConfigurationHash, token))
+            if (reader.Generation != recovered.Result.Generation ||
+                reader.BuildEpoch != recovered.Request.FormalBase.BuildEpoch)
+                throw new InvalidDataException("formal_base_recovery_epoch_mismatch");
+        var lifecycle = new IndexLifecycleReceiptStore(paths, recovered.Request.JobId);
+        var receipt = lifecycle.Read(configuration)
+            ?? throw new InvalidDataException("formal_base_recovery_lifecycle_missing");
+        var claimHash = IndexLifecycleReceiptStore.Hash(claim.ToCanonicalBytes());
+        if (receipt.RequestSha256 != claimHash || receipt.ClaimSha256 != claimHash)
+            throw new InvalidDataException("formal_base_recovery_claim_mismatch");
+        if (new SystemExternalWorkerProcessProbe().Matches(receipt.WorkerProcessId,
+                receipt.WorkerProcessStartUtcTicks))
+            throw new InvalidDataException("formal_base_recovery_worker_still_running");
+        var ack = store.ReadAck(ExternalCommandSlot.Index, configuration);
+        if (ack != null && (ack.CommandId != claim.CommandId || ack.Command != claim.Command ||
+                ack.Disposition != "published" || ack.ErrorCode.Length != 0 || ack.ErrorMessage.Length != 0))
+            throw new InvalidDataException("formal_base_recovery_ack_mismatch");
+        if (receipt.IsTerminal && (receipt.TerminalState != "published" ||
+                receipt.ResultSchema != IndexWorkerResult.FormalSchema ||
+                receipt.ResultSha256 != IndexWorkerProtocol.ComputeSha256(workerPaths.ResultPath) ||
+                receipt.Generation != recovered.Result.Generation || !receipt.ClaimRetirementEligible ||
+                ack == null || receipt.AckSha256 != IndexLifecycleReceiptStore.Hash(ack.ToCanonicalBytes())))
+            throw new InvalidDataException("formal_base_recovery_terminal_mismatch");
+        token.ThrowIfCancellationRequested();
+        if (!adapter.TryRecoverTerminalIndex(recovered) ||
+            File.Exists(store.Paths.GetClaimPath(ExternalCommandSlot.Index)))
+            throw new InvalidDataException("formal_base_recovery_completion_failed");
+        var terminal = lifecycle.Read(configuration);
+        var completedAck = store.ReadAck(ExternalCommandSlot.Index, configuration);
+        if (terminal?.IsTerminal != true || completedAck?.CommandId != claim.CommandId ||
+            completedAck.Disposition != "published" ||
+            terminal.AckSha256 != IndexLifecycleReceiptStore.Hash(completedAck.ToCanonicalBytes()))
+            throw new InvalidDataException("formal_base_recovery_completion_inconsistent");
+    }
+
+    internal static string? ObserveFormalGeneration(ProjectServicePaths paths,
+        ExternalProjectConfiguration configuration, CancellationToken token)
+    {
+        return FormalBaseScopeHandover.Observe(paths, configuration, token);
+    }
+
     private static ProjectRootWatcherSet CreateLegacyWatchers(
         ProjectServicePaths paths,
         ExternalProjectConfiguration configuration,
@@ -854,14 +1357,26 @@ internal static class ProductionIndexJob
         ManifestReconcilePlan? reconcilePlan = null,
         Action<IndexWorkerLaunchObservation>? launchObserver = null,
         Action? duplicateLaunchRejected = null,
-        ServiceIndexJobTimingSession? jobTiming = null)
+        ServiceIndexJobTimingSession? jobTiming = null,
+        bool formalBase = false)
     {
+        if (formalBase)
+        {
+            configuration.ValidateFormalAdmission(paths.ProjectRoot);
+            _ = ProductionProjectServiceHost.ObserveFormalGeneration(paths, configuration, cancellationToken);
+            if (reconcilePlan != null && reconcilePlan.Mode != ManifestReconcileMode.Full ||
+                configuration.Excludes.Any(p => !Aggregator.FormalBaseCoverage.IsLogicalRoot(p)))
+                throw new InvalidDataException("formal_base_scope_unsupported");
+        }
         var jobId = "job-" + Guid.Parse(commandId).ToString("N");
         var workerPaths = new IndexWorkerPaths(paths, jobId);
         jobTiming?.EnterManifestBuild();
         if (File.Exists(workerPaths.ResultPath))
         {
-            return ReadRecoveredResult(paths, configuration, commandId).Result;
+            var recovered = ReadRecoveredResult(paths, configuration, commandId);
+            if ((recovered.Request.FormalBase != null) != formalBase)
+                throw new InvalidDataException("formal_base_recovery_mode_mismatch");
+            return recovered.Result;
         }
 
         if (File.Exists(workerPaths.RequestPath))
@@ -872,6 +1387,8 @@ internal static class ProductionIndexJob
         }
 
         var executionProfile = ObserveExecutionProfile(paths);
+        if (formalBase && executionProfile.ProfileId != ProductionExecutionProfileRegistry.FormalBaseProfileId)
+            throw new InvalidDataException("formal_base_profile_required");
         var workerLaunchId = Guid.NewGuid().ToString("D");
 
         var attemptSettings = new IndexWorkerAttemptSettingsStore(paths)
@@ -925,6 +1442,12 @@ internal static class ProductionIndexJob
         request = request with { MemoryBudget = WorkerMemoryBudget.Capture(executionProfile,
             request.JobId, request.WorkerLaunchId, request.Generation, receipt.PlanHash) };
         if (request.MemoryBudget != null) request = request with { Schema = IndexWorkerRequest.MemorySchema };
+        if (formalBase)
+            request = request with { Schema = IndexWorkerRequest.FormalSchema,
+                FormalBase = new IndexWorkerFormalBaseHandoff(configuration.ProjectId,
+                    configuration.InstanceId, configuration.ConfigurationHash, Guid.NewGuid().ToString("D"),
+                    new[] { "Material", "Animation" }, configuration.Roots.ToArray(), configuration.Excludes.ToArray(),
+                    receipt.DescriptorSha256, receipt.ScopeHash) };
         jobTiming?.EnterWorkerLaunchHandoff();
         return await new IndexWorkerLauncher(paths, assemblyPath)
             .ExecuteAsync(request, cancellationToken, launchObserver, duplicateLaunchRejected)
@@ -1005,6 +1528,17 @@ internal static class ProductionIndexJob
                 "Recovered Index Worker request does not match the active execution profile.");
         }
 
+        if (request.FormalBase is { } formal)
+        {
+            if (formal.ProjectId != configuration.ProjectId || formal.InstanceId != configuration.InstanceId ||
+                formal.ConfigHash != configuration.ConfigurationHash || result.FormalBase?.BuildEpoch != formal.BuildEpoch)
+                throw new InvalidDataException("formal_base_recovery_binding_mismatch");
+            var selected = ProductionProjectServiceHost.ObserveFormalGeneration(paths, configuration, CancellationToken.None);
+            if (selected != result.ActiveGenerationAfter || result.Published && selected != result.Generation)
+                throw new InvalidDataException("formal_base_recovery_publication_mismatch");
+            return new RecoveredIndexWorkerResult(request, result, selected == null ? 0 :
+                new FileInfo(Path.Combine(workerPaths.PublicationRoot, "generations", selected, "resdb.sqlite")).Length);
+        }
         var active = new Aggregator.ImmutableGenerationPublisher(
             paths.RunRoot,
             workerPaths.PublicationRoot).ObserveActiveControl();

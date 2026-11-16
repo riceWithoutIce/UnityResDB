@@ -53,6 +53,180 @@ namespace RiceWithoutIce.UnityResDB.Editor.Tests
         }
 
         [Test]
+        public void BasePageAdapterAcceptsByteOrderedUnicodeAndRejectsStaleOrMismatchedPages()
+        {
+            var page = CreateBasePage("search_base", "Assets/", null, null, 2,
+                BasePageItem("Assets/\ue000.mat", GuidFor(1), null),
+                BasePageItem("Assets/\U00010000.mat", GuidFor(2), null));
+            var bytes = BasePageBytes(page);
+            ValidateBasePage(bytes, "search_base", "Assets/", null, null, 2);
+            Assert.Throws<InvalidDataException>(() => ValidateBasePage(bytes,
+                "search_base", "Different", null, null, 2));
+            Assert.Throws<InvalidDataException>(() => ValidateBasePage(bytes,
+                "search_base", "Assets/", null, null, 2, "12345678-1234-4234-9234-123456789abd"));
+            var items = (IList<object>)page["items"];
+            page["items"] = new List<object> { items[1], items[0] };
+            Assert.Throws<InvalidDataException>(() => ValidateBasePage(BasePageBytes(page),
+                "search_base", "Assets/", null, null, 2));
+            page["items"] = items; page["returned_count"] = 1;
+            Assert.Throws<InvalidDataException>(() => ValidateBasePage(BasePageBytes(page),
+                "search_base", "Assets/", null, null, 2));
+        }
+
+        [Test]
+        public void BaseReversePageKeepsExternalTargetAndFactOrdinalWithoutDeduplication()
+        {
+            var target = GuidFor(9);
+            var first = BasePageFact(GuidFor(1), target, 7, "9007199254740993");
+            var second = BasePageFact(GuidFor(1), target, 8, "9223372036854775807");
+            var page = CreateBasePage("base_references", null, null, target, 2,
+                BasePageItem("Assets/Hero.mat", GuidFor(1), first),
+                BasePageItem("Assets/Hero.mat", GuidFor(1), second));
+            ValidateBasePage(BasePageBytes(page), "base_references", null, null, target, 2);
+            second["target_guid"] = GuidFor(8);
+            Assert.Throws<InvalidDataException>(() => ValidateBasePage(BasePageBytes(page),
+                "base_references", null, null, target, 2));
+            second["target_guid"] = target; second["target_file_id"] = 42;
+            Assert.Throws<InvalidDataException>(() => ValidateBasePage(BasePageBytes(page),
+                "base_references", null, null, target, 2));
+        }
+
+        [Test]
+        public void BasePageAdapterRejectsWrongVersionAndInvalidClientArguments()
+        {
+            var page = CreateBasePage("search_base", "Hero", null, null, 1,
+                BasePageItem("Assets/Hero.mat", GuidFor(1), null));
+            var root = UnityResDBJson.RequireObject(UnityResDBJson.Parse(BasePageBytes(page)), "Base");
+            root["schema"] = "resdb-query-ipc-response-v2";
+            Assert.Throws<InvalidDataException>(() => ValidateBasePage(UnityResDBJson.Serialize(root),
+                "search_base", "Hero", null, null, 1));
+            foreach (var query in new[] { "", " ", "x\0", "\ud800", new string('x', 513) })
+                Assert.Throws<InvalidDataException>(() => UnityResDBFormalBaseQueryRunner.RequirePageArguments(
+                    "search_base", query, null, null, 1, null));
+            Assert.Throws<InvalidDataException>(() => UnityResDBFormalBaseQueryRunner.RequirePageArguments(
+                "base_references", null, null, GuidFor(1), 201, null));
+            Assert.Throws<InvalidDataException>(() => UnityResDBFormalBaseQueryRunner.RequirePageArguments(
+                "search_base", "Hero", "Texture", null, 1, null));
+        }
+
+        [Test]
+        public void ObservedBasePageKeepsOriginalPayloadAndRejectsInvalidFreshnessProofs()
+        {
+            const string id = "12345678-1234-4234-9234-123456789abc";
+            var page = CreateBasePage("search_base", "Assets/", null, null, 1,
+                BasePageItem("Assets/Hero.mat", GuidFor(1), null));
+            var proof = UnityResDBJson.Object(
+                UnityResDBJson.Member("schema", "resdb-formal-base-freshness-v1"),
+                UnityResDBJson.Member("basis", "unity_import_callbacks"),
+                UnityResDBJson.Member("state", "fresh"), UnityResDBJson.Member("reason", "caught_up"),
+                UnityResDBJson.Member("project_id", id), UnityResDBJson.Member("instance_id", new string('1', 64)),
+                UnityResDBJson.Member("config_hash", new string('2', 64)),
+                UnityResDBJson.Member("selected_generation", page["generation"]),
+                UnityResDBJson.Member("producer_session_id", id), UnityResDBJson.Member("producer_epoch", id),
+                UnityResDBJson.Member("queue_epoch", id), UnityResDBJson.Member("observed_watermark", 0),
+                UnityResDBJson.Member("applied_watermark", 0), UnityResDBJson.Member("applied_generation", page["generation"]),
+                UnityResDBJson.Member("applied_receipt_sha256", new string('a', 64)));
+            var wrapper = UnityResDBJson.Object(UnityResDBJson.Member("schema", "resdb-resource-base-observed-v1"),
+                UnityResDBJson.Member("data", page), UnityResDBJson.Member("freshness", proof));
+            var envelope = UnityResDBJson.Object(UnityResDBJson.Member("schema", "resdb-query-ipc-response-v4"),
+                UnityResDBJson.Member("request_id", id), UnityResDBJson.Member("ok", true),
+                UnityResDBJson.Member("error", null), UnityResDBJson.Member("result", wrapper));
+            Action<bool> validate = requireFresh => UnityResDBFormalBaseQueryRunner.ValidateObservedPageResponse(
+                UnityResDBJson.Serialize(envelope), id, "search_base", id, new string('1', 64), new string('2', 64),
+                "Assets/", null, null, 1, requireFresh: requireFresh);
+            validate(true);
+            proof["observed_watermark"] = 1;
+            Assert.Throws<InvalidDataException>(() => validate(false));
+            proof["state"] = "pending"; proof["reason"] = "changes_pending";
+            validate(false);
+            Assert.Throws<InvalidDataException>(() => validate(true));
+            proof["applied_generation"] = "12345678-1234-4234-9234-123456789abd";
+            Assert.Throws<InvalidDataException>(() => validate(false));
+            proof["applied_generation"] = page["generation"];
+            proof["extra"] = true;
+            Assert.Throws<InvalidDataException>(() => validate(false));
+            proof.Remove("extra");
+            envelope["schema"] = "resdb-query-ipc-response-v3";
+            Assert.Throws<InvalidDataException>(() => validate(false));
+            envelope["schema"] = "resdb-query-ipc-response-v4";
+            proof["state"] = "not_observed"; proof["reason"] = "not_observed";
+            foreach (var field in new[] { "producer_session_id", "producer_epoch", "queue_epoch", "observed_watermark",
+                "applied_watermark", "applied_generation", "applied_receipt_sha256" }) proof[field] = null;
+            validate(false);
+            Assert.Throws<InvalidDataException>(() => validate(true));
+            proof["observed_watermark"] = 0;
+            Assert.Throws<InvalidDataException>(() => validate(false));
+        }
+
+        private static void ValidateBasePage(byte[] bytes, string operation, string query,
+            string resourceType, string guid, int limit, string generation = null)
+        {
+            UnityResDBFormalBaseQueryRunner.ValidatePageResponse(bytes,
+                "12345678-1234-4234-9234-123456789abc", operation,
+                "12345678-1234-4234-9234-123456789abc", new string('1', 64), new string('2', 64),
+                query, resourceType, guid, limit, generation);
+        }
+
+        private static byte[] BasePageBytes(IDictionary<string, object> page)
+        {
+            return UnityResDBJson.Serialize(UnityResDBJson.Object(
+                UnityResDBJson.Member("schema", "resdb-query-ipc-response-v3"),
+                UnityResDBJson.Member("request_id", "12345678-1234-4234-9234-123456789abc"),
+                UnityResDBJson.Member("ok", true), UnityResDBJson.Member("error", null),
+                UnityResDBJson.Member("result", page)));
+        }
+
+        private static IDictionary<string, object> CreateBasePage(string operation, string query,
+            string resourceType, string guid, int limit, params object[] items)
+        {
+            var coverage = UnityResDBJson.Object(
+                UnityResDBJson.Member("resource_types", new object[] { "Material", "Animation" }),
+                UnityResDBJson.Member("roots", new object[] { "Assets" }), UnityResDBJson.Member("exclusions", new object[0]),
+                UnityResDBJson.Member("roots_hash", new string('a', 64)), UnityResDBJson.Member("exclusions_hash", new string('b', 64)),
+                UnityResDBJson.Member("expected_hash", new string('c', 64)), UnityResDBJson.Member("expected_count", 2),
+                UnityResDBJson.Member("complete_count", 2), UnityResDBJson.Member("excluded_other_type_count", 0),
+                UnityResDBJson.Member("watermark_state", "not_observed"));
+            return UnityResDBJson.Object(
+                UnityResDBJson.Member("schema", "resdb-resource-base-page-v1"), UnityResDBJson.Member("operation", operation),
+                UnityResDBJson.Member("mode", "BaseOnly"), UnityResDBJson.Member("publication_state", "published"),
+                UnityResDBJson.Member("generation", "12345678-1234-4234-9234-123456789abc"),
+                UnityResDBJson.Member("project_id", "12345678-1234-4234-9234-123456789abc"),
+                UnityResDBJson.Member("instance_id", new string('1', 64)), UnityResDBJson.Member("config_hash", new string('2', 64)),
+                UnityResDBJson.Member("coverage", coverage), UnityResDBJson.Member("view", "stored_base_facts"),
+                UnityResDBJson.Member("query", query), UnityResDBJson.Member("resource_type", resourceType),
+                UnityResDBJson.Member("guid", guid), UnityResDBJson.Member("limit", limit),
+                UnityResDBJson.Member("items", items), UnityResDBJson.Member("returned_count", items.Length),
+                UnityResDBJson.Member("has_more", false), UnityResDBJson.Member("next_cursor", null),
+                UnityResDBJson.Member("target_in_base", operation == "search_base" ? null : (object)false),
+                UnityResDBJson.Member("watermark_state", "not_observed"));
+        }
+
+        private static IDictionary<string, object> BasePageItem(string path, string guid, object fact)
+        {
+            var identity = UnityResDBJson.Object(
+                UnityResDBJson.Member("resource_guid", guid), UnityResDBJson.Member("logical_path", path),
+                UnityResDBJson.Member("source_hash", new string('a', 64)),
+                UnityResDBJson.Member("build_epoch", "12345678-1234-4234-9234-123456789abc"),
+                UnityResDBJson.Member("strategy_version", "material-base-v1"),
+                UnityResDBJson.Member("base_schema_version", "resdb-base-facts-v1"),
+                UnityResDBJson.Member("enrichment_schema_version", "resdb-enrichment-facts-v1"),
+                UnityResDBJson.Member("resource_type", "Material"));
+            return UnityResDBJson.Object(UnityResDBJson.Member("identity", identity), UnityResDBJson.Member("fact", fact));
+        }
+
+        private static IDictionary<string, object> BasePageFact(string source, string target, int ordinal, object fileId)
+        {
+            return UnityResDBJson.Object(
+                UnityResDBJson.Member("resource_guid", source), UnityResDBJson.Member("ordinal", ordinal),
+                UnityResDBJson.Member("target_guid", target), UnityResDBJson.Member("relation", "SerializedReference"),
+                UnityResDBJson.Member("target_state", "unresolved"), UnityResDBJson.Member("source_path", "Assets/Hero.mat"),
+                UnityResDBJson.Member("provider", "unity_yaml_v1"), UnityResDBJson.Member("source_document", null),
+                UnityResDBJson.Member("field_path", "Material.m_Shader"), UnityResDBJson.Member("source_line", "1"),
+                UnityResDBJson.Member("source_column", "2"), UnityResDBJson.Member("target_file_id", fileId),
+                UnityResDBJson.Member("serialized_type", 3));
+        }
+
+        [Test]
         public void BatchContractEnforcesBoundsAndDistributesOneTotalLimit()
         {
             var batch = UnityResDBExternalQueryBatch.Create(

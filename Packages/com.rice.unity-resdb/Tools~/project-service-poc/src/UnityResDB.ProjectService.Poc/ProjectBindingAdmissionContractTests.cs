@@ -12,6 +12,7 @@ using EditorConfiguration = RiceWithoutIce.UnityResDB.Editor.UnityResDBExternalP
 using EditorControlPaths = RiceWithoutIce.UnityResDB.Editor.UnityResDBExternalControlPaths;
 using EditorControlProtocol = RiceWithoutIce.UnityResDB.Editor.UnityResDBExternalControlProtocol;
 using EditorFormalBinding = RiceWithoutIce.UnityResDB.Editor.UnityResDBFormalCaptureBinding;
+using FormalJournal = RiceWithoutIce.UnityResDB.Editor.UnityResDBFormalObservationJournal;
 using EditorFormalCapture = RiceWithoutIce.UnityResDB.Editor.UnityResDBFormalImportCapture;
 using EditorImportQueueConfiguration = RiceWithoutIce.UnityResDB.Editor.UnityResDBImportQueueV2Configuration;
 using EditorImportQueue = RiceWithoutIce.UnityResDB.Editor.UnityResDBImportQueueV2;
@@ -38,9 +39,14 @@ using Aggregator = Rice.UnityResDB.FactAggregator;
 
 namespace Rice.UnityResDB.ProjectService;
 
-internal static class ProjectBindingAdmissionContractTests
+internal static partial class ProjectBindingAdmissionContractTests
 {
-    public const int ExpectedFixtureCount = 22;
+    // The historical published-command recovery fixture exercised the retired
+    // non-Base host against a v2 active generation. It is archived from this
+    // primary admission group. Formal Base recovery remains a separate pending gate.
+    public const int ExpectedFixtureCount = 21;
+    public const int ExpectedScopeTransitionFixtureCount = 13;
+    public const int ExpectedFormalBudgetFixtureCount = 6;
 
     private static readonly JsonSerializerOptions TransitionEvidenceOptions = new()
     {
@@ -93,8 +99,6 @@ internal static class ProjectBindingAdmissionContractTests
                 ServiceStatusRejectsOldBaselineForUnpublishedCurrentCommand(parent)),
             RunOne("published_claim_terminal_recovery_retires_prior_ack_without_worker_launch", () =>
                 PublishedClaimTerminalRecoveryRetiresPriorAckWithoutWorkerLaunch(parent)),
-            RunOne("ordinary_host_restart_preserves_published_recovery_projection", () =>
-                OrdinaryHostRestartPreservesPublishedRecoveryProjection(parent)),
             RunOne("service_command_options_are_shared_strict_and_reach_sidecar", () =>
                 ServiceCommandOptionsAreSharedStrictAndReachSidecar(parent)),
             RunOne("supervision_stops_recovery_retry_and_retains_actual_stderr", () =>
@@ -104,6 +108,741 @@ internal static class ProjectBindingAdmissionContractTests
             RunOne("different_copy_and_old_binding_requests_do_not_cross_route", () =>
                 DifferentCopyAndOldBindingRequestsDoNotCrossRoute(parent))
         };
+    }
+
+    public static IReadOnlyList<ContractFixtureResult> RunFormalBudgetFocused(ProjectServicePaths parent)
+    {
+        ArgumentNullException.ThrowIfNull(parent);
+        return new[]
+        {
+            RunOne("formal_budget_expired_before_handoff_does_not_execute", () =>
+                FormalBudgetExpiredBeforeHandoffDoesNotExecute(parent)),
+            RunOne("formal_budget_consumes_claim_age_and_cancels_running_work", () =>
+                FormalBudgetConsumesClaimAgeAndCancelsRunningWork(parent)),
+            RunOne("formal_budget_preserves_manual_cancellation_cause", () =>
+                FormalBudgetPreservesManualCancellationCause(parent)),
+            RunOne("formal_budget_publication_race_preserves_real_result_bytes", () =>
+                FormalBudgetPublicationRacePreservesRealResultBytes(parent)),
+            RunOne("formal_full_index_compatibility_preserves_original_token", () =>
+                FormalFullIndexCompatibilityPreservesOriginalToken(parent)),
+            RunOne("formal_budget_requires_matching_durable_claim_origin", () =>
+                FormalBudgetRequiresMatchingDurableClaimOrigin(parent))
+        };
+    }
+
+    private static void FormalBudgetExpiredBeforeHandoffDoesNotExecute(ProjectServicePaths parent)
+    {
+        foreach (var command in new[] { "full_rebuild_v1", "full_rebuild_v2" })
+        {
+            var fixture = FormalBudgetFixture.Create(parent, "expired-" + command,
+                command, 1_000, DateTimeOffset.UtcNow.AddSeconds(-10));
+            var before = fixture.CaptureOrigin();
+            var executed = false;
+            var result = ProductionProjectServiceHost.RunFormalIndexWithBudgetAsync(
+                fixture.Binding.ServicePaths, fixture.Binding.ServiceConfiguration,
+                fixture.Command.CommandId, CancellationToken.None, _ =>
+                {
+                    executed = true;
+                    return Task.FromResult(fixture.CancelledResult());
+                }).GetAwaiter().GetResult();
+            using var audit = fixture.ReadAudit();
+            var root = audit.RootElement;
+            Require(!executed && !result.Published && result.State == IndexWorkerTerminalState.Failed &&
+                    result.FailureCode == "stop_budget_expired" &&
+                    root.GetProperty("initial_remaining_milliseconds").GetInt64() == 0 &&
+                    !root.GetProperty("handed_off").GetBoolean() &&
+                    root.GetProperty("run_budget_expired").GetBoolean() &&
+                    root.GetProperty("first_cancellation_cause").GetString() == "stop_budget" &&
+                    !File.Exists(fixture.WorkerPaths.ResultPath) && fixture.OriginMatches(before),
+                "Expired formal budget executed work, invented a Worker result, or changed claim origin.");
+        }
+    }
+
+    private static void FormalBudgetConsumesClaimAgeAndCancelsRunningWork(ProjectServicePaths parent)
+    {
+        var fixture = FormalBudgetFixture.Create(parent, "remaining", "full_rebuild_v2",
+            7_000, DateTimeOffset.UtcNow.AddSeconds(-5));
+        var expected = fixture.CancelledResult();
+        var before = fixture.CaptureOrigin();
+        var observedCancellation = false;
+        var result = ProductionProjectServiceHost.RunFormalIndexWithBudgetAsync(
+            fixture.Binding.ServicePaths, fixture.Binding.ServiceConfiguration,
+            fixture.Command.CommandId, CancellationToken.None, async token =>
+            {
+                try { await Task.Delay(Timeout.InfiniteTimeSpan, token).WaitAsync(TimeSpan.FromSeconds(8)); }
+                catch (OperationCanceledException) when (token.IsCancellationRequested)
+                { observedCancellation = true; }
+                fixture.WriteResult(expected);
+                return expected;
+            }).GetAwaiter().GetResult();
+        using var audit = fixture.ReadAudit();
+        var root = audit.RootElement;
+        var initial = root.GetProperty("initial_remaining_milliseconds").GetInt64();
+        Require(initial is > 0 and <= 2_100 && observedCancellation && ReferenceEquals(result, expected) &&
+                result.State == IndexWorkerTerminalState.Cancelled && !result.Published &&
+                root.GetProperty("handed_off").GetBoolean() &&
+                root.GetProperty("run_budget_expired").GetBoolean() &&
+                root.GetProperty("first_cancellation_cause").GetString() == "stop_budget" &&
+                root.GetProperty("admission_utc").GetString() == fixture.ClaimUtc &&
+                root.GetProperty("deadline_unix_milliseconds").GetInt64() ==
+                    FullRebuildRunBudget.Create(7_000, fixture.ClaimUtc).DeadlineUnixMilliseconds &&
+                fixture.OriginMatches(before),
+            "Formal budget reset claim age, failed cooperative cancellation, or rewrote the real result.");
+        fixture.RequireUnchangedResult(expected, root);
+    }
+
+    private static void FormalBudgetPreservesManualCancellationCause(ProjectServicePaths parent)
+    {
+        var fixture = FormalBudgetFixture.Create(parent, "manual-cancel", "full_rebuild_v2",
+            30_000, DateTimeOffset.UtcNow);
+        using var caller = new CancellationTokenSource();
+        var expected = fixture.CancelledResult();
+        var result = ProductionProjectServiceHost.RunFormalIndexWithBudgetAsync(
+            fixture.Binding.ServicePaths, fixture.Binding.ServiceConfiguration,
+            fixture.Command.CommandId, caller.Token, token =>
+            {
+                caller.Cancel();
+                Require(token.IsCancellationRequested,
+                    "Manual cancellation did not reach formal execution.");
+                fixture.WriteResult(expected);
+                return Task.FromResult(expected);
+            }).GetAwaiter().GetResult();
+        using var audit = fixture.ReadAudit();
+        var root = audit.RootElement;
+        Require(ReferenceEquals(result, expected) && !result.Published &&
+                result.State == IndexWorkerTerminalState.Cancelled &&
+                root.GetProperty("first_cancellation_cause").GetString() == "caller" &&
+                !root.GetProperty("run_budget_expired").GetBoolean(),
+            "Manual cancellation was relabeled as budget expiry or publication.");
+        fixture.RequireUnchangedResult(expected, root);
+    }
+
+    private static void FormalBudgetPublicationRacePreservesRealResultBytes(ProjectServicePaths parent)
+    {
+        var fixture = FormalBudgetFixture.Create(parent, "publish-race", "full_rebuild_v2",
+            7_000, DateTimeOffset.UtcNow.AddSeconds(-5));
+        var expected = fixture.CancelledResult() with
+        {
+            State = IndexWorkerTerminalState.Published,
+            Published = true,
+            FailureCode = null,
+            FailureMessage = null,
+            ActiveGenerationAfter = fixture.Generation
+        };
+        var result = ProductionProjectServiceHost.RunFormalIndexWithBudgetAsync(
+            fixture.Binding.ServicePaths, fixture.Binding.ServiceConfiguration,
+            fixture.Command.CommandId, CancellationToken.None, async token =>
+            {
+                try { await Task.Delay(Timeout.InfiniteTimeSpan, token).WaitAsync(TimeSpan.FromSeconds(8)); }
+                catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+                // The delegate represents a Worker that crossed its publication
+                // commit before observing cancellation. This is generated evidence.
+                fixture.WriteResult(expected);
+                return expected;
+            }).GetAwaiter().GetResult();
+        using var audit = fixture.ReadAudit();
+        var root = audit.RootElement;
+        Require(ReferenceEquals(result, expected) && result.Published &&
+                root.GetProperty("worker_state").GetString() == "published" &&
+                root.GetProperty("first_cancellation_cause").GetString() == "stop_budget" &&
+                root.GetProperty("run_budget_expired").GetBoolean(),
+            "Budget/publication race rewrote the actual Worker terminal or hid budget observation.");
+        fixture.RequireUnchangedResult(expected, root);
+        Require(!File.Exists(fixture.Binding.ServiceStore.Paths.GetAckPath(ExternalCommandSlot.Index)) &&
+                !File.Exists(Path.Combine(fixture.Binding.ServicePaths.PublicationRoot,
+                    "active-generation.json")),
+            "Budget wrapper fabricated acknowledgement or publication evidence.");
+    }
+
+    private static void FormalFullIndexCompatibilityPreservesOriginalToken(ProjectServicePaths parent)
+    {
+        var fixture = FormalBudgetFixture.Create(parent, "full-index", "full_index", 0,
+            DateTimeOffset.UtcNow);
+        File.Delete(fixture.WorkerPaths.LifecycleReceiptPath);
+        using var caller = new CancellationTokenSource();
+        var expected = fixture.CancelledResult();
+        var executed = false;
+        var result = ProductionProjectServiceHost.RunFormalIndexWithBudgetAsync(
+            fixture.Binding.ServicePaths, fixture.Binding.ServiceConfiguration,
+            fixture.Command.CommandId, caller.Token, token =>
+            {
+                Require(token == caller.Token,
+                    "Legacy full_index did not retain its caller token.");
+                executed = true;
+                return Task.FromResult(expected);
+            }).GetAwaiter().GetResult();
+        Require(executed && ReferenceEquals(result, expected) && !File.Exists(fixture.AuditPath),
+            "Legacy full_index acquired an invented stop-budget contract or altered its result.");
+    }
+
+    private static void FormalBudgetRequiresMatchingDurableClaimOrigin(ProjectServicePaths parent)
+    {
+        foreach (var invalid in new[] { "missing-claim", "missing-lifecycle", "unclaimed-lifecycle",
+                     "claim-hash-drift", "zero-budget" })
+        {
+            var fixture = FormalBudgetFixture.Create(parent, invalid, "full_rebuild_v2",
+                30_000, DateTimeOffset.UtcNow);
+            if (invalid == "missing-claim") File.Delete(fixture.ClaimPath);
+            if (invalid == "missing-lifecycle") File.Delete(fixture.WorkerPaths.LifecycleReceiptPath);
+            if (invalid == "unclaimed-lifecycle")
+            {
+                var receipt = new IndexLifecycleReceiptStore(fixture.Binding.ServicePaths,
+                    fixture.JobId).Read(fixture.Binding.ServiceConfiguration)!;
+                ExternalControlProtocol.WriteCanonical(fixture.Binding.ServiceStore.Paths,
+                    fixture.WorkerPaths.LifecycleReceiptPath, receipt with
+                    { Stage = "request_validated", ClaimSha256 = "", ClaimUtc = "" }, replace: true);
+            }
+            if (invalid is "claim-hash-drift" or "zero-budget")
+                File.WriteAllBytes(fixture.ClaimPath, (fixture.Command with
+                    { StopBudgetMilliseconds = invalid == "zero-budget" ? 0 : 15_000 })
+                    .ToCanonicalBytes());
+            var retained = new[] { fixture.ClaimPath, fixture.WorkerPaths.LifecycleReceiptPath }
+                .Where(File.Exists).ToDictionary(path => path, File.ReadAllBytes);
+            var executed = false;
+            var failure = ObserveFailure(() => ProductionProjectServiceHost.RunFormalIndexWithBudgetAsync(
+                    fixture.Binding.ServicePaths, fixture.Binding.ServiceConfiguration,
+                    fixture.Command.CommandId, CancellationToken.None, _ =>
+                    {
+                        executed = true;
+                        return Task.FromResult(fixture.CancelledResult());
+                    }).GetAwaiter().GetResult(), "Formal budget invalid origin " + invalid);
+            Require(failure is ProjectServiceContractException && !executed &&
+                    retained.All(pair => File.ReadAllBytes(pair.Key).SequenceEqual(pair.Value)) &&
+                    !File.Exists(fixture.AuditPath) && !File.Exists(fixture.WorkerPaths.ResultPath),
+                "Invalid formal budget origin executed work or modified retained evidence: " + invalid);
+        }
+    }
+
+    private sealed class FormalBudgetFixture
+    {
+        private FormalBudgetFixture(BindingFixture binding, ExternalEditorCommand command, string claimUtc)
+        {
+            Binding = binding;
+            Command = command;
+            ClaimUtc = claimUtc;
+            JobId = "job-" + Guid.Parse(command.CommandId).ToString("N");
+            WorkerPaths = new IndexWorkerPaths(binding.ServicePaths, JobId);
+        }
+
+        public BindingFixture Binding { get; }
+        public ExternalEditorCommand Command { get; }
+        public string ClaimUtc { get; }
+        public string JobId { get; }
+        public string Generation { get; } = Guid.NewGuid().ToString("D");
+        public IndexWorkerPaths WorkerPaths { get; }
+        public string ClaimPath => Binding.ServiceStore.Paths.GetClaimPath(ExternalCommandSlot.Index);
+        public string AuditPath => Path.Combine(WorkerPaths.ControlRoot,
+            JobId + ".formal-stop-budget.json");
+
+        public static FormalBudgetFixture Create(ProjectServicePaths parent, string name,
+            string commandName, long budgetMilliseconds, DateTimeOffset claimed)
+        {
+            var binding = BindingFixture.Create(parent, "formal-budget-" + name);
+            var command = new ExternalEditorCommand(ExternalControlProtocol.CommandAuthority,
+                commandName, Guid.NewGuid().ToString("D"), ExternalControlProtocol.CommandSchema,
+                binding.ServiceConfiguration.ConfigurationHash, ExternalControlProtocol.FormatUtc(claimed),
+                binding.ServiceConfiguration.InstanceId, binding.ServiceConfiguration.PackageVersion,
+                binding.ServiceConfiguration.ProjectId, budgetMilliseconds);
+            command.Validate(binding.ServiceConfiguration);
+            var jobId = "job-" + Guid.Parse(command.CommandId).ToString("N");
+            var lifecycle = new IndexLifecycleReceiptStore(binding.ServicePaths, jobId);
+            _ = lifecycle.EnsureExternalRequest(command, binding.ServiceConfiguration,
+                IndexLifecycleServiceIdentity.Current(), claimed, claimAlreadyExists: false);
+            ExternalControlProtocol.WriteCanonical(binding.ServiceStore.Paths,
+                binding.ServiceStore.Paths.GetRequestPath(ExternalCommandSlot.Index), command, replace: false);
+            var claim = binding.ServiceStore.TryClaim(ExternalCommandSlot.Index,
+                binding.ServiceConfiguration);
+            Require(claim?.CommandId == command.CommandId,
+                "Formal budget fixture did not claim its canonical request.");
+            _ = lifecycle.MarkClaimed(command, binding.ServiceConfiguration, claimed);
+            return new FormalBudgetFixture(binding, command, ExternalControlProtocol.FormatUtc(claimed));
+        }
+
+        public IndexWorkerResult CancelledResult() => ProductionIndexJob.Failed(
+            "index_cancelled", "generated cooperative cancellation", cancelled: true) with
+            { JobId = JobId, Generation = Generation };
+
+        public void WriteResult(IndexWorkerResult result)
+        {
+            result.Validate();
+            ExternalControlProtocol.WriteCanonical(Binding.ServiceStore.Paths,
+                WorkerPaths.ResultPath, result, replace: false);
+        }
+
+        public JsonDocument ReadAudit()
+        {
+            var audit = JsonDocument.Parse(File.ReadAllBytes(AuditPath));
+            var root = audit.RootElement;
+            Require(root.GetProperty("schema").GetString() == "resdb-formal-stop-budget-audit-v1" &&
+                    root.GetProperty("job_id").GetString() == JobId &&
+                    root.GetProperty("command_id").GetString() == Command.CommandId &&
+                    root.GetProperty("command").GetString() == Command.Command &&
+                    root.GetProperty("claim_sha256").GetString() ==
+                        IndexLifecycleReceiptStore.Hash(Command.ToCanonicalBytes()),
+                "Formal budget audit lost its exact command attribution.");
+            return audit;
+        }
+
+        public IReadOnlyDictionary<string, byte[]> CaptureOrigin() => new[]
+            { ClaimPath, WorkerPaths.LifecycleReceiptPath }
+            .ToDictionary(path => path, File.ReadAllBytes);
+
+        public bool OriginMatches(IReadOnlyDictionary<string, byte[]> before) =>
+            before.All(pair => File.ReadAllBytes(pair.Key).SequenceEqual(pair.Value));
+
+        public void RequireUnchangedResult(IndexWorkerResult expected, JsonElement audit)
+        {
+            var bytes = File.ReadAllBytes(WorkerPaths.ResultPath);
+            Require(bytes.SequenceEqual(ExternalControlProtocol.SerializeCanonical(expected)) &&
+                    audit.GetProperty("worker_result_sha256").GetString() ==
+                        IndexLifecycleReceiptStore.Hash(bytes),
+                "Formal budget wrapper rewrote actual Worker result bytes or recorded a false hash.");
+        }
+    }
+
+    public static IReadOnlyList<ContractFixtureResult> RunScopeTransitionFocused(
+        ProjectServicePaths parent)
+    {
+        ArgumentNullException.ThrowIfNull(parent);
+        return new[]
+        {
+            RunOne("reviewed_scope_transition_preserves_identity_and_archives_original_state", () =>
+                ReviewedScopeTransitionPreservesIdentityAndArchivesOriginalState(parent)),
+            RunOne("ordinary_initialize_still_refuses_changed_scope", () =>
+                OrdinaryInitializeStillRefusesChangedScope(parent)),
+            RunOne("reviewed_scope_transition_refuses_source_preview_drift", () =>
+                ReviewedScopeTransitionRefusesSourcePreviewDrift(parent)),
+            RunOne("reviewed_scope_transition_refuses_target_preview_drift", () =>
+                ReviewedScopeTransitionRefusesTargetPreviewDrift(parent)),
+            RunOne("reviewed_scope_transition_refuses_foreign_settings_identity", () =>
+                ReviewedScopeTransitionRefusesForeignSettingsIdentity(parent)),
+            RunOne("reviewed_scope_transition_refuses_existing_active_generation", () =>
+                ReviewedScopeTransitionRefusesExistingActiveGeneration(parent)),
+            RunOne("reviewed_scope_transition_refuses_live_service_lease", () =>
+                ReviewedScopeTransitionRefusesLiveServiceLease(parent)),
+            RunOne("reviewed_scope_transition_refuses_pending_requests_and_claims", () =>
+                ReviewedScopeTransitionRefusesPendingRequestsAndClaims(parent)),
+            RunOne("reviewed_scope_transition_refuses_existing_archive_without_overwrite", () =>
+                ReviewedScopeTransitionRefusesExistingArchiveWithoutOverwrite(parent)),
+            RunOne("reviewed_scope_backup_fault_preserves_all_original_state", () =>
+                ReviewedScopeBackupFaultPreservesAllOriginalState(parent)),
+            RunOne("reviewed_scope_transition_refuses_non_scope_coverage_change", () =>
+                ReviewedScopeTransitionRefusesNonScopeCoverageChange(parent)),
+            RunOne("published_scope_replacement_preserves_active_base_and_requires_new_full", () =>
+                PublishedScopeReplacementPreservesActiveBaseAndRequiresNewFull(parent)),
+            RunOne("published_scope_replacement_refuses_active_pointer_drift", () =>
+                PublishedScopeReplacementRefusesActivePointerDrift(parent))
+        };
+    }
+
+    private static void PublishedScopeReplacementPreservesActiveBaseAndRequiresNewFull(
+        ProjectServicePaths parent)
+    {
+        var fixture = TransitionFixture.Create(parent, "published-scope-replacement", formalScope: true);
+        var activePath = Path.Combine(fixture.Binding.ServicePaths.PublicationRoot,
+            "active-generation.json");
+        var activeBytes = Encoding.UTF8.GetBytes(
+            "{\"schema\":\"resdb-base-active-generation-v1\",\"generation\":\"" +
+            fixture.ParentGeneration + "\",\"database_file\":\"resdb.sqlite\"}\n");
+        File.WriteAllBytes(activePath, activeBytes);
+        var beforeBinding = File.ReadAllBytes(fixture.Binding.EditorPaths.ConfigurationPath);
+        var store = new EditorControlStore(fixture.Binding.Root);
+        var preview = store.PreviewPublishedScopeReplacement(BindingFixture.UnityVersion);
+        Require(preview.RequiresNewFullBaseline &&
+                preview.PublishedGeneration == fixture.ParentGeneration &&
+                preview.PublishedPointerSha256 == HashTransitionEvidence(activeBytes),
+            "Published replacement preview did not bind the active generation receipt.");
+        var result = store.ApplyPublishedScopeReplacement(
+            BindingFixture.UnityVersion,
+            preview.Source.RecordSha256,
+            preview.Target.RecordSha256,
+            preview.PublishedPointerSha256);
+        Require(result.BindingCommitted &&
+                result.PublishedScopeReplacement &&
+                result.RequiresFullBaseline &&
+                result.RequiresProfileReactivation &&
+                result.Configuration.Roots.SequenceEqual(new[] { "Assets/Narrow" }) &&
+                File.ReadAllBytes(activePath).SequenceEqual(activeBytes) &&
+                !File.ReadAllBytes(fixture.Binding.EditorPaths.ConfigurationPath)
+                    .SequenceEqual(beforeBinding),
+            "Published scope replacement changed or discarded the active Base, or did not commit the new scope.");
+    }
+
+    private static void PublishedScopeReplacementRefusesActivePointerDrift(
+        ProjectServicePaths parent)
+    {
+        var fixture = TransitionFixture.Create(parent, "published-scope-pointer-drift", formalScope: true);
+        var activePath = Path.Combine(fixture.Binding.ServicePaths.PublicationRoot,
+            "active-generation.json");
+        File.WriteAllText(activePath,
+            "{\"schema\":\"resdb-base-active-generation-v1\",\"generation\":\"" +
+            fixture.ParentGeneration + "\"}\n");
+        var store = new EditorControlStore(fixture.Binding.Root);
+        var preview = store.PreviewPublishedScopeReplacement(BindingFixture.UnityVersion);
+        File.AppendAllText(activePath, "drift\n");
+        var before = File.ReadAllBytes(fixture.Binding.EditorPaths.ConfigurationPath);
+        var failure = ObserveFailure(() => store.ApplyPublishedScopeReplacement(
+                BindingFixture.UnityVersion,
+                preview.Source.RecordSha256,
+                preview.Target.RecordSha256,
+                preview.PublishedPointerSha256),
+            "Published scope active pointer drift");
+        Require((failure is InvalidOperationException || failure is InvalidDataException) &&
+                File.ReadAllBytes(fixture.Binding.EditorPaths.ConfigurationPath)
+                    .SequenceEqual(before),
+            "Published scope replacement crossed the stale active-pointer preview boundary.");
+    }
+
+    private static void ReviewedScopeTransitionPreservesIdentityAndArchivesOriginalState(
+        ProjectServicePaths parent)
+    {
+        var fixture = TransitionFixture.Create(parent, "reviewed-scope-success", formalScope: true);
+        fixture.WriteSourceAuxiliaryState();
+        fixture.WriteSourceCommandAcks();
+        var before = new[]
+        {
+            fixture.Binding.EditorPaths.ConfigurationPath,
+            fixture.HeadPath,
+            fixture.ObservationPath,
+            fixture.FencePath,
+            fixture.AcknowledgementPath,
+            fixture.ApplicationIntentPath,
+            fixture.ApplicationOutcomePath,
+            fixture.ProfileActivePath,
+            fixture.Binding.EditorPaths.ProfileActivationAckPath,
+            fixture.Binding.EditorPaths.ServiceStatusPath,
+            fixture.Binding.EditorPaths.EditorSessionPath,
+            fixture.ServiceOwnerPath,
+            fixture.ParallelSettingsPath
+        }.Concat(Enum.GetValues<EditorCommandSlot>().Select(
+            slot => fixture.Binding.EditorPaths.GetAckPath(slot)))
+            .ToDictionary(path => path, File.ReadAllBytes, StringComparer.OrdinalIgnoreCase);
+        var store = new EditorControlStore(fixture.Binding.Root);
+        var beforePreview = fixture.CaptureResetState();
+        var preview = store.PreviewScopeTransition(BindingFixture.UnityVersion);
+        Require(preview.Source.RecordSha256 == fixture.Source.RecordSha256 &&
+                fixture.MatchesResetState(beforePreview) &&
+                before.All(pair => File.ReadAllBytes(pair.Key).SequenceEqual(pair.Value)) &&
+                !Directory.Exists(Path.Combine(fixture.Binding.EditorPaths.ControlRoot,
+                    "scope-transition-history")),
+            "Scope preview changed source state or created an archive.");
+        var result = store.ApplyScopeTransition(
+            BindingFixture.UnityVersion,
+            preview.Source.RecordSha256,
+            preview.Target.RecordSha256);
+        var committed = result.Configuration;
+        Require(result.BindingCommitted && committed.IsFormalBinding,
+            "Reviewed scope transition did not commit a formal binding.");
+        Require(
+                committed.ProjectId == fixture.Source.ProjectId &&
+                committed.InstanceId == fixture.Source.InstanceId &&
+                committed.UnityVersion == fixture.Source.UnityVersion &&
+                committed.InitializedUtc == fixture.Source.InitializedUtc &&
+                committed.CaptureEnabled == fixture.Source.CaptureEnabled,
+            "Reviewed scope transition changed identity, initialization time, or capture enablement.");
+        Require(
+                committed.RecordSha256 == preview.Target.RecordSha256 &&
+                committed.Roots.SequenceEqual(new[] { "Assets/Narrow" }) &&
+                committed.Excludes.Count == 0 &&
+                committed.ConfigurationHash != fixture.Source.ConfigurationHash,
+            "Reviewed scope transition committed a scope differing from its preview.");
+        Require(fixture.HasExactSourceHistory(),
+            "Reviewed scope transition did not preserve the exact source binding history.");
+        Require(fixture.HasNoQueueHead() && fixture.QueueProgressDirectoriesContainNoFiles(),
+            "Reviewed scope transition retained reset queue progress.");
+        Require(!fixture.HasApplicationEvidence(),
+            "Reviewed scope transition retained reset incremental application evidence.");
+        Require(fixture.HasRetiredAuxiliaryState(preserveServiceOwner: true),
+            "Reviewed scope transition did not retire configuration-bound auxiliary state.");
+        Require(File.ReadAllBytes(fixture.ServiceOwnerPath)
+                .SequenceEqual(before[fixture.ServiceOwnerPath]),
+            "Reviewed scope transition modified the same-identity Project Service owner record.");
+        Require(File.ReadAllBytes(fixture.ParallelSettingsPath)
+                .SequenceEqual(before[fixture.ParallelSettingsPath]),
+            "Reviewed scope transition modified same-project parallel settings.");
+        Require(fixture.PreservedNonResetState(),
+            "Reviewed scope transition modified settings or unrelated publication/worker evidence.");
+        Require(fixture.HasNoImplicitWork(),
+            "Reviewed scope transition created implicit requests, claims, or manifest work.");
+        RequireScopeArchiveContains(fixture, preview.Target.RecordSha256, before);
+    }
+
+    private static void OrdinaryInitializeStillRefusesChangedScope(ProjectServicePaths parent)
+    {
+        var fixture = TransitionFixture.Create(parent, "scope-initialize-refused", formalScope: true);
+        var before = fixture.CaptureResetState();
+        var failure = ObserveFailure(() => new EditorControlStore(fixture.Binding.Root)
+                .InitializeDefaultWithOutcome(BindingFixture.UnityVersion, DateTime.UtcNow),
+            "Ordinary Initialize with changed scope");
+        Require(failure is InvalidDataException &&
+                failure.Message.Contains("explicit reviewed transition", StringComparison.Ordinal) &&
+                fixture.MatchesResetState(before),
+            "Ordinary Initialize implicitly transitioned scope or modified existing state.");
+    }
+
+    private static void ReviewedScopeTransitionRefusesSourcePreviewDrift(ProjectServicePaths parent)
+    {
+        var fixture = TransitionFixture.Create(parent, "scope-source-drift", formalScope: true);
+        var store = new EditorControlStore(fixture.Binding.Root);
+        var preview = store.PreviewScopeTransition(BindingFixture.UnityVersion);
+        File.WriteAllBytes(fixture.Binding.EditorPaths.ConfigurationPath,
+            fixture.Source.WithCaptureEnabled(false).ToCanonicalBytes());
+        var before = fixture.CaptureResetState();
+        _ = ObserveFailure(() => store.ApplyScopeTransition(BindingFixture.UnityVersion,
+                preview.Source.RecordSha256, preview.Target.RecordSha256),
+            "Reviewed scope source preview drift");
+        Require(fixture.MatchesResetState(before),
+            "Source preview drift caused a destructive transition.");
+    }
+
+    private static void ReviewedScopeTransitionRefusesTargetPreviewDrift(ProjectServicePaths parent)
+    {
+        var fixture = TransitionFixture.Create(parent, "scope-target-drift", formalScope: true);
+        var store = new EditorControlStore(fixture.Binding.Root);
+        var preview = store.PreviewScopeTransition(BindingFixture.UnityVersion);
+        File.WriteAllBytes(fixture.SettingsPath, EditorSettings.CreateAdoptionBytes(
+            fixture.Source.ProjectId, new[] { "Assets/Another" }, Array.Empty<string>()));
+        var before = fixture.CaptureResetState();
+        _ = ObserveFailure(() => store.ApplyScopeTransition(BindingFixture.UnityVersion,
+                preview.Source.RecordSha256, preview.Target.RecordSha256),
+            "Reviewed scope target preview drift");
+        Require(fixture.MatchesResetState(before),
+            "Target preview drift caused a destructive transition.");
+    }
+
+    private static void ReviewedScopeTransitionRefusesForeignSettingsIdentity(ProjectServicePaths parent)
+    {
+        var fixture = TransitionFixture.Create(parent, "scope-foreign-settings", formalScope: true);
+        var store = new EditorControlStore(fixture.Binding.Root);
+        var preview = store.PreviewScopeTransition(BindingFixture.UnityVersion);
+        File.WriteAllBytes(fixture.SettingsPath, EditorSettings.CreateAdoptionBytes(
+            Guid.NewGuid().ToString("D"), new[] { "Assets/Narrow" }, Array.Empty<string>()));
+        var before = fixture.CaptureResetState();
+        _ = ObserveFailure(() => store.PreviewScopeTransition(BindingFixture.UnityVersion),
+            "Reviewed scope foreign identity preview");
+        _ = ObserveFailure(() => store.ApplyScopeTransition(BindingFixture.UnityVersion,
+                preview.Source.RecordSha256, preview.Target.RecordSha256),
+            "Reviewed scope foreign identity apply");
+        Require(fixture.MatchesResetState(before),
+            "Foreign settings identity changed the source binding or queue.");
+    }
+
+    private static void ReviewedScopeTransitionRefusesNonScopeCoverageChange(ProjectServicePaths parent)
+    {
+        var fixture = TransitionFixture.Create(parent, "scope-coverage-change", formalScope: true);
+        fixture.WriteSourceAuxiliaryState();
+        fixture.WriteSourceCommandAcks();
+        var store = new EditorControlStore(fixture.Binding.Root);
+        var preview = store.PreviewScopeTransition(BindingFixture.UnityVersion);
+        var settings = System.Text.Json.Nodes.JsonNode.Parse(
+            File.ReadAllBytes(fixture.SettingsPath))!;
+        var extensions = settings["coverage"]!["included_text_extensions"]!.AsArray();
+        Require(extensions.Count == 0,
+            "Non-scope coverage fixture must start with no included text extensions.");
+        extensions.Add(".asset");
+        File.WriteAllText(fixture.SettingsPath, settings.ToJsonString() + "\n",
+            new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+        var before = CaptureScopeBusinessState(fixture);
+        var previewFailure = ObserveFailure(
+            () => store.PreviewScopeTransition(BindingFixture.UnityVersion),
+            "Reviewed scope non-scope coverage preview");
+        var applyFailure = ObserveFailure(() => store.ApplyScopeTransition(
+                BindingFixture.UnityVersion, preview.Source.RecordSha256, preview.Target.RecordSha256),
+            "Reviewed scope non-scope coverage apply");
+        Require(new[] { previewFailure, applyFailure }.All(failure =>
+                failure is InvalidDataException &&
+                failure.Message.Contains("only roots and excludes", StringComparison.Ordinal)),
+            "Non-scope coverage changes did not receive the explicit scope-only refusal.");
+        Require(fixture.MatchesResetState(before) &&
+                !Directory.Exists(Path.Combine(fixture.Binding.EditorPaths.ControlRoot,
+                    "scope-transition-history")),
+            "Non-scope coverage refusal changed original business bytes or created an archive.");
+    }
+
+    private static void ReviewedScopeTransitionRefusesExistingActiveGeneration(ProjectServicePaths parent)
+    {
+        var fixture = TransitionFixture.Create(parent, "scope-active-generation", formalScope: true);
+        var store = new EditorControlStore(fixture.Binding.Root);
+        var preview = store.PreviewScopeTransition(BindingFixture.UnityVersion);
+        var activePath = Path.Combine(fixture.Binding.ServicePaths.PublicationRoot,
+            "active-generation.json");
+        var activeBytes = Encoding.UTF8.GetBytes("existing-active-generation-sentinel\n");
+        File.WriteAllBytes(activePath, activeBytes);
+        var before = fixture.CaptureResetState();
+        _ = ObserveFailure(() => store.ApplyScopeTransition(BindingFixture.UnityVersion,
+                preview.Source.RecordSha256, preview.Target.RecordSha256),
+            "Reviewed scope existing active generation");
+        Require(fixture.MatchesResetState(before) &&
+                File.ReadAllBytes(activePath).SequenceEqual(activeBytes),
+            "Existing active generation was overwritten or scope state was reset.");
+    }
+
+    private static void ReviewedScopeTransitionRefusesLiveServiceLease(ProjectServicePaths parent)
+    {
+        var fixture = TransitionFixture.Create(parent, "scope-service-lease", formalScope: true);
+        var store = new EditorControlStore(fixture.Binding.Root);
+        var preview = store.PreviewScopeTransition(BindingFixture.UnityVersion);
+        var before = fixture.CaptureResetState();
+        var lockPath = Path.Combine(fixture.Binding.EditorPaths.ResDbRoot,
+            "service", "external-v1", "service.lock");
+        Directory.CreateDirectory(Path.GetDirectoryName(lockPath)!);
+        using var lease = new FileStream(lockPath, FileMode.OpenOrCreate,
+            FileAccess.ReadWrite, FileShare.None);
+        _ = ObserveFailure(() => store.ApplyScopeTransition(BindingFixture.UnityVersion,
+                preview.Source.RecordSha256, preview.Target.RecordSha256),
+            "Reviewed scope live service lease");
+        Require(fixture.MatchesResetState(before),
+            "Live service lease refusal reset source state.");
+    }
+
+    private static void ReviewedScopeTransitionRefusesPendingRequestsAndClaims(ProjectServicePaths parent)
+    {
+        foreach (var claim in new[] { false, true })
+        {
+            var fixture = TransitionFixture.Create(parent,
+                claim ? "scope-pending-claim" : "scope-pending-request", formalScope: true);
+            var store = new EditorControlStore(fixture.Binding.Root);
+            var preview = store.PreviewScopeTransition(BindingFixture.UnityVersion);
+            _ = store.Enqueue(
+                RiceWithoutIce.UnityResDB.Editor.UnityResDBExternalCommandKind.FullIndex,
+                BindingFixture.UnityVersion, DateTime.UtcNow);
+            var pending = fixture.Binding.EditorPaths.IndexRequestPath;
+            if (claim)
+            {
+                var destination = fixture.Binding.EditorPaths.GetClaimPath(EditorCommandSlot.Index);
+                Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
+                File.Move(pending, destination);
+                pending = destination;
+            }
+            var pendingBytes = File.ReadAllBytes(pending);
+            var before = fixture.CaptureResetState();
+            _ = ObserveFailure(() => store.ApplyScopeTransition(BindingFixture.UnityVersion,
+                    preview.Source.RecordSha256, preview.Target.RecordSha256),
+                "Reviewed scope pending " + (claim ? "claim" : "request"));
+            Require(fixture.MatchesResetState(before) &&
+                    File.ReadAllBytes(pending).SequenceEqual(pendingBytes),
+                "Pending control refusal modified source state or pending bytes.");
+        }
+    }
+
+    private static void RequireScopeArchiveContains(
+        TransitionFixture fixture,
+        string targetRecordSha256,
+        IReadOnlyDictionary<string, byte[]> originals)
+    {
+        var archive = Path.Combine(fixture.Binding.EditorPaths.ControlRoot,
+            "scope-transition-history", fixture.Source.RecordSha256, targetRecordSha256);
+        Require(Directory.Exists(archive),
+            "Reviewed scope transition did not retain an attributable state archive.");
+        using var manifest = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(archive,
+            "manifest.json")));
+        var root = manifest.RootElement;
+        Require(root.GetProperty("schema").GetString() == "resdb-scope-transition-backup-v1" &&
+                root.GetProperty("source_record_sha256").GetString() == fixture.Source.RecordSha256 &&
+                root.GetProperty("target_record_sha256").GetString() == targetRecordSha256,
+            "Scope archive manifest has a wrong schema or binding attribution.");
+        var entries = root.GetProperty("entries").EnumerateArray().ToDictionary(
+            entry => entry.GetProperty("relative_path").GetString()!,
+            entry => entry.Clone(), StringComparer.Ordinal);
+        foreach (var pair in originals)
+        {
+            var relative = Path.GetRelativePath(fixture.Binding.EditorPaths.ResDbRoot, pair.Key)
+                .Replace('\\', '/');
+            Require(entries.TryGetValue(relative, out var entry) &&
+                    entry.GetProperty("kind").GetString() == "file" &&
+                    entry.GetProperty("byte_count").GetInt64() == pair.Value.LongLength &&
+                    entry.GetProperty("sha256").GetString() == HashTransitionEvidence(pair.Value) &&
+                    File.ReadAllBytes(Path.Combine(archive, "files", relative))
+                        .SequenceEqual(pair.Value),
+                "State archive did not preserve original bytes for " + relative);
+        }
+        foreach (var pair in entries.Where(pair =>
+                     pair.Value.GetProperty("kind").GetString() == "file"))
+        {
+            var bytes = File.ReadAllBytes(Path.Combine(archive, "files", pair.Key));
+            Require(bytes.LongLength == pair.Value.GetProperty("byte_count").GetInt64() &&
+                    HashTransitionEvidence(bytes) == pair.Value.GetProperty("sha256").GetString(),
+                "An archived file disagrees with its manifest: " + pair.Key);
+        }
+    }
+
+    private static void ReviewedScopeTransitionRefusesExistingArchiveWithoutOverwrite(
+        ProjectServicePaths parent)
+    {
+        var fixture = TransitionFixture.Create(parent, "scope-existing-archive", formalScope: true);
+        fixture.WriteSourceAuxiliaryState();
+        fixture.WriteSourceCommandAcks();
+        var store = new EditorControlStore(fixture.Binding.Root);
+        var preview = store.PreviewScopeTransition(BindingFixture.UnityVersion);
+        var before = CaptureScopeBusinessState(fixture);
+        var archive = Path.Combine(fixture.Binding.EditorPaths.ControlRoot,
+            "scope-transition-history", preview.Source.RecordSha256, preview.Target.RecordSha256);
+        Directory.CreateDirectory(archive);
+        var sentinel = Path.Combine(archive, "existing-archive.fixture");
+        var sentinelBytes = Encoding.UTF8.GetBytes("retained original archive sentinel\n");
+        File.WriteAllBytes(sentinel, sentinelBytes);
+        var failure = ObserveFailure(() => store.ApplyScopeTransition(
+                BindingFixture.UnityVersion, preview.Source.RecordSha256, preview.Target.RecordSha256),
+            "Reviewed scope existing archive");
+        Require(failure is InvalidOperationException &&
+                failure.Message.Contains("already has a retained archive", StringComparison.Ordinal),
+            "Reviewed scope existing archive did not produce its explicit refusal.");
+        Require(fixture.MatchesResetState(before),
+            "Existing archive refusal reset or retired original business state.");
+        Require(File.ReadAllBytes(sentinel).SequenceEqual(sentinelBytes) &&
+                Directory.EnumerateFileSystemEntries(archive).SequenceEqual(new[] { sentinel }) &&
+                !Directory.EnumerateDirectories(Path.GetDirectoryName(archive)!)
+                    .Any(path => Path.GetFileName(path).Contains(".pending-", StringComparison.Ordinal)),
+            "Existing scope archive was overwritten or an alternate backup was created.");
+    }
+
+    private static void ReviewedScopeBackupFaultPreservesAllOriginalState(ProjectServicePaths parent)
+    {
+        var fixture = TransitionFixture.Create(parent, "scope-backup-fault", formalScope: true);
+        fixture.WriteSourceAuxiliaryState();
+        fixture.WriteSourceCommandAcks();
+        var preview = new EditorControlStore(fixture.Binding.Root)
+            .PreviewScopeTransition(BindingFixture.UnityVersion);
+        var before = CaptureScopeBusinessState(fixture);
+        var faultObserved = false;
+        const string injectedMessage = "scope backup preserved fault injection";
+        var failure = ObserveFailure(() => new EditorTransition(fixture.Binding.EditorPaths)
+                .Complete(fixture.SourceBytes, preview.Target, point =>
+                {
+                    if (point == EditorTransitionPoint.AfterScopeBackupPreserved)
+                    {
+                        faultObserved = true;
+                        throw new InvalidOperationException(injectedMessage);
+                    }
+                }, reviewedScopeTransition: true),
+            "Reviewed scope backup preservation fault");
+        Require(faultObserved && failure is InvalidOperationException &&
+                failure.Message == injectedMessage,
+            "Scope backup fault did not execute at the preserved-backup boundary.");
+        Require(fixture.MatchesResetState(before),
+            "The preserved-backup fault reset binding, queue, application, or auxiliary state.");
+        Require(fixture.HasNoSourceHistory() && fixture.HasNoImplicitWork(),
+            "The preserved-backup fault crossed the binding-history/implicit-work boundary.");
+        var archived = before.Where(pair => pair.Key != fixture.SettingsPath &&
+                pair.Key != fixture.PublicationSentinelPath && pair.Key != fixture.WorkerSentinelPath)
+            .ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.OrdinalIgnoreCase);
+        RequireScopeArchiveContains(fixture, preview.Target.RecordSha256, archived);
+    }
+
+    private static IReadOnlyDictionary<string, byte[]> CaptureScopeBusinessState(
+        TransitionFixture fixture)
+    {
+        return fixture.CaptureResetState().Keys.Concat(new[]
+            {
+                fixture.ProfileActivePath,
+                fixture.Binding.EditorPaths.ProfileActivationAckPath,
+                fixture.Binding.EditorPaths.ServiceStatusPath,
+                fixture.Binding.EditorPaths.EditorSessionPath,
+                fixture.ServiceOwnerPath,
+                fixture.ParallelSettingsPath
+            }).Concat(Enum.GetValues<EditorCommandSlot>().Select(
+                slot => fixture.Binding.EditorPaths.GetAckPath(slot)))
+            .ToDictionary(path => path, File.ReadAllBytes, StringComparer.OrdinalIgnoreCase);
     }
 
     private static void CommandSlotTransitionRetiresPriorAcksAndRefusesForeign(
@@ -449,7 +1188,8 @@ internal static class ProjectBindingAdmissionContractTests
             RequireProductionSidecarPath(),
             EditorServiceCommandOptions.Create(
                 harness.ProjectRoot,
-                recoverPublishedCommand: true),
+                recoverPublishedCommand: true,
+                formalBase: true),
             harness.ProjectRoot);
         try
         {
@@ -565,19 +1305,22 @@ internal static class ProjectBindingAdmissionContractTests
     {
         var expected = EditorServiceCommandOptions.Create(
             parent.ProjectRoot,
-            recoverPublishedCommand: true);
+            recoverPublishedCommand: true,
+            formalBase: true);
         var parsed = EditorServiceCommandOptions.Parse(new[]
         {
             EditorServiceCommandOptions.ProjectRootOption,
             parent.ProjectRoot,
-            EditorServiceCommandOptions.RecoverPublishedCommandOption
+            EditorServiceCommandOptions.RecoverPublishedCommandOption,
+            EditorServiceCommandOptions.FormalBaseOption
         });
         var commandLine = expected.ToCommandLine();
         Require(parsed.ProjectRoot == Path.GetFullPath(parent.ProjectRoot) &&
                 parsed.RecoverPublishedCommand &&
+                parsed.FormalBase &&
                 commandLine.StartsWith("service --project-root \"", StringComparison.Ordinal) &&
                 commandLine.EndsWith(
-                    "\" --recover-published-command",
+                    "\" --recover-published-command --formal-base",
                     StringComparison.Ordinal),
             "The shared Editor/Sidecar/Service command contract changed its recovery meaning. " +
             "actual_command_line=" + commandLine);
@@ -917,6 +1660,9 @@ internal static class ProjectBindingAdmissionContractTests
         var fixture = BindingFixture.Create(parent, "enablement");
         EditorFormalCapture.ClearForTests();
         var first = fixture.Capture("Assets/First.prefab");
+        var firstEpoch = fixture.FormalQueueEpoch;
+        var firstPath = fixture.FormalObservationPath(1);
+        var firstBytes = File.ReadAllBytes(firstPath);
         var originalHash = fixture.EditorConfiguration.ConfigurationHash;
         var currentBytes = File.ReadAllBytes(fixture.EditorPaths.ConfigurationPath);
         var disabled = fixture.EditorConfiguration.WithCaptureEnabled(false);
@@ -931,7 +1677,8 @@ internal static class ProjectBindingAdmissionContractTests
                 rejected.Outcome == CaptureOutcome.NotEnabled &&
                 rejected.Reason == "capture_disabled" &&
                 resumed.Outcome == CaptureOutcome.Recorded &&
-                resumed.ObservationSequence == 2 &&
+                resumed.ObservationSequence == 1 && fixture.FormalQueueEpoch != firstEpoch &&
+                File.ReadAllBytes(firstPath).SequenceEqual(firstBytes) &&
                 disabled.ConfigurationHash == originalHash &&
                 enabled.ConfigurationHash == originalHash,
             "Capture admission cache ignored an actual-record enablement change.");
@@ -1048,7 +1795,7 @@ internal static class ProjectBindingAdmissionContractTests
         Require(recorded.ObservationSequence == 1,
             "Readiness-fault fixture did not commit its durable observation.");
         var configurationBefore = File.ReadAllBytes(fixture.EditorPaths.ConfigurationPath);
-        var observationPath = fixture.ObservationPath(1);
+        var observationPath = fixture.FormalObservationPath(1);
         var observationBefore = File.ReadAllBytes(observationPath);
 
         using var cancellation = new CancellationTokenSource();
@@ -1182,7 +1929,7 @@ internal static class ProjectBindingAdmissionContractTests
         var queue = BindingFixture.Create(parent, "invalid-queue");
         var first = queue.Capture("Assets/One.prefab");
         File.WriteAllText(
-            queue.QueueHeadPath,
+            queue.FormalHeadPath,
             "{\"corrupt\":true}\n",
             new UTF8Encoding(false));
         var failed = queue.Capture("Assets/Two.prefab");
@@ -1190,7 +1937,7 @@ internal static class ProjectBindingAdmissionContractTests
                 failed.Outcome == CaptureOutcome.Failed &&
                 !failed.ObservationSequence.HasValue &&
                 Directory.EnumerateFiles(
-                    Path.GetDirectoryName(queue.ObservationPath(1))!,
+                    Path.GetDirectoryName(queue.FormalObservationPath(1))!,
                     "*.json",
                     SearchOption.TopDirectoryOnly).Count() == 1,
             "Queue corruption was reported as disabled, ignored, or recorded.");
@@ -1644,16 +2391,18 @@ internal static class ProjectBindingAdmissionContractTests
 
         EditorFormalCapture.ClearForTests();
         var first = fixture.Binding.Capture("Assets/AfterTransition.prefab");
-        var firstPending = targetQueue.ReadPending();
+        var firstPending = fixture.Binding.ReadFormalObservations();
+        var firstEpoch = fixture.Binding.FormalQueueEpoch;
+        var firstPath = fixture.Binding.FormalObservationPath(1);
+        var firstBytes = File.ReadAllBytes(firstPath);
         Require(first.Outcome == CaptureOutcome.Recorded &&
                 first.ObservationSequence == 1 &&
                 firstPending.Count == 1 &&
-                firstPending[0].Observation.Sequence == 1 &&
-                firstPending[0].Observation.ProjectId == targetConfiguration.ProjectId &&
-                firstPending[0].Observation.InstanceId == targetConfiguration.InstanceId &&
-                firstPending[0].Observation.ConfigHash ==
-                    targetConfiguration.ConfigurationHash &&
-                firstPending[0].Observation.Imported
+                FormalJournal.N(firstPending[0], "sequence") == 1 &&
+                FormalJournal.S(firstPending[0], "project_id") == targetConfiguration.ProjectId &&
+                FormalJournal.S(firstPending[0], "instance_id") == targetConfiguration.InstanceId &&
+                FormalJournal.S(firstPending[0], "config_hash") == targetConfiguration.ConfigurationHash &&
+                RiceWithoutIce.UnityResDB.Editor.UnityResDBJson.RequireStringArray(firstPending[0], "imported", "observation")
                     .SequenceEqual(new[] { "Assets/AfterTransition.prefab" }) &&
                 fixture.QueueProgressDirectoriesContainNoFiles() &&
                 !fixture.HasApplicationEvidence(),
@@ -1669,17 +2418,20 @@ internal static class ProjectBindingAdmissionContractTests
         var reenabled = disabled.WithCaptureEnabled(true);
         _ = new EditorTransition(fixture.Binding.EditorPaths).Commit(disabledBytes, reenabled);
         var second = fixture.Binding.Capture("Assets/AfterReenable.prefab");
-        var retained = targetQueue.ReadPending();
+        var retained = fixture.Binding.ReadFormalObservations();
         Require(disabledCapture.Outcome == CaptureOutcome.NotEnabled &&
                 disabledCapture.Reason == "capture_disabled" &&
                 second.Outcome == CaptureOutcome.Recorded &&
-                second.ObservationSequence == 2 &&
-                retained.Select(value => value.Observation.Sequence)
-                    .SequenceEqual(new long[] { 1, 2 }) &&
+                second.ObservationSequence == 1 && fixture.Binding.FormalQueueEpoch != firstEpoch &&
+                File.ReadAllBytes(firstPath).SequenceEqual(firstBytes) &&
+                retained.Select(value => FormalJournal.N(value, "sequence"))
+                    .SequenceEqual(new long[] { 1 }) &&
+                RiceWithoutIce.UnityResDB.Editor.UnityResDBJson.RequireStringArray(retained[0], "imported", "observation")
+                    .SequenceEqual(new[] { "Assets/AfterReenable.prefab" }) &&
                 fixture.HasExactSourceHistory() &&
                 fixture.PreservedNonResetState() &&
                 fixture.HasNoImplicitWork(),
-            "Matching enablement changed queue progress, preserved state, or started indexing.");
+            "Matching enablement did not establish a new observation epoch, preserve prior evidence, or avoid implicit indexing.");
 
         var staleTransitionFailure = ObserveFailure(
             () => new EditorTransition(fixture.Binding.EditorPaths).Commit(
@@ -1689,8 +2441,8 @@ internal static class ProjectBindingAdmissionContractTests
         Require(staleTransitionFailure is InvalidOperationException &&
                 staleTransitionFailure.Message ==
                     "The active project binding changed before transition admission." &&
-                targetQueue.ReadPending().Select(value => value.Observation.Sequence)
-                    .SequenceEqual(new long[] { 1, 2 }),
+                fixture.Binding.ReadFormalObservations().Select(value => FormalJournal.N(value, "sequence"))
+                    .SequenceEqual(new long[] { 1 }),
             "A stale transition replaced the target binding or reset retained progress.");
     }
 
@@ -2270,7 +3022,7 @@ internal static class ProjectBindingAdmissionContractTests
             return bytes;
         }
 
-        public bool HasRetiredAuxiliaryState()
+        public bool HasRetiredAuxiliaryState(bool preserveServiceOwner = false)
         {
             var parallel = new EditorParallelSettingsStore(
                 Binding.Root,
@@ -2291,16 +3043,33 @@ internal static class ProjectBindingAdmissionContractTests
                 !File.Exists(Binding.EditorPaths.ProfileActivationAckPath) &&
                 !File.Exists(Binding.EditorPaths.ServiceStatusPath) &&
                 !File.Exists(Binding.EditorPaths.EditorSessionPath) &&
-                !File.Exists(ServiceOwnerPath);
+                (preserveServiceOwner ? File.Exists(ServiceOwnerPath) : !File.Exists(ServiceOwnerPath));
         }
 
-        public static TransitionFixture Create(ProjectServicePaths parent, string name)
+        public static TransitionFixture Create(
+            ProjectServicePaths parent,
+            string name,
+            bool formalScope = false)
         {
-            var binding = BindingFixture.Create(parent, name, commit: false);
-            var source = EditorConfiguration.CreateDefault(
-                binding.Root,
-                BindingFixture.UnityVersion,
-                DateTime.UtcNow.AddMinutes(-5));
+            var binding = BindingFixture.Create(parent, name, commit: false,
+                roots: formalScope ? new[] { "Assets/Narrow" } : null);
+            var sourceSettings = EditorSettings.Parse(binding.Root,
+                EditorSettings.CreateAdoptionBytes(binding.Settings.ProjectId,
+                    new[] { "Assets" }, Array.Empty<string>()));
+            var source = formalScope
+                ? EditorConfiguration.CreateFormal(
+                    sourceSettings.ProjectId,
+                    sourceSettings.InstanceId,
+                    sourceSettings.SettingsHash,
+                    sourceSettings.Roots,
+                    sourceSettings.Excludes,
+                    BindingFixture.UnityVersion,
+                    DateTime.UtcNow.AddMinutes(-5),
+                    captureEnabled: true)
+                : EditorConfiguration.CreateDefault(
+                    binding.Root,
+                    BindingFixture.UnityVersion,
+                    DateTime.UtcNow.AddMinutes(-5));
             var sourceBytes = source.ToCanonicalBytes();
             EditorAtomicFile.WriteNew(
                 binding.EditorPaths.ResDbRoot,
@@ -2671,6 +3440,24 @@ internal static class ProjectBindingAdmissionContractTests
             "import-queue-v2",
             "observations",
             sequence.ToString("D20") + ".json");
+
+        public FormalJournal FormalQueue => new(EditorPaths.ResDbRoot,
+            EditorConfiguration.ProjectId, EditorConfiguration.InstanceId, EditorConfiguration.ConfigurationHash);
+        public string FormalQueueEpoch => FormalJournal.S(FormalQueue.ReadProducer(), "queue_epoch");
+        public string FormalHeadPath => FormalQueue.EpochPath(FormalQueueEpoch, "head.json");
+        public string FormalObservationPath(long sequence) => FormalQueue.ObservationPath(FormalQueueEpoch, sequence);
+        public IReadOnlyList<IDictionary<string, object>> ReadFormalObservations()
+        {
+            var queue = FormalQueue;
+            var producer = queue.ReadProducer();
+            var head = queue.ValidateHead(producer);
+            var epoch = FormalJournal.S(producer, "queue_epoch");
+            var rows = new List<IDictionary<string, object>>();
+            for (long i = 1; i <= FormalJournal.N(head, "high_watermark"); i++)
+                rows.Add(queue.Read(queue.ObservationPath(epoch, i), "resdb-formal-base-observation-v1",
+                    FormalJournal.MaximumObservationBytes, "sequence", "imported", "deleted", "moved"));
+            return rows;
+        }
 
         public RiceWithoutIce.UnityResDB.Editor.UnityResDBFormalCaptureResult Capture(
             string importedPath)

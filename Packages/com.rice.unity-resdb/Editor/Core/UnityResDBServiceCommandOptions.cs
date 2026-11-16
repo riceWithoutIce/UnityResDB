@@ -11,29 +11,38 @@ namespace RiceWithoutIce.UnityResDB.Editor
         public const string Command = "service";
         public const string ProjectRootOption = "--project-root";
         public const string RecoverPublishedCommandOption = "--recover-published-command";
+        public const string FormalBaseOption = "--formal-base";
 
         private UnityResDBServiceCommandOptions(
             string projectRoot,
-            bool recoverPublishedCommand)
+            bool recoverPublishedCommand,
+            bool formalBase)
         {
             ProjectRoot = Path.GetFullPath(projectRoot);
             RecoverPublishedCommand = recoverPublishedCommand;
+            FormalBase = formalBase;
         }
 
         public string ProjectRoot { get; }
 
         public bool RecoverPublishedCommand { get; }
 
+        public bool FormalBase { get; }
+
         public static UnityResDBServiceCommandOptions Create(
             string projectRoot,
-            bool recoverPublishedCommand)
+            bool recoverPublishedCommand,
+            bool formalBase = false)
         {
             if (string.IsNullOrWhiteSpace(projectRoot))
             {
                 throw new ArgumentException("Service project root is required.", nameof(projectRoot));
             }
 
-            return new UnityResDBServiceCommandOptions(projectRoot, recoverPublishedCommand);
+            return new UnityResDBServiceCommandOptions(
+                projectRoot,
+                recoverPublishedCommand,
+                formalBase);
         }
 
         public static UnityResDBServiceCommandOptions Parse(string[] args)
@@ -42,20 +51,24 @@ namespace RiceWithoutIce.UnityResDB.Editor
             {
                 throw new ArgumentNullException(nameof(args));
             }
-            if ((args.Length != 2 && args.Length != 3) ||
+            if ((args.Length < 2 || args.Length > 4) ||
                 !string.Equals(args[0], ProjectRootOption, StringComparison.Ordinal) ||
                 string.IsNullOrWhiteSpace(args[1]) ||
-                args.Length == 3 && !string.Equals(
-                    args[2],
-                    RecoverPublishedCommandOption,
-                    StringComparison.Ordinal))
+                args.Length == 3 &&
+                    args[2] is not (RecoverPublishedCommandOption or FormalBaseOption) ||
+                args.Length == 4 &&
+                    (!string.Equals(args[2], RecoverPublishedCommandOption, StringComparison.Ordinal) ||
+                     !string.Equals(args[3], FormalBaseOption, StringComparison.Ordinal)))
             {
                 throw new ArgumentException(
                     "Service requires --project-root <path> and optional " +
-                    "--recover-published-command.");
+                    "--recover-published-command and optional --formal-base.");
             }
 
-            return new UnityResDBServiceCommandOptions(args[1], args.Length == 3);
+            return new UnityResDBServiceCommandOptions(
+                args[1],
+                Array.IndexOf(args, RecoverPublishedCommandOption) >= 0,
+                Array.IndexOf(args, FormalBaseOption) >= 0);
         }
 
         public string ToCommandLine()
@@ -63,7 +76,8 @@ namespace RiceWithoutIce.UnityResDB.Editor
             return Command + " " + ProjectRootOption + " " + QuoteArgument(ProjectRoot) +
                 (RecoverPublishedCommand
                     ? " " + RecoverPublishedCommandOption
-                    : string.Empty);
+                    : string.Empty) +
+                (FormalBase ? " " + FormalBaseOption : string.Empty);
         }
 
         private static string QuoteArgument(string value)

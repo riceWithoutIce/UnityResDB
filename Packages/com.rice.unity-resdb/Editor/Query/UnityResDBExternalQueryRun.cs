@@ -703,44 +703,7 @@ namespace RiceWithoutIce.UnityResDB.Editor
             IUnityResDBExternalQueryTransport transport = null,
             string reportRootOverride = null)
         {
-            if (string.IsNullOrWhiteSpace(projectRoot))
-            {
-                throw new ArgumentException("Unity project root is required.", nameof(projectRoot));
-            }
-
-            if (configuration == null)
-            {
-                throw new ArgumentNullException(nameof(configuration));
-            }
-
-            if (batch == null)
-            {
-                throw new ArgumentNullException(nameof(batch));
-            }
-
-            var fullProjectRoot = Path.GetFullPath(projectRoot).TrimEnd(
-                Path.DirectorySeparatorChar,
-                Path.AltDirectorySeparatorChar);
-            if (!configuration.IsFormalBinding ||
-                !configuration.MatchesProject(fullProjectRoot, configuration.UnityVersion))
-            {
-                throw new InvalidDataException(
-                    "Query configuration is not the formal binding for this checkout.");
-            }
-
-            var request = UnityResDBExternalQueryWireProtocol.CreateRequest(
-                configuration,
-                batch);
-            var selectedTransport = transport ?? new UnityResDBNamedPipeQueryTransport();
-            return Task.Run(
-                () => ExecuteAsync(
-                    fullProjectRoot,
-                    configuration,
-                    batch,
-                    request,
-                    selectedTransport,
-                    reportRootOverride,
-                    cancellationToken));
+            throw new InvalidOperationException("operation_retired: use the published Base query adapter.");
         }
 
         private static async Task<UnityResDBExternalQueryRunResult> ExecuteAsync(

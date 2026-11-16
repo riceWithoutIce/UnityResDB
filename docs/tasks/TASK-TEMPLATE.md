@@ -11,7 +11,7 @@ words separated by single hyphens, targets 16-24 characters, and must not exceed
 
 TODO
 
-- Parent task: `none`
+- Parent task / authorized stage: `<TASK-### / stage, or none>`
 
 ## Execution Profiles
 
@@ -28,7 +28,9 @@ disclosure does not itself add an approval round.
 
 ## Objective
 
-Describe the problem and expected result.
+Describe the problem, expected result and observable completion. Freeze the
+objective, acceptance and authorization/protection boundaries; ordinary
+implementation and validation plans remain adjustable within them.
 
 <!-- Optimization tasks only: keep a concise hypothesis here, following
 docs/workflows/lightweight-development-workflow-v1.md#optimization-strategy-and-tactics--2026-10-17.
@@ -41,15 +43,39 @@ non-optimization tasks; no extra planning document or profiling run is required.
 
 ## Scope
 
-- List the modules, directories, or files that may change.
+- Primary implementation locations: `<modules, directories or files>`
+- Protected objects and non-goals: `<state and work excluded from this task>`
+
+Locations identify the expected work, not an automatic approval whitelist.
+Include necessary direct dependencies within the same objective/effects
+autonomously and disclose them in Result. Explicit user file whitelists remain
+binding; do not use this rule for unrelated refactoring.
+
+## Authorization envelope
+
+Use the existing goal/scope and the [workflow authorization rules](../workflows/lightweight-development-workflow-v1.md#authorization-envelope--2026-11-06); no extra approval stage.
+
+- Authorization source: `<user instruction / approved parent stage and applicable decision>`
+- Inherited target, permitted effects and protected state: `<existing boundary>`
+- Genuinely new effects or decision: `<none, or exact addition requiring user decision before that effect>`
+- Autonomous work: implementation, technical decisions, debugging, fixture/path/pin/output corrections, proportionate checks and direct regressions; Planner routes in-scope Verifier findings for narrow repair/recheck.
+- Necessary user interaction / decisive missing information: `<already-authorized UI assistance, missing fact, or none; distinguish each from an authorization decision>`
+- Escalation: missing decisive information, expanded goal/meaning/guarantees, protected-state changes or important external effects not already covered.
+- Live attempts, if applicable: `<inherited authority and aggregate conditions/effects/limits; fresh per-attempt call/time budgets and independent immutable evidence; otherwise none>`
+
+Cards record authority; they do not grant new effects or withdraw existing
+authority. Splitting a card, assigning a new card ID, handing off roles or making an
+in-scope correction does not itself require renewed approval. Do not add
+local-only, single-run or later-reapproval restrictions by default. Preserve
+explicit historical user limits; a new card cannot reset them.
 
 ## Constraints
 
-- List compatibility, safety, performance, and protected-state boundaries.
-- Only the listed roles and stages are authorized. Coder is the sole writer when it participates. Verifier uses a stable Coder Result, or the declared stable snapshot/evidence for a Verifier-only task, and remains read-only. Unity, private-resource reads, expanded tests, destructive actions, and repository publication or other version-control mutations require explicit authorization.
-- Do not query AIServer Memory or Wiki unless the user explicitly requests it for this task.
-- Coder and Verifier must not launch Unity, create a Unity project, or start a background Unity validation process.
-- If the required Unity MCP connection is unavailable, notify the user; do not attempt to start, reconnect, or reconfigure it.
+- User hard limits: `<exact restriction, source/reason and stop scope: attempt, operation or stage; none if absent>`
+- Product correctness / ownership requirements: `<applicable contract, invariant and affected stop scope>`
+- Adjustable AI execution plan: `<implementation, participating roles, checks, estimates and sequencing; do not present planning choices as user limits>`
+- Coder is the sole writer when it participates. Verifier uses a stable Coder Result, or the declared stable snapshot/evidence for a Verifier-only task, and remains read-only. Apply the envelope for Unity, private-resource reads, expanded tests, destructive actions and repository publication/version-control mutations; do not repeat approval for already covered effects. Standalone independent review remains review-only; risk acceptance, deferral of required behavior and contract changes are user decisions.
+- Governing [workflow](../workflows/lightweight-development-workflow-v1.md#unity-boundary) restrictions remain applicable: Coder/Verifier do not launch/create Unity or background Unity validation, or start/reconnect/reconfigure an unavailable Unity MCP connection. Stop that Unity operation and notify the user. Its [AIServer boundary](../workflows/lightweight-development-workflow-v1.md#aiserver-memory-and-wiki-boundary) requires an explicit current-task user request for Memory/Wiki queries; omit them otherwise. These restrictions do not stop unrelated authorized work.
 
 ## Non-goals
 
@@ -72,16 +98,17 @@ non-optimization tasks; no extra planning document or profiling run is required.
 ## Verification
 
 - Exact command, test suite, or menu entry: `<required check>`
-- Expected duration: `<= 10 minutes`; if exceeded, notify the user and stop the current attempt unless this task explicitly makes elapsed time a release gate.
+- Expected duration/resources: `<adjustable estimate; communicate meaningful delays, not a universal ten-minute approval timer>`
 - Adjacent regression suite: `<none or one named suite>`
-- In-scope fix/run budget and stop condition: `<bounded allowance, or explicit first-failure stop>`
+- Local checks: AI-managed proportional corrections/iterations; preserve failures, do not weaken checks or loop without progress. AI-authored run/time estimates are not approval gates.
+- Explicit user hard limits or operational attempt STOP/budgets: `<source/reason and attempt/operation/stage stop scope, if applicable; do not invent local run-count restrictions>`
 - Do not request a full regression by default.
 
 ## Result
 
-Coder appends a concise Result with actual execution model/reasoning, changed files, verification, original errors, gate verdicts, and remaining risks. A read-only Verifier returns one consolidated Verdict, also naming its actual model/reasoning, for Planner to append. Disclose an unavailable actual reasoning value rather than assuming one. Preserve earlier attempt results; each report names the next actor, action, and remaining gate. Task creation and handoff do not require a commit, check-in, or other version-control publication.
+Coder appends a concise Result with actual execution model/reasoning, changed files, verification, original errors, gate verdicts, remaining risks and resource ownership/retirement. A read-only Verifier returns one consolidated Verdict, also naming its actual model/reasoning, for Planner to append. Disclose unavailable actual metadata rather than assuming it. Preserve earlier attempt results. In authorized development/fix tasks, in-scope findings automatically route through Planner for Coder repair and focused read-only recheck; independent review alone does not authorize repair. A live attempt STOP closes that attempt, not a wider stage grant. A further attempt needs existing stage authority, independent evidence and fresh per-attempt budget within aggregate limits; never resume the stopped attempt or infer unlimited retries. Task creation and handoff do not require version-control publication or another approval.
 
 ## Next
 
 - Actor: Coder
-- Action: Read this task and begin the authorized implementation. If Verifier participates, a stable pass meeting the listed review-admission checks triggers its handoff automatically in subagent mode; otherwise report completion or a block to User/Planner without expanding scope. For a Verifier-only task, set Actor to Verifier and name its stable review snapshot/evidence here.
+- Action: Begin or continue the authorized work. A stable Coder pass triggers the participating read-only Verifier automatically in subagent mode. For a Verifier-only task, name its stable snapshot/evidence. Continue unfinished in-scope work autonomously; report completion or an actual block, with the next actor/action and only a genuinely remaining gate. Do not make every Result a request for next-stage approval or add audits after required checks pass.

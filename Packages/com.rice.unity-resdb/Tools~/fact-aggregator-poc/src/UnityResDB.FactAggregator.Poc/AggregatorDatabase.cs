@@ -468,13 +468,21 @@ internal sealed partial class AggregatorDatabase : IDisposable
         if (!Enum.IsDefined(storagePolicy))
             throw new ArgumentOutOfRangeException(nameof(storagePolicy));
         if (storagePolicy == AggregatorStoragePolicy.FreshFullCandidateFast &&
-            (baseline != null || coverageSchema is not (ScopedCoverageSchema or MetaCoverageSchema)))
+            (baseline != null || coverageSchema is not (ScopedCoverageSchema or MetaCoverageSchema
+#if RESDB_PROVIDER_VALIDATION_HARNESS
+                or ResourceBaseSchema.CoverageSchema
+#endif
+                )))
         {
             throw new AggregatorContractException(
                 "storage_policy_invalid",
                 "Fast candidate storage is only valid for an explicitly fresh Full candidate.");
         }
-        if (coverageSchema is not (CoverageSchema or ScopedCoverageSchema or MetaCoverageSchema) ||
+        if (coverageSchema is not (CoverageSchema or ScopedCoverageSchema or MetaCoverageSchema
+#if RESDB_PROVIDER_VALIDATION_HARNESS
+            or ResourceBaseSchema.CoverageSchema
+#endif
+            ) ||
             coverageSchema == ScopedCoverageSchema && baseline != null ||
             coverageSchema == MetaCoverageSchema && baseline != null && !preserveBaseline ||
             preserveBaseline && coverageSchema != MetaCoverageSchema)
@@ -485,6 +493,14 @@ internal sealed partial class AggregatorDatabase : IDisposable
                 "explicit v2 incremental successor may preserve unchanged contributions.");
         }
 
+#if RESDB_PROVIDER_VALIDATION_HARNESS
+        // The Base development selector is a routing marker for the harness;
+        // the shared aggregator schema builder still needs the concrete v1
+        // DDL branch. Normalize the local selector before schema creation so
+        // it cannot fall through to the v2 metadata DDL.
+        if (coverageSchema == ResourceBaseSchema.CoverageSchema)
+            coverageSchema = CoverageSchema;
+#endif
         this.coverageSchema = coverageSchema;
 #if RESDB_PROVIDER_VALIDATION_HARNESS
         this.inplaceResultStorage = inplaceResultStorage;
@@ -710,6 +726,25 @@ internal sealed partial class AggregatorDatabase : IDisposable
         ambientWriterTransaction = transaction;
         return new WriterBatch(this, transaction);
     }
+
+    private FormalBaseSnapshotStore? attachedFormalBaseStore;
+    internal FormalBaseSnapshotStore AttachFormalBaseStore(FormalBaseWriteContext context, CancellationToken token) =>
+        attachedFormalBaseStore = FormalBaseSnapshotStore.Attach(connection, databasePath, context, () => ambientWriterTransaction, token);
+
+#if RESDB_PROVIDER_VALIDATION_HARNESS
+    private ResourceBaseSnapshotStore? attachedResourceBaseStore;
+    internal ResourceBaseSnapshotStore AttachResourceBaseStore(string projectId, string instanceId, string configHash, string buildEpoch)
+    {
+        return attachedResourceBaseStore = ResourceBaseSnapshotStore.Attach(
+            connection,
+            databasePath,
+            projectId,
+            instanceId,
+            configHash,
+            buildEpoch,
+            () => ambientWriterTransaction);
+    }
+#endif
 
     public void AcceptIdentity(AssetIdentityInput identity)
     {
@@ -1204,6 +1239,10 @@ internal sealed partial class AggregatorDatabase : IDisposable
             }
         }
 
+        attachedFormalBaseStore?.CaptureCompletedAttempt(started, message, transaction);
+#if RESDB_PROVIDER_VALIDATION_HARNESS
+        attachedResourceBaseStore?.CaptureCompletedAttempt(started, message, transaction);
+#endif
         DeleteProvisional(transaction, message.AttemptId);
         UpdateAttemptTerminal(
             transaction,

@@ -53,10 +53,10 @@ namespace RiceWithoutIce.UnityResDB.Editor
         private static readonly string[] EnabledTools =
         {
             "resdb_status",
-            "res_search",
-            "res_get",
-            "res_dependencies",
-            "res_references"
+            "res_get_base",
+            "res_search_base",
+            "res_base_dependencies",
+            "res_base_references"
         };
 
         private readonly string projectRoot;

@@ -31,7 +31,10 @@ internal sealed class ExternalQueryPipeBroker : IDisposable, IAsyncDisposable
     private const int TokenImpersonation = 2;
     private const int TokenIntegrityLevel = 25;
 
-    private readonly ExternalProjectQueryManager manager;
+    private readonly ExternalProjectQueryManager? manager;
+    private readonly FormalBaseQueryDispatcher? formal;
+    private readonly int formalIoMilliseconds=10000;
+    private readonly Action<string>? formalEvent;
     private readonly int listenerCount;
     private readonly CancellationTokenSource stopping = new();
     private readonly Task[] listeners;
@@ -43,6 +46,9 @@ internal sealed class ExternalQueryPipeBroker : IDisposable, IAsyncDisposable
     private int maximumActiveClients;
     private int maximumRequestBytes;
     private int maximumResponseBytes;
+    private long legacyDispatches;
+    internal long LegacyDispatches=>Interlocked.Read(ref legacyDispatches);
+    internal bool LegacyManagerAttached=>manager!=null;
 
     public ExternalQueryPipeBroker(
         ExternalQueryWireIdentity identity,
@@ -64,6 +70,17 @@ internal sealed class ExternalQueryPipeBroker : IDisposable, IAsyncDisposable
     }
 
     public string PipeName { get; }
+
+    internal ExternalQueryPipeBroker(ExternalQueryWireIdentity identity,FormalBaseQueryDispatcher dispatcher,
+        int listenerCount=4,int ioMilliseconds=10000,Action<string>? observe=null)
+    {
+        identity.Validate();formal=dispatcher??throw new ArgumentNullException(nameof(dispatcher));
+        if (identity != dispatcher.Identity) throw new InvalidDataException("formal_base_broker_identity_mismatch");
+        if(listenerCount is <1 or >4||ioMilliseconds is <1 or >10000)throw new ArgumentOutOfRangeException(nameof(listenerCount));
+        this.listenerCount=listenerCount;formalIoMilliseconds=ioMilliseconds;formalEvent=observe;
+        PipeName=ExternalQueryWireProtocol.GetPipeName(identity.InstanceId);
+        listeners=Enumerable.Range(0,listenerCount).Select(_=>Task.Run(AcceptLoopAsync)).ToArray();
+    }
 
     public ExternalQueryPipeBrokerMetrics CaptureMetrics()
     {
@@ -169,11 +186,16 @@ internal sealed class ExternalQueryPipeBroker : IDisposable, IAsyncDisposable
             {
                 Interlocked.Increment(ref failedRequests);
             }
+            catch (OperationCanceledException) when (formal!=null && !stopping.IsCancellationRequested)
+            {
+                formalEvent?.Invoke("io_timeout");Interlocked.Increment(ref failedRequests);
+            }
         }
     }
 
     private async Task ServeClientAsync(NamedPipeServerStream pipe)
     {
+        if(formal!=null){await ServeFormalClientAsync(pipe).ConfigureAwait(false);return;}
         while (pipe.IsConnected && !stopping.IsCancellationRequested)
         {
             var requestBytes = await ExternalQueryWireProtocol.ReadFrameAsync(
@@ -204,7 +226,8 @@ internal sealed class ExternalQueryPipeBroker : IDisposable, IAsyncDisposable
             ExternalQueryWireResponse response;
             try
             {
-                var result = await manager.ExecuteAsync(
+                Interlocked.Increment(ref legacyDispatches);
+                var result = await manager!.ExecuteAsync(
                     request,
                     queryCancellation.Token).ConfigureAwait(false);
                 response = ExternalQueryWireProtocol.Success(request.RequestId, result);
@@ -263,6 +286,53 @@ internal sealed class ExternalQueryPipeBroker : IDisposable, IAsyncDisposable
                 ExternalQueryWireProtocol.MaximumResponseBytes,
                 stopping.Token).ConfigureAwait(false);
         }
+    }
+
+    private async Task ServeFormalClientAsync(NamedPipeServerStream pipe)
+    {
+        while(pipe.IsConnected&&!stopping.IsCancellationRequested)
+        {
+            using var inputBudget=CancellationTokenSource.CreateLinkedTokenSource(stopping.Token);inputBudget.CancelAfter(formalIoMilliseconds);
+            var requestBytes=await ExternalQueryWireProtocol.ReadFrameAsync(pipe,ExternalQueryWireProtocol.MaximumRequestBytes,inputBudget.Token).ConfigureAwait(false);
+            if(requestBytes==null){formalEvent?.Invoke("eof");return;}UpdateMaximum(ref maximumRequestBytes,requestBytes.Length);
+            var admission=FormalBaseQueryWireProtocol.Admit(requestBytes);
+            if(admission.Close){formalEvent?.Invoke("protocol_close");Interlocked.Increment(ref failedRequests);return;}
+            byte[] response;
+            if(admission.Legacy)
+            {
+                response=ExternalQueryWireProtocol.SerializeResponse(ExternalQueryWireProtocol.Failure(admission.RequestId!,"operation_retired","The query operation has been retired."));
+                formalEvent?.Invoke("legacy_retired");
+            }
+            else if(admission.Request==null)response=FormalBaseQueryDispatcher.Error(admission.RequestId!,"invalid_arguments",admission.Version);
+            else
+            {
+                using var query=CancellationTokenSource.CreateLinkedTokenSource(stopping.Token);
+                using var monitorStop=CancellationTokenSource.CreateLinkedTokenSource(stopping.Token);
+                var disconnect=WatchFormalDisconnect(pipe,query,monitorStop.Token,admission.RequestId!);var violation=false;
+                try{response=await formal!.ExecuteAsync(admission.Request,query.Token).ConfigureAwait(false);}
+                catch(OperationCanceledException)when(query.IsCancellationRequested){return;}
+                finally
+                {
+                    monitorStop.Cancel();
+                    try{violation=await disconnect.ConfigureAwait(false);}catch(OperationCanceledException)when(monitorStop.IsCancellationRequested){}
+                }
+                if(query.IsCancellationRequested||violation||!pipe.IsConnected)return;
+            }
+            UpdateMaximum(ref maximumResponseBytes,response.Length);
+            using var outputBudget=CancellationTokenSource.CreateLinkedTokenSource(stopping.Token);outputBudget.CancelAfter(formalIoMilliseconds);
+            formalEvent?.Invoke("write_begin:"+admission.RequestId);
+            await ExternalQueryWireProtocol.WriteFrameAsync(pipe,response,ExternalQueryWireProtocol.MaximumResponseBytes,outputBudget.Token).ConfigureAwait(false);
+            Interlocked.Increment(ref completedRequests);formalEvent?.Invoke("write_complete:"+admission.RequestId);
+        }
+    }
+    private async Task<bool> WatchFormalDisconnect(NamedPipeServerStream pipe,CancellationTokenSource query,CancellationToken token,string requestId)
+    {
+        try
+        {
+            var probe=new byte[1];var count=await pipe.ReadAsync(probe,token).ConfigureAwait(false);
+            formalEvent?.Invoke((count==0?"disconnect:":"pipeline_violation:")+requestId);query.Cancel();return count!=0;
+        }
+        catch(IOException){query.Cancel();formalEvent?.Invoke("disconnect:"+requestId);return false;}
     }
 
     private static async Task MonitorDisconnectAsync(

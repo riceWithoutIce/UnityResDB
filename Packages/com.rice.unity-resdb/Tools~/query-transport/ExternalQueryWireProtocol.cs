@@ -724,3 +724,244 @@ internal static class ExternalQueryWireProtocol
         }
     }
 }
+
+internal sealed record FormalBaseExpectedWireIdentity(string ResourceGuid,string LogicalPath,string SourceHash,string BuildEpoch,
+    string StrategyVersion,string BaseSchemaVersion,string EnrichmentSchemaVersion,string ResourceType);
+internal sealed record FormalBasePageWireOptions(string? Query,string? ResourceType,string? Guid,int Limit,string? Cursor);
+internal sealed record FormalBaseWireRequest(string RequestId,ExternalQueryWireIdentity Identity,string Operation,bool RequireFresh,
+    string? Guid,FormalBaseExpectedWireIdentity? ExpectedIdentity,FormalBasePageWireOptions? Page=null,int Version=2);
+internal sealed record FormalBaseWireAdmission(string? RequestId,bool Legacy,bool Close,FormalBaseWireRequest? Request,int Version=2);
+
+// A Base call owns one connection. Cancellation and timeout always close it;
+// failed v2 admission never reconnects using the legacy protocol.
+internal sealed class FormalBaseQueryPipeClient(ExternalQueryWireIdentity identity)
+{
+    internal async Task<(byte[] Bytes, string RequestId)> CallAsync(string operation,
+        string? guid = null, bool requireFresh = false, FormalBaseExpectedWireIdentity? expected = null,
+        CancellationToken token = default)
+    {
+        identity.Validate();
+        var id = Guid.NewGuid().ToString("D");
+        var member = new Dictionary<string, object?> { ["guid"] = guid };
+        if (expected != null) member["expected_identity"] = expected;
+        var element = ExternalQueryWireProtocol.SerializeToElement(new
+        {
+            schema = FormalBaseQueryWireProtocol.RequestSchema, request_id = id,
+            project_id = identity.ProjectId, instance_id = identity.InstanceId, config_hash = identity.ConfigHash,
+            operation, require_fresh = requireFresh,
+            requests = operation == "status" ? Array.Empty<object>() : new object[] { member }
+        });
+        var request = FormalBaseQueryWireProtocol.Canonical(element);
+        if (FormalBaseQueryWireProtocol.Admit(request).Request == null)
+            throw new InvalidDataException("formal_base_request_invalid");
+        return await RoundTripAsync(request, id, token).ConfigureAwait(false);
+    }
+
+    internal async Task<(byte[] Bytes, string RequestId)> CallPageAsync(string operation,
+        string? query = null, string? resourceType = null, string? guid = null, int limit = 50,
+        string? cursor = null, bool requireFresh = false, CancellationToken token = default)
+    {
+        identity.Validate();
+        var id = Guid.NewGuid().ToString("D");
+        var member = operation == "search_base"
+            ? new Dictionary<string, object?> { ["query"] = query, ["resource_type"] = resourceType,
+                ["limit"] = limit, ["cursor"] = cursor }
+            : new Dictionary<string, object?> { ["guid"] = guid, ["limit"] = limit, ["cursor"] = cursor };
+        if (operation == "search_base" && guid != null || operation != "search_base" && (query != null || resourceType != null))
+            throw new InvalidDataException("formal_base_page_request_invalid");
+        var request = FormalBaseQueryWireProtocol.Canonical(ExternalQueryWireProtocol.SerializeToElement(new
+        {
+            schema = FormalBaseQueryWireProtocol.PageRequestSchema, request_id = id,
+            project_id = identity.ProjectId, instance_id = identity.InstanceId, config_hash = identity.ConfigHash,
+            operation, require_fresh = requireFresh, requests = new object[] { member }
+        }));
+        if (FormalBaseQueryWireProtocol.Admit(request).Request == null)
+            throw new InvalidDataException("formal_base_page_request_invalid");
+        return await RoundTripAsync(request, id, token).ConfigureAwait(false);
+    }
+
+    internal async Task<(byte[] Bytes, string RequestId)> CallObservedAsync(string operation,
+        string? guid = null, bool requireFresh = false, FormalBaseExpectedWireIdentity? expected = null,
+        CancellationToken token = default)
+    {
+        identity.Validate();
+        var id = Guid.NewGuid().ToString("D");
+        var member = new Dictionary<string, object?> { ["guid"] = guid };
+        if (expected != null) member["expected_identity"] = expected;
+        var request = FormalBaseQueryWireProtocol.Canonical(ExternalQueryWireProtocol.SerializeToElement(new
+        {
+            schema = FormalBaseQueryWireProtocol.ObservedRequestSchema, request_id = id,
+            project_id = identity.ProjectId, instance_id = identity.InstanceId, config_hash = identity.ConfigHash,
+            operation, require_fresh = requireFresh,
+            requests = operation == "status" ? Array.Empty<object>() : new object[] { member }
+        }));
+        if (operation is not ("status" or "get_base") || FormalBaseQueryWireProtocol.Admit(request).Request == null)
+            throw new InvalidDataException("formal_base_observed_request_invalid");
+        return await RoundTripAsync(request, id, token).ConfigureAwait(false);
+    }
+
+    internal async Task<(byte[] Bytes, string RequestId)> CallObservedPageAsync(string operation,
+        string? query = null, string? resourceType = null, string? guid = null, int limit = 50,
+        string? cursor = null, bool requireFresh = false, CancellationToken token = default)
+    {
+        identity.Validate();
+        var id = Guid.NewGuid().ToString("D");
+        var member = operation == "search_base"
+            ? new Dictionary<string, object?> { ["query"] = query, ["resource_type"] = resourceType,
+                ["limit"] = limit, ["cursor"] = cursor }
+            : new Dictionary<string, object?> { ["guid"] = guid, ["limit"] = limit, ["cursor"] = cursor };
+        if (operation == "search_base" && guid != null || operation != "search_base" && (query != null || resourceType != null))
+            throw new InvalidDataException("formal_base_observed_page_request_invalid");
+        var request = FormalBaseQueryWireProtocol.Canonical(ExternalQueryWireProtocol.SerializeToElement(new
+        {
+            schema = FormalBaseQueryWireProtocol.ObservedRequestSchema, request_id = id,
+            project_id = identity.ProjectId, instance_id = identity.InstanceId, config_hash = identity.ConfigHash,
+            operation, require_fresh = requireFresh, requests = new object[] { member }
+        }));
+        if (operation is not ("search_base" or "base_dependencies" or "base_references") || FormalBaseQueryWireProtocol.Admit(request).Request == null)
+            throw new InvalidDataException("formal_base_observed_page_request_invalid");
+        return await RoundTripAsync(request, id, token).ConfigureAwait(false);
+    }
+
+    private async Task<(byte[] Bytes, string RequestId)> RoundTripAsync(byte[] request, string id,
+        CancellationToken token)
+    {
+        using var budget = CancellationTokenSource.CreateLinkedTokenSource(token);
+        budget.CancelAfter(15000);
+        using var pipe = new NamedPipeClientStream(".", ExternalQueryWireProtocol.GetPipeName(identity.InstanceId),
+            PipeDirection.InOut, PipeOptions.Asynchronous,
+            System.Security.Principal.TokenImpersonationLevel.Identification);
+        try
+        {
+            await pipe.ConnectAsync(2000, budget.Token).ConfigureAwait(false);
+            await ExternalQueryWireProtocol.WriteFrameAsync(pipe, request,
+                ExternalQueryWireProtocol.MaximumRequestBytes, budget.Token).ConfigureAwait(false);
+            var response = await ExternalQueryWireProtocol.ReadFrameAsync(pipe,
+                ExternalQueryWireProtocol.MaximumResponseBytes, budget.Token).ConfigureAwait(false)
+                ?? throw new EndOfStreamException("Formal Base service closed the connection.");
+            return (response, id);
+        }
+        catch (OperationCanceledException) when (!token.IsCancellationRequested)
+        {
+            throw new TimeoutException("Formal Base call timed out.");
+        }
+    }
+}
+
+internal static class FormalBaseQueryWireProtocol
+{
+    internal const string RequestSchema="resdb-query-ipc-request-v2";
+    internal const string PageRequestSchema="resdb-query-ipc-request-v3";
+    internal const string ObservedRequestSchema="resdb-query-ipc-request-v4";
+    private static readonly UTF8Encoding StrictUtf8=new(false,true);
+    internal static bool Uuid(string? value)=>Guid.TryParseExact(value,"D",out var id)&&id.Version==4&&id.ToString("D")==value;
+    internal static bool Hex(string? value,int length)=>ExternalQueryWireProtocol.IsLowerHex(value,length);
+    internal static FormalBaseWireAdmission Admit(byte[] bytes)
+    {
+        string? requestId=null;var version=2;
+        try
+        {
+            if(bytes.Length<2||bytes.Length>ExternalQueryWireProtocol.MaximumRequestBytes)return new(null,false,true,null);
+            _=StrictUtf8.GetString(bytes);
+            using var document=JsonDocument.Parse(bytes,new JsonDocumentOptions{MaxDepth=16});var root=document.RootElement;
+            void Unique(JsonElement value)
+            {
+                if(value.ValueKind==JsonValueKind.Object){var names=new HashSet<string>(StringComparer.Ordinal);foreach(var p in value.EnumerateObject()){if(!names.Add(p.Name))throw new InvalidDataException();Unique(p.Value);}}
+                else if(value.ValueKind==JsonValueKind.Array)foreach(var item in value.EnumerateArray())Unique(item);
+                else if(value.ValueKind==JsonValueKind.String){var text=value.GetString()!;for(var i=0;i<text.Length;i++)if(char.IsSurrogate(text[i])){if(!char.IsHighSurrogate(text[i])||i+1>=text.Length||!char.IsLowSurrogate(text[++i]))throw new InvalidDataException();}}
+            }
+            Unique(root);
+            if(root.ValueKind!=JsonValueKind.Object||!root.TryGetProperty("schema",out var s)||s.ValueKind!=JsonValueKind.String)return new(null,false,true,null);
+            var schema=s.GetString();
+            if(schema==ExternalQueryWireProtocol.RequestSchema){var legacy=ExternalQueryWireProtocol.ParseRequest(bytes);return new(legacy.RequestId,true,false,null);}
+            if(schema!=RequestSchema && schema!=PageRequestSchema && schema!=ObservedRequestSchema)return new(null,false,true,null);
+            version=schema==ObservedRequestSchema?4:schema==PageRequestSchema?3:2;
+            if(!root.TryGetProperty("request_id",out var id)||id.ValueKind!=JsonValueKind.String||!Uuid(id.GetString()))return new(null,false,true,null);
+            requestId=id.GetString();
+            Exact(root,"config_hash","instance_id","operation","project_id","request_id","requests","require_fresh","schema");
+            var identity=new ExternalQueryWireIdentity(Text(root,"project_id"),Text(root,"instance_id"),Text(root,"config_hash")).Validate();
+            var operation=Text(root,"operation");var fresh=root.GetProperty("require_fresh").GetBoolean();var requests=root.GetProperty("requests");
+            if(requests.ValueKind!=JsonValueKind.Array)throw new InvalidDataException();
+            string? guid=null;FormalBaseExpectedWireIdentity? expected=null;FormalBasePageWireOptions? page=null;
+            if(version==3 || version==4 && operation is "search_base" or "base_dependencies" or "base_references")
+            {
+                page=ReadPage(operation,requests);guid=page.Guid;
+            }
+            if(version is 2 or 4 && operation=="status"){if(requests.GetArrayLength()!=0)throw new InvalidDataException();}
+            if(version is 2 or 4 && operation=="get_base")
+            {
+                if(requests.GetArrayLength()!=1)throw new InvalidDataException();var member=requests[0];
+                if(member.ValueKind!=JsonValueKind.Object)throw new InvalidDataException();
+                var hasExpected=member.TryGetProperty("expected_identity",out var e);Exact(member,hasExpected?new[]{"expected_identity","guid"}:new[]{"guid"});
+                guid=Text(member,"guid");if(!Hex(guid,32))throw new InvalidDataException();
+                if(hasExpected)
+                {
+                    Exact(e,"base_schema_version","build_epoch","enrichment_schema_version","logical_path","resource_guid","resource_type","source_hash","strategy_version");
+                    expected=new(Text(e,"resource_guid"),Text(e,"logical_path"),Text(e,"source_hash"),Text(e,"build_epoch"),Text(e,"strategy_version"),Text(e,"base_schema_version"),Text(e,"enrichment_schema_version"),Text(e,"resource_type"));
+                    if(expected.ResourceGuid!=guid||!Hex(expected.SourceHash,64)||!Uuid(expected.BuildEpoch)||expected.ResourceType is not ("Material" or "Animation")||
+                        !Logical(expected.LogicalPath)||!expected.LogicalPath.EndsWith(expected.ResourceType=="Material"?".mat":".anim",StringComparison.Ordinal)||
+                        new[]{expected.StrategyVersion,expected.BaseSchemaVersion,expected.EnrichmentSchemaVersion}.Any(string.IsNullOrWhiteSpace))throw new InvalidDataException();
+                }
+            }
+            if(version==4 && operation is not ("status" or "get_base" or "search_base" or "base_dependencies" or "base_references" or "search" or "get" or "dependencies" or "references"))throw new InvalidDataException();
+            if(!bytes.AsSpan().SequenceEqual(Canonical(root)))throw new InvalidDataException();
+            return new(requestId,false,false,new(requestId!,identity,operation,fresh,guid,expected,page,version),version);
+        }
+        catch(Exception e)when(e is JsonException or InvalidDataException or InvalidOperationException or ArgumentException or KeyNotFoundException)
+        {return new(requestId,false,requestId==null,null,version);}
+    }
+    private static FormalBasePageWireOptions ReadPage(string operation,JsonElement requests)
+    {
+        if(operation is not ("search_base" or "base_dependencies" or "base_references") || requests.GetArrayLength()!=1)
+            throw new InvalidDataException();
+        var member=requests[0];
+        Exact(member,operation=="search_base"?new[]{"query","resource_type","limit","cursor"}:new[]{"guid","limit","cursor"});
+        var number=member.GetProperty("limit");
+        if(number.ValueKind!=JsonValueKind.Number || !number.TryGetInt32(out var limit) || limit is <1 or >200)
+            throw new InvalidDataException();
+        var cursor=NullableText(member,"cursor");
+        if(cursor!=null && cursor.Length>4096)throw new InvalidDataException();
+        if(operation=="search_base")
+        {
+            var query=Text(member,"query");var type=NullableText(member,"resource_type");
+            if(string.IsNullOrWhiteSpace(query)||query.Length>512||query.Contains('\0')||type is not (null or "Material" or "Animation"))
+                throw new InvalidDataException();
+            return new(query,type,null,limit,cursor);
+        }
+        var guid=Text(member,"guid");if(!Hex(guid,32))throw new InvalidDataException();
+        return new(null,null,guid,limit,cursor);
+    }
+    private static string? NullableText(JsonElement value,string name)
+    {
+        var text=value.GetProperty(name);return text.ValueKind==JsonValueKind.Null?null:text.GetString()??throw new InvalidDataException();
+    }
+    private static bool Logical(string value)=>!string.IsNullOrWhiteSpace(value)&&!value.Contains('\\')&&!value.StartsWith('/')&&!value.Contains("//",StringComparison.Ordinal)&&value.Split('/').All(p=>p.Length>0&&p is not "." and not "..");
+    private static string Text(JsonElement value,string name)=>value.GetProperty(name).GetString()??throw new InvalidDataException();
+    private static void Exact(JsonElement value,params string[] names)
+    {
+        if(value.ValueKind!=JsonValueKind.Object||!value.EnumerateObject().Select(p=>p.Name).Order(StringComparer.Ordinal).SequenceEqual(names.Order(StringComparer.Ordinal)))throw new InvalidDataException();
+    }
+    internal static byte[] Canonical(JsonElement root)
+    {
+        using var stream=new RequestBuffer();using(var writer=new Utf8JsonWriter(stream)){Write(writer,root);}
+        return stream.Result();
+    }
+    private static void Write(Utf8JsonWriter writer,JsonElement value)
+    {
+        switch(value.ValueKind)
+        {
+            case JsonValueKind.Object:writer.WriteStartObject();foreach(var p in value.EnumerateObject().OrderBy(p=>p.Name,StringComparer.Ordinal)){writer.WritePropertyName(p.Name);Write(writer,p.Value);}writer.WriteEndObject();break;
+            case JsonValueKind.Array:writer.WriteStartArray();foreach(var child in value.EnumerateArray())Write(writer,child);writer.WriteEndArray();break;
+            default:value.WriteTo(writer);break;
+        }
+    }
+    private sealed class RequestBuffer:Stream
+    {
+        private readonly byte[] bytes=new byte[ExternalQueryWireProtocol.MaximumRequestBytes];private int length;
+        internal byte[] Result()=>bytes.AsSpan(0,length).ToArray();
+        public override void Write(byte[] buffer,int offset,int count)=>Write(buffer.AsSpan(offset,count));
+        public override void Write(ReadOnlySpan<byte> value){if(value.Length>bytes.Length-length)throw new InvalidDataException();value.CopyTo(bytes.AsSpan(length));length+=value.Length;}
+        public override bool CanRead=>false;public override bool CanSeek=>false;public override bool CanWrite=>true;public override long Length=>length;public override long Position{get=>length;set=>throw new NotSupportedException();}
+        public override void Flush(){}public override int Read(byte[] b,int o,int n)=>throw new NotSupportedException();public override long Seek(long o,SeekOrigin s)=>throw new NotSupportedException();public override void SetLength(long n)=>throw new NotSupportedException();
+    }
+}

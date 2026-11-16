@@ -254,6 +254,7 @@ internal sealed class ProductionExecutionProfileRegistry
     public const string DevelopmentValidationProfileId = "development_validation";
     public const int DevelopmentValidationProfileVersion = 1;
     public const int WorkerMemoryProfileVersion = 2;
+    public const string FormalBaseProfileId = "formal_base";
 
     private readonly IReadOnlyDictionary<(string Id, int Version),
         ProductionExecutionProfileDocument> profiles;
@@ -290,6 +291,10 @@ internal sealed class ProductionExecutionProfileRegistry
         new[]
         {
             CreateBootstrapProfile(),
+            new ProductionExecutionProfileDocument(
+                ProductionExecutionProfileDocument.ExpectedSchema,
+                FormalBaseProfileId, 1,
+                CreateBootstrapLimits() with { ParserConcurrency = 1 }),
             CreateDevelopmentValidationProfile(),
             CreateDevelopmentValidationProfile() with
             {

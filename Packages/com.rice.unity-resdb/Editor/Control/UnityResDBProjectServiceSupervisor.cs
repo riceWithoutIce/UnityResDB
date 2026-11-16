@@ -33,6 +33,9 @@ namespace RiceWithoutIce.UnityResDB.Editor
             new UnityResDBServiceReadinessAttempt();
         private static Task<UnityResDBServiceReadinessProbeResult> readinessProbe;
         private static bool readinessEstablished;
+        private static UnityResDBScopeReplacementOperation scopeOperation;
+        private static string scopeRecoveryError;
+        private static bool scopeResumeRequested;
         private static readonly UnityResDBServiceLaunchDisposition LaunchDisposition =
             new UnityResDBServiceLaunchDisposition();
 
@@ -40,15 +43,45 @@ namespace RiceWithoutIce.UnityResDB.Editor
         {
             ProjectRoot = Path.GetFullPath(Path.Combine(Application.dataPath, ".."));
             ControlStore = new UnityResDBExternalControlStore(ProjectRoot);
+            try { new UnityResDBScopeServiceStop(ControlStore.Paths.ResDbRoot).RecoverInterrupted(); }
+            catch (Exception error) { scopeRecoveryError = error.Message; }
             EditorApplication.update -= Poll;
             EditorApplication.update += Poll;
             EditorApplication.quitting -= ReleaseProcessHandle;
             EditorApplication.quitting += ReleaseProcessHandle;
+            AssemblyReloadEvents.beforeAssemblyReload += InterruptScopeOperation;
+            EditorApplication.quitting += InterruptScopeOperation;
         }
 
         public static string State => state;
 
         public static string LastError => lastError;
+
+        public static UnityResDBScopeReplacementOperation ScopeOperation => scopeOperation;
+        public static bool ScopeOperationBusy => scopeOperation != null && !scopeOperation.Terminal;
+
+        public static void BeginScopeReplacement(UnityResDBProjectBindingScopePreview preview)
+        {
+            if (ScopeOperationBusy) throw new InvalidOperationException("A scope replacement already owns supervision.");
+            if (scopeRecoveryError != null) throw new InvalidOperationException("Scope lifecycle recovery failed: " + scopeRecoveryError);
+            if (!UnityResDBProjectRuntime.TryResolve(ProjectRoot, out var runtime, out var error))
+                throw new InvalidOperationException(error);
+            scopeOperation = new UnityResDBScopeReplacementOperation(ControlStore, preview, Application.unityVersion, runtime.EntryPointPath);
+            scopeResumeRequested = false;
+            try { scopeOperation.Begin(); }
+            catch (Exception failure) { scopeOperation.Cancel(); throw new InvalidOperationException("Scope replacement admission refused: " + failure.Message, failure); }
+            nextPollAt = 0d;
+        }
+
+        public static void CancelScopeReplacement() => scopeOperation?.Cancel();
+
+        private static void InterruptScopeOperation()
+        {
+            // No callback or serialized action survives reload. The immutable
+            // cancel/outcome records make the late stop harmless; next domain
+            // re-admits authoritative binding through ordinary readiness.
+            scopeOperation?.Cancel();
+        }
 
         public static void RequestServiceReadiness(bool bindingStateChanged = false)
         {
@@ -100,6 +133,27 @@ namespace RiceWithoutIce.UnityResDB.Editor
 
         private static void Poll()
         {
+            if (scopeOperation != null && scopeOperation.SuppressesLaunch)
+            {
+                scopeOperation.Tick();
+                SetState(scopeOperation.State, scopeOperation.Error);
+                if (!scopeOperation.SuppressesLaunch)
+                {
+                    scopeResumeRequested = true;
+                    RequestServiceReadiness(bindingStateChanged: true);
+                }
+                return;
+            }
+            if (scopeOperation != null && scopeOperation.AwaitingReadiness && !scopeResumeRequested)
+            {
+                scopeResumeRequested = true;
+                RequestServiceReadiness(bindingStateChanged: true);
+            }
+            if (scopeOperation != null && scopeOperation.AwaitingReadiness && !readinessRequested)
+            {
+                if (readinessEstablished) scopeOperation.FinishReadiness(true, null);
+                else scopeOperation.FinishReadiness(false, lastError ?? state);
+            }
             if (EditorApplication.timeSinceStartup < nextPollAt)
             {
                 return;
@@ -303,7 +357,7 @@ namespace RiceWithoutIce.UnityResDB.Editor
                 }
                 else
                 {
-                    SetState("Running", null);
+                    SetState(readinessEstablished ? "Service ready" : "Running", null);
                 }
                 return;
             }
@@ -488,52 +542,13 @@ namespace RiceWithoutIce.UnityResDB.Editor
         {
             try
             {
-                var request = UnityResDBExternalQueryWireProtocol.CreateStatusRequest(
-                    configuration);
                 using (var cancellation = new CancellationTokenSource(
                     TimeSpan.FromSeconds(3)))
                 {
-                    var responseBytes = await new UnityResDBNamedPipeQueryTransport(2000)
-                        .RoundTripAsync(
-                            request.PipeName,
-                            request.Bytes,
-                            cancellation.Token)
-                        .ConfigureAwait(false);
-                    var response = UnityResDBExternalQueryWireProtocol.ParseResponse(
-                        responseBytes,
-                        request.RequestId);
-                    if (!response.Ok)
-                    {
-                        return new UnityResDBServiceReadinessProbeResult(
-                            false,
-                            false,
-                            false,
-                            "Project Query Manager rejected the formal binding: " +
-                            response.Error.Code + ".");
-                    }
-
-                    var result = response.Result;
-                    RequireProbeIdentity(
-                        result,
-                        "project_id",
-                        configuration.ProjectId);
-                    RequireProbeIdentity(
-                        result,
-                        "instance_id",
-                        configuration.InstanceId);
-                    RequireProbeIdentity(
-                        result,
-                        "config_hash",
-                        configuration.ConfigurationHash);
-                    var hasBaseline = UnityResDBJson.RequireBoolean(
-                        result,
-                        "available",
-                        "query_status");
-                    return new UnityResDBServiceReadinessProbeResult(
-                        true,
-                        false,
-                        hasBaseline,
-                        null);
+                    var hasBaseline = await UnityResDBFormalBaseQueryRunner.ProbeReadinessAsync(
+                        ProjectRoot, configuration, cancellation.Token,
+                        new UnityResDBNamedPipeQueryTransport(2000)).ConfigureAwait(false);
+                    return new UnityResDBServiceReadinessProbeResult(true, false, hasBaseline, null);
                 }
             }
             catch (Exception exception) when (
@@ -558,21 +573,6 @@ namespace RiceWithoutIce.UnityResDB.Editor
                     false,
                     false,
                     exception.Message);
-            }
-        }
-
-        private static void RequireProbeIdentity(
-            IDictionary<string, object> result,
-            string name,
-            string expected)
-        {
-            if (!string.Equals(
-                    UnityResDBJson.RequireString(result, name, "query_status"),
-                    expected,
-                    StringComparison.Ordinal))
-            {
-                throw new InvalidDataException(
-                    "Project Query Manager status does not match the formal binding.");
             }
         }
 
@@ -691,16 +691,26 @@ namespace RiceWithoutIce.UnityResDB.Editor
             UnityResDBExternalProjectConfiguration configuration,
             out string error)
         {
-            var ownerPath = UnityResDBProjectRuntime.GetServiceOwnerPath(ProjectRoot);
-            if (!File.Exists(UnityResDBAtomicFile.GetFileSystemPath(ownerPath)))
-            {
-                error = null;
-                return ServiceOwnerState.Absent;
-            }
+            return ObserveOwner(
+                ProjectRoot, UnityResDBProjectRuntime.GetServiceOwnerPath(ProjectRoot),
+                runtime.EntryPointPath, configuration.ProjectId, configuration.InstanceId,
+                out error);
+        }
 
+        // Explicit paths keep focused tests isolated from the Editor's bound project.
+        internal static ServiceOwnerState ObserveOwner(
+            string projectRoot, string ownerPath, string entryPointPath,
+            string projectId, string instanceId, out string error,
+            Func<int, Process> findProcess = null)
+        {
             try
             {
-                var bytes = ReadOwner(ownerPath);
+                var bytes = ReadOwner(ownerPath, projectRoot);
+                if (bytes == null)
+                {
+                    error = null;
+                    return ServiceOwnerState.Absent;
+                }
                 var owner = UnityResDBJson.RequireObject(
                     UnityResDBJson.Parse(bytes),
                     "project_service_owner");
@@ -717,8 +727,8 @@ namespace RiceWithoutIce.UnityResDB.Editor
                     "heartbeatSequence",
                     "leaseState");
                 RequireOwnerString(owner, "schema", OwnerSchema);
-                RequireOwnerString(owner, "projectId", configuration.ProjectId);
-                RequireOwnerString(owner, "instanceId", configuration.InstanceId);
+                RequireOwnerString(owner, "projectId", projectId);
+                RequireOwnerString(owner, "instanceId", instanceId);
                 UnityResDBProtocol.RequireUuidV4(
                     UnityResDBJson.RequireString(owner, "launchId", "project_service_owner"),
                     "project_service_owner.launchId");
@@ -726,6 +736,19 @@ namespace RiceWithoutIce.UnityResDB.Editor
                     owner,
                     "heartbeatSequence",
                     "project_service_owner");
+                var heartbeat = UnityResDBJson.RequireString(
+                    owner, "heartbeatUtc", "project_service_owner");
+                if (!DateTimeOffset.TryParseExact(heartbeat,
+                        new[] { "yyyy-MM-dd'T'HH:mm:ss'Z'", "yyyy-MM-dd'T'HH:mm:ss.FFFFFFF'Z'",
+                            "yyyy-MM-dd'T'HH:mm:sszzz", "yyyy-MM-dd'T'HH:mm:ss.FFFFFFFzzz" },
+                        System.Globalization.CultureInfo.InvariantCulture,
+                        System.Globalization.DateTimeStyles.AssumeUniversal, out var heartbeatUtc) ||
+                    heartbeatUtc.Offset != TimeSpan.Zero ||
+                    !(heartbeat.EndsWith("Z", StringComparison.Ordinal) ||
+                      heartbeat.EndsWith("+00:00", StringComparison.Ordinal)))
+                {
+                    throw new InvalidDataException("Project Service owner heartbeat is invalid.");
+                }
                 var leaseState = UnityResDBJson.RequireString(
                     owner,
                     "leaseState",
@@ -743,15 +766,24 @@ namespace RiceWithoutIce.UnityResDB.Editor
                     owner,
                     "processStartUtcTicks",
                     "project_service_owner");
-                if (processId <= 0 || processId > int.MaxValue || processStartTicks <= 0)
+                if (processId <= 0 || processId > int.MaxValue || processStartTicks <= 0 ||
+                    processStartTicks > DateTime.MaxValue.Ticks)
                 {
                     throw new InvalidDataException("Project Service owner process identity is invalid.");
+                }
+
+                // A stopped identity is historical, even if its PID has since been reused.
+                // This observation never authorizes bypassing the exclusive file lease.
+                if (leaseState == "stopped")
+                {
+                    error = null;
+                    return ServiceOwnerState.Absent;
                 }
 
                 Process process;
                 try
                 {
-                    process = Process.GetProcessById((int)processId);
+                    process = (findProcess ?? Process.GetProcessById)((int)processId);
                 }
                 catch (ArgumentException)
                 {
@@ -769,8 +801,8 @@ namespace RiceWithoutIce.UnityResDB.Editor
 
                     if (process.StartTime.ToUniversalTime().Ticks != processStartTicks)
                     {
-                        throw new InvalidDataException(
-                            "Project Service owner PID was reused by another process.");
+                        error = null;
+                        return ServiceOwnerState.Absent;
                     }
 
                     var executable = process.MainModule == null
@@ -778,7 +810,7 @@ namespace RiceWithoutIce.UnityResDB.Editor
                         : process.MainModule.FileName;
                     if (!string.Equals(
                             Path.GetFullPath(executable ?? string.Empty),
-                            runtime.EntryPointPath,
+                            entryPointPath,
                             StringComparison.OrdinalIgnoreCase))
                     {
                         throw new InvalidDataException(
@@ -798,15 +830,21 @@ namespace RiceWithoutIce.UnityResDB.Editor
                 exception is OverflowException)
             {
                 error = exception.Message;
+                if (exception.Data.Contains("owner_snapshot_cleanup_error"))
+                    error += "; owner snapshot cleanup: " + exception.Data["owner_snapshot_cleanup_error"];
                 return ServiceOwnerState.Uncertain;
             }
         }
 
-        private static byte[] ReadOwner(string path)
+        private static byte[] ReadOwner(string path, string projectRoot) =>
+            UnityResDBOwnerSnapshot.With(path, () => ReadOwnerHeld(path, projectRoot));
+
+        private static byte[] ReadOwnerHeld(string path, string projectRoot)
         {
+            if (!File.Exists(UnityResDBAtomicFile.GetFileSystemPath(path))) return null;
             UnityResDBAtomicFile.RequireNoReparsePointsBelow(
                 path,
-                ProjectRoot,
+                projectRoot,
                 "Project Service owner");
             var info = new FileInfo(UnityResDBAtomicFile.GetFileSystemPath(path));
             info.Refresh();
@@ -857,7 +895,8 @@ namespace RiceWithoutIce.UnityResDB.Editor
             {
                 var options = UnityResDBServiceCommandOptions.Create(
                     ProjectRoot,
-                    recoverPublishedCommand);
+                    recoverPublishedCommand,
+                    formalBase: true);
                 launchedProcess = UnityResDBServiceChildProcess.Start(
                     runtime.EntryPointPath,
                     options,
@@ -971,7 +1010,7 @@ namespace RiceWithoutIce.UnityResDB.Editor
             }
         }
 
-        private enum ServiceOwnerState
+        internal enum ServiceOwnerState
         {
             Absent,
             Active,

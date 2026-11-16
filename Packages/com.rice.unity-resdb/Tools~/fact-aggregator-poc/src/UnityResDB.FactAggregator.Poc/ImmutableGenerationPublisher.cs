@@ -17,6 +17,11 @@ internal interface IPublicationFailureInjector
     void Hit(PublicationFailurePoint point);
 }
 
+internal interface IPublicationCopyObserver
+{
+    void CopiedBlock(int bytes);
+}
+
 internal sealed class NoPublicationFailureInjector : IPublicationFailureInjector
 {
     public static readonly NoPublicationFailureInjector Instance = new();
@@ -504,6 +509,109 @@ internal sealed class ImmutableGenerationPublisher
     }
 
     public string ActivePointerPath => activePointerPath;
+
+    internal static void RequireBaseGeneration(string generation)
+    {
+        if (string.IsNullOrEmpty(generation) || generation.Length > 64 ||
+            generation.Any(c => !(c is >= 'a' and <= 'z' or >= 'A' and <= 'Z' or >= '0' and <= '9' or '_' or '-')))
+            throw new InvalidDataException("base_generation_invalid");
+    }
+
+    public string PublishFormalBase(FormalBaseSnapshotStore store, string generation, CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var logical = store.ValidateForPublication();
+        var path = store.DatabasePath;
+        store.Dispose();
+        var format = ResourceBaseStorageProfile.Formal;
+        return PublishBaseCore(path, generation, format, logical, copied =>
+        {
+            using var reopened = FormalBaseSnapshotStore.OpenReadOnly(copied, cancellationToken);
+            if (reopened.ValidateForPublication() != logical) throw new InvalidDataException("formal_base_copy_hash_mismatch");
+        }, cancellationToken);
+    }
+
+#if RESDB_PROVIDER_VALIDATION_HARNESS
+    public string PublishBase(ResourceBaseSnapshotStore store, string generation, CancellationToken cancellationToken = default)
+    {
+        var candidate = store.ReadSnapshot();
+        var logical = store.ComputeHash();
+        var path = store.DatabasePath;
+        store.Dispose();
+        return PublishBaseCore(path, generation, ResourceBaseStorageProfile.Development, logical, copied =>
+        {
+            using var reopened = ResourceBaseSnapshotStore.OpenReadOnly(copied);
+            var result = reopened.ReadSnapshot(candidate.ProjectId, candidate.InstanceId, candidate.ConfigHash);
+            if (result.LogicalContentSha256 != logical) throw new InvalidDataException("resource_base_copy_hash_mismatch");
+        }, cancellationToken);
+    }
+#endif
+
+    // Formal and development Base share the existing publisher's ownership,
+    // writer lock, durable copy, staging, four fault points and atomic pointer.
+    private string PublishBaseCore(string candidatePath, string generation, ResourceBaseStorageProfile format,
+        string logicalHash, Action<string> validateCopy, CancellationToken cancellationToken)
+    {
+        RequireBaseGeneration(generation);
+        candidatePath = PublicationPath.RequireUnder(ownedRoot, candidatePath, "validated Base candidate");
+        PublicationPath.RequireNoReparsePoints(candidatePath, ownedRoot, "validated Base candidate");
+        cancellationToken.ThrowIfCancellationRequested();
+        var candidateHash = HashFile(candidatePath, cancellationToken);
+        var candidateBytes = new FileInfo(candidatePath).Length;
+        foreach (var directory in new[] { publicationRoot, generationsRoot, stagingRoot, locksRoot })
+        {
+            PublicationPath.RequireNoReparsePoints(directory, ownedRoot, "Base publication directory");
+            Directory.CreateDirectory(directory);
+            PublicationPath.RequireNoReparsePoints(directory, ownedRoot, "Base publication directory");
+        }
+        using var writerLock = AcquireWriterLock();
+        cancellationToken.ThrowIfCancellationRequested();
+        if (File.Exists(activePointerPath))
+        {
+            PublicationPath.RequireNoReparsePoints(activePointerPath, ownedRoot, "Base active pointer");
+            using var active = JsonDocument.Parse(ReadBoundedFile(activePointerPath, "Base active pointer"));
+            if (active.RootElement.GetProperty("schema").GetString() != format.ActiveSchema)
+                throw new PublicationContractException("publication_base_schema_conflict", "An incompatible active publication already exists.");
+        }
+        var final = PublicationPath.RequireUnder(generationsRoot, Path.Combine(generationsRoot, generation), "Base generation");
+        PublicationPath.RequireNoReparsePoints(final, ownedRoot, "Base generation");
+        if (Directory.Exists(final)) throw new PublicationContractException("publication_generation_collision", "Base generation already exists.");
+        var stage = PublicationPath.RequireUnder(ownedRoot, Path.Combine(stagingRoot, generation + "." + Guid.NewGuid().ToString("N")), "Base staging generation");
+        PublicationPath.RequireNoReparsePoints(stage, ownedRoot, "Base staging generation");
+        Directory.CreateDirectory(stage);
+        var copied = Path.Combine(stage, GenerationControlDocument.ExpectedDatabaseFile);
+        WriteNewDurable(Path.Combine(stage, MarkerFileName), Encoding.ASCII.GetBytes(MarkerContent));
+        CopyFileDurable(candidatePath, copied, cancellationToken);
+        var fileHash = HashFile(copied, cancellationToken); var bytes = new FileInfo(copied).Length;
+        if (fileHash != candidateHash || bytes != candidateBytes) throw new PublicationContractException("publication_copy_validation", "Copied Base file differs.");
+        validateCopy(copied);
+        object Control(string schema) => new { schema, schema_version = format.SchemaVersion, generation, database_file = "resdb.sqlite",
+            database_sha256 = fileHash, database_bytes = bytes, logical_content_sha256 = logicalHash,
+            staging_schema = format.StagingSchema, coverage_schema = format.CoverageSchema, scope_kind = format.ScopeKind };
+        WriteNewDurable(Path.Combine(stage, ManifestFileName), JsonSerializer.SerializeToUtf8Bytes(Control(format.ManifestSchema)));
+        failureInjector.Hit(PublicationFailurePoint.AfterCandidateCopy);
+        cancellationToken.ThrowIfCancellationRequested();
+        failureInjector.Hit(PublicationFailurePoint.BeforeGenerationCommit);
+        cancellationToken.ThrowIfCancellationRequested();
+        PublicationPath.RequireNoReparseTree(stage, ownedRoot, "Base staging generation");
+        Directory.Move(stage, final);
+        failureInjector.Hit(PublicationFailurePoint.AfterGenerationCommit);
+        cancellationToken.ThrowIfCancellationRequested();
+        CommitBaseActivePointer(Control(format.ActiveSchema), cancellationToken);
+        return final;
+    }
+
+    private void CommitBaseActivePointer(object active, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var temp = PublicationPath.RequireUnder(ownedRoot, activePointerPath + ".tmp." + Guid.NewGuid().ToString("N"), "Base active pointer temporary file");
+        PublicationPath.RequireNoReparsePoints(temp, ownedRoot, "Base active pointer temporary file");
+        WriteNewDurable(temp, JsonSerializer.SerializeToUtf8Bytes(active));
+        failureInjector.Hit(PublicationFailurePoint.AfterActivePointerTempWrite);
+        cancellationToken.ThrowIfCancellationRequested();
+        PublicationPath.RequireNoReparsePoints(activePointerPath, ownedRoot, "Base active pointer");
+        if (File.Exists(activePointerPath)) File.Replace(temp, activePointerPath, null); else File.Move(temp, activePointerPath);
+    }
 
     public PublishedGeneration Publish(
         AggregatorRunResult candidate,
@@ -1195,7 +1303,7 @@ internal sealed class ImmutableGenerationPublisher
         stream.Flush(flushToDisk: true);
     }
 
-    private static void CopyFileDurable(
+    private void CopyFileDurable(
         string sourcePath,
         string destinationPath,
         CancellationToken cancellationToken)
@@ -1220,6 +1328,7 @@ internal sealed class ImmutableGenerationPublisher
         {
             cancellationToken.ThrowIfCancellationRequested();
             destination.Write(buffer, 0, read);
+            (failureInjector as IPublicationCopyObserver)?.CopiedBlock(read);
         }
 
         cancellationToken.ThrowIfCancellationRequested();

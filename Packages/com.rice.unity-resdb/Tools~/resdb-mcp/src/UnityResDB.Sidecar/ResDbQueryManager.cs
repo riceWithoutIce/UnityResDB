@@ -187,8 +187,14 @@ internal sealed class ResDbQueryManager : IDisposable, IAsyncDisposable
     private int maxActiveConnections;
 
     public ResDbQueryManager(ProjectContext project)
-        : this(new ProjectResDbQueryBackend(project), ResDbQueryManagerOptions.Default)
+        : this(RetiredBackend(project), ResDbQueryManagerOptions.Default)
     {
+    }
+
+    private static IResDbQueryBackend RetiredBackend(ProjectContext project)
+    {
+        ArgumentNullException.ThrowIfNull(project);
+        throw new ResDbMcpErrorException("operation_retired", "The independent query owner is retired; use the published Base bridge.");
     }
 
     internal ResDbQueryManager(

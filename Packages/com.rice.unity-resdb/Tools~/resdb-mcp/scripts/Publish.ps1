@@ -3,7 +3,8 @@ param(
     [Parameter(Mandatory = $true)]
     [string] $ReleaseId,
     [switch] $Offline,
-    [string] $ProjectRoot
+    [string] $ProjectRoot,
+    [string] $WorkRoot
 )
 
 . (Join-Path $PSScriptRoot 'Toolchain.Common.ps1')
@@ -63,7 +64,14 @@ if (Test-Path -LiteralPath $releaseRoot) {
     throw "Completed release already exists and will not be overwritten: $releaseRoot"
 }
 
-$workRoot = Join-Path $script:ResDBRepositoryRoot ('.codex-artifacts\local-release\' + $ReleaseId)
+$workRoot = if ([string]::IsNullOrWhiteSpace($WorkRoot)) {
+    Join-Path $script:ResDBRepositoryRoot ('.codex-artifacts\local-release\' + $ReleaseId)
+} else {
+    $candidateWorkRoot = [IO.Path]::GetFullPath($WorkRoot)
+    # Validate the caller-selected root through the existing owned-output guard.
+    Set-ResDBGeneratedRoot -GeneratedRoot $candidateWorkRoot
+    $candidateWorkRoot
+}
 $generatedRoot = Join-Path $workRoot 'generated'
 $stagingRoot = Join-Path $workRoot ('staging-' + [Guid]::NewGuid().ToString('N'))
 $stagedPackage = Join-Path $stagingRoot ('package\' + $packageName)

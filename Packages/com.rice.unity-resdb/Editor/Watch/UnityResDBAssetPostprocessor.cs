@@ -53,7 +53,12 @@ namespace RiceWithoutIce.UnityResDB.Editor
                     importedAssets,
                     deletedAssets,
                     movedAssets,
-                    movedFromAssetPaths);
+                    movedFromAssetPaths,
+                    path =>
+                    {
+                        var guid = AssetDatabase.AssetPathToGUID(path);
+                        return string.IsNullOrEmpty(guid) ? null : guid.ToLowerInvariant();
+                    });
                 if (result.Outcome == UnityResDBCaptureOutcome.Failed)
                 {
                     Debug.LogError(

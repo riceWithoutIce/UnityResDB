@@ -302,6 +302,7 @@ namespace RiceWithoutIce.UnityResDB.Editor
         public const int BootstrapProfileVersion = 1;
         public const string DevelopmentValidationProfileId = "development_validation";
         public const int DevelopmentValidationProfileVersion = 1;
+        public const string FormalBaseProfileId = "formal_base";
 
         private static readonly ReadOnlyCollection<UnityResDBProductionExecutionProfileDescriptor>
             RegisteredProfiles = Array.AsReadOnly(new[]
@@ -337,7 +338,18 @@ namespace RiceWithoutIce.UnityResDB.Editor
                     2L * 1024 * 1024 * 1024,
                     8L * 1024 * 1024 * 1024,
                     30L * 60 * 1000,
-                    2L * 60 * 60 * 1000)
+                    2L * 60 * 60 * 1000),
+                new UnityResDBProductionExecutionProfileDescriptor(
+                    "Formal Base",
+                    FormalBaseProfileId,
+                    1,
+                    "ed85f7627aac8fd938415ed455066a1e4a321f15593b88c4a4fe7d5031fbd307",
+                    4L * 1024 * 1024 * 1024,
+                    4L * 1024 * 1024 * 1024,
+                    2L * 1024 * 1024 * 1024,
+                    4L * 1024 * 1024 * 1024,
+                    5L * 60 * 1000,
+                    5L * 60 * 1000)
             });
 
         public static IReadOnlyList<UnityResDBProductionExecutionProfileDescriptor> Profiles =>

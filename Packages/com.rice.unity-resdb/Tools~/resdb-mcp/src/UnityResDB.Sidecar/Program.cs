@@ -32,8 +32,7 @@ internal static class Program
                     RunMeasureBuild(ParseOptions(args, 1));
                     return 0;
                 case "mcp":
-                    await RunMcpAsync(ParseOptions(args, 1)).ConfigureAwait(false);
-                    return 0;
+                    throw new InvalidOperationException("operation_retired: use the published Base mcp-bridge route.");
                 case "mcp-bridge":
                     await RunMcpBridgeAsync(ParseOptions(args, 1)).ConfigureAwait(false);
                     return 0;
@@ -111,13 +110,6 @@ internal static class Program
         }
     }
 
-    private static Task RunMcpAsync(IReadOnlyDictionary<string, string> options)
-    {
-        var projectRoot = RequireOption(options, "--project-root");
-        RequireOnly(options, "--project-root");
-        return ResDbMcpServer.RunAsync(projectRoot);
-    }
-
     private static Task RunMcpBridgeAsync(IReadOnlyDictionary<string, string> options)
     {
         var projectRoot = RequireOption(options, "--project-root");
@@ -127,10 +119,7 @@ internal static class Program
 
     private static Task<int> RunProjectServiceAsync(string[] args)
     {
-        var options = UnityResDBServiceCommandOptions.Parse(args);
-        return ProjectServiceRuntime.RunHostAsync(
-            options.ProjectRoot,
-            recoverPublishedCommand: options.RecoverPublishedCommand);
+        return ProjectServiceRuntime.RunServiceAsync(args);
     }
 
     private static Task<int> RunIndexWorkerAsync(
@@ -344,7 +333,7 @@ internal static class Program
         Console.WriteLine("  mcp-bridge --project-root <Unity project root>");
         Console.WriteLine(
             "  service --project-root <Unity project root> " +
-            "[--recover-published-command]");
+            "[--recover-published-command] [--formal-base]");
         Console.WriteLine(
             "  worker --project-root <Unity project root> --mode <production|poc> " +
             "[--run-id <id>] --request <path>");

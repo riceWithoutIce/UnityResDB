@@ -9,6 +9,247 @@ internal static class Program
         try
         {
 #if RESDB_PROVIDER_VALIDATION_HARNESS
+            if (args.Length != 0 && args[0] == "focused-task329-publication-read")
+            {
+                var publicationRead = PocOptions.Parse(args[1..]);
+                var publicationReadPaths = new ProjectServicePaths(publicationRead.ProjectRoot, publicationRead.RunId);
+                Task329PublicationReadControls.Run(publicationReadPaths);
+                return Task327LockContentionControls.Run(publicationReadPaths);
+            }
+            if (args.Length != 0 && args[0] == "focused-task327-lock-contention")
+            {
+                var contention = PocOptions.Parse(args[1..]);
+                var contentionPaths = new ProjectServicePaths(contention.ProjectRoot, contention.RunId);
+                Task327LockContentionControls.Run(contentionPaths);
+                return Task189ObservationDiagnosticsControls.Run(contentionPaths);
+            }
+            if (args.Length != 0 && args[0] == "focused-scope-runtime-handover")
+            {
+                var handover = PocOptions.Parse(args[1..]);
+                return ProjectBindingAdmissionContractTests.RunScopeHandover(new ProjectServicePaths(handover.ProjectRoot, handover.RunId));
+            }
+            if (args.Length == 2 && args[0] == "task314-idle-host")
+                return ProductionProjectServiceHost.RunAsync(args[1], CancellationToken.None).GetAwaiter().GetResult();
+            if (args.Length != 0 && args[0] == "focused-scope-service-lifecycle")
+            {
+                var lifecycle = PocOptions.Parse(args[1..]);
+                return ProjectBindingAdmissionContractTests.RunScopeLifecycle(new ProjectServicePaths(lifecycle.ProjectRoot, lifecycle.RunId));
+            }
+            if (args.Length != 0 && args[0] == "focused-service-owner-coordination")
+            {
+                var coordinationOptions = PocOptions.Parse(args[1..]);
+                return ProjectServiceOwnerCoordinationContractTests.Run(new ProjectServicePaths(coordinationOptions.ProjectRoot, coordinationOptions.RunId));
+            }
+            if (args.Length != 0 && args[0] == "focused-task209-recovery-reader")
+            {
+                var readerOptions = PocOptions.Parse(args[1..]);
+                return Task209RecoveryReaderControls.Run(new ProjectServicePaths(readerOptions.ProjectRoot, readerOptions.RunId));
+            }
+            if (args.Length != 0 && args[0] == "focused-task204-observation-presence")
+            {
+                var presenceOptions = PocOptions.Parse(args[1..]);
+                return Task204ObservationPresenceControls.Run(new ProjectServicePaths(presenceOptions.ProjectRoot, presenceOptions.RunId));
+            }
+            if (args.Length != 0 && args[0] == "focused-task302-mutation-window")
+            {
+                var mutationOptions = PocOptions.Parse(args[1..]);
+                return Task302MutationWindowControls.Run(new ProjectServicePaths(mutationOptions.ProjectRoot, mutationOptions.RunId));
+            }
+            if (args.Length != 0 && args[0] == "focused-task303-mutation-adapter")
+            {
+                var mutationOptions = PocOptions.Parse(args[1..]);
+                return Task303MutationAdapterControls.Run(new ProjectServicePaths(mutationOptions.ProjectRoot, mutationOptions.RunId));
+            }
+            if (args.Length != 0 && args[0] == "focused-material-keyword-arrays")
+            {
+                var keywordOptions = PocOptions.Parse(args[1..]);
+                return MaterialKeywordArrayContractTests.Run(new ProjectServicePaths(keywordOptions.ProjectRoot, keywordOptions.RunId));
+            }
+            if (args.Length != 0 && args[0] == "focused-task189-observation-recovery")
+            {
+                var recoveryOptions = PocOptions.Parse(args[1..]);
+                var recoveryPaths = new ProjectServicePaths(recoveryOptions.ProjectRoot, recoveryOptions.RunId);
+                Task189ObservationControls.Run(recoveryPaths);
+                return Task189ObservationRecoveryControls.Run(recoveryPaths);
+            }
+            if (args.Length != 0 && args[0] == "focused-task189-host-lifecycle")
+            {
+                var hostOptions = PocOptions.Parse(args[1..]);
+                return Task189HostLifecycleControls.Run(new ProjectServicePaths(hostOptions.ProjectRoot, hostOptions.RunId));
+            }
+            if (args.Length != 0 && args[0] == "focused-task189-maintenance")
+            {
+                var maintenanceOptions = PocOptions.Parse(args[1..]);
+                var maintenancePaths = new ProjectServicePaths(maintenanceOptions.ProjectRoot, maintenanceOptions.RunId);
+                Task189ObservationControls.Run(maintenancePaths);
+                return Task189MaintenanceControls.Run(maintenancePaths);
+            }
+            if (args.Length != 0 && args[0] == "focused-task189-observation-diagnostics")
+            {
+                var diagnosticOptions = PocOptions.Parse(args[1..]);
+                var diagnosticPaths = new ProjectServicePaths(diagnosticOptions.ProjectRoot, diagnosticOptions.RunId);
+                Task189ObservationControls.Run(diagnosticPaths);
+                Task189ProducerDiagnosticsControls.Run(diagnosticPaths);
+                return Task189ObservationDiagnosticsControls.Run(diagnosticPaths);
+            }
+            if (args.Length != 0 && args[0] == "focused-task189-formal-refresh")
+            {
+                var refreshOptions = PocOptions.Parse(args[1..]);
+                return Task189FormalRefreshControls.Run(new ProjectServicePaths(refreshOptions.ProjectRoot, refreshOptions.RunId));
+            }
+            if (args.Length != 0 && args[0] == "focused-task188-base-pages")
+            {
+                var pageOptions = PocOptions.Parse(args[1..]);
+                return Task188BasePageControls.Run(new ProjectServicePaths(pageOptions.ProjectRoot, pageOptions.RunId));
+            }
+            if (args.Length != 0 && args[0] == "focused-formal-zero-deferred")
+            {
+                var zeroOptions = PocOptions.Parse(args[1..]);
+                return FormalBaseZeroDeferredContractTests.Run(
+                    new ProjectServicePaths(zeroOptions.ProjectRoot, zeroOptions.RunId));
+            }
+            if (args.Length != 0 && args[0] == "focused-service-owner-replace")
+            {
+                var ownerOptions = PocOptions.Parse(args[1..]);
+                return ProjectServiceOwnerReplaceContractTests.Run(
+                    new ProjectServicePaths(ownerOptions.ProjectRoot, ownerOptions.RunId));
+            }
+            if (args.Length != 0 && args[0] == "focused-task186-p3b-actual-worker")
+            {
+                var p3bOptions = PocOptions.Parse(args[1..]);
+                return Task186P3BActualWorkerControls.Run(new ProjectServicePaths(p3bOptions.ProjectRoot, p3bOptions.RunId));
+            }
+            if (args.Length != 0 && args[0] == "focused-task186-p3a-generated-pipe")
+            {
+                var p3aOptions = PocOptions.Parse(args[1..]);
+                return Task186P3AGeneratedPipeControls.Run(new ProjectServicePaths(p3aOptions.ProjectRoot, p3aOptions.RunId));
+            }
+            if (args.Length != 0 && args[0] == "focused-task186-p2-bounded-query")
+            {
+                var p2Options = PocOptions.Parse(args[1..]);
+                return Task186P2BoundedQueryControls.Run(new ProjectServicePaths(p2Options.ProjectRoot, p2Options.RunId));
+            }
+            if (args.Length != 0 && args[0] == "focused-task186-p1-production-core")
+            {
+                var p1Options = PocOptions.Parse(args[1..]);
+                return Task186P1ProductionCoreControls.Run(new ProjectServicePaths(p1Options.ProjectRoot, p1Options.RunId));
+            }
+            if (args.Length != 0 && args[0] == "focused-task186-d2-producer-service")
+            {
+                var d2Options = PocOptions.Parse(args[1..]);
+                return Task186D2ProducerServiceControls.Run(new ProjectServicePaths(d2Options.ProjectRoot, d2Options.RunId));
+            }
+            if (args.Length != 0 && args[0] == "focused-task186-d3-query-contract")
+            {
+                var d3Options = PocOptions.Parse(args[1..]);
+                return Task186D3QueryContractControls.Run(new ProjectServicePaths(d3Options.ProjectRoot, d3Options.RunId));
+            }
+            if (args.Length != 0 && args[0] == "focused-task186-d4-real-input")
+            {
+                var d4Options = PocOptions.Parse(args[1..]);
+                return Task186D4RealInputControls.Run(new ProjectServicePaths(d4Options.ProjectRoot, d4Options.RunId));
+            }
+            if (args.Length != 0 && args[0] == "focused-task186-c1-formal-base-storage")
+            {
+                var formalOptions = PocOptions.Parse(args[1..]);
+                return Task186FormalBaseStorageControls.Run(new ProjectServicePaths(formalOptions.ProjectRoot, formalOptions.RunId));
+            }
+            if (args.Length != 0 && args[0] == "focused-task186-diagnostic-lossless-controls")
+            {
+                var diagnosticOptions = PocOptions.Parse(args[1..]);
+                return Task186DiagnosticLosslessControls.Run(new ProjectServicePaths(diagnosticOptions.ProjectRoot, diagnosticOptions.RunId));
+            }
+            if (args.Length != 0 && args[0] == "focused-task186-animation-wiring-controls")
+            {
+                var animationControls = PocOptions.Parse(args[1..]);
+                return Task186AnimationWiringControls.Run(new ProjectServicePaths(animationControls.ProjectRoot, animationControls.RunId));
+            }
+            if (args.Length != 0 && args[0] == "focused-task186-animation-base-query")
+            {
+                var animationBase = PocOptions.Parse(args[1..]);
+                return Task186AnimationBaseSnapshotQuery.Run(new ProjectServicePaths(animationBase.ProjectRoot, animationBase.RunId));
+            }
+            if (args.Length != 0 && args[0] == "focused-task186-base-behavior-controls")
+            {
+                var behaviorOptions = PocOptions.Parse(args[1..]);
+                return Task186BaseSnapshotContractTests.RunBehaviorControls(
+                    new ProjectServicePaths(behaviorOptions.ProjectRoot, behaviorOptions.RunId));
+            }
+            if (args.Length != 0 && args[0] == "focused-task186-base-snapshot")
+                throw new InvalidOperationException("task186_draft_entry_retired_use_focused_groups");
+            if (args.Length != 0 && args[0] == "focused-task186-draft-retirement")
+            {
+                var retirementOptions = PocOptions.Parse(args[1..]);
+                return Task186BaseSnapshotContractTests.RunDraftRetirementControls(
+                    new ProjectServicePaths(retirementOptions.ProjectRoot, retirementOptions.RunId));
+            }
+            if (args.Length != 0 && args[0] == "focused-task186-base-lifecycle-controls")
+            {
+                var lifecycleOptions = PocOptions.Parse(args[1..]);
+                return Task186BaseSnapshotContractTests.RunLifecycleControls(
+                    new ProjectServicePaths(lifecycleOptions.ProjectRoot, lifecycleOptions.RunId));
+            }
+            if (args.Length != 0 && args[0] == "focused-task186-base-descriptor-controls")
+            {
+                var descriptorOptions = PocOptions.Parse(args[1..]);
+                return Task186BaseSnapshotContractTests.RunDescriptorControls(
+                    new ProjectServicePaths(descriptorOptions.ProjectRoot, descriptorOptions.RunId));
+            }
+            if (args.Length != 0 && args[0] == "focused-task186-base-identity-controls")
+            {
+                var identityOptions = PocOptions.Parse(args[1..]);
+                return Task186BaseSnapshotContractTests.RunIdentityControls(
+                    new ProjectServicePaths(identityOptions.ProjectRoot, identityOptions.RunId));
+            }
+            if (args.Length != 0 && args[0] == "focused-task186-base-legacy-isolation")
+            {
+                var legacyOptions = PocOptions.Parse(args[1..]);
+                return Task186BaseSnapshotContractTests.RunLegacyIsolationControls(
+                    new ProjectServicePaths(legacyOptions.ProjectRoot, legacyOptions.RunId));
+            }
+            if (args.Length == 3 && args[0] == "task186-production-isolation-child")
+                return Task186BaseSnapshotContractTests.ProductionIsolationChild(args[1], args[2]);
+            if (args.Length != 0 && args[0] == "focused-task186-base-cancellation")
+            {
+                var cancellationOptions = PocOptions.Parse(args[1..]);
+                return Task186BaseSnapshotContractTests.RunCancellationControl(
+                    new ProjectServicePaths(cancellationOptions.ProjectRoot, cancellationOptions.RunId));
+            }
+            if (args.Length == 3 && args[0] == "task186-query-reopen-child")
+                return Task186BaseSnapshotContractTests.QueryReopenChild(args[1], args[2]);
+            if (args.Length != 0 && args[0] is "focused-task186-base-query-controls" or "focused-task186-base-query-remaining")
+            {
+                var queryOptions = PocOptions.Parse(args[1..]);
+                return Task186BaseSnapshotContractTests.RunQueryControls(
+                    new ProjectServicePaths(queryOptions.ProjectRoot, queryOptions.RunId),
+                    remainingOnly: args[0] == "focused-task186-base-query-remaining");
+            }
+            if (args.Length == 3 && args[0] == "task184-material-supervise")
+                return Task184SealedMaterialComparison.Supervise(args[1], args[2]);
+            if (args.Length != 0 && args[0] == "focused-task184-material-real")
+            {
+                var materialOptions = PocOptions.Parse(args[1..]);
+                return Task184SealedMaterialComparison.Run(new ProjectServicePaths(materialOptions.ProjectRoot, materialOptions.RunId));
+            }
+            if (args.Length != 0 && args[0] == "focused-task186-material-base-query")
+            {
+                var materialBaseOptions = PocOptions.Parse(args[1..]);
+                return Task186MaterialBaseSnapshotQuery.Run(new ProjectServicePaths(materialBaseOptions.ProjectRoot, materialBaseOptions.RunId));
+            }
+            if (args.Length != 0 && args[0] == "focused-task186-material-identity-controls")
+            {
+                var materialIdentityOptions = PocOptions.Parse(args[1..]);
+                return Task186MaterialIdentityControls.Run(new ProjectServicePaths(materialIdentityOptions.ProjectRoot, materialIdentityOptions.RunId));
+            }
+            if (args.Length != 0 && args[0] == "focused-task184-material-controls")
+            {
+                var materialOptions = PocOptions.Parse(args[1..]);
+                return Task184SealedMaterialComparison.Controls(new ProjectServicePaths(materialOptions.ProjectRoot, materialOptions.RunId));
+            }
+            if (args.Length != 0 && args[0] == "task182-control-child")
+                return Task182HarnessContractTests.Child(args[1..]);
+            if (args.Length != 0 && args[0] == "task182-supervise")
+                return Task182ProcessControl.Supervise(args[1..]);
             if (args.Length != 0 && args[0] == "focused-paired-path-observation-ab")
             {
                 var pairedOptions = PocOptions.Parse(args[1..]);
@@ -112,6 +353,78 @@ internal static class Program
                 Directory.CreateDirectory(profilePaths.RunRoot);
                 return YamlResourceProfilesContractTests.Run(profilePaths);
             }
+            if (args.Length != 0 && args[0] == "focused-resource-strategy-registry")
+            {
+                var strategyOptions = PocOptions.Parse(args[1..]);
+                var strategyPaths = new ProjectServicePaths(strategyOptions.ProjectRoot, strategyOptions.RunId);
+                strategyPaths.AssertOwned(strategyPaths.RunRoot);
+                Directory.CreateDirectory(strategyPaths.RunRoot);
+                return ResourceStrategyRegistryContractTests.Run(strategyPaths);
+            }
+            if (args.Length != 0 && args[0] == "focused-provider-base-result-adapter")
+            {
+                var adapterOptions = PocOptions.Parse(args[1..]);
+                var adapterPaths = new ProjectServicePaths(adapterOptions.ProjectRoot, adapterOptions.RunId);
+                adapterPaths.AssertOwned(adapterPaths.RunRoot);
+                Directory.CreateDirectory(adapterPaths.RunRoot);
+                return ProviderBaseResultAdapterContractTests.Run(adapterPaths);
+            }
+            if (args.Length != 0 && args[0] == "focused-animation-shell")
+            {
+                var semanticOptions = PocOptions.Parse(args[1..]);
+                var semanticPaths = new ProjectServicePaths(semanticOptions.ProjectRoot, semanticOptions.RunId);
+                semanticPaths.AssertOwned(semanticPaths.RunRoot);
+                Directory.CreateDirectory(semanticPaths.RunRoot);
+                return AnimationShellContractTests.Run(semanticPaths);
+            }
+            if (args.Length != 0 && args[0] == "focused-task182-real-sample")
+            {
+                var taskOptions = PocOptions.Parse(args[1..]);
+                var taskPaths = new ProjectServicePaths(taskOptions.ProjectRoot, taskOptions.RunId);
+                taskPaths.AssertOwned(taskPaths.RunRoot);
+                Directory.CreateDirectory(taskPaths.RunRoot);
+                return Task182SealedAnimationComparison.Run(taskPaths);
+            }
+            if (args.Length != 0 && args[0] == "focused-task185-real-sample")
+            {
+                var taskOptions = PocOptions.Parse(args[1..]);
+                var taskPaths = new ProjectServicePaths(taskOptions.ProjectRoot, taskOptions.RunId);
+                taskPaths.AssertOwned(taskPaths.RunRoot);
+                Directory.CreateDirectory(taskPaths.RunRoot);
+                return Task185SealedAnimationComparison.Run(taskPaths);
+            }
+            if (args.Length != 0 && args[0] == "focused-task182-harness-controls")
+            {
+                var controlOptions = PocOptions.Parse(args[1..]);
+                var controlPaths = new ProjectServicePaths(controlOptions.ProjectRoot, controlOptions.RunId);
+                controlPaths.AssertOwned(controlPaths.RunRoot);
+                Directory.CreateDirectory(controlPaths.RunRoot);
+                return Task182HarnessContractTests.Run(controlPaths);
+            }
+            if (args.Length != 0 && args[0] == "focused-resource-semantic-boundary")
+            {
+                var semanticOptions = PocOptions.Parse(args[1..]);
+                var semanticPaths = new ProjectServicePaths(semanticOptions.ProjectRoot, semanticOptions.RunId);
+                semanticPaths.AssertOwned(semanticPaths.RunRoot);
+                Directory.CreateDirectory(semanticPaths.RunRoot);
+                return ResourceSemanticBoundaryContractTests.Run(semanticPaths);
+            }
+            if (args.Length != 0 && args[0] == "focused-task186-base-publisher-faults")
+            {
+                var publisherOptions = PocOptions.Parse(args[1..]);
+                var publisherPaths = new ProjectServicePaths(publisherOptions.ProjectRoot, publisherOptions.RunId);
+                publisherPaths.AssertOwned(publisherPaths.RunRoot);
+                Directory.CreateDirectory(publisherPaths.RunRoot);
+                return Task186BaseSnapshotContractTests.RunPublisherFaults(publisherPaths);
+            }
+            if (args.Length != 0 && args[0] == "focused-task186-base-hash-controls")
+            {
+                var hashOptions = PocOptions.Parse(args[1..]);
+                var hashPaths = new ProjectServicePaths(hashOptions.ProjectRoot, hashOptions.RunId);
+                hashPaths.AssertOwned(hashPaths.RunRoot);
+                Directory.CreateDirectory(hashPaths.RunRoot);
+                return Task186BaseSnapshotContractTests.RunHashControls(hashPaths);
+            }
             if (args.Length != 0 && args[0] == "focused-manifest-preparation-concurrency")
             {
                 var preparationOptions = PocOptions.Parse(args[1..]);
@@ -169,10 +482,7 @@ internal static class Program
 
             if (args.Length != 0 && string.Equals(args[0], "service", StringComparison.Ordinal))
             {
-                var service = UnityResDBServiceCommandOptions.Parse(args[1..]);
-                return ProjectServiceRuntime.RunHostAsync(
-                        service.ProjectRoot,
-                        recoverPublishedCommand: service.RecoverPublishedCommand)
+                return ProjectServiceRuntime.RunServiceAsync(args[1..])
                     .GetAwaiter()
                     .GetResult();
             }
@@ -1335,6 +1645,54 @@ internal static class Program
                     Console.Error.WriteLine($"{fixture.Name}: {fixture.Difference}");
                 }
                 return adjacent.Count == 6 && adjacent.All(value => value.Passed) ? 0 : 1;
+            }
+
+            if (args.Length != 0 && string.Equals(
+                    args[0],
+                    "focused-formal-stop-budget",
+                    StringComparison.Ordinal))
+            {
+                var focusedOptions = PocOptions.Parse(args[1..]);
+                var focusedPaths = new ProjectServicePaths(
+                    focusedOptions.ProjectRoot,
+                    focusedOptions.RunId);
+                focusedPaths.AssertOwned(focusedPaths.RunRoot);
+                Directory.CreateDirectory(focusedPaths.RunRoot);
+                var primary = ProjectBindingAdmissionContractTests.RunFormalBudgetFocused(focusedPaths);
+                Console.WriteLine(
+                    $"Formal host stop-budget fixtures: " +
+                    $"{primary.Count(value => value.Passed)}/{primary.Count}");
+                foreach (var fixture in primary.Where(value => !value.Passed))
+                {
+                    Console.Error.WriteLine($"{fixture.Name}: {fixture.Difference}");
+                }
+                return primary.Count == ProjectBindingAdmissionContractTests.ExpectedFormalBudgetFixtureCount &&
+                    primary.All(value => value.Passed) ? 0 : 1;
+            }
+
+            if (args.Length != 0 && string.Equals(
+                    args[0],
+                    "focused-project-binding-scope",
+                    StringComparison.Ordinal))
+            {
+                var focusedOptions = PocOptions.Parse(args[1..]);
+                var focusedPaths = new ProjectServicePaths(
+                    focusedOptions.ProjectRoot,
+                    focusedOptions.RunId);
+                focusedPaths.AssertOwned(focusedPaths.RunRoot);
+                Directory.CreateDirectory(focusedPaths.RunRoot);
+                var primary = ProjectBindingAdmissionContractTests.RunScopeTransitionFocused(
+                    focusedPaths);
+                Console.WriteLine(
+                    $"Reviewed scope transition fixtures: " +
+                    $"{primary.Count(value => value.Passed)}/{primary.Count}");
+                foreach (var fixture in primary.Where(value => !value.Passed))
+                {
+                    Console.Error.WriteLine($"{fixture.Name}: {fixture.Difference}");
+                }
+                return primary.Count ==
+                    ProjectBindingAdmissionContractTests.ExpectedScopeTransitionFixtureCount &&
+                    primary.All(value => value.Passed) ? 0 : 1;
             }
 
             if (args.Length != 0 && string.Equals(

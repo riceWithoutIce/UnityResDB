@@ -230,7 +230,7 @@ function Initialize-ResDBToolchain {
         PROJECT_SERVICE_ARTIFACTS_ROOT = Join-Path $artifactsRoot 'project-service'
         FACT_AGGREGATOR_PROVIDER_LOCK_FILE = [System.IO.Path]::GetFullPath(
             (Join-Path $script:ResDBToolRoot (
-                '..\unity-yaml-provider-poc\src\UnityResDB.UnityYamlProvider.Poc\packages.lock.json')))
+                '..\fact-aggregator-poc\locks\UnityResDB.UnityYamlProvider.Poc.portable.packages.lock.json')))
     }
 
     foreach ($directory in @(

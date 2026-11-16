@@ -1,7 +1,9 @@
 #nullable disable
 
 using System;
+using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Text;
 
 namespace RiceWithoutIce.UnityResDB.Editor
@@ -167,6 +169,27 @@ namespace RiceWithoutIce.UnityResDB.Editor
         }
     }
 
+    internal sealed class UnityResDBProjectBindingScopePreview
+    {
+        internal UnityResDBProjectBindingScopePreview(
+            UnityResDBExternalProjectConfiguration source,
+            UnityResDBExternalProjectConfiguration target,
+            string publishedGeneration = null,
+            string publishedPointerSha256 = null)
+        {
+            Source = source;
+            Target = target;
+            PublishedGeneration = publishedGeneration;
+            PublishedPointerSha256 = publishedPointerSha256;
+        }
+
+        public UnityResDBExternalProjectConfiguration Source { get; }
+        public UnityResDBExternalProjectConfiguration Target { get; }
+        public string PublishedGeneration { get; }
+        public string PublishedPointerSha256 { get; }
+        public bool RequiresNewFullBaseline => PublishedGeneration != null;
+    }
+
     internal sealed class UnityResDBExternalControlStore
     {
 #if RESDB_PROVIDER_VALIDATION_HARNESS
@@ -291,6 +314,158 @@ namespace RiceWithoutIce.UnityResDB.Editor
                 UnityResDBExternalProjectConfiguration.ParseCanonical,
                 out configuration,
                 out error);
+        }
+
+        // Deliberately separate from Initialize: changing an adopted scope is an
+        // explicit operation, even when authoritative settings have already changed.
+        public UnityResDBProjectBindingScopePreview PreviewScopeTransition(string unityVersion)
+        {
+            UnityResDBProtocol.RequireVersion(unityVersion, nameof(unityVersion));
+            var source = ReadConfigurationOrThrow();
+            RequireCurrentProject(source, unityVersion);
+            if (!source.IsFormalBinding)
+            {
+                throw new InvalidDataException("Scope transition requires an existing formal binding.");
+            }
+#if RESDB_PROVIDER_VALIDATION_HARNESS
+            var settings = UnityResDBProjectBindingSettings.Load(paths.ProjectRoot);
+            settings.RequireFormalProducerProtocol();
+#else
+            var settings = UnityResDBSettings.Load(paths.ProjectRoot);
+            settings.RequireBoundedProducerProtocol();
+#endif
+            if (source.ProjectId != settings.ProjectId || source.InstanceId != settings.InstanceId)
+            {
+                throw new InvalidDataException("Scope transition cannot change project or instance identity.");
+            }
+            var settingsBytes = UnityResDBExternalControlProtocol.ReadBoundedCanonicalFile(
+                Path.Combine(paths.ProjectRoot, "ProjectSettings", "UnityResDBSettings.json"),
+                paths.ProjectRoot, "scope transition settings");
+            var scopeSettings = UnityResDBProjectBindingSettings.Parse(paths.ProjectRoot, settingsBytes);
+            if (scopeSettings.SettingsHash != settings.SettingsHash)
+            {
+                throw new InvalidOperationException("Authoritative settings changed while preparing scope preview.");
+            }
+            var settingsObject = UnityResDBJson.RequireObject(UnityResDBJson.Parse(settingsBytes), "settings");
+            var coverage = UnityResDBJson.RequireObject(
+                UnityResDBJson.RequireMember(settingsObject, "coverage", "settings"), "settings.coverage");
+            coverage["roots"] = UnityResDBJson.Array(source.Roots);
+            coverage["excludes"] = UnityResDBJson.Array(source.Excludes);
+            var restoredScope = UnityResDBProjectBindingSettings.Parse(
+                paths.ProjectRoot, UnityResDBJson.Serialize(settingsObject));
+            if (restoredScope.SettingsHash != source.SettingsHash)
+            {
+                throw new InvalidDataException("Scope transition can change only roots and excludes; other settings changed.");
+            }
+            if (source.Roots.SequenceEqual(settings.Roots) && source.Excludes.SequenceEqual(settings.Excludes))
+            {
+                throw new InvalidOperationException("Authoritative roots and excludes have not changed.");
+            }
+            var target = UnityResDBExternalProjectConfiguration.CreateFormal(
+                settings.ProjectId, settings.InstanceId, settings.SettingsHash,
+                settings.Roots, settings.Excludes, unityVersion,
+                DateTime.Parse(source.InitializedUtc, CultureInfo.InvariantCulture,
+                    DateTimeStyles.RoundtripKind), source.CaptureEnabled.Value);
+            return new UnityResDBProjectBindingScopePreview(source, target);
+        }
+
+        /// <summary>
+        /// Preview a reviewed scope replacement while a published Base exists.
+        /// The active pointer is captured as a receipt; it is retained and must
+        /// not be mistaken for coverage of the replacement scope.
+        /// </summary>
+        public UnityResDBProjectBindingScopePreview PreviewPublishedScopeReplacement(
+            string unityVersion)
+        {
+            var preview = PreviewScopeTransition(unityVersion);
+            var activePath = UnityResDBAtomicFile.RequireUnder(
+                paths.ResDbRoot,
+                Path.Combine(paths.ResDbRoot, "service", "external-v1", "runtime", "worker",
+                    "index", "active-generation.json"),
+                "published Base pointer");
+            paths.RequireSafe(activePath, "published Base pointer");
+            var fileSystemPath = UnityResDBAtomicFile.GetFileSystemPath(activePath);
+            if (!File.Exists(fileSystemPath))
+            {
+                throw new InvalidOperationException(
+                    "Published scope replacement requires an existing active Base.");
+            }
+            var bytes = File.ReadAllBytes(fileSystemPath);
+            var root = UnityResDBJson.RequireObject(
+                UnityResDBJson.Parse(bytes), "published Base pointer");
+            var generation = UnityResDBJson.RequireString(root, "generation", "published Base pointer");
+            if (!Guid.TryParse(generation, out _))
+            {
+                throw new InvalidDataException("published Base pointer generation is invalid.");
+            }
+            return new UnityResDBProjectBindingScopePreview(
+                preview.Source, preview.Target, generation, UnityResDBJson.Sha256Hex(bytes));
+        }
+
+        public UnityResDBProjectBindingTransitionResult ApplyScopeTransition(
+            string unityVersion,
+            string expectedSourceRecordSha256,
+            string expectedTargetRecordSha256)
+        {
+            UnityResDBProtocol.RequireSha256(expectedSourceRecordSha256, nameof(expectedSourceRecordSha256));
+            UnityResDBProtocol.RequireSha256(expectedTargetRecordSha256, nameof(expectedTargetRecordSha256));
+            var preview = PreviewScopeTransition(unityVersion);
+            RequireScopePreview(preview, expectedSourceRecordSha256, expectedTargetRecordSha256);
+            return new UnityResDBProjectBindingTransition(paths).Complete(
+                preview.Source.ToCanonicalBytes(), preview.Target,
+                point =>
+                {
+                    if (point == UnityResDBProjectBindingTransitionPoint.BeforeDestructiveReset)
+                    {
+                        // Re-read settings after the ownership locks are acquired,
+                        // before the archive or any destructive operation.
+                        RequireScopePreview(PreviewScopeTransition(unityVersion),
+                            expectedSourceRecordSha256, expectedTargetRecordSha256);
+                    }
+                }, reviewedScopeTransition: true);
+        }
+
+        public UnityResDBProjectBindingTransitionResult ApplyPublishedScopeReplacement(
+            string unityVersion,
+            string expectedSourceRecordSha256,
+            string expectedTargetRecordSha256,
+            string expectedPublishedPointerSha256)
+        {
+            UnityResDBProtocol.RequireSha256(expectedPublishedPointerSha256,
+                nameof(expectedPublishedPointerSha256));
+            var preview = PreviewPublishedScopeReplacement(unityVersion);
+            RequireScopePreview(preview, expectedSourceRecordSha256, expectedTargetRecordSha256);
+            if (!string.Equals(preview.PublishedPointerSha256, expectedPublishedPointerSha256,
+                    StringComparison.Ordinal))
+            {
+                throw new InvalidOperationException(
+                    "Published Base pointer changed; preview again before applying.");
+            }
+            return new UnityResDBProjectBindingTransition(paths)
+                .CompletePublishedScopeReplacement(
+                    preview.Source.ToCanonicalBytes(), preview.Target,
+                    point =>
+                    {
+                        if (point == UnityResDBProjectBindingTransitionPoint.BeforeDestructiveReset)
+                        {
+                            var current = PreviewPublishedScopeReplacement(unityVersion);
+                            RequireScopePreview(current, expectedSourceRecordSha256,
+                                expectedTargetRecordSha256);
+                            if (!string.Equals(current.PublishedPointerSha256,
+                                    expectedPublishedPointerSha256, StringComparison.Ordinal))
+                                throw new InvalidOperationException(
+                                    "Published Base pointer changed before replacement commit.");
+                        }
+                    });
+        }
+
+        private static void RequireScopePreview(
+            UnityResDBProjectBindingScopePreview preview, string sourceHash, string targetHash)
+        {
+            if (preview.Source.RecordSha256 != sourceHash || preview.Target.RecordSha256 != targetHash)
+            {
+                throw new InvalidOperationException("Scope transition preview changed; preview again before applying.");
+            }
         }
 
         public UnityResDBExternalCommand Enqueue(
