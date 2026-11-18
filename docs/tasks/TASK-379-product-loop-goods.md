@@ -2,7 +2,7 @@
 
 ## Status
 
-`PRODUCT_LOOP_COMPLETE_MATERIAL / FRESHNESS_DEFERRED / INCREMENTAL_GAP_RECORDED`。
+`PRODUCT_LOOP_COMPLETE_MATERIAL / QUERY_MATRIX_COMPLETE / FRESHNESS_DEFERRED`。
 
 - Parent / authorized stage: `TASK-370 / M0 product loop reprioritization`
 - Current target snapshot: `F:\work\ZT\Client`, Unity `2022.3.47f1`
@@ -86,8 +86,8 @@ budget, and explicit user authorization for the resource mutation and any Unity 
 ## Next
 
 The Material change/refresh/restore loop is complete. Remaining work is bounded follow-up:
-Animation Search and a separate Unity Query-window pass, freshness recovery, Incremental
-route repair, and UTF/package alignment. These items do not invalidate the completed Material
+A separate Unity Query-window pass, freshness recovery, Incremental route repair, and
+UTF/package alignment. These items do not invalidate the completed Material
 loop; they remain explicit deferred evidence.
 
 ## 2026-11-18 field attempt
@@ -142,3 +142,11 @@ The resource was restored byte-for-byte and the user submitted final Full comman
 `abff3f4e-ea87-4fe9-b701-7455af0f6d35`. Final query returned original source hash
 `8d8061c1...`, stable GUID/path, 41/41 coverage, and freshness
 `unavailable / observation_gap`. Service was idle with no requests, claims or staging.
+
+### Read-only query completion
+
+Animation Search returned 8 items and Material Search returned 33 against the final generation.
+Stored Get/dependencies/references remained bound and queryable. Exact Get, dependencies and
+references with `require_fresh=true` each returned the explicit
+`freshness_required: Base freshness is not observed` error. Freshness remains deferred; no
+foreground Unity Query-window takeover was performed.
