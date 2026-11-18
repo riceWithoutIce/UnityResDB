@@ -90,6 +90,23 @@ A separate Unity Query-window pass, freshness recovery, Incremental route repair
 UTF/package alignment. These items do not invalidate the completed Material
 loop; they remain explicit deferred evidence.
 
+### Freshness diagnosis (read-only, 2026-11-18)
+
+The current formal observation epoch is latched in `producer.json` as `state=gap`.
+The first recorded cause in this epoch is a producer heartbeat/update interval over
+the five-second lease (`producer_state_gap` at heartbeat 4138; the paired diagnostic
+reports 5331 ms since the previous successful heartbeat). Earlier records show the
+same `heartbeat_interval_exceeded` pattern. This confirms an observation continuity
+failure and explains the stable `unavailable / observation_gap` and
+`freshness_required` query responses. It does not identify `ProfilerDriver` or any
+other Editor subsystem as the root cause. See
+`.codex-artifacts/task379-preparation-20261118/freshness-diagnosis-20261118.md`.
+
+The smallest next action is a separately authorized observation recovery or a fresh
+observation epoch followed by a read-only freshness check. No Recovery, Full,
+Incremental, resource mutation, or Unity foreground takeover was performed in this
+diagnostic pass.
+
 ## 2026-11-18 field attempt
 
 - Evidence: `.codex-artifacts/task379-preparation-20261118/Result.md`.
