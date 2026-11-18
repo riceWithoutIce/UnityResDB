@@ -2,7 +2,7 @@
 
 ## Status
 
-`ROADMAP_ALIGNED / READ_ONLY_PREPARATION / LIVE_ATTEMPT_PENDING`。
+`PRODUCT_LOOP_COMPLETE_MATERIAL / FRESHNESS_DEFERRED / INCREMENTAL_GAP_RECORDED`。
 
 - Parent / authorized stage: `TASK-370 / M0 product loop reprioritization`
 - Current target snapshot: `F:\work\ZT\Client`, Unity `2022.3.47f1`
@@ -85,6 +85,60 @@ budget, and explicit user authorization for the resource mutation and any Unity 
 
 ## Next
 
-First produce the fixture/change proposal and query matrix from the current Goods scope.
-Then present the exact reversible change and single live sequence for user approval before
-touching ZT resources or submitting another Full.
+The Material change/refresh/restore loop is complete. Remaining work is bounded follow-up:
+Animation Search and a separate Unity Query-window pass, freshness recovery, Incremental
+route repair, and UTF/package alignment. These items do not invalidate the completed Material
+loop; they remain explicit deferred evidence.
+
+## 2026-11-18 field attempt
+
+- Evidence: `.codex-artifacts/task379-preparation-20261118/Result.md`.
+- Official MCP SDK called the installed TASK-319 `mcp-bridge` against ZT. Status,
+  Material Search (33 results), exact Get, direct dependencies (1 shader fact), and incoming
+  references (0 facts within covered sources) all succeeded and bound to generation
+  `72dad233-2ded-417c-9f1c-5a3697c352b6`, config `6b0374d7...e8101a`.
+  These five baseline calls returned `fresh/caught_up` at their capture time; this does not
+  prove sustained freshness. Animation Search and a separate Unity Query UI pass remain
+  unverified in this attempt.
+- The approved candidate was Goods `s_dl_dao/fbx/Materials/dao.mat`, GUID
+  `ebafcd78c7797074a8d50dad2fe71576`. Only `m_Name` changed temporarily from `dao` to
+  `dao_resdb_loop_probe`; its `.meta` remained unchanged. Formal Base exposes `source_hash`,
+  not this scalar name, so the change oracle is hash/generation with stable GUID/path.
+- User manual Incremental command `bf74fd3b-fe6d-467f-ad86-f9aba5917182` failed with
+  `full_rebuild_stop_budget_not_configured` at 18:54:23 Asia/Shanghai. Lifecycle records
+  zero Worker launches, no publication, and terminal convergence. Old active pointer and
+  database hash remained unchanged; requests, claims and staging were empty afterward.
+- Source diagnosis: installed UI exposes Incremental with no budget; repository
+  `ProductionProjectService.cs` wraps external formal index commands in a budget gate
+  accepting only `full_rebuild_v1/v2` (with a legacy `full_index` exception).
+  The live error matches this rejection. Filling a UI budget does not make Incremental
+  pass the allowed-command check. Installed binary internals were not decompiled.
+- Original `.mat` SHA256 `8D8061C1BF36FD08D9FA0F4D724002AB8F5DDFAFA5D80B57D24771AAA7AFC2E3`
+  was restored. `.meta` SHA256 `4B0D69B622CFCD00F2D5D88834B3E134DAD20F672E40B209DD869F18CAB03A96`
+  is unchanged. No retry, Full, Recovery, installation, foreground control or Service restart
+  followed. Task-owned query bridge was closed; Service PID 24988 remained running/idle.
+
+### Full after rollback
+
+A user-submitted formal Goods Full with the 300-second budget completed and published
+`e5b24388-45ce-4b1c-9767-08446d46e2ea` after the failed Incremental was rolled back. The
+post-Full query matrix succeeded and returned 41/41 coverage with the candidate's original
+source hash, stable GUID/path, and freshness `unavailable / observation_gap`. This confirms
+the restored-state Full route and preservation of the candidate, but does not prove changed
+state visibility because the resource was restored before this Full. A new authorized
+change plus one Full is still required for the complete change/refresh/restore loop.
+
+### Changed-state Full
+
+After a second authorized temporary `m_Name` change, the user submitted Full command
+`b916aa28-b890-4b23-bdc8-5f8988e9091d`, publishing `ff069f9a-ba44-4853-8558-f3c777021349`.
+The formal candidate query preserved GUID/path and returned source hash
+`a1a6e5db...`, matching the changed file.
+
+### Final restored-state Full
+
+The resource was restored byte-for-byte and the user submitted final Full command
+`531b7836-f786-4960-a708-185b9260e8a7`, publishing
+`abff3f4e-ea87-4fe9-b701-7455af0f6d35`. Final query returned original source hash
+`8d8061c1...`, stable GUID/path, 41/41 coverage, and freshness
+`unavailable / observation_gap`. Service was idle with no requests, claims or staging.
