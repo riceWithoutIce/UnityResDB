@@ -71,6 +71,55 @@ namespace RiceWithoutIce.UnityResDB.Editor
             }
         }
 
+        // Preparation is read-only. Caller durably owns the exact returned request before SubmitReserved.
+        internal IDictionary<string, object> PrepareReservedRequest(string commandId, string expectedEpoch)
+        {
+            UnityResDBReservedSubmission.PathFor(control, commandId, "attempt");
+            var p = ReadProducer();
+            if (J.S(p, "producer_epoch") != J.Uuid(expectedEpoch) ||
+                (J.S(p, "state") != "gap" && J.S(p, "state") != "observing")) throw Error("recovery_stale_epoch");
+            var r = Bound("request", p, commandId); var now = utc().ToUnixTimeMilliseconds();
+            r["editor_process_id"] = J.N(p, "editor_process_id");
+            r["editor_process_start_unix_ms"] = J.N(p, "editor_process_start_unix_ms");
+            r["created_unix_ms"] = now; r["deadline_unix_ms"] = checked(now + BudgetMilliseconds);
+            return r;
+        }
+
+        internal bool SubmitReserved(IDictionary<string, object> request, Action beforeSlot = null)
+        {
+            var id = J.Uuid(J.S(request, "command_id"));
+            var bytes = J.Bytes(request);
+            var record = UnityResDBReservedSubmission.PathFor(control, id, "attempt");
+            using (Lock())
+            {
+                // Record binds every byte, including original times and producer identity.
+                return UnityResDBReservedSubmission.Submit(Path.GetDirectoryName(Path.GetDirectoryName(journal.Root)),
+                    record, RequestPath, bytes, () =>
+                    {
+                        journal.Save(Job(id, "request.json"), request, false);
+                        var validated = ReadRequest(Job(id, "request.json"));
+                        if (J.Hash(validated) != J.Hash(request)) throw Error("recovery_request_drift");
+                        if (File.Exists(ClaimPath)) throw Error("recovery_pending");
+                        var producer = ReadProducer();
+                        if (!SameProducer(request, producer) || !Timely(request) ||
+                            (J.S(producer, "state") != "gap" && J.S(producer, "state") != "observing")) throw Error("recovery_stale_epoch");
+                        beforeSlot?.Invoke();
+                    });
+            }
+        }
+
+        // null means UNKNOWN or still pending, never unsent. Terminal is historical only.
+        internal IDictionary<string, object> ObserveReserved(IDictionary<string, object> request)
+        {
+            var id = J.Uuid(J.S(request, "command_id"));
+            UnityResDBReservedSubmission.Require(Path.GetDirectoryName(Path.GetDirectoryName(journal.Root)),
+                UnityResDBReservedSubmission.PathFor(control, id, "attempt"), J.Bytes(request));
+            RequireRequestCopy(request);
+            var path = Job(id, "result.json"); journal.Safe(path);
+            if (!File.Exists(path)) return null;
+            var result = ReadResult(path); SameOperation(request, result); return result;
+        }
+
         // Must run immediately after acquiring the Service lease, before publication recovery.
         internal bool RevokePriorGrant()
         {

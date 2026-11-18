@@ -302,4 +302,69 @@ namespace RiceWithoutIce.UnityResDB.Editor
                 ? StringComparison.OrdinalIgnoreCase
                 : StringComparison.Ordinal;
     }
+    // Opt-in one-shot submission. The record is a permanent attempted tombstone,
+    // including the complete canonical request and its digest, before touching a slot.
+    internal static class UnityResDBReservedSubmission
+    {
+        internal static string PathFor(string control, string id, string name)
+        {
+            Guid parsed;
+            if (!Guid.TryParseExact(id, "D", out parsed) || parsed.ToString("D") != id ||
+                id[14] != '4' || "89ab".IndexOf(id[19]) < 0)
+                throw new ArgumentException("reserved_command_id");
+            return Path.Combine(control, "submissions-v1", id, name);
+        }
+
+        internal static byte[] Record(byte[] request)
+        {
+            string hash;
+            using (var sha = System.Security.Cryptography.SHA256.Create())
+                hash = BitConverter.ToString(sha.ComputeHash(request)).Replace("-", "").ToLowerInvariant();
+            return System.Text.Encoding.UTF8.GetBytes("resdb-reserved-submission-v1\n" + hash + "\n" +
+                Convert.ToBase64String(request) + "\n");
+        }
+
+        internal static void Require(string root, string record, byte[] request)
+        {
+            Safe(root, record);
+            // Missing/unreadable/partial history is UNKNOWN, never evidence of unsent work.
+            if (!System.Linq.Enumerable.SequenceEqual(File.ReadAllBytes(UnityResDBAtomicFile.GetFileSystemPath(record)), Record(request)))
+                throw new InvalidDataException("reserved_submission_unknown_or_conflict");
+        }
+
+        internal static void Safe(string root, string path)
+        {
+            UnityResDBAtomicFile.RequireUnder(root, path, "reserved submission");
+            UnityResDBAtomicFile.RequireNoReparsePointsBelow(path, root, "reserved submission");
+        }
+
+        internal static bool Submit(string root, string record, string slot, byte[] request,
+            Action beforeSlot = null)
+        {
+            Safe(root, record); Safe(root, slot);
+            var lockPath = record + ".lock";
+            Safe(root, lockPath);
+            var directory = UnityResDBAtomicFile.GetFileSystemPath(Path.GetDirectoryName(record));
+            Directory.CreateDirectory(directory);
+            Safe(root, record);
+            FileStream held; bool first;
+            try { held = new FileStream(UnityResDBAtomicFile.GetFileSystemPath(lockPath),
+                FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None); first = true; }
+            catch (IOException) when (File.Exists(UnityResDBAtomicFile.GetFileSystemPath(lockPath)))
+            { held = new FileStream(UnityResDBAtomicFile.GetFileSystemPath(lockPath),
+                FileMode.Open, FileAccess.ReadWrite, FileShare.None); first = false; }
+            using (held)
+            {
+                if (!first || File.Exists(UnityResDBAtomicFile.GetFileSystemPath(record)))
+                { Require(root, record, request); return false; }
+                if (System.Linq.Enumerable.Any(Directory.EnumerateFileSystemEntries(directory),
+                    path => !string.Equals(Path.GetFileName(path), Path.GetFileName(lockPath), StringComparison.OrdinalIgnoreCase)))
+                    throw new InvalidDataException("reserved_submission_unknown_directory");
+                UnityResDBAtomicFile.WriteNew(root, record, Record(request));
+                beforeSlot?.Invoke();
+                UnityResDBAtomicFile.WriteNew(root, slot, request);
+                return true;
+            }
+        }
+    }
 }

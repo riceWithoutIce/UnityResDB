@@ -78,6 +78,33 @@ internal static class Task189ObservationRecoveryControls
         { if (wall) Utc += TimeSpan.FromMilliseconds(R.BudgetMilliseconds); if (monotonic) Clock += R.BudgetMilliseconds; }
     }
 
+    internal static int RunReserved(ProjectServicePaths paths)
+    {
+        var root = paths.CreateCaseRoot("task363-recovery"); var count = 0;
+        void Need(bool value) { if (!value) throw new InvalidDataException("reserved_recovery_oracle"); count++; }
+        void Reject(Action action) { try { action(); } catch (Exception e) when (e is IOException or InvalidDataException or ArgumentException) { count++; return; } throw new InvalidDataException("reserved_recovery_expected_refusal"); }
+        var f = new Fixture(root, "terminal"); var id = Guid.NewGuid().ToString("D");
+        var request = f.Recovery.PrepareReservedRequest(id, f.OldEpoch);
+        Reject(() => f.Recovery.ObserveReserved(request));
+        Need(f.Recovery.SubmitReserved(request));
+        Need(!f.NewRecovery().SubmitReserved(request));
+        Need(f.Recovery.ObserveReserved(request) == null);
+        f.Service(idle: false);
+        Need(J.S(f.Recovery.ObserveReserved(request)!, "outcome") == "rejected");
+        File.Delete(f.Recovery.AckPath);
+        Need(J.S(f.NewRecovery().ObserveReserved(request)!, "command_id") == id);
+        Need(!f.NewRecovery().SubmitReserved(request) && !File.Exists(f.Recovery.RequestPath));
+        var drift = new Dictionary<string, object>(request); drift["deadline_unix_ms"] = J.N(request, "deadline_unix_ms") + 1;
+        Reject(() => f.Recovery.SubmitReserved(drift));
+        var crash = new Fixture(root, "crash"); var r = crash.Recovery.PrepareReservedRequest(Guid.NewGuid().ToString("D"), crash.OldEpoch);
+        Reject(() => crash.Recovery.SubmitReserved(r, () => throw new IOException("injected_before_slot")));
+        Need(!File.Exists(crash.Recovery.RequestPath));
+        Need(!crash.NewRecovery().SubmitReserved(r) && !File.Exists(crash.Recovery.RequestPath));
+        Need(crash.NewRecovery().ObserveReserved(r) == null);
+        Console.WriteLine("Reserved recovery controls: " + count);
+        return 0;
+    }
+
     internal static int Run(ProjectServicePaths paths) => RunAsync(paths).GetAwaiter().GetResult();
     private static async Task<int> RunAsync(ProjectServicePaths paths)
     {

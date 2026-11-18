@@ -190,6 +190,7 @@ internal sealed class ExternalControlStore
                 "The external command claim identity changed.");
         }
 
+        RequireReservedClaim(command, persisted);
         var ack = new ExternalCommandAck(
             ExternalControlProtocol.AckSchema,
             command.Command,
@@ -217,9 +218,11 @@ internal sealed class ExternalControlStore
                     "The existing acknowledgement disagrees with the recovered terminal result.");
             }
 
+            ArchiveReservedAck(command, persisted, existingAck);
             return existingAck;
         }
 
+        ArchiveReservedAck(command, persisted, ack);
         ExternalControlProtocol.WriteCanonical(
             Paths,
             Paths.GetAckPath(command.Slot),
@@ -227,6 +230,34 @@ internal sealed class ExternalControlStore
             replace: true,
             atomicReplace);
         return ack;
+    }
+
+    private bool RequireReservedClaim(ExternalEditorCommand command, ExternalEditorCommand persisted)
+    {
+        var record = UnityResDBReservedSubmission.PathFor(Paths.ControlRoot, command.CommandId, "attempt");
+        var marker = record + ".lock";
+        Paths.RequireOwned(record, "reserved submission");
+        Paths.RequireOwned(marker, "reserved submission marker");
+        if (!File.Exists(record) && !File.Exists(marker)) return false; // legacy semantics unchanged
+        var actual = persisted.ToCanonicalBytes();
+        if (!actual.AsSpan().SequenceEqual(command.ToCanonicalBytes()))
+            throw new InvalidDataException("reserved_claim_request_drift");
+        UnityResDBReservedSubmission.Require(projectPaths.GeneratedRoot, record, actual);
+        return true;
+    }
+
+    private void ArchiveReservedAck(ExternalEditorCommand command, ExternalEditorCommand persisted, ExternalCommandAck ack)
+    {
+        if (!RequireReservedClaim(command, persisted)) return;
+        var path = UnityResDBReservedSubmission.PathFor(Paths.ControlRoot, command.CommandId, "ack.json");
+        Paths.RequireOwned(path, "reserved acknowledgement");
+        var bytes = ack.ToCanonicalBytes();
+        if (File.Exists(path))
+        {
+            if (!File.ReadAllBytes(path).AsSpan().SequenceEqual(bytes))
+                throw new InvalidDataException("reserved_ack_drift");
+        }
+        else UnityResDBAtomicFile.WriteNew(projectPaths.GeneratedRoot, path, bytes);
     }
 
     public string? RetireAttributablePriorAck(
@@ -416,6 +447,7 @@ internal sealed class ExternalControlStore
                 "The external command claim identity changed before retirement.");
         }
 
+        RequireReservedClaim(command, persisted);
         var persistedAck = ReadAck(command.Slot, configuration)
             ?? throw new ProjectServiceContractException(
                 "external_command_ack_missing",

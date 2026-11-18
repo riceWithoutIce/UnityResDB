@@ -468,6 +468,48 @@ namespace RiceWithoutIce.UnityResDB.Editor
             }
         }
 
+        public UnityResDBExternalCommand PrepareReservedFull(string commandId, string unityVersion, DateTime createdUtc, long stopBudgetMilliseconds)
+        {
+            UnityResDBReservedSubmission.PathFor(paths.ControlRoot, commandId, "attempt");
+            var configuration = ReadConfigurationOrThrow();
+            RequireCurrentProject(configuration, unityVersion);
+            return new UnityResDBExternalCommand(commandId, UnityResDBExternalCommandKind.FastFullRebuild,
+                UnityResDBProtocol.FormatCreatedUtc(createdUtc), configuration.ProjectId, configuration.InstanceId,
+                configuration.ConfigurationHash, configuration.PackageVersion,
+                UnityResDBExternalControlProtocol.CommandAuthority, stopBudgetMilliseconds);
+        }
+
+        public bool SubmitReservedFull(UnityResDBExternalCommand command, string unityVersion, Action beforeSlot = null)
+        {
+            if (command.Kind != UnityResDBExternalCommandKind.FastFullRebuild) throw new ArgumentException("reserved_full_only");
+            var record = UnityResDBReservedSubmission.PathFor(paths.ControlRoot, command.CommandId, "attempt");
+            return UnityResDBReservedSubmission.Submit(paths.ResDbRoot, record, paths.IndexRequestPath,
+                command.ToCanonicalBytes(), () =>
+                {
+                    var configuration = ReadConfigurationOrThrow();
+                    RequireCurrentProject(configuration, unityVersion);
+                    if (!command.Matches(configuration)) throw new InvalidDataException("reserved_full_binding_changed");
+                    paths.RequireSafe(paths.GetClaimPath(command.Slot), "reserved full claim");
+                    if (File.Exists(paths.GetClaimPath(command.Slot))) throw new IOException("reserved_full_pending");
+                    beforeSlot?.Invoke();
+                });
+        }
+
+        // null is UNKNOWN/pending. Historical acknowledgement never proves current freshness.
+        public UnityResDBExternalCommandAck ObserveReservedFull(UnityResDBExternalCommand command)
+        {
+            var record = UnityResDBReservedSubmission.PathFor(paths.ControlRoot, command.CommandId, "attempt");
+            UnityResDBReservedSubmission.Require(paths.ResDbRoot, record, command.ToCanonicalBytes());
+            var ackPath = UnityResDBReservedSubmission.PathFor(paths.ControlRoot, command.CommandId, "ack.json");
+            paths.RequireSafe(ackPath, "reserved full history");
+            if (!File.Exists(ackPath)) return null;
+            var ack = UnityResDBExternalCommandAck.ParseCanonical(File.ReadAllBytes(ackPath));
+            if (ack.Command != UnityResDBExternalCommand.KindToString(command.Kind) || ack.CommandId != command.CommandId || ack.ProjectId != command.ProjectId ||
+                ack.InstanceId != command.InstanceId || ack.ConfigurationHash != command.ConfigurationHash ||
+                ack.PackageVersion != command.PackageVersion) throw new InvalidDataException("reserved_full_result_drift");
+            return ack;
+        }
+
         public UnityResDBExternalCommand Enqueue(
             UnityResDBExternalCommandKind kind,
             string unityVersion,

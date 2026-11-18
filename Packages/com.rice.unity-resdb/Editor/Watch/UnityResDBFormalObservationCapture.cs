@@ -12,6 +12,20 @@ namespace RiceWithoutIce.UnityResDB.Editor
         private static readonly object Sync = new object();
         private static readonly Dictionary<string, Entry> Entries = new Dictionary<string, Entry>(StringComparer.OrdinalIgnoreCase);
         private static readonly string SessionId = Guid.NewGuid().ToString("D");
+        // Read only: never Get(), start/heartbeat a producer, or touch journal files.
+        internal static bool TryGetReadinessIdentity(string resDbRoot, string configHash,
+            out string captureSession, out string producerEpoch, out string queueEpoch)
+        {
+            lock (Sync)
+            {
+                captureSession = producerEpoch = queueEpoch = "";
+                if (!Entries.TryGetValue(resDbRoot, out var entry) || entry.Failed || entry.ConfigHash != configHash) return false;
+                captureSession = UnityResDBFormalObservationJournal.S(entry.ProducerIdentity, "editor_session_id");
+                producerEpoch = entry.ProducerEpoch;
+                queueEpoch = UnityResDBFormalObservationJournal.S(entry.ProducerIdentity, "queue_epoch");
+                return true;
+            }
+        }
         private sealed class Entry
         {
             internal UnityResDBFormalObservationJournal Journal;

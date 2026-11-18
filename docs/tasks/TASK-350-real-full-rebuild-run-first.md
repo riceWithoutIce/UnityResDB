@@ -2,7 +2,13 @@
 
 ## Status
 
-`PLAN_ALIGNED / FIELD_NOT_AUTHORIZED`
+`PLAN_ALIGNED / FIRST_CONFIGURED_SCOPE_BASELINE_REVIEWED` (2026-11-17)
+
+TASK-351 passed for the installed TASK-319 distribution and current Goods scope;
+[TASK-353](TASK-353-goods-full-baseline-review.md) closed the saved-evidence review.
+No Full blocker triggered TASK-352. This is a scoped snapshot baseline, with partial
+phase timing and freshness still `unavailable / observation_gap`; it does not establish
+latest-source deployment, whole-project support or an optimization improvement.
 
 This card replaces the recent fragmented field sequence as the planning entry point.
 It supersedes TASK-306's execution ordering while preserving TASK-306's historical
@@ -35,9 +41,9 @@ recorded as a baseline; no 60-second gate or performance PASS is attached to thi
 
 | Planned task | Purpose | Current state |
 | --- | --- | --- |
-| TASK-351 | Fresh ZT read-only admission and one normal Full Rebuild on the live configured scope | Not started; requires field authorization |
-| TASK-352 | Repair only the first concrete blocker from TASK-351, then perform one independent rerun | Conditional on TASK-351 failure |
-| TASK-353 | Independent review of the successful or terminal baseline: wall time, phases, resources, coverage, publication and cleanup | Follows TASK-351/352 |
+| TASK-351 | Fresh ZT read-only admission and one normal Full Rebuild on the live configured scope | PASS / closed: installed TASK-319, Goods scope, 2026-11-17 |
+| TASK-352 | Repair only the first concrete blocker from TASK-351, then perform one independent rerun | Not triggered; no Full blocker observed |
+| TASK-353 | Independent review of the successful or terminal baseline: wall time, phases, resources, coverage, publication and cleanup | PASS / closed for the captured Goods baseline; phase timing partial, freshness not proved |
 | Later optimization | Compare an implementation change against the TASK-353 baseline using the same real scope and route | Deferred until operability baseline exists |
 | Later AnimationClip matrix | Validate real `.anim` behavior in ZT after the route is operational | Deferred; do not repeat TASK-324 evidence |
 | Separate capability task | Add and field-validate `.controller` / AnimatorController support if required | Outside current formal route |
@@ -85,6 +91,7 @@ freshness, Animation, AnimatorController or release readiness.
 
 ## Next action
 
-Prepare the concrete TASK-351 admission/run card only after the user authorizes one
-real ZT read-only admission followed by one normal Full Rebuild. Until then, perform
-only offline source/evidence work and preserve all existing field state.
+The first configured-scope Full and its independent review are complete. Preserve the
+baseline. Next investigate the captured heartbeat gap separately, initially offline;
+define a concrete scope/version/measurement envelope before any broader run or
+optimization comparison. This planning update opens no additional field operation.

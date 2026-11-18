@@ -9,6 +9,16 @@ internal static class Program
         try
         {
 #if RESDB_PROVIDER_VALIDATION_HARNESS
+            if (args.Length != 0 && args[0] == "focused-editor-readiness")
+            {
+                var readiness = PocOptions.Parse(args[1..]);
+                return ProjectBindingAdmissionContractTests.RunEditorReadiness(new ProjectServicePaths(readiness.ProjectRoot, readiness.RunId));
+            }
+            if (args.Length != 0 && args[0] == "focused-reserved-command-submission")
+            {
+                var reserved = PocOptions.Parse(args[1..]);
+                return ProjectBindingAdmissionContractTests.RunReservedSubmission(new ProjectServicePaths(reserved.ProjectRoot, reserved.RunId));
+            }
             if (args.Length != 0 && args[0] == "focused-task329-publication-read")
             {
                 var publicationRead = PocOptions.Parse(args[1..]);

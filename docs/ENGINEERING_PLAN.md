@@ -1,5 +1,196 @@
 # UnityResDB 当前工程计划
 
+2026-11-18 [TASK-379 ResDB Goods最小产品闭环](tasks/TASK-379-product-loop-goods.md)
+路线已重新排序：先完成“配置→手动Full→发布→查询→受控资源变更→刷新→查询更新→恢复”的
+一版人工闭环。Goods Full已有两次真实通过（41/41），但资源变更后刷新、五类查询完整矩阵和
+freshness提示尚未形成闭环证据。UTF/native Player、自动Recovery/Full、性能和整工程范围后置，
+不阻挡本任务；本卡当前只做准备，不授权新Full或资源修改。
+
+2026-11-18 [TASK-376 UTF PlayMode生命周期托管接缝](tasks/TASK-376-utf-playmode-lifecycle.md)
+长期M3会话已在TASK-375持久token/排他基线上执行真实官方PlayMode托管路径，独立修复复核38/38、
+零警告/错误。旧controller四类事件跨session通知、reload后旧协程改写Unknown两项缺陷均已关闭；
+M0核对419项哈希/大小一致并完成封存收口。仅托管切片通过，事件/场景/pump为明确doubles；下一片
+下一片已建立为[TASK-377 UTF Player/remote托管生命周期](tasks/TASK-377-utf-player-remote-lifecycle.md)：
+限定单一target managed slice，已完成admission、remote事件/heartbeat、quit/disconnect和异常收尾；
+独立复核46/46、零警告/错误。正常Player完成保持Unknown；真实设备/Player进程、原生连接/reload
+另立验收。不进入产品、安装包、Unity/ZT或M5。
+
+2026-11-18 [TASK-378 UTF Player/native验收准入准备](tasks/TASK-378-utf-player-native-prep.md)
+只读准入已完成但为BLOCKED：live项目/Editor/runtime、target/device、连接身份、native reload
+观测和worker/claim/receipt结算前提均未绑定。下一次现场尝试需单独明确项目/target、发行、预算、
+首异常STOP及共享桌面/外部进程授权；本轮不启动Unity、ZT、Player、device或M5。
+
+2026-11-18 [TASK-375 UTF持久生命周期与互斥](tasks/TASK-375-utf-durable-lifecycle.md)
+M3会话已完成实际JSON持久化、Flush/原子替换、FileShare.None跨进程锁与既有UTF API/CLI/EditMode
+hooks绑定；repair及独立复核关闭新session旧Idle和重用epoch旧callback两项缺陷。最终受控27/27，
+零警告/错误，六个child自然退出，环境恢复且任务进程为0。仅managed persistence/exclusion通过；
+原生Unity/reload、worker结算、产品消费、M3总体/READY/M5仍未完成，不进入产品或ZT。
+
+2026-11-18 [TASK-374 UTF真实命令行执行链](tasks/TASK-374-utf-commandline-chain.md)
+长期M3会话已打通真实TestStarter/Executer、设置/回调到TASK-373默认调度器/EditMode任务链，
+独立19项复现后补齐maintenance预持有时cctor在update注册前拒绝的负例，最终独立20/20、零警告/
+错误。44项官方来源、42个编译源码及清单连续性验证；六个child自然退出，Editor退出仅记录请求。
+原生Unity/reload、PlayMode/remote和持久互斥等仍未完成；不进入安装包、产品、ZT或M5。
+
+2026-11-18 [TASK-373 UTF真实任务泵与EditMode收尾](tasks/TASK-373-utf-editmode-task-pumps.md)
+长期M3会话已完成隔离实现、独立复核、收尾异常修复及窄复审14/14，零构建警告/错误。真实默认
+scheduler、TestJobRunner和EditMode双泵、Undo/CleanupVerification、rerun及外层终态实际执行；
+Dispose/销毁/unlock异常不会误报idle。仅托管链通过，原生Unity/NUnit仍为doubles，真实command-line、
+reload重建和持久互斥未完成；未进入产品、Unity/ZT或M5。
+
+2026-11-18 [TASK-371 UTF lifecycle fence 离线 POC](tasks/TASK-371-utf-lifecycle-fence-poc.md)
+策略模型原27项独立复现后发现Idle reload仍放行，原Coder在新目录窄修复并保留红绿证据；
+定向独立复审29/29通过、零警告/错误，F1已关闭，原74文件封存保留。只编译自写模型，真实UTF hooks
+和跨进程耐久lease未实现，总体PARTIAL/UTF_UNQUALIFIED。不改UTF/产品、不进入Unity/ZT/MCP/Service，
+不授予READY。TASK-372 有限实际入口切片已独立复核，模块交接已记录。
+
+2026-11-18 [TASK-372 UTF 1.1.33 实际入口切片](tasks/TASK-372-utf-real-entry-slice.md)
+三个实际入口源码的有限插桩红绿证据及独立10/10复现通过，零构建警告/错误；长期M3会话完成复核，
+76文件和14项官方来源绑定一致，无material finding。核心scheduler/RunJob和Executer被替代，完整
+EditMode/Undo/CleanupVerification未执行，总体ENTRY_SLICE_ONLY/HOOK_EXECUTION_UNPROVEN，纵向目标
+NOT_ACHIEVED。下一缺口为真实任务泵和全部终态；未进入产品、Unity/ZT/MCP/Service，不授予READY。
+
+2026-11-18 [TASK-370 产品化路线模块拆解](tasks/TASK-370-module-roadmap.md)
+已对齐“先真实跑起来，再按模块处理”的统筹模式：M2 readiness/freshness、M3 UTF lifecycle fence、
+M4 发布/查询契约可并行离线；M5 是首个跨模块协调器实现，M6 才进入成对发行后的Unity/ZT现场，
+M7 性能和资源范围扩展最后进行。当前会话统一负责路线、授权、依赖和最终验收，模块会话只回报
+声明范围证据。M2/M3独立会话只读接手已完成，可信UTF来源归M3、M2消费状态和身份，M4复核已汇总；
+TASK-371至376的隔离模型及托管切片已逐片收口，M3总体未完成，产品集成和现场未开始。
+
+2026-11-18 [TASK-369 UTF 测试维护 fence 离线设计](tasks/TASK-369-test-maintenance-fence-design.md)
+已选择先设计锁定版本UTF的框架协作补丁：由统一生命周期owner覆盖所有测试入口、准备、清理、
+远端/PlayMode、重载及callback重入，并以跨进程maintenance fence覆盖Recovery准入到Full发布和
+观察确认。ResDB只消费严格绑定grant/terminal，保留现有输入、发布和fresh校验；未知、过期、
+旁路或崩溃均stop/unknown。当前只完成离线设计，未改UTF/产品、未进入Unity/ZT/MCP/Service现场。
+
+2026-11-18 [TASK-368 测试与维护并发冲突对齐](tasks/TASK-368-test-maintenance-conflict-alignment.md)
+已完成源码对齐：Recovery/Full已有ResDB自身锁、worker/claim屏障、输入变化检测及发布/应用一致性校验，
+但没有Unity Test Runner共享owner或可信测试idle来源。测试最可信的影响是阻塞Editor主线程导致心跳gap，
+以及在Recovery后/Full输入扫描期间改变工程或触发导入编译重载。安全语义至少要求Recovery授权前和
+Full输入fence前重新门禁；若承诺任意测试入口全程不重叠，则需要框架协作式互斥/完成fence。当前不选
+UTF补丁或收窄支持，不改产品、不进入ZT现场；人工Recovery→Full仍为后备。
+
+2026-11-17 [TASK-367 测试生命周期边界筛选](tasks/TASK-367-test-lifecycle-boundaries.md)
+对保存的官方UTF1.1.33继续静态核对：launcher/底层runner标记、末尾priority callback、update/
+延迟对象快照均未补齐完整初态/收尾边界；remote Player还存在job返回后继续运行的路径。没有
+采用新idle来源，不追加bool组合POC，testing继续unknown。已提出路线选择：接受锁定版本的
+框架协作补丁研究成本，或明确收窄到合作式测试入口，或保留人工恢复。尚未改变支持保证或
+实施新路线；未进入ZT/Unity/MCP/真实Service，旧POC及证据不变。
+
+2026-11-17 [TASK-366 测试状态 adapter 离线 POC 收口](tasks/TASK-366-test-state-adapter-poc.md)
+用户批准的两阶段实验及独立复核完成：TestRuns 单来源26/26，RunData+TestRuns联合来源8/8；
+通过为控制断言，完整idle能力仍未建立。官方1.1.33 runner移除job后仍执行失败通知，联合
+来源可同时false，因此本方案不接产品、不启用READY，testing继续unknown。已更正TASK-365/364
+旧tag响应实际声明1.3.4的版本归属；精确1.1.33以官方制品及哈希为准，原证据保留。下一设计
+应找框架拥有的初始/完成边界，或明确讨论支持条件调整；不据此否定所有内部机制。未进入ZT、
+Unity/MCP/真实Service或修改产品。以下TASK-365“POC尚未开始”为更正前历史，不覆盖本条。
+
+2026-11-17 [TASK-365 测试状态来源筛选](tasks/TASK-365-test-state-source-screening.md)
+官方文档与源码核对完成：1.x公开回调不足以证明初态及准备/收尾idle，1.1.33/1.3.9/1.4.5/1.4.6
+全局getter为internal；2.0 exp/pre虽有public getter，重载runners重建及收尾语义缺口仍在，不建议
+仅为此升级消费者测试框架。建议严格锁定1.1.33的内部状态adapter先做隔离POC，尚未实现或批准
+产品集成。公开API方案未完成，testing继续unknown；无依赖/产品/目标变更，未进入ZT或现场。
+
+2026-11-17 [TASK-364 Editor报告与只读准入](tasks/TASK-364-editor-readiness-read-gate.md)
+托管切片与独立复核通过，66条断言、零构建警告/错误，11项哈希前后一致。新增独立readiness
+报告，绑定既有Editor/capture身份，真实编译/导入/播放/重载/关闭信号与activity revision；只读
+gate检查稳定推进、TTL、重放和终态，不改变freshness。真实Unity API由窄stubs验证，非Unity编译。
+测试状态来源仍unknown，因此实际publisher不能授予READY；尚未补齐全部自动维护准入条件。
+下一步需支持可信测试初态/生命周期来源，再完成authority/time与父流程集成；未启用自动恢复、
+未访问ZT或启动真实Unity/Service、未安装发布。
+
+2026-11-17 [TASK-363 真实预留命令提交接缝](tasks/TASK-363-reserved-command-submission.md)
+Recovery/Full产品源码新增显式prepare/固定ID一次submit/按ID历史observe；不可覆盖标记和完整
+请求hash先于slot写入，重复或提交不明不重发，Full按ID保存ack且归档失败保留claim。默认UI未
+接自动维护。独立复核发现持久claim仅比ID问题，已补实际claim/caller/原请求完整绑定并关闭；
+82条managed断言独立通过，构建零警告/错误，环境未变、清理正常。旧lifecycle两项status解析及
+旧Recovery历史配置失败已在隔离HEAD复现，邻接suite不宣称全过。下一段是可信busy/lifecycle
+信号与真实authority/time，再接父协调器；本轮未访问ZT、未启动真实Service或Unity、未安装发布。
+
+2026-11-17 [TASK-362 隔离文件提交对账](tasks/TASK-362-maintenance-file-reconcile.md)
+实现、窄修与独立复验完成，59 项测试通过（旧28项文件不变）。真实临时文件覆盖固定child ID、
+请求/ack/result中断对账、预算累计、旧句柄拒绝、路径边界，以及成功arm后同continuity首次新gap。
+复核发现的重复submit漏binding检查、缺前驱记录仍建Full两项已修复并以原反例关闭，旧报告保留。
+仅fake queue/注入clock/单进程fixture；不证明生产事务或后台恢复。源码接缝确认现有Recovery/Full
+内部生成ID，生产下一片需预留ID、按ID核验原请求/终态与可靠busy/lifecycle信号；未改产品协议、
+未访问ZT、未启动真实Service，也未新增现场Full/Recovery。
+
+2026-11-17 [TASK-361 隔离维护状态机 POC](tasks/TASK-361-maintenance-state-machine-poc.md)
+实现与独立稳定窄复核通过，28 项测试覆盖父操作/Recovery/Full、UNKNOWN 不重发、重复 gap、
+忙闲未知、预算快照保留、停用不取消、发布与 fresh 分离及只读查询。全部参数和状态证据为显式
+fixture 输入，无产品默认值、真实持久事务或 Unity/Service 接线。活动恢复一律 UNKNOWN，
+direct-baseline 成功后同 continuity 的后续 gap 保守停止；不宣称完整后台恢复。该隔离切片已
+收口，下一集成切片需先解决真实提交对账、生命周期闸门/预算及上述限制，未启动现场或改正式协议。
+
+2026-11-17 [TASK-360 后台暂停恢复行为设计](tasks/TASK-360-background-pause-resume-behavior.md)
+源码与契约核对完成：现有5秒心跳超时会锁存gap，恢复心跳或普通Full不会清除；TASK-359已证明
+stored Full可发布但fresh仍可能observation_gap。建议进入集成设计：默认关闭、用户明确开启、
+Service唯一协调owner，耐久parent/Recovery child/Full child，有限配额，重载/提交不明/再次gap
+即停止并介入；不由query触发、不静默降级stored、不延长TTL或timer续fresh。先冻结gap去重证据、
+忙闲闸门、崩溃矩阵、预算和暂停/取消语义，再做隔离状态机POC；本轮未改产品、未跑Unity/ResDB。
+
+2026-11-17 [TASK-359 当前epoch Goods Full收口](tasks/TASK-359-zt-current-epoch-goods-full.md)
+用户正常界面恰好提交一次，安装TASK-319/formal_base/v1/Goods/300秒。Full发布及收尾通过：
+Worker4579ms、峰值约85.8MiB，claim→完成约6秒（秒级），manifest101、支持41/41，generation
+a3affc90-6871-4925-962a-4571d7ec7eca。Worker退出、Service idle、槽位/锁/formal staging收尾、
+767项保护哈希未变；正式status绑定一致。但一次require_fresh Material查询明确freshness_required，
+freshness仍unavailable/observation_gap，当前epoch恢复目标未通过。gap首锁存比claim早约9.916秒，
+Editor回调入口间隔10229ms/恢复tick26ms，根因未证明。Full晚于原采集窗口，依据耐久终态，不宣称
+运行阶段时间线。原STOP/超时与本地封存/日期比较错误保留，保存证据修正无重调。一次Full授权已
+消耗并收口，Recovery/重试均0；不自动循环恢复或降低连续性标准，Profiler挂起仍为非阻断后续项。
+
+2026-11-17 [TASK-358 后台友好的Editor只读准入](tasks/TASK-358-background-editor-readonly-admission.md)
+完成workflow、公有nonce探针及即时封存判定器，9组正负控和两次聚焦复核通过；现场缓存仅stale时，
+实时探针在3.162秒内完成、669毫秒后判定只读层通过，不要求切前台或抢焦点（本次focus仍报告true，
+不宣称已取得后台现场样本）。一次正式status继续成功：旧Goods generation仍published、41/41，
+当前freshness为unavailable/baseline_required。未运行Full/Recovery；tests/reload当前状态等写入
+准入仍独立保留，不能复用TASK-351旧授权。较早caller编排和超时判定STOP完整保留。
+
+2026-11-17 [TASK-357 MCP stale状态诊断](tasks/TASK-357-zt-mcp-stale-status-diagnosis.md)
+完成源码与有界现场对照：当前MCP版本对前台稳定idle不更新缓存时间戳，服务端却以超过2秒
+判stale。两次实时只读调用成功、Editor时间推进且无编译/更新/播放切换，但缓存仍sequence=3。
+因此stale本身不证明Editor卡死；此前STOP记录保留，不追认为准入通过。建议下一步调整准入
+流程，对仅stale的情况允许有界实时状态核对；尚未实施门禁变更或恢复Full/Recovery，ResDB
+freshness仍需独立证明。未修改第三方包、配置或产品源码。
+
+2026-11-17 [TASK-356 ZT Profiler加载卡死记录](tasks/TASK-356-zt-profiler-load-hang-follow-up.md)
+按用户决定记为非阻断后续项，后续再次卡死再继续排查。两份原生转储定位到Unity
+`LoadProfile`帧反序列化/释放路径，尚未证明底层缺陷、输入损坏或ResDB产品代码故障。
+已按明确授权仅结束卡死的ZT Unity PID 48544，确认退出并保留其他5个Unity进程，未自动重启。
+原4.591秒心跳间隔未归因、freshness未恢复；TASK-351/353 Goods Full通过结论保持。
+
+2026-11-17 [TASK-355 Editor长暂停freshness方案](tasks/TASK-355-editor-pause-freshness-design.md)
+已完成离线筛选：保留现有5秒连续性检查、gap锁存和显式Recovery→新epoch→Full→fresh查询
+证明。旧完整Base在明确stored读取时仍可用；Require fresh失败不静默降级，查询不启动恢复
+或重建。现有UI已有Recovery能力；一键Recovery+Full属于新增耐久编排，推荐仅进入集成规划，
+其状态归属/幂等/重载未知结果/数据隔离仍需设计，不直接实施POC。延长租期、一般暂停桥接
+暂缓；后台存活不作为fresh续租，未选择自动循环恢复。下一现场范围已具体准备为：先重新准入，
+如当前确有gap，则一次现成Recovery、一次Goods Full及一次fresh读验证；该新现场尚未启动。
+
+2026-11-17 [TASK-354 心跳 gap 离线归因](tasks/TASK-354-zt-heartbeat-gap-attribution.md)
+完成触发层定位：Editor 心跳回调入口观测相隔约7777 ms，恢复tick仅12 ms；Service在
+5200.054 ms未见心跳推进时锁存gap，发生在Full claim之前约12.8秒。已测tick/capture的
+锁等待不支持“心跳内部卡8秒”，具体Editor任务/GUI/调度原因仍未知。四个Editor文件与
+TASK-319发行版一致，Service当前源文件与发行源码绑定不同，不能将当前实现冒充现场源码。
+未发现可由现证据直接修复的实现偏差，未改代码/阈值、未做Recovery或现场采样。
+后续先明确正常Editor长暂停时freshness失效/恢复的产品语义；若需定位具体阻塞，应设计
+有时间关联的主线程/调度诊断。TASK-351/353成功基线保留，freshness恢复仍未证明。
+
+2026-11-17 TASK-351 与 TASK-353 已收口：**已安装 TASK-319 package/runtime 在 ZT Goods
+scope 的正常 Full 基线通过，独立保存证据复核通过**。Unity 2022.3.47f1、formal_base/v1，
+用户正常界面提交一次；Worker 2180 ms、约3秒 claim→completion（秒级时间戳）、峰值
+Working Set约82.8 MiB，支持资源41/41完成。新 generation
+`80bac032-cf3e-45ed-ad4c-89cae481987d` 的发布、正式 status/有界 Material search 绑定和
+Worker/claim/锁/staging收尾一致；764项哈希保护通过。163份保存证据长度/哈希全部匹配。
+TASK-352 未触发。本次只证明上述版本和范围的快照 Full 可运行；不证明最新开发源码已部署、
+整工程能力或优化收益。完整阶段耗时仍PARTIAL，freshness为 unavailable/observation_gap，
+提交前 heartbeat gap 保留为单独后续诊断。下一步优先离线定位该 gap；更大 scope、版本升级
+或性能对比应另定具体范围，不自动追加现场 Full/Recovery。
+[TASK-351 收口](tasks/TASK-351-zt-real-full-rebuild-baseline.md) ·
+[TASK-353 基线复核](tasks/TASK-353-goods-full-baseline-review.md)
+
+以下为保留的主线对齐与历史进展；较早的待授权/未开始状态不覆盖上述收口。
+
 2026-11-16 新的主线已对齐为“真实 Full Rebuild 先跑通，再做单项和优化”：TASK-350
 作为当前任务重排入口。正式真实工程目标为 `F:/work/ZT/Client`，先做一次新鲜只读准入，
 再在当前配置 scope 内通过正常产品入口执行一次 Full Rebuild，记录真实可运行性和耗时基线；

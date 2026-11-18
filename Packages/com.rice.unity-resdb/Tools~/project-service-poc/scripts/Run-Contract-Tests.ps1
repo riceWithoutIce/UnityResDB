@@ -4,6 +4,8 @@ param(
     [string] $ValidationRoot,
     [string] $RunId,
     [ValidateSet(
+        'focused-editor-readiness', 'focused-reserved-command-submission',
+        'focused-lifecycle',
         'all',
         'focused-startup-prefix-diagnostics',
         'focused-validation-storage-lifecycle',
@@ -47,7 +49,7 @@ param(
         'focused-paired-path-observation-ab', 'focused-worker-input-preparation-attribution', 'focused-inplace-result-storage', 'focused-preparation-parser-overlap', 'focused-source-identity-parser-mode', 'focused-manifest-preparation-concurrency',
         'focused-yaml-fact-lifecycle',
         'focused-task186-base-snapshot', # retired: accepted only for the early rejection below
-        'focused-yaml-event-paths', 'focused-yaml-parser-modes', 'focused-yaml-event-boundary', 'focused-compact-parser-poc', 'focused-yaml-resource-profiles', 'focused-resource-strategy-registry', 'focused-provider-base-result-adapter', 'focused-task184-material-controls', 'focused-task186-c1-formal-base-storage', 'focused-task186-d2-producer-service', 'focused-task186-d3-query-contract', 'focused-task186-d4-real-input', 'focused-task186-p1-production-core', 'focused-task188-base-pages', 'focused-task189-formal-refresh', 'focused-task189-maintenance', 'focused-task189-host-lifecycle', 'focused-task189-observation-recovery', 'focused-task189-observation-diagnostics', 'focused-task186-p2-bounded-query', 'focused-task186-p3a-generated-pipe', 'focused-task186-p3b-actual-worker', 'focused-resource-semantic-boundary', 'focused-task186-draft-retirement', 'focused-task186-base-behavior-controls', 'focused-task186-base-publisher-faults', 'focused-task186-base-hash-controls', 'focused-task186-base-query-controls', 'focused-task186-base-query-remaining', 'focused-task186-base-cancellation', 'focused-task186-base-legacy-isolation', 'focused-task186-base-identity-controls', 'focused-task186-base-descriptor-controls', 'focused-task186-base-lifecycle-controls', 'focused-animation-shell', 'focused-task182-harness-controls', 'focused-task182-real-sample', 'focused-animation-subtree-policy', 'focused-animation-sample-diagnostic', 'focused-task182-real-sample', 'focused-yaml-parser-cost',
+        'focused-yaml-event-paths', 'focused-yaml-parser-modes', 'focused-yaml-event-boundary', 'focused-compact-parser-poc', 'focused-yaml-resource-profiles', 'focused-resource-strategy-registry', 'focused-provider-base-result-adapter', 'focused-task184-material-controls', 'focused-task186-c1-formal-base-storage', 'focused-task186-d2-producer-service', 'focused-task186-d3-query-contract', 'focused-task186-d4-real-input', 'focused-task186-p1-production-core', 'focused-task188-base-pages', 'focused-task189-formal-refresh', 'focused-task189-maintenance', 'focused-task189-host-lifecycle', 'focused-editor-readiness', 'focused-reserved-command-submission', 'focused-task189-observation-recovery', 'focused-task189-observation-diagnostics', 'focused-task186-p2-bounded-query', 'focused-task186-p3a-generated-pipe', 'focused-task186-p3b-actual-worker', 'focused-resource-semantic-boundary', 'focused-task186-draft-retirement', 'focused-task186-base-behavior-controls', 'focused-task186-base-publisher-faults', 'focused-task186-base-hash-controls', 'focused-task186-base-query-controls', 'focused-task186-base-query-remaining', 'focused-task186-base-cancellation', 'focused-task186-base-legacy-isolation', 'focused-task186-base-identity-controls', 'focused-task186-base-descriptor-controls', 'focused-task186-base-lifecycle-controls', 'focused-animation-shell', 'focused-task182-harness-controls', 'focused-task182-real-sample', 'focused-animation-subtree-policy', 'focused-animation-sample-diagnostic', 'focused-task182-real-sample', 'focused-yaml-parser-cost',
         'focused-inspection-cost-attribution',
         'focused-hash-validation-publisher-attribution',
         'focused-summary-critical-path-reassessment',
@@ -103,7 +105,7 @@ if ($task182Selected) {
 $inspectionAttemptClock = if ($Selector -in @('focused-inspection-cost-attribution',
         'focused-hash-validation-publisher-attribution',
         'focused-summary-critical-path-reassessment',
-        'focused-summary-degradation-projection', 'focused-direct-candidate-summary', 'focused-yaml-event-paths', 'focused-yaml-parser-modes', 'focused-yaml-event-boundary', 'focused-compact-parser-poc', 'focused-yaml-resource-profiles', 'focused-resource-strategy-registry', 'focused-provider-base-result-adapter', 'focused-task184-material-controls', 'focused-task186-c1-formal-base-storage', 'focused-task186-d2-producer-service', 'focused-task186-d3-query-contract', 'focused-task186-d4-real-input', 'focused-task186-p1-production-core', 'focused-task188-base-pages', 'focused-task189-formal-refresh', 'focused-task189-maintenance', 'focused-task189-host-lifecycle', 'focused-task189-observation-recovery', 'focused-task186-p2-bounded-query', 'focused-task186-p3a-generated-pipe', 'focused-task186-p3b-actual-worker', 'focused-resource-semantic-boundary', 'focused-task186-draft-retirement', 'focused-task186-base-behavior-controls', 'focused-task186-base-publisher-faults', 'focused-task186-base-hash-controls', 'focused-task186-base-query-controls', 'focused-task186-base-query-remaining', 'focused-task186-base-cancellation', 'focused-task186-base-legacy-isolation', 'focused-task186-base-identity-controls', 'focused-task186-base-descriptor-controls', 'focused-task186-base-lifecycle-controls', 'focused-animation-shell', 'focused-task182-harness-controls', 'focused-task182-real-sample', 'focused-animation-subtree-policy', 'focused-animation-sample-diagnostic', 'focused-task182-real-sample', 'focused-yaml-parser-cost', 'focused-source-identity-parser-mode', 'focused-worker-input-preparation-attribution', 'focused-paired-path-observation-ab')) { [Diagnostics.Stopwatch]::StartNew() } else { $null }
+        'focused-summary-degradation-projection', 'focused-direct-candidate-summary', 'focused-yaml-event-paths', 'focused-yaml-parser-modes', 'focused-yaml-event-boundary', 'focused-compact-parser-poc', 'focused-yaml-resource-profiles', 'focused-resource-strategy-registry', 'focused-provider-base-result-adapter', 'focused-task184-material-controls', 'focused-task186-c1-formal-base-storage', 'focused-task186-d2-producer-service', 'focused-task186-d3-query-contract', 'focused-task186-d4-real-input', 'focused-task186-p1-production-core', 'focused-task188-base-pages', 'focused-task189-formal-refresh', 'focused-task189-maintenance', 'focused-task189-host-lifecycle', 'focused-editor-readiness', 'focused-reserved-command-submission', 'focused-task189-observation-recovery', 'focused-task186-p2-bounded-query', 'focused-task186-p3a-generated-pipe', 'focused-task186-p3b-actual-worker', 'focused-resource-semantic-boundary', 'focused-task186-draft-retirement', 'focused-task186-base-behavior-controls', 'focused-task186-base-publisher-faults', 'focused-task186-base-hash-controls', 'focused-task186-base-query-controls', 'focused-task186-base-query-remaining', 'focused-task186-base-cancellation', 'focused-task186-base-legacy-isolation', 'focused-task186-base-identity-controls', 'focused-task186-base-descriptor-controls', 'focused-task186-base-lifecycle-controls', 'focused-animation-shell', 'focused-task182-harness-controls', 'focused-task182-real-sample', 'focused-animation-subtree-policy', 'focused-animation-sample-diagnostic', 'focused-task182-real-sample', 'focused-yaml-parser-cost', 'focused-source-identity-parser-mode', 'focused-worker-input-preparation-attribution', 'focused-paired-path-observation-ab')) { [Diagnostics.Stopwatch]::StartNew() } else { $null }
 $inspectionDeadline = if ($null -ne $inspectionAttemptClock) { [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() + ($HardTimeoutSeconds * 1000L) } else { 0L }
 if ($task182Selected) {
     $task182DevelopmentDeadline = [Environment]::GetEnvironmentVariable('RESDB_TASK182_DEVELOPMENT_DEADLINE_TICKS')
@@ -3909,6 +3911,25 @@ try {
         } catch {
             if ([string]::IsNullOrWhiteSpace($originalError)) { $status='failure'; $originalError=$_.Exception.Message; $pendingError=$_ }
             else { $logTail += "`ntask189_failure_export_error=" + $_.Exception.Message }
+        }
+    }
+    if ($Selector -ceq 'focused-reserved-command-submission') {
+        try {
+            $reservedRoot = Join-Path $syntheticProject ('Library/ResDB/poc/project-service-v1/runs/' + $RunId)
+            if (Test-Path -LiteralPath $reservedRoot) {
+                if (-not (Test-ValidationPathDescendant -Path $reservedRoot -Root $state.Context.RunRoot)) { throw 'reserved_export_escape' }
+                $null = Assert-ValidationNoReparsePath -Path $reservedRoot
+                $reservedFiles = @(Get-ChildItem -LiteralPath $reservedRoot -Recurse -File)
+                if ($reservedFiles.Count -gt 512 -or ($reservedFiles | Measure-Object Length -Sum).Sum -gt 16777216) { throw 'reserved_export_bound' }
+                foreach ($file in $reservedFiles) {
+                    $target = Join-Path $state.Context.EvidenceRoot ('reserved-fixtures/' + [IO.Path]::GetRelativePath($reservedRoot, $file.FullName))
+                    $null = New-Item -ItemType Directory -Path (Split-Path -Parent $target) -Force
+                    Copy-Item -LiteralPath $file.FullName -Destination $target
+                }
+            }
+        } catch {
+            if ([string]::IsNullOrWhiteSpace($originalError)) { $status='failure'; $originalError=$_.Exception.Message; $pendingError=$_ }
+            else { $logTail += "`nreserved_export_error=" + $_.Exception.Message }
         }
     }
     $environmentOutcome = 'unchanged'

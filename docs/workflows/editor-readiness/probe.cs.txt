@@ -1,0 +1,16 @@
+// Method body for one read-only execute_code call; never import into Assets.
+// Replace the nonce before submission. No reflection, subscription or cache writes.
+return new {
+    nonce = "REPLACE_WITH_ATTEMPT_NONCE",
+    processId = System.Diagnostics.Process.GetCurrentProcess().Id,
+    sampleUnixMs = System.DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+    editorTimeSeconds = UnityEditor.EditorApplication.timeSinceStartup,
+    dataPath = UnityEngine.Application.dataPath,
+    unityVersion = UnityEngine.Application.unityVersion,
+    isCompiling = UnityEditor.EditorApplication.isCompiling,
+    isUpdating = UnityEditor.EditorApplication.isUpdating,
+    isPlaying = UnityEditor.EditorApplication.isPlaying,
+    isPaused = UnityEditor.EditorApplication.isPaused,
+    isPlayingOrWillChangePlaymode = UnityEditor.EditorApplication.isPlayingOrWillChangePlaymode,
+    isApplicationActive = UnityEditorInternal.InternalEditorUtility.isApplicationActive
+};
