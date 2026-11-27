@@ -1,9 +1,0 @@
-{
-  "instanceId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-  "launchId": "00000000-0000-0000-0000-000000000001",
-  "leaseState": "active",
-  "processId": 0,
-  "processStartUtcTicks": 0,
-  "projectId": "00000000-0000-0000-0000-000000000007",
-  "schema": "project-service-owner-v1"
-}
