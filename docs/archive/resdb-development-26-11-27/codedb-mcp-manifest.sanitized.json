@@ -1,0 +1,22 @@
+{
+  "version": 23,
+  "created_unix_ms": 0,
+  "config_hash": "<REDACTED_HASH>",
+  "embedding_model": "<CODEDB_MODEL_PATH>",
+  "embedding_dims": 0,
+  "file_count": 530,
+  "chunk_count": 1950,
+  "semantic_unit_count": 530,
+  "vector_count": 530,
+  "graph_stats": {
+    "nodes": 541,
+    "edges": 2054,
+    "communities": 76
+  },
+  "payload_file": "index.1794882244878.52152.1.bin",
+  "outlines_file": "outlines.1794882244878.52152.1.bin",
+  "outlines_index_file": "outlines_index.1794882244878.52152.1.bin",
+  "fingerprints_file": "fingerprints.1794882244878.52152.1.bin",
+  "bm25_postings_file": "bm25.1794882244878.52152.1.postings",
+  "deps_file": "deps.1794882244878.52152.1.bin"
+}

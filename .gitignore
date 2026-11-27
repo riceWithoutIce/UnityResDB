@@ -8,5 +8,11 @@
 # Older tool-local validation runs are generated data as well.
 /Packages/com.rice.unity-resdb/Tools~/project-service-poc/.codex-artifacts/
 
+# Local code-index caches and generated fixture runtime state are archived
+# separately when needed; keep them out of future source commits.
+/.codedb-mcp/
+/**/__pycache__/
+/FixtureProject/j-worker/ordinary/project/Library/
+
 # Immutable workspace-local Package and Runtime release artifacts.
 /dist/
