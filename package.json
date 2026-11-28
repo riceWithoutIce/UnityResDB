@@ -1,0 +1,10 @@
+{
+  "name": "com.xsg.resdb",
+  "version": "0.1.0-preview.8",
+  "displayName": "ResDB",
+  "description": "Editor asset indexing, dependency queries and reference lookup with an independent file scanner.",
+  "unity": "2022.3",
+  "license": "UNLICENSED",
+  "keywords": ["editor", "assets", "dependencies", "sqlite"],
+  "dependencies": {}
+}

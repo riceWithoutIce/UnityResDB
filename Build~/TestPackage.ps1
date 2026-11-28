@@ -1,0 +1,122 @@
+#Requires -Version 7.0
+[CmdletBinding()]
+param([Parameter(Mandatory)][string]$PackageDirectory, [string]$SourceDirectory, [string]$ManifestPath, [string]$PrivateIdentifiersFile)
+
+$ErrorActionPreference = 'Stop'
+$resDbRoot = Split-Path -Parent $PSScriptRoot
+. (Join-Path $PSScriptRoot 'Common.ps1')
+$settings = Read-ResDbJson (Join-Path $PSScriptRoot 'BuildSettings.json')
+$whitelist = Read-ResDbJson (Join-Path $PSScriptRoot 'PackageFiles.json')
+$PackageDirectory = Get-ResDbOutputPath $PackageDirectory $resDbRoot
+$package = Read-ResDbJson (Join-Path $PackageDirectory 'package.json')
+$assembly = Read-ResDbJson (Join-Path $PackageDirectory 'Editor/Xsg.ResDb.Editor.asmdef')
+if ($assembly.name -ne 'Xsg.ResDb.Editor' -or @($assembly.includePlatforms).Count -ne 1 -or
+    $assembly.includePlatforms[0] -ne 'Editor' -or -not $assembly.overrideReferences -or @($assembly.precompiledReferences).Count -ne 0) {
+    throw 'The candidate must have an isolated Editor-only assembly.'
+}
+if (@($package.dependencies.PSObject.Properties).Count -ne 0) { throw 'Unexpected package dependency.' }
+$sqlite = Join-Path $PackageDirectory $settings.sqliteFile
+if ((Get-FileHash -LiteralPath $sqlite -Algorithm SHA256).Hash -ne $settings.sqliteSha256) { throw 'SQLite identity mismatch.' }
+$pluginMeta = [IO.File]::ReadAllText("$sqlite.meta")
+if ($pluginMeta -notmatch 'PluginImporter:' -or $pluginMeta -notmatch 'OS: Windows' -or $pluginMeta -notmatch 'CPU: x86_64' -or
+    $pluginMeta -notmatch '(?s)Any:\s*second:\s*enabled: 0' -or $pluginMeta -notmatch '(?s)Editor: Editor\s*second:\s*enabled: 1') {
+    throw 'SQLite plugin metadata is missing Windows x64 Editor settings.'
+}
+$runtime = Join-Path $PackageDirectory 'Tools~/Scanner/Windows/x64'
+$config = Read-ResDbJson (Join-Path $runtime 'ResDb.Scanner.runtimeconfig.json')
+if ($config.runtimeOptions.framework -or $config.runtimeOptions.includedFrameworks[0].version -ne $settings.runtimeVersion) {
+    throw 'Runtime is not the pinned self-contained deployment.'
+}
+$runtimeManifest = Read-ResDbJson (Join-Path $runtime 'runtime-manifest.json')
+$allowed = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+foreach ($entry in $whitelist.packageFiles) {
+    [void]$allowed.Add($entry)
+    [void]$allowed.Add("$entry.meta")
+}
+foreach ($entry in $runtimeManifest.files) {
+    [void]$allowed.Add("Tools~/Scanner/Windows/x64/$($entry.path)")
+}
+foreach ($entry in @('Tools~/Scanner/Windows/x64/runtime-manifest.json')) {
+    [void]$allowed.Add($entry)
+}
+$findings = [Collections.Generic.List[string]]::new()
+$manifest = @(Get-ResDbFileManifest $PackageDirectory)
+# Project-specific identifiers are optional local input and never enter either distribution.
+$identifiers = @()
+if ($PrivateIdentifiersFile) { $identifiers = @(Read-ResDbJson $PrivateIdentifiersFile) }
+$forbidden = if ($identifiers.Count -gt 0) {
+    '(?i)(?<![A-Za-z0-9_])(?:' + (($identifiers | ForEach-Object { [regex]::Escape($_) }) -join '|') + ')(?![A-Za-z0-9_])'
+} else { $null }
+$modulePath = [IO.Path]::GetFullPath($resDbRoot)
+$entries = @(foreach ($entry in $manifest) { [pscustomobject]@{ entry = $entry; root = $PackageDirectory; source = $false } })
+if ($SourceDirectory) {
+    $SourceDirectory = Get-ResDbOutputPath $SourceDirectory $resDbRoot
+    $sourceAllowed = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($relative in @($whitelist.packageFiles) + @($whitelist.sourceOnlyFiles)) {
+        [void]$sourceAllowed.Add($relative)
+        [void]$sourceAllowed.Add("$relative.meta")
+    }
+    foreach ($entry in Get-ResDbFileManifest $SourceDirectory) {
+        if (-not $sourceAllowed.Contains($entry.path)) { $findings.Add("Source not in whitelist: $($entry.path)") }
+        $entries += [pscustomobject]@{ entry = $entry; root = $SourceDirectory; source = $true }
+    }
+}
+foreach ($item in $entries) {
+    $entry = $item.entry
+    if (-not $item.source -and -not $allowed.Contains($entry.path)) { $findings.Add("Not in whitelist: $($entry.path)") }
+    if (($forbidden -and $entry.path -match $forbidden) -or $entry.path -match '(?i)(^|/)(Temp~|Library|BuildSessions|MetaCache|ProjectIntegration)(/|$)|\.pdb$|\.sqlite$') {
+        $findings.Add("Internal/generated file: $($entry.path)")
+    }
+    $path = Join-Path $item.root $entry.path
+    $extension = [IO.Path]::GetExtension($path)
+    if ($extension -in @('.dll', '.exe')) {
+        # Scan binary string pools in both encodings for the actual checkout path.
+        $bytes = [IO.File]::ReadAllBytes($path)
+        $utf8 = [Text.Encoding]::UTF8.GetString($bytes)
+        $utf16 = [Text.Encoding]::Unicode.GetString($bytes)
+        foreach ($privatePath in @($modulePath, $modulePath.Replace('\', '/'))) {
+            if ($utf8.Contains($privatePath, [StringComparison]::OrdinalIgnoreCase) -or $utf16.Contains($privatePath, [StringComparison]::OrdinalIgnoreCase)) {
+                $findings.Add("Build path in binary: $($entry.path)")
+            }
+        }
+        continue
+    }
+    $content = [IO.File]::ReadAllText($path)
+    if ($forbidden -and $content -match $forbidden) { $findings.Add("Project identifier in content: $($entry.path)") }
+    # Require real path segments; escaped regular expressions and the generic device prefix are not machine paths.
+    if ($content -match '(?i)(?<![A-Za-z0-9])[A-Z]:(?:\\{1,2}|/)[A-Za-z0-9_ .-]+(?:\\{1,2}|/)|\\\\(?:\\\\)?[A-Za-z0-9][A-Za-z0-9._-]+\\{1,2}[A-Za-z0-9._-]+') {
+        $findings.Add("Machine path in content: $($entry.path)")
+    }
+    if ($extension -eq '.md') {
+        foreach ($link in [regex]::Matches($content, '\]\(([^)]+)\)')) {
+            $target = $link.Groups[1].Value
+            if ($target -match '^(https?://|#)') { continue }
+            $target = ($target -split '#')[0]
+            if (-not (Test-Path -LiteralPath (Join-Path (Split-Path $path) $target))) {
+                $findings.Add("Missing document link target: $($entry.path)")
+            }
+        }
+    }
+}
+$recorded = @()
+if ($ManifestPath) {
+    if (-not (Test-Path -LiteralPath $ManifestPath -PathType Leaf)) { $findings.Add('Distribution manifest is missing.') }
+    else {
+        $recorded = @(Read-ResDbJson $ManifestPath)
+        foreach ($entry in $recorded) {
+            $actual = @($manifest | Where-Object path -eq $entry.path)
+            if ($actual.Count -ne 1 -or $actual[0].sha256 -ne $entry.sha256) { $findings.Add("File integrity mismatch: $($entry.path)") }
+        }
+        if ($recorded.Count -ne $manifest.Count) { $findings.Add('Distribution manifest coverage differs from package contents.') }
+    }
+}
+[pscustomobject]@{
+    passed = $findings.Count -eq 0
+    package = $package.name
+    version = $package.version
+    fileCount = $manifest.Count
+    runtimeVersion = $settings.runtimeVersion
+    projectIdentifierRuleCount = $identifiers.Count
+    checks = @('whitelist', 'editor-assembly', 'sqlite-identity', 'self-contained-runtime', 'file-hashes', 'project-identifiers', 'machine-paths', 'document-links')
+    findings = @($findings)
+}
