@@ -1,6 +1,6 @@
 {
-  "name": "Xsg.ResDb.Editor",
-  "rootNamespace": "Xsg.ResDb",
+  "name": "RiceWithoutIce.ResDb.Editor",
+  "rootNamespace": "RiceWithoutIce.ResDb",
   "references": [],
   "includePlatforms": ["Editor"],
   "excludePlatforms": [],

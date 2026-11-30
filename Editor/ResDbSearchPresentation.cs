@@ -2,7 +2,7 @@ using System.Globalization;
 using UnityEditor;
 using UnityEngine;
 
-namespace Xsg.ResDb
+namespace RiceWithoutIce.ResDb
 {
     internal sealed partial class ResDbWindow
     {

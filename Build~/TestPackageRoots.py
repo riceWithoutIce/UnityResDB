@@ -37,9 +37,9 @@ def verify(scanner, root):
     asset(stale / "Stale.mat", target_guid)
     asset(project / "Assets/Source.mat", source_guid, [target_guid])
     # Even malformed excluded metadata must not be read or produce a package-source diagnostic.
-    write(packages / "com.xsg.resdb/package.json", "{invalid excluded metadata")
+    write(packages / "com.ricewithoutice.resdb/package.json", "{invalid excluded metadata")
     lock = {"com.example.tar": dict(source="local-tarball", version="file:archive-not-required-after-install.tgz", dependencies={}),
-            "com.xsg.resdb": dict(source="local-tarball", version="file:missing-tool.tgz", dependencies={})}
+            "com.ricewithoutice.resdb": dict(source="local-tarball", version="file:missing-tool.tgz", dependencies={})}
     write(packages / "packages-lock.json", json.dumps(dict(dependencies=lock)))
     registered = [dict(name="com.example.tar", resolvedPath=str(active))]
 
@@ -47,9 +47,9 @@ def verify(scanner, root):
         session = project / "LocalData/Sessions" / name
         session.mkdir(parents=True)
         request = dict(projectRoot=str(project), scope="Assets", sessionDirectory=str(session), includePackages=True,
-                       sqliteLibraryPath=str(module / "Editor/Plugins/Windows/x64/xsg_resdb_sqlite3_3540100.dll"),
+                       sqliteLibraryPath=str(module / "Editor/Plugins/Windows/x64/ricewithoutice_resdb_sqlite3_3540100.dll"),
                        mode="Incremental" if baseline else "Full", pathConfigurationVersion=1,
-                       metaCacheDirectory=str(project / "LocalData/Cache"), excludedPaths=["Packages/com.xsg.resdb"])
+                       metaCacheDirectory=str(project / "LocalData/Cache"), excludedPaths=["Packages/com.ricewithoutice.resdb"])
         if snapshot is not None:
             request["registeredPackages"] = snapshot
         if baseline:
@@ -75,7 +75,7 @@ def verify(scanner, root):
 
     full, log = scan("tarball-full", registered)
     assert "PACKAGE_SOURCE_UNAVAILABLE" not in log and "GUID_CONFLICT" not in log, log
-    assert "Packages/com.xsg.resdb" not in log
+    assert "Packages/com.ricewithoutice.resdb" not in log
     data = rows(full["SqlitePath"])
     target = next(row for row in data["assets"] if row[0] == target_guid)
     assert target[1] == "Packages/com.example.tar/Active.mat" and target[4:] == (0, 1), target
@@ -93,7 +93,7 @@ def verify(scanner, root):
         ("duplicate-root", registered + registered, "PACKAGE_NAME_CONFLICT"),
     ]:
         result, diag = scan(name, snapshot)
-        assert error in diag and "Packages/com.xsg.resdb" not in diag, diag
+        assert error in diag and "Packages/com.ricewithoutice.resdb" not in diag, diag
         assert not rows(result["SqlitePath"])["dependencies"]
     mismatched = cache / "com.example.other@hash"
     package(mismatched, "com.example.other")
@@ -102,7 +102,7 @@ def verify(scanner, root):
     assert not rows(result["SqlitePath"])["dependencies"]
 
     # Duplicate/missing locations for the excluded tool must also be filtered before diagnostics.
-    _, diag = scan("excluded-snapshot", registered + [dict(name="com.xsg.resdb", resolvedPath="invalid")] * 2)
+    _, diag = scan("excluded-snapshot", registered + [dict(name="com.ricewithoutice.resdb", resolvedPath="invalid")] * 2)
     assert "PACKAGE_SOURCE_UNAVAILABLE" not in diag and "PACKAGE_NAME_CONFLICT" not in diag
 
     # Requests with no snapshot keep the existing embedded/local/registry/git resolution behavior.

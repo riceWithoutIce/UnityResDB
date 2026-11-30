@@ -6,7 +6,7 @@ ResDB 已提供可选的同步适配 `ResDbNativeSqliteConnection`，实现存�
 
 `ResDbBootstrap` 已提供通用初始化：有显式宿主注册时使用该所有者，无宿主时才通过 `ResDbStandaloneSetup` 选择独立适配。适配本身不注册全局 provider；初始化失败不回退到宿主 SQLite。所有者、预检与回收契约见 [初始化说明](Initialization.md)。
 
-当前独立适配的验证范围为 Windows x64、Unity Editor 2022.3。独立 Setup 预检、已有索引重开、与已有驱动的有限共存回归，以及测试工程 UPM 安装后的建库、查询和增量使用已通过。插件配置为仅 Windows x64 Editor，禁止 Player 平台。迁移后独立构建、干净工程首次安装与建库和其他平台仍需后续验证；这些限定范围的结果不等同于正式发行或任意插件组合均兼容。
+当前独立适配的验证范围为 Windows x64、Unity Editor 2022.3。独立 Setup 预检、已有索引重开、与已有驱动的有限共存回归，以及测试工程 UPM 安装后的建库、查询和增量使用属于既有结果。插件配置为仅 Windows x64 Editor，禁止 Player 平台。迁移后独立构建及限定离线验证已通过，命名统一后的 `0.1.0-preview.10` 已完成限定测试工程的人工安装、首次建库、查询和增量验收；其他平台、任意插件组合和未逐项执行的生命周期场景不视为已通过。
 
 ## 固定原生构建
 
@@ -16,11 +16,17 @@ ResDB 已提供可选的同步适配 `ResDbNativeSqliteConnection`，实现存�
 | 原始发行文件 | sqlite-dll-win-x64-3540100.zip |
 | 官方来源 | https://www.sqlite.org/2026/sqlite-dll-win-x64-3540100.zip |
 | 发行压缩包 SHA3-256 | c2d09c8babb9399277055c057c97a53f1ffd7c5f11d0c1f2118ffdfa39f2daa4 |
-| ResDB 专属文件名 | xsg_resdb_sqlite3_3540100.dll |
+| ResDB 专属文件名 | ricewithoutice_resdb_sqlite3_3540100.dll |
 | DLL SHA-256 | 4B59D3CDED9DC1608544160F3B4B10AC974C6AC0D6FFC23064E5F4C8DBD05AEA |
 | SQLite source ID | 2026-10-16 14:45:20 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76 |
 
 DLL 内容来自官方二进制，仅以专属名称分发，不自行改写 SQLite 实现。升级必须一起更新受信任构建身份、来源记录与回归证据，不允许悄悄采用宿主已有版本。SQLite 核心属于公共领域，依据 [官方声明](https://www.sqlite.org/copyright.html)可以再分发；此结论不覆盖将来另行引入的托管库或工具。
+
+## 来源与二进制构建信息复核
+
+2026-11-29 已重新从上述官方 HTTPS 来源取得完整原始 ZIP，并核对 [官方下载页](https://www.sqlite.org/download.html) 的对应文件记录：大小为 1,450,919 字节，SHA3-256 与表中记录一致。ZIP 内 `sqlite3.dll` 与源码、已有源码/安装候选及实际 tarball 中的专属 DLL 逐字节一致；x64 架构、实际版本和 source ID 也与固定身份一致。此前因下载超时而未完成的外部原始归档核对已经补齐。
+
+该官方原始 DLL 本身包含上游构建机/PDB 路径字符串，内容随固定二进制原样保留。它与本项目开发机路径、工程标识或敏感词泄漏分开核对；不能把限定脱敏结果表述为全部分发文件完全没有机器路径。敏感词检查仍覆盖固定第三方文件，不以来源可信为由跳过匹配，也不为清除这些上游字符串而改写固定依赖。
 
 ## 加载与生命周期
 
@@ -35,4 +41,4 @@ DLL 内容来自官方二进制，仅以专属名称分发，不自行改写 SQL
 
 ## 最小使用方式
 
-由唯一初始化入口向 Store 提供连接工厂，并把同一固定原生 DLL 的明确路径传给扫描器。通用 Setup 默认使用安装根下 `Editor/Plugins/Windows/x64/xsg_resdb_sqlite3_3540100.dll`，正式发行仍需纳入已验收二进制及 Editor-only 导入设置。库文件路径来自包安装位置，数据库路径来自工程数据目录；不可让用户必须安装额外 SDK 才能运行正式工具。当前适配不包含自动升级、外部扩展加载、JSON/FTS 配置、运行时 Player 支持或完整对象映射功能。
+由唯一初始化入口向 Store 提供连接工厂，并把同一固定原生 DLL 的明确路径传给扫描器。通用 Setup 默认使用安装根下 `Editor/Plugins/Windows/x64/ricewithoutice_resdb_sqlite3_3540100.dll`，正式发行仍需纳入已验收二进制及 Editor-only 导入设置。库文件路径来自包安装位置，数据库路径来自工程数据目录；不可让用户必须安装额外 SDK 才能运行正式工具。当前适配不包含自动升级、外部扩展加载、JSON/FTS 配置、运行时 Player 支持或完整对象映射功能。

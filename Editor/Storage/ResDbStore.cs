@@ -2,7 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 
-namespace Xsg.ResDb
+namespace RiceWithoutIce.ResDb
 {
     /// <summary>
     /// ResDB 所需的最小 SQLite 连接能力。

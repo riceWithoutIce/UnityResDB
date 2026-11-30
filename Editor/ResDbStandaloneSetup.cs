@@ -1,7 +1,7 @@
 using System;
 using System.IO;
 
-namespace Xsg.ResDb
+namespace RiceWithoutIce.ResDb
 {
     /// <summary>Validates a standalone installation and opens its index without publishing, migrating or scanning.</summary>
     public sealed class ResDbStandaloneSetup : IDisposable

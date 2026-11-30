@@ -1,6 +1,6 @@
 using System.Collections.Generic;
 
-namespace Xsg.ResDb
+namespace RiceWithoutIce.ResDb
 {
     public enum ResDbSearchSort
     {

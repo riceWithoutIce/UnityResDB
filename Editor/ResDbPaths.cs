@@ -5,7 +5,7 @@ using UnityEditor;
 using PackageInfo = UnityEditor.PackageManager.PackageInfo;
 using UnityEngine;
 
-namespace Xsg.ResDb
+namespace RiceWithoutIce.ResDb
 {
     /// <summary>Separates installed files from project-local generated data. Construction does not create or move files.</summary>
     public sealed class ResDbPaths
@@ -53,7 +53,7 @@ namespace Xsg.ResDb
         {
             projectRoot = Absolute(projectRoot);
             installRoot = Absolute(installRoot);
-            string library = Path.Combine(projectRoot, "Library", "XSG", "ResDB");
+            string library = Path.Combine(projectRoot, "Library", "ricewithoutice", "ResDB");
             string data = development ? Path.Combine(installRoot, "Temp~") : library;
             string cache = Path.Combine(data, development ? "MetaCache" : "Cache");
             string scanner = development ? Path.Combine(data, "ScannerRuntime", "ResDb.Scanner.exe")

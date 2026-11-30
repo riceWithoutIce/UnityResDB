@@ -4,7 +4,7 @@ using UnityEditor;
 using UnityEditor.PackageManager;
 using UnityEngine;
 
-namespace Xsg.ResDb
+namespace RiceWithoutIce.ResDb
 {
     /// <summary>Host registration runs during InitializeOnLoad; the single selected owner starts on delayCall.</summary>
     [InitializeOnLoad]

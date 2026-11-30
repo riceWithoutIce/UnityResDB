@@ -1,7 +1,7 @@
 {
   "runtimeIdentifier": "win-x64",
   "runtimeVersion": "10.0.15",
-  "sqliteFile": "Editor/Plugins/Windows/x64/xsg_resdb_sqlite3_3540100.dll",
+  "sqliteFile": "Editor/Plugins/Windows/x64/ricewithoutice_resdb_sqlite3_3540100.dll",
   "sqliteVersion": "3.54.1",
   "sqliteSha256": "4B59D3CDED9DC1608544160F3B4B10AC974C6AC0D6FFC23064E5F4C8DBD05AEA",
   "sqliteSource": "https://www.sqlite.org/2026/sqlite-dll-win-x64-3540100.zip"

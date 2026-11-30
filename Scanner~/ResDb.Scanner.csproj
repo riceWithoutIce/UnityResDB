@@ -6,7 +6,7 @@
     <Nullable>enable</Nullable>
     <InvariantGlobalization>true</InvariantGlobalization>
     <AssemblyName>ResDb.Scanner</AssemblyName>
-    <RootNamespace>Xsg.ResDb.Scanner</RootNamespace>
+    <RootNamespace>RiceWithoutIce.ResDb.Scanner</RootNamespace>
     <Deterministic>true</Deterministic>
     <EnableSourceControlManagerQueries>false</EnableSourceControlManagerQueries>
     <EnableSourceLink>false</EnableSourceLink>

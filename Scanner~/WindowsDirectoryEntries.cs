@@ -1,7 +1,7 @@
 using System.Runtime.InteropServices;
 using Microsoft.Win32.SafeHandles;
 
-namespace Xsg.ResDb.Scanner;
+namespace RiceWithoutIce.ResDb.Scanner;
 
 /// <summary>Reads NTFS directory entries with change times and file identities in a single listing.</summary>
 internal sealed class WindowsDirectoryEntries : IDisposable

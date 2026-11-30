@@ -1,6 +1,6 @@
 using System.Diagnostics;
 
-namespace Xsg.ResDb.Scanner;
+namespace RiceWithoutIce.ResDb.Scanner;
 
 internal sealed partial class ScannerSession
 {

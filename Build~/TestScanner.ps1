@@ -7,7 +7,7 @@ $resDbRoot = Split-Path -Parent $PSScriptRoot
 . (Join-Path $PSScriptRoot 'Common.ps1')
 $ScannerDirectory = [IO.Path]::GetFullPath($ScannerDirectory)
 $exe = Join-Path $ScannerDirectory 'ResDb.Scanner.exe'
-$sqlite = Join-Path $resDbRoot 'Editor/Plugins/Windows/x64/xsg_resdb_sqlite3_3540100.dll'
+$sqlite = Join-Path $resDbRoot 'Editor/Plugins/Windows/x64/ricewithoutice_resdb_sqlite3_3540100.dll'
 $run = [Guid]::NewGuid().ToString('N').Substring(0, 8)
 $testRoot = Join-Path $resDbRoot "Temp~/Validation/ScannerCandidate/$run"
 $project = Join-Path $testRoot '工程 空格'

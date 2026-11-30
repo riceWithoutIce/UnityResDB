@@ -36,7 +36,7 @@ def run(scanner, root):
         session = project / "LocalData" / name
         session.mkdir(parents=True)
         request = dict(projectRoot=str(project), scope="Assets", sessionDirectory=str(session),
-                       includePackages=False, sqliteLibraryPath=str(module / "Editor/Plugins/Windows/x64/xsg_resdb_sqlite3_3540100.dll"),
+                       includePackages=False, sqliteLibraryPath=str(module / "Editor/Plugins/Windows/x64/ricewithoutice_resdb_sqlite3_3540100.dll"),
                        mode="Incremental" if baseline else "Full", pathConfigurationVersion=1,
                        metaCacheDirectory=str(project / "LocalData/Cache"), excludedPaths=[])
         if baseline:

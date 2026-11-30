@@ -1,6 +1,6 @@
 using System.Text.Json;
 
-namespace Xsg.ResDb.Scanner;
+namespace RiceWithoutIce.ResDb.Scanner;
 
 /// <summary>Stores the raw GUID read from each current meta file and its filesystem fingerprint.</summary>
 internal sealed class MetaGuidCache

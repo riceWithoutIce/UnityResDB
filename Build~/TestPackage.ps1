@@ -9,8 +9,11 @@ $settings = Read-ResDbJson (Join-Path $PSScriptRoot 'BuildSettings.json')
 $whitelist = Read-ResDbJson (Join-Path $PSScriptRoot 'PackageFiles.json')
 $PackageDirectory = Get-ResDbOutputPath $PackageDirectory $resDbRoot
 $package = Read-ResDbJson (Join-Path $PackageDirectory 'package.json')
-$assembly = Read-ResDbJson (Join-Path $PackageDirectory 'Editor/Xsg.ResDb.Editor.asmdef')
-if ($assembly.name -ne 'Xsg.ResDb.Editor' -or @($assembly.includePlatforms).Count -ne 1 -or
+if ($package.name -ne 'com.ricewithoutice.resdb' -or $package.author.name -ne 'ricewithoutice') {
+    throw 'Unexpected ResDB package identity or author.'
+}
+$assembly = Read-ResDbJson (Join-Path $PackageDirectory 'Editor/RiceWithoutIce.ResDb.Editor.asmdef')
+if ($assembly.name -ne 'RiceWithoutIce.ResDb.Editor' -or $assembly.rootNamespace -ne 'RiceWithoutIce.ResDb' -or @($assembly.includePlatforms).Count -ne 1 -or
     $assembly.includePlatforms[0] -ne 'Editor' -or -not $assembly.overrideReferences -or @($assembly.precompiledReferences).Count -ne 0) {
     throw 'The candidate must have an isolated Editor-only assembly.'
 }
@@ -70,15 +73,27 @@ foreach ($item in $entries) {
     $path = Join-Path $item.root $entry.path
     $extension = [IO.Path]::GetExtension($path)
     if ($extension -in @('.dll', '.exe')) {
-        # Scan binary string pools in both encodings for the actual checkout path.
+        # Apply the same literal identifier/word-boundary rules as text files.
+        # UTF-16LE strings can start at either byte alignment in a binary.
         $bytes = [IO.File]::ReadAllBytes($path)
-        $utf8 = [Text.Encoding]::UTF8.GetString($bytes)
-        $utf16 = [Text.Encoding]::Unicode.GetString($bytes)
-        foreach ($privatePath in @($modulePath, $modulePath.Replace('\', '/'))) {
-            if ($utf8.Contains($privatePath, [StringComparison]::OrdinalIgnoreCase) -or $utf16.Contains($privatePath, [StringComparison]::OrdinalIgnoreCase)) {
-                $findings.Add("Build path in binary: $($entry.path)")
+        $hasIdentifier = $false
+        $hasBuildPath = $false
+        foreach ($view in @(
+            @{ encoding = [Text.Encoding]::UTF8; offset = 0 },
+            @{ encoding = [Text.Encoding]::Unicode; offset = 0 },
+            @{ encoding = [Text.Encoding]::Unicode; offset = 1 }
+        )) {
+            if ($bytes.Length -le $view.offset) { continue }
+            $content = $view.encoding.GetString($bytes, $view.offset, $bytes.Length - $view.offset)
+            if ($forbidden -and $content -match $forbidden) { $hasIdentifier = $true }
+            foreach ($privatePath in @($modulePath, $modulePath.Replace('\', '/'))) {
+                if ($content.Contains($privatePath, [StringComparison]::OrdinalIgnoreCase)) { $hasBuildPath = $true }
             }
         }
+        if ($hasIdentifier) { $findings.Add("Project identifier in binary: $($entry.path)") }
+        if ($hasBuildPath) { $findings.Add("Build path in binary: $($entry.path)") }
+        $content = $null
+        $bytes = $null
         continue
     }
     $content = [IO.File]::ReadAllText($path)

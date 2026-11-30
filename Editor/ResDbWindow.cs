@@ -6,7 +6,7 @@ using UnityEditor;
 using UnityEngine;
 using Stopwatch = System.Diagnostics.Stopwatch;
 
-namespace Xsg.ResDb
+namespace RiceWithoutIce.ResDb
 {
     internal sealed partial class ResDbWindow : EditorWindow
     {
@@ -782,7 +782,14 @@ namespace Xsg.ResDb
             EnsureRowStyles();
             using (new EditorGUILayout.HorizontalScope(EditorStyles.toolbar))
             {
-                GUILayout.Label(ResDbVersion.DisplayLabel, EditorStyles.miniBoldLabel);
+                Rect informationRect = GUILayoutUtility.GetRect(
+                    new GUIContent(ResDbVersion.DisplayLabel), EditorStyles.toolbarDropDown, GUILayout.ExpandWidth(false));
+                if (GUI.Button(informationRect, new GUIContent(ResDbVersion.DisplayLabel, "ResDB package information"),
+                    EditorStyles.toolbarDropDown))
+                {
+                    PopupWindow.Show(informationRect, new PackageInformationPopup());
+                    GUIUtility.ExitGUI();
+                }
                 GUILayout.FlexibleSpace();
             }
             DrawSearchBar();
@@ -822,6 +829,39 @@ namespace Xsg.ResDb
         private void QueueAction(Action action)
         {
             pendingAction = action;
+        }
+
+        private sealed class PackageInformationPopup : PopupWindowContent
+        {
+            public override Vector2 GetWindowSize() => new Vector2(330f, 128f);
+
+            public override void OnGUI(Rect rect)
+            {
+                ResDbVersion.PackageDetails details = ResDbVersion.Details;
+                GUILayout.Space(8f);
+                using (new EditorGUILayout.HorizontalScope())
+                {
+                    GUILayout.Space(12f);
+                    using (new EditorGUILayout.VerticalScope())
+                    {
+                        GUILayout.Label("ResDB", EditorStyles.boldLabel);
+                        GUILayout.Space(8f);
+                        DrawInformation("Version", details.Version);
+                        DrawInformation("Author", details.Author);
+                        DrawInformation("Package", details.PackageName);
+                    }
+                    GUILayout.Space(12f);
+                }
+            }
+
+            private static void DrawInformation(string label, string value)
+            {
+                using (new EditorGUILayout.HorizontalScope())
+                {
+                    GUILayout.Label(label, EditorStyles.miniLabel, GUILayout.Width(54f));
+                    EditorGUILayout.SelectableLabel(value, EditorStyles.label, GUILayout.Height(18f));
+                }
+            }
         }
 
         private void DrawSearchBar()

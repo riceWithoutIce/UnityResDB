@@ -5,7 +5,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 
-namespace Xsg.ResDb.Scanner;
+namespace RiceWithoutIce.ResDb.Scanner;
 
 internal static class Program
 {
@@ -127,7 +127,8 @@ internal sealed class BuildRequest
 
         if (PathConfigurationVersion == 0)
         {
-            // Compatibility for old offline requests. Current Editor requests always provide version 1.
+            // Legacy XSG layout for version-0 offline requests only. Current Editor
+            // requests use version 1 with explicit ricewithoutice paths; no data migration.
             MetaCacheDirectory ??= Path.Combine(ProjectRoot, "Assets", "XSG", "ResDB", "Temp~", "MetaCache");
             ExcludedPaths ??= new[] { "Assets/XSG/ResDB" };
         }

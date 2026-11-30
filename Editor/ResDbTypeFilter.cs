@@ -1,7 +1,7 @@
 using System;
 using System.Collections.Generic;
 
-namespace Xsg.ResDb
+namespace RiceWithoutIce.ResDb
 {
     /// <summary>Groups stored extensions for browsing without changing indexed asset types.</summary>
     internal static class ResDbTypeFilter

@@ -1,6 +1,6 @@
 using System.Runtime.InteropServices;
 
-namespace Xsg.ResDb.Scanner;
+namespace RiceWithoutIce.ResDb.Scanner;
 
 internal sealed class SqliteIndexWriter : IDisposable
 {

@@ -1,6 +1,6 @@
 using System;
 
-namespace Xsg.ResDb
+namespace RiceWithoutIce.ResDb
 {
     internal enum ResDbInitializationState { Pending, Initializing, Ready, Failed, Stopped }
 

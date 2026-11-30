@@ -5,7 +5,7 @@ using System.IO;
 using UnityEditor;
 using UnityEngine;
 
-namespace Xsg.ResDb
+namespace RiceWithoutIce.ResDb
 {
     /// <summary>Displays the scanner's exact category totals and bounded diagnostic samples.</summary>
     internal sealed class ResDbDiagnosticsView : IDisposable

@@ -4,7 +4,7 @@ using System.Diagnostics;
 using Unity.Profiling;
 using UnityEditor;
 
-namespace Xsg.ResDb
+namespace RiceWithoutIce.ResDb
 {
     /// <summary>Owns bounded, session-local Editor verification of diagnostic GUIDs.</summary>
     internal sealed class ResDbBuiltinResolver : IDisposable

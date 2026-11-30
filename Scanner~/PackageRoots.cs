@@ -1,6 +1,6 @@
 using System.Text.Json;
 
-namespace Xsg.ResDb.Scanner;
+namespace RiceWithoutIce.ResDb.Scanner;
 
 internal static class PackageRoots
 {

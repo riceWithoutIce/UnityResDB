@@ -1,6 +1,6 @@
 using System.Text.Json.Serialization;
 
-namespace Xsg.ResDb.Scanner;
+namespace RiceWithoutIce.ResDb.Scanner;
 
 /// <summary>Actual UPM package location supplied by the launching Editor or an offline caller.</summary>
 internal sealed record RegisteredPackageRoot(

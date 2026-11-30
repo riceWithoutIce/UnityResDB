@@ -8,6 +8,8 @@
 
 SDK 版本记录于 `Scanner~/global.json`；运行时版本与 SQLite 身份记录于 `Build~/BuildSettings.json`。构建脚本不安装 SDK、不修改系统 PATH。首次恢复固定运行时可能从官方 NuGet 源下载运行文件，所有包缓存与临时目录都限定在模块 `Temp~/`，再次构建可复用缓存。对应版本的原始许可证和第三方声明保存在 `Build~/ThirdParty/`，构建时直接带入产物，不再单独联网获取文本。
 
+固定依赖来源复核于 2026-11-29 补齐：SQLite 官方原始 ZIP、官方下载页记录及源码/候选 DLL 身份一致，见 [SQLite 来源说明](SQLite.md)。187 个 .NET 第三方运行时二进制与固定 NuGet 归档内容逐字节一致，归档 SHA-512 与本地恢复记录一致，缓存来源记录为官方 NuGet；生成扫描器 EXE 中的构建路径可追溯至固定 apphost 模板。运行时许可与 NuGet 原文仅有 CRLF/LF 换行差异，文本一致，候选与仓库许可文件字节一致。本次属于固定身份和构建信息来源复核，不等于重新在线认证 .NET 包签名或完成供应链安全审计。
+
 ## 两个入口
 
 在 ResDB 源码根目录执行：
@@ -34,6 +36,10 @@ pwsh -NoProfile -File ./Build~/BuildPackage.ps1
 安装包根目录中的 `package.json`、README、CHANGELOG、LICENSE 和第三方声明也保留 Unity 元数据；Unity 包安装目录是不可变目录，缺少这些元数据会在导入时产生 “has no meta file” 报错。`build-info.json` 与 `distribution-manifest.json` 只属于包外验证报告，不进入安装包。
 
 项目专属敏感词可以通过 `BuildPackage.ps1 -PrivateIdentifiersFile <本地 JSON 数组文件>` 提供，该文件和词表不进入任一候选；未提供时执行通用白名单、路径及产物完整性检查，并如实报告规则数量。项目验收记录和真实 GUID 默认排除，不能用词表扫描替代内容白名单及必要的内容复核。
+
+敏感词按字面量、不区分大小写匹配，沿用 ASCII 字母、数字及下划线的词边界规则；不会将词表作为正则表达式执行。检查覆盖文件相对路径、文本内容以及 DLL/EXE 的 UTF-8、UTF-16LE 字符串；UTF-16LE 检查两种字节起始偏移，源码候选和安装候选共用规则。二进制同时保留当前源码根路径检查。发现内容命中时只报告问题类别及相对文件路径，不回显词表项或命中片段。固定第三方文件不跳过敏感词匹配，其上游构建路径与本项目敏感信息分开核对，不改写固定二进制来清除上游字符串。该检查不解压二进制内部数据、不覆盖其他编码，也不代替人工内容复核。
+
+可重复脱敏回归入口为 `pwsh -NoProfile -File ./Build~/TestPackageSanitization.ps1 -PackageDirectory <已有完整候选的 package 目录>`。入口在本仓库 `Temp~/Validation/PackageSanitization/` 创建隔离安装副本、当前源码候选及合成词表，验证文本、DLL/EXE、两种 UTF-16LE 偏移、字面量与大小写、相似词不误报、源码与第三方内容以及原有路径检查。内容拒绝用例不传分发清单，避免以哈希失败代替匹配能力；恢复后重新核对清单和副本完整性。不会执行合成二进制、修改输入候选或把词表及夹具加入分发。结果为离线检查，不代表已执行完整项目词表或 Unity 验收。
 
 合成扫描验证入口为 `Build~/TestScanner.ps1 -ScannerDirectory <候选运行目录>`。它只在模块 `Temp~/` 中生成纯文件夹具，覆盖中文/空格路径、移除系统 .NET 搜索路径后的全量、同 GUID 移动增量及重建。此入口检查结果状态与数量，数据库逐行一致性由独立数据库验证确认，不扩大为完整 Unity 安装验收。
 

@@ -1,6 +1,6 @@
 using UnityEditor;
 
-namespace Xsg.ResDb
+namespace RiceWithoutIce.ResDb
 {
     internal sealed class ResDbAssetPostprocessor : AssetPostprocessor
     {

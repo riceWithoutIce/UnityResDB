@@ -7,14 +7,14 @@ using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 
-namespace Xsg.ResDb
+namespace RiceWithoutIce.ResDb
 {
     /// <summary>Editor-only, synchronous adapter for ResDB's SQL interface. Each connection owns its native library handle.</summary>
     public sealed class ResDbNativeSqliteConnection : IResDbSqliteConnection
     {
         public const string RequiredVersion = "3.54.1";
         public const string RequiredSourceId = "2026-10-16 14:45:20 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76";
-        public const string RequiredFileName = "xsg_resdb_sqlite3_3540100.dll";
+        public const string RequiredFileName = "ricewithoutice_resdb_sqlite3_3540100.dll";
         public const string RequiredSha256 = "4B59D3CDED9DC1608544160F3B4B10AC974C6AC0D6FFC23064E5F4C8DBD05AEA";
         private const int Row = 100;
         private const int Done = 101;

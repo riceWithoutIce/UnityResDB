@@ -2,13 +2,13 @@
   "packageFiles": [
     "package.json", "README.md", "CHANGELOG.md", "LICENSE.md", "THIRD-PARTY-NOTICES.md",
     "Editor.meta", "Editor/Storage.meta", "Editor/Plugins.meta", "Editor/Plugins/Windows.meta", "Editor/Plugins/Windows/x64.meta",
-    "Editor/Xsg.ResDb.Editor.asmdef",
+    "Editor/RiceWithoutIce.ResDb.Editor.asmdef",
     "Editor/ResDbAssetPostprocessor.cs", "Editor/ResDbAssetPolicy.cs", "Editor/ResDbBootstrap.cs", "Editor/ResDbBuiltinResolver.cs", "Editor/ResDbDiagnosticsView.cs",
     "Editor/ResDbInitialization.cs", "Editor/ResDbModels.cs", "Editor/ResDbPaths.cs",
     "Editor/ResDbSearchPresentation.cs", "Editor/ResDbService.cs", "Editor/ResDbStandaloneSetup.cs",
     "Editor/ResDbTypeFilter.cs", "Editor/ResDbVersion.cs", "Editor/ResDbWindow.cs", "Editor/ScannerSession.cs",
     "Editor/Storage/ResDbNativeSqliteConnection.cs", "Editor/Storage/ResDbStore.cs",
-    "Editor/Plugins/Windows/x64/xsg_resdb_sqlite3_3540100.dll",
+    "Editor/Plugins/Windows/x64/ricewithoutice_resdb_sqlite3_3540100.dll",
     "Documentation~/EditorWindow.md", "Documentation~/Initialization.md", "Documentation~/SQLite.md",
     "Documentation~/ProjectRolesAndSanitization.md", "Documentation~/Building.md", "Documentation~/Versioning.md", "Documentation~/BuiltinReferences.md"
   ],
@@ -19,7 +19,7 @@
     "Scanner~/Program.cs", "Scanner~/IncrementalScan.cs", "Scanner~/MetaGuidCache.cs",
     "Scanner~/PackageRoots.cs", "Scanner~/RegisteredPackageRoot.cs", "Scanner~/WindowsDirectoryEntries.cs", "Scanner~/Storage/SqliteIndexWriter.cs",
     "Build~/BuildSettings.json", "Build~/PackageFiles.json", "Build~/NuGet.Config",
-    "Build~/Common.ps1", "Build~/BuildPackage.ps1", "Build~/TestPackage.ps1", "Build~/TestScanner.ps1", "Build~/TestReferenceRegressions.py", "Build~/TestPackageRoots.py",
+    "Build~/Common.ps1", "Build~/BuildPackage.ps1", "Build~/TestPackage.ps1", "Build~/TestPackageSanitization.ps1", "Build~/TestScanner.ps1", "Build~/TestReferenceRegressions.py", "Build~/TestPackageRoots.py",
     "Build~/ThirdParty/DotNet/10.0.15/LICENSE.TXT", "Build~/ThirdParty/DotNet/10.0.15/THIRD-PARTY-NOTICES.TXT"
   ]
 }

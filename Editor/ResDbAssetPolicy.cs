@@ -2,7 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 
-namespace Xsg.ResDb
+namespace RiceWithoutIce.ResDb
 {
     /// <summary>Shared file collection rules, compiled by both the Editor and standalone scanner.</summary>
     internal static class ResDbAssetPolicy
