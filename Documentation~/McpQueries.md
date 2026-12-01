@@ -1,6 +1,6 @@
 # MCP v1 只读工具与查询适配合同
 
-状态：2026-12-01，查询核心、SDK/HTTP 适配已实现并进入 preview.12，完整候选安装/首次建库及查询通过隔离 Unity 验证；真实 Codex 已完成小型索引状态、搜索、正反向关系、双聊天与启停/重开恢复。真实增量与分页、更多状态分支及使用效果仍待补充。安装后服务仍需显式 Start，源码存在不代表服务在线。范围与验收矩阵见 [MCP v1](McpV1.md) 及[传输选型](McpTransportSelection.md)，本文仅随源码分发。
+状态：2026-12-01，查询核心、SDK/HTTP 适配已实现并进入 preview.12，完整候选安装/首次建库及查询通过隔离 Unity 验证；真实 Codex 已完成小型索引状态、搜索、正反向关系、双聊天与启停/重开恢复。真实合成增量与旧视图拒绝/新视图分页已补充验证；更多状态分支及使用效果仍待补充。安装后服务仍需显式 Start，源码存在不代表服务在线。范围与验收矩阵见 [MCP v1](McpV1.md) 及[传输选型](McpTransportSelection.md)，本文仅随源码分发。
 
 ## 工具入口
 
@@ -42,7 +42,7 @@
 | `relation_direction` | 关系查询方向；其他操作为 null |
 | `coverage` | 固定为 `indexed_file_direct_relations`，不代表完整 Unity 语义引用或递归闭包 |
 
-`status` 包含 `project_id`、`service_instance_id`、`view_id`、`has_index`、`can_query`、`index_state`、`updating`、`incremental_pending`、`needs_rebuild`、`has_error`、`updated_utc`、`asset_count`、`dependency_count`。身份由未来服务生命周期模块提供不含机器路径的不透明值。更新时间是索引成功提交时间，规范化为 UTC，不是请求时间。
+`status` 包含 `project_id`、`service_instance_id`、`view_id`、`has_index`、`can_query`、`index_state`、`updating`、`incremental_pending`、`needs_rebuild`、`has_error`、`updated_utc`、`asset_count`、`dependency_count`。身份已由服务生命周期模块提供不含机器路径的不透明值。更新时间是索引成功提交时间，规范化为 UTC，不是请求时间。
 
 `asset_count` 沿用既有摘要，只计 `in_scope=1` 的资源；搜索可以返回包含包目标的全部索引行，因此搜索总数可能大于该值。`dependency_count` 是已解析的文件级直接关系数。
 
