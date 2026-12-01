@@ -14,9 +14,15 @@ if ($package.name -ne 'com.ricewithoutice.resdb' -or $package.author.name -ne 'r
 }
 $assembly = Read-ResDbJson (Join-Path $PackageDirectory 'Editor/RiceWithoutIce.ResDb.Editor.asmdef')
 if ($assembly.name -ne 'RiceWithoutIce.ResDb.Editor' -or $assembly.rootNamespace -ne 'RiceWithoutIce.ResDb' -or @($assembly.includePlatforms).Count -ne 1 -or
-    $assembly.includePlatforms[0] -ne 'Editor' -or -not $assembly.overrideReferences -or @($assembly.precompiledReferences).Count -ne 0) {
+    $assembly.includePlatforms[0] -ne 'Editor' -or -not $assembly.overrideReferences) {
     throw 'The candidate must have an isolated Editor-only assembly.'
 }
+$mcpDependenciesPath = Join-Path $resDbRoot 'Build~/McpDependencies.json'
+$mcpDependencies = Read-ResDbJson $mcpDependenciesPath
+$mcpFiles = @($mcpDependencies.files)
+$expectedMcpNames = @($mcpFiles | ForEach-Object { [IO.Path]::GetFileName($_.file) } | Sort-Object)
+$actualMcpNames = @($assembly.precompiledReferences | Sort-Object)
+if (($actualMcpNames -join "`n") -ne ($expectedMcpNames -join "`n")) { throw 'MCP SDK precompiled references do not match the pinned dependency manifest.' }
 if (@($package.dependencies.PSObject.Properties).Count -ne 0) { throw 'Unexpected package dependency.' }
 $sqlite = Join-Path $PackageDirectory $settings.sqliteFile
 if ((Get-FileHash -LiteralPath $sqlite -Algorithm SHA256).Hash -ne $settings.sqliteSha256) { throw 'SQLite identity mismatch.' }
@@ -35,6 +41,26 @@ $allowed = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalI
 foreach ($entry in $whitelist.packageFiles) {
     [void]$allowed.Add($entry)
     [void]$allowed.Add("$entry.meta")
+}
+foreach ($dependency in $mcpFiles) {
+    $path = Join-Path $PackageDirectory $dependency.file
+    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "MCP dependency is missing: $($dependency.file)" }
+    if ((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ne $dependency.sha256) { throw "MCP dependency hash mismatch: $($dependency.file)" }
+    $meta = [IO.File]::ReadAllText("$path.meta")
+    if ($meta -notmatch 'PluginImporter:' -or $meta -notmatch 'isExplicitlyReferenced: 1' -or $meta -notmatch 'OS: Windows' -or
+        $meta -notmatch '(?s)Any:\s*second:\s*enabled: 0' -or $meta -notmatch '(?s)Editor: Editor\s*second:\s*enabled: 1') {
+        throw "MCP dependency must be explicitly referenced and Windows Editor-only: $($dependency.file)"
+    }
+    $license = Join-Path $PackageDirectory $dependency.licenseFile
+    if (-not (Test-Path -LiteralPath $license) -or (Get-FileHash -LiteralPath $license -Algorithm SHA256).Hash -ne $dependency.licenseSha256) {
+        throw "MCP dependency license mismatch: $($dependency.file)"
+    }
+    foreach ($notice in $dependency.notices) {
+        $noticePath = Join-Path $PackageDirectory $notice.file
+        if (-not (Test-Path -LiteralPath $noticePath) -or (Get-FileHash -LiteralPath $noticePath -Algorithm SHA256).Hash -ne $notice.sha256) {
+            throw "MCP dependency notice mismatch: $($dependency.file)"
+        }
+    }
 }
 foreach ($entry in $runtimeManifest.files) {
     [void]$allowed.Add("Tools~/Scanner/Windows/x64/$($entry.path)")
@@ -132,6 +158,6 @@ if ($ManifestPath) {
     fileCount = $manifest.Count
     runtimeVersion = $settings.runtimeVersion
     projectIdentifierRuleCount = $identifiers.Count
-    checks = @('whitelist', 'editor-assembly', 'sqlite-identity', 'self-contained-runtime', 'file-hashes', 'project-identifiers', 'machine-paths', 'document-links')
+    checks = @('whitelist', 'editor-assembly', 'mcp-dependency-identity', 'mcp-editor-importers', 'mcp-licenses-and-notices', 'sqlite-identity', 'self-contained-runtime', 'file-hashes', 'project-identifiers', 'machine-paths', 'document-links')
     findings = @($findings)
 }

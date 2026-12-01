@@ -60,6 +60,10 @@ namespace RiceWithoutIce.ResDb
         public static string SessionDirectory { get; private set; }
         public static int IndexRevision { get; private set; }
         public static ResDbStore Store => store;
+        // Future MCP dispatcher calls this on the Editor thread for each request.
+        internal static ResDbQueryState CaptureReadOnlyQueryState() => new ResDbQueryState(
+            store?.DatabasePath, scope, IndexRevision, IsConfigured, IsBusy,
+            IsIncrementalPending, NeedsRebuild, !string.IsNullOrEmpty(Error));
         public static ResDbPaths Paths => configuredPaths ?? ResDbPaths.Discover();
         public static string ConfigurationOwner { get; private set; }
         private static ResDbPaths configuredPaths;

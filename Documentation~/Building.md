@@ -43,6 +43,16 @@ pwsh -NoProfile -File ./Build~/BuildPackage.ps1
 
 合成扫描验证入口为 `Build~/TestScanner.ps1 -ScannerDirectory <候选运行目录>`。它只在模块 `Temp~/` 中生成纯文件夹具，覆盖中文/空格路径、移除系统 .NET 搜索路径后的全量、同 GUID 移动增量及重建。此入口检查结果状态与数量，数据库逐行一致性由独立数据库验证确认，不扩大为完整 Unity 安装验收。
 
+只读查询核心的原生 SQLite 合成回归入口为 `pwsh -NoProfile -File ./Build~/TestReadOnlyQueries.ps1`，可用 `-OutputDirectory` 指定本仓库 `Temp~/` 内的新目录。使用固定源码 SDK 10.0.300 和仓库 SQLite，覆盖排序与既有 Store 比对、只读性、分页视图、输入校验、包依赖、缺失引用、并发连接和查询中途提交的事务一致性；不依赖 MCP SDK。该入口属于开发验证，不要求安装用户具备 SDK，也不替代 HTTP/MCP、实际 AI 客户端或完整 Unity 包验收。
+
+MCP SDK 适配验证入口为 `pwsh -NoProfile -File ./Build~/TestMcpTools.ps1`，追加 `-Http` 执行双协议会话的本机 HTTP 夹具（此开发测试需要 Python 3.13）。使用固定 Core SDK 2.4.0 和 net10.0 测试依赖锁文件，缓存、构建及合成索引均位于 `Temp~/`。preview.11 的最小安装包包含无条件编译的 MCP 服务和固定 DLL；测试锁文件不替代 .NET Standard 2.0 分发锁文件。详见源码中的 MCP 查询合同。
+
+调度与原生取消的开发回归入口为 `pwsh -NoProfile -File ./Build~/TestRequestScheduler.ps1`。在 `Temp~/` 中验证会话/队列上限、轮转、取消与超时、活动任务真实退出后回收、空闲会话过期，以及固定 SQLite 长语句的 progress callback 取消；不启动真实工程的 MCP 服务。
+
 相同源码、SDK、运行时和依赖应产生相同的扫描器文件内容；压缩包容器字节还可能受文件时间等归档元数据影响，不将压缩包字节相同作为普通使用门槛。
 
 候选生成不代表已完成干净工程安装、重启或卸载验收，也不自动上传、同步仓库或正式发布。项目角色和脱敏规则见 [项目脱敏](ProjectRolesAndSanitization.md)。
+
+服务生命周期的隔离 Unity 验证入口为源码专用 `Build~/TestMcpService.py`，用 `--unity` 与 `--package` 指定 Editor 和 Temp~ 内完整 tarball；源码模式用 `--scanner-directory` 指定自包含扫描器，SDK 使用仓库随附文件。该入口不下载依赖、不切换现有工程包引用，以隐藏批处理 Editor 验证启停、重载、主线程快照、认证、正常退出和索引保留，详见源码中的 MCP 服务合同。
+
+MCP Editor 依赖固定为官方 Core SDK 2.4.0 的 .NET Standard 2.0 资产，19 个 DLL 位于 `Editor/Plugins/Mcp/`，仅启用 Windows Editor 并显式引用。`Build~/McpDependencies.json` 固定 DLL、归档 SHA-512、NuGet 内容哈希、上游提交、许可及声明身份；`McpDependencies.lock.json` 固定该目标的依赖闭包。第三方原文位于 `ThirdParty~/Mcp/`。正常源码/安装包使用已核对文件，不在使用时运行 NuGet 或联网恢复；打包检查逐文件核对哈希、程序集引用、导入元数据和许可。

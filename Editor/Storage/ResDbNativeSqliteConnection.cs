@@ -6,6 +6,7 @@ using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
+using System.Threading;
 
 namespace RiceWithoutIce.ResDb
 {
@@ -41,9 +42,20 @@ namespace RiceWithoutIce.ResDb
         private ColumnBytes columnBytes;
         private Changes changes;
         private bool disposed;
+        private CancellationToken queryCancellation;
+        private ProgressCallback progressCallback;
         public string LibraryPath { get; }
         public string Version { get; }
         public string SourceId { get; }
+
+        // Only used on a request-owned connection; never attach this to the shared Editor connection.
+        internal void ObserveCancellation(CancellationToken cancellation)
+        {
+            if (disposed) throw new ObjectDisposedException(nameof(ResDbNativeSqliteConnection));
+            queryCancellation = cancellation;
+            progressCallback = _ => queryCancellation.IsCancellationRequested ? 1 : 0;
+            Load<ProgressHandler>("sqlite3_progress_handler")(database, 1000, progressCallback, IntPtr.Zero);
+        }
 
         public ResDbNativeSqliteConnection(string libraryPath, string databasePath, bool readOnly)
         {
@@ -164,6 +176,7 @@ namespace RiceWithoutIce.ResDb
 
         private IntPtr PrepareStatement(string sql, object[] arguments)
         {
+            queryCancellation.ThrowIfCancellationRequested();
             if (disposed) throw new ObjectDisposedException(nameof(ResDbNativeSqliteConnection));
             if (string.IsNullOrWhiteSpace(sql) || sql.IndexOf('\0') >= 0)
                 throw new ArgumentException("SQL must be a nonempty string without null characters.", nameof(sql));
@@ -237,6 +250,7 @@ namespace RiceWithoutIce.ResDb
 
         private void Check(int status, int expected = 0)
         {
+            queryCancellation.ThrowIfCancellationRequested();
             if (status != expected) throw new InvalidOperationException("ResDB SQLite error " + status + ": " +
                 (database == IntPtr.Zero || errorMessage == null ? "native operation failed" : Utf8(errorMessage(database))));
         }
@@ -270,6 +284,7 @@ namespace RiceWithoutIce.ResDb
                 // Never unload executable code if SQLite could not close a still-live database handle.
                 if (close == null || close(database) != 0) return;
                 database = IntPtr.Zero;
+                progressCallback = null;
             }
             if (module != IntPtr.Zero) { FreeLibrary(module); module = IntPtr.Zero; }
         }
@@ -305,5 +320,7 @@ namespace RiceWithoutIce.ResDb
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate int ColumnBytes(IntPtr statement, int index);
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate int Changes(IntPtr db);
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate int BusyTimeout(IntPtr db, int milliseconds);
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate int ProgressCallback(IntPtr context);
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate void ProgressHandler(IntPtr db, int instructions, ProgressCallback callback, IntPtr context);
     }
 }

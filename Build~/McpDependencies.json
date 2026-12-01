@@ -1,0 +1,401 @@
+{
+  "schemaVersion": 1,
+  "sdk": {
+    "name": "ModelContextProtocol.Core",
+    "version": "2.4.0",
+    "releaseCommit": "4cbf42ef107763f0bc75c358af8cb2dfe47a769a",
+    "targetFramework": "netstandard2.0",
+    "protocol": "2025-11-25"
+  },
+  "files": [
+    {
+      "file": "Editor/Plugins/Mcp/Microsoft.Bcl.AsyncInterfaces.dll",
+      "sha256": "71ebd816fc62255b8097a6aa813d73299928b64a3bb6cb0a667c1ce53c2b44f3",
+      "bytes": 27944,
+      "package": "Microsoft.Bcl.AsyncInterfaces/10.0.14",
+      "license": "MIT",
+      "packageUrl": "https://api.nuget.org/v3-flatcontainer/microsoft.bcl.asyncinterfaces/10.0.14/microsoft.bcl.asyncinterfaces.10.0.14.nupkg",
+      "archiveSha512": "pqw7v/9Q8d5nH6LbjD4u9yUvSJkFXj26Y9fIJ4GT3NE/yombWuW0YhJHLgSmHtw6/fxSlsIm2+Yo1xMTN6D1TQ==",
+      "nugetContentHash": "HCu9NbiXDh9++j4eRNRHCOiKPw/7I5UEJlFIRaDM3v0+ttZaH8p8rjxSWfNgP2cGv5JAa4EZnmc/nlcUOTFlpA==",
+      "asset": "lib/netstandard2.0/Microsoft.Bcl.AsyncInterfaces.dll",
+      "repository": "https://github.com/dotnet/dotnet",
+      "commit": "0427b9abbead3fa64c6655eb4290c537397131fa",
+      "licenseFile": "ThirdParty~/Mcp/Microsoft.Bcl.AsyncInterfaces-10.0.14/LICENSE.txt",
+      "licenseSource": "https://raw.githubusercontent.com/dotnet/dotnet/0427b9abbead3fa64c6655eb4290c537397131fa/LICENSE.TXT",
+      "licenseSha256": "ae48df11a335dc1a615f4f938b69cba73bcf4485c4f97af49b38efb0f216353b",
+      "notices": [
+        {
+          "file": "ThirdParty~/Mcp/Microsoft.Bcl.AsyncInterfaces-10.0.14/THIRD-PARTY-NOTICES.TXT",
+          "sha256": "6d15e10a101c6bfff2ab4429ed061bf76c456fc4b23ad6b03e0d0f8377148a21"
+        }
+      ]
+    },
+    {
+      "file": "Editor/Plugins/Mcp/Microsoft.Bcl.Memory.dll",
+      "sha256": "7b7ee4d189c427bd51f4acfc4c054aab8b791572c1e286d3a7c2fd8f1cf027ec",
+      "bytes": 77608,
+      "package": "Microsoft.Bcl.Memory/10.0.14",
+      "license": "MIT",
+      "packageUrl": "https://api.nuget.org/v3-flatcontainer/microsoft.bcl.memory/10.0.14/microsoft.bcl.memory.10.0.14.nupkg",
+      "archiveSha512": "TeSWETIpO/Si3fgam6ODZj0/9CObVv2JL7tFYh+8+anTs78zQhb0ju0BLtOXLSi82BVICJ5pfFmXHxZBC2wn3g==",
+      "nugetContentHash": "jo1HIWeMOhYoyGrFVIGYdLEDsioD+djIXSqtzIpv3bp4bk/d/K58vYdJGlWBh9AqFaTPUUMtTdl2a9mcf/wduA==",
+      "asset": "lib/netstandard2.0/Microsoft.Bcl.Memory.dll",
+      "repository": "https://github.com/dotnet/dotnet",
+      "commit": "0427b9abbead3fa64c6655eb4290c537397131fa",
+      "licenseFile": "ThirdParty~/Mcp/Microsoft.Bcl.Memory-10.0.14/LICENSE.txt",
+      "licenseSource": "https://raw.githubusercontent.com/dotnet/dotnet/0427b9abbead3fa64c6655eb4290c537397131fa/LICENSE.TXT",
+      "licenseSha256": "ae48df11a335dc1a615f4f938b69cba73bcf4485c4f97af49b38efb0f216353b",
+      "notices": [
+        {
+          "file": "ThirdParty~/Mcp/Microsoft.Bcl.Memory-10.0.14/THIRD-PARTY-NOTICES.TXT",
+          "sha256": "6d15e10a101c6bfff2ab4429ed061bf76c456fc4b23ad6b03e0d0f8377148a21"
+        }
+      ]
+    },
+    {
+      "file": "Editor/Plugins/Mcp/Microsoft.Bcl.TimeProvider.dll",
+      "sha256": "44cf869c35153c510505052ad85364f7591a791342bd5e4f52c8dc6dd181d84f",
+      "bytes": 32432,
+      "package": "Microsoft.Bcl.TimeProvider/8.0.1",
+      "license": "MIT",
+      "packageUrl": "https://api.nuget.org/v3-flatcontainer/microsoft.bcl.timeprovider/8.0.1/microsoft.bcl.timeprovider.8.0.1.nupkg",
+      "archiveSha512": "lyDn1Lw2exbdB9HtRfC6VNyfy/xDM9f48Oq3shl1UfeBoyBKlPl/4pasg882zxzX0MX9JIcWkbrGDoeGV6LpCg==",
+      "nugetContentHash": "C7kWHJnMRY7EvJev2S8+yJHZ1y7A4ZlLbA4NE+O23BDIAN5mHeqND1m+SKv1ChRS5YlCDW7yAMUe7lttRsJaAA==",
+      "asset": "lib/netstandard2.0/Microsoft.Bcl.TimeProvider.dll",
+      "repository": "https://github.com/dotnet/runtime",
+      "commit": "bf5e279d9239bfef5bb1b8d6212f1b971c434606",
+      "licenseFile": "ThirdParty~/Mcp/Microsoft.Bcl.TimeProvider-8.0.1/LICENSE.txt",
+      "licenseSource": "https://raw.githubusercontent.com/dotnet/runtime/bf5e279d9239bfef5bb1b8d6212f1b971c434606/LICENSE.TXT",
+      "licenseSha256": "cfc21f5e8bd655ae997eec916138b707b1d290b83272c02a95c9f821b8c87310",
+      "notices": [
+        {
+          "file": "ThirdParty~/Mcp/Microsoft.Bcl.TimeProvider-8.0.1/THIRD-PARTY-NOTICES.TXT",
+          "sha256": "19c19dcac9f3ee6302cfbc6745bb8e79f08efc4c933eb8dc5509bf14b88347ec"
+        }
+      ]
+    },
+    {
+      "file": "Editor/Plugins/Mcp/Microsoft.Extensions.AI.Abstractions.dll",
+      "sha256": "fb4279d3cb3b03d5c61863b35bb43fb2ee100cac33727902a2d8d9508435f0a5",
+      "bytes": 679736,
+      "package": "Microsoft.Extensions.AI.Abstractions/10.11.0",
+      "license": "MIT",
+      "packageUrl": "https://api.nuget.org/v3-flatcontainer/microsoft.extensions.ai.abstractions/10.11.0/microsoft.extensions.ai.abstractions.10.11.0.nupkg",
+      "archiveSha512": "uCGFTvae/ZLMVdARRH0qVxCRKqfn8ynh4wyOEwlNTKcHTq9pqowdELTWOqL+iCdxgqgapCPumCq1E+EvLrcFlQ==",
+      "nugetContentHash": "h4DX/TdJU4fk1GGaf19n6Kujkj6VXbGeL4UEOsQ8+ZJC5fVApPauokCtvBP684BYbczUYZQNfo1mbmyHG4WVSg==",
+      "asset": "lib/netstandard2.0/Microsoft.Extensions.AI.Abstractions.dll",
+      "repository": "https://github.com/dotnet/extensions",
+      "commit": "25f07afa51034e37b334210642d7dc5f191c142d",
+      "licenseFile": "ThirdParty~/Mcp/Microsoft.Extensions.AI.Abstractions-10.11.0/LICENSE.txt",
+      "licenseSource": "https://raw.githubusercontent.com/dotnet/extensions/25f07afa51034e37b334210642d7dc5f191c142d/LICENSE",
+      "licenseSha256": "47f0ad8ba753eae5de6178291cd8f38bbb42d2368b177f8e11714ad17c701275",
+      "notices": []
+    },
+    {
+      "file": "Editor/Plugins/Mcp/Microsoft.Extensions.DependencyInjection.Abstractions.dll",
+      "sha256": "9e61f15382415327daa9193a4f7c84b5a7c4376a27bd5ad3f30bb1d061449cd8",
+      "bytes": 65872,
+      "package": "Microsoft.Extensions.DependencyInjection.Abstractions/10.0.14",
+      "license": "MIT",
+      "packageUrl": "https://api.nuget.org/v3-flatcontainer/microsoft.extensions.dependencyinjection.abstractions/10.0.14/microsoft.extensions.dependencyinjection.abstractions.10.0.14.nupkg",
+      "archiveSha512": "Di8PFxjp08vKyonp2pbr2F0SvkWJt3B9v7H/5NESNUebvQJrE4usSVdSTM6nVIQr7cF6obpSm5hXDMU3+X50Og==",
+      "nugetContentHash": "QtpQzuSZVyTPCuHW058yCs9Nj0394uUkNyFHS813nOmK9UgUdBdaprJ5PPsBgsQIpxADTsTkbaMMonykem6qdw==",
+      "asset": "lib/netstandard2.0/Microsoft.Extensions.DependencyInjection.Abstractions.dll",
+      "repository": "https://github.com/dotnet/dotnet",
+      "commit": "0427b9abbead3fa64c6655eb4290c537397131fa",
+      "licenseFile": "ThirdParty~/Mcp/Microsoft.Extensions.DependencyInjection.Abstractions-10.0.14/LICENSE.txt",
+      "licenseSource": "https://raw.githubusercontent.com/dotnet/dotnet/0427b9abbead3fa64c6655eb4290c537397131fa/LICENSE.TXT",
+      "licenseSha256": "ae48df11a335dc1a615f4f938b69cba73bcf4485c4f97af49b38efb0f216353b",
+      "notices": [
+        {
+          "file": "ThirdParty~/Mcp/Microsoft.Extensions.DependencyInjection.Abstractions-10.0.14/THIRD-PARTY-NOTICES.TXT",
+          "sha256": "6d15e10a101c6bfff2ab4429ed061bf76c456fc4b23ad6b03e0d0f8377148a21"
+        }
+      ]
+    },
+    {
+      "file": "Editor/Plugins/Mcp/Microsoft.Extensions.Logging.Abstractions.dll",
+      "sha256": "c53eaf307cde8db5d6845b647aaf02a25d9e36a9f012c2f1771907a24978470a",
+      "bytes": 69928,
+      "package": "Microsoft.Extensions.Logging.Abstractions/10.0.14",
+      "license": "MIT",
+      "packageUrl": "https://api.nuget.org/v3-flatcontainer/microsoft.extensions.logging.abstractions/10.0.14/microsoft.extensions.logging.abstractions.10.0.14.nupkg",
+      "archiveSha512": "AxQQ1pBzZur4SkRixQSkXpbM3P/kBH9BS+XvOshgkjw0bha+981X62R9zvs1GD5W3AVCQNEfm5I8/hicDSTouQ==",
+      "nugetContentHash": "SwcbEBtkECq3D2oywvHkm46fyrX9Dd2JPWphDnHUc2+cUWR1Mdo41atAjh/9iZjgQxuvbKfZKXqostT/LZfefA==",
+      "asset": "lib/netstandard2.0/Microsoft.Extensions.Logging.Abstractions.dll",
+      "repository": "https://github.com/dotnet/dotnet",
+      "commit": "0427b9abbead3fa64c6655eb4290c537397131fa",
+      "licenseFile": "ThirdParty~/Mcp/Microsoft.Extensions.Logging.Abstractions-10.0.14/LICENSE.txt",
+      "licenseSource": "https://raw.githubusercontent.com/dotnet/dotnet/0427b9abbead3fa64c6655eb4290c537397131fa/LICENSE.TXT",
+      "licenseSha256": "ae48df11a335dc1a615f4f938b69cba73bcf4485c4f97af49b38efb0f216353b",
+      "notices": [
+        {
+          "file": "ThirdParty~/Mcp/Microsoft.Extensions.Logging.Abstractions-10.0.14/THIRD-PARTY-NOTICES.TXT",
+          "sha256": "6d15e10a101c6bfff2ab4429ed061bf76c456fc4b23ad6b03e0d0f8377148a21"
+        }
+      ]
+    },
+    {
+      "file": "Editor/Plugins/Mcp/ModelContextProtocol.Core.dll",
+      "sha256": "b5907d0b2d94711832b5843633574594d2aa5fe729dfca3f26545ce94de8b3be",
+      "bytes": 1336832,
+      "package": "ModelContextProtocol.Core/2.4.0",
+      "license": "Apache-2.0",
+      "packageUrl": "https://api.nuget.org/v3-flatcontainer/modelcontextprotocol.core/2.4.0/modelcontextprotocol.core.2.4.0.nupkg",
+      "archiveSha512": "4oAFOSvXEyxkMeR04Gc0YyQc+B2TzFW9fPVjgHLwS2JodKT5hzx0C53ODEFttGOl267a1NykA6BpbM6WaE/9/w==",
+      "nugetContentHash": "q98pZMlcxhsh0LpGXcT2ow7sGNveCPhDlJT3zJ7Cz5nNyPmPkm8P57dUIUpzv1w6qWbdSZcR/Z+RbZtNYjEmXQ==",
+      "asset": "lib/netstandard2.0/ModelContextProtocol.Core.dll",
+      "repository": "https://github.com/modelcontextprotocol/csharp-sdk",
+      "commit": "4cbf42ef107763f0bc75c358af8cb2dfe47a769a",
+      "licenseFile": "ThirdParty~/Mcp/ModelContextProtocol.Core-2.4.0/LICENSE.txt",
+      "licenseSource": "https://raw.githubusercontent.com/modelcontextprotocol/csharp-sdk/4cbf42ef107763f0bc75c358af8cb2dfe47a769a/LICENSE",
+      "licenseSha256": "7c6a686d2b34b86ad8c726e0ac4d76903b525f251d73e617f8db3879fa8f11fc",
+      "notices": [
+        {
+          "file": "ThirdParty~/Mcp/ModelContextProtocol.Core-2.4.0/THIRD-PARTY-NOTICES.txt",
+          "sha256": "b9c35f6ab075077d5c2b644fdc58eb5696b8b70f539947f9e1e57331599fc5ce",
+          "source": "https://raw.githubusercontent.com/modelcontextprotocol/csharp-sdk/4cbf42ef107763f0bc75c358af8cb2dfe47a769a/THIRD-PARTY-NOTICES.txt"
+        }
+      ]
+    },
+    {
+      "file": "Editor/Plugins/Mcp/System.Buffers.dll",
+      "sha256": "aa4d023d710b7dab42ccce349491a4f5e2cee51ee858fac5e4856a72f174d433",
+      "bytes": 23832,
+      "package": "System.Buffers/4.6.1",
+      "license": "MIT",
+      "packageUrl": "https://api.nuget.org/v3-flatcontainer/system.buffers/4.6.1/system.buffers.4.6.1.nupkg",
+      "archiveSha512": "qve/dFwECwehSWlZmpkrrlIeATCvo/Hw2koyMrUVcDBy5gXAQrnwX8pHEoqgj8DgkrWuWW1DrQbFqoMbo+Fvrg==",
+      "nugetContentHash": "N8GXpmiLMtljq7gwvyS+1QvKT/W2J8sNAvx+HVg4NGmsG/H+2k/y9QI23auLJRterrzCiDH+IWAw4V/GPwsMlw==",
+      "asset": "lib/netstandard2.0/System.Buffers.dll",
+      "repository": "https://github.com/dotnet/maintenance-packages",
+      "commit": "6b84308c9ad012f53240d72c1d716d7e42546483",
+      "licenseFile": "ThirdParty~/Mcp/System.Buffers-4.6.1/LICENSE.txt",
+      "licenseSource": "https://raw.githubusercontent.com/dotnet/maintenance-packages/6b84308c9ad012f53240d72c1d716d7e42546483/LICENSE",
+      "licenseSha256": "cfc21f5e8bd655ae997eec916138b707b1d290b83272c02a95c9f821b8c87310",
+      "notices": []
+    },
+    {
+      "file": "Editor/Plugins/Mcp/System.Collections.Immutable.dll",
+      "sha256": "08b4fe148bbb6998b8be8cf7db85d2c1265b4e5be302515aa7cdd7085e90d4ff",
+      "bytes": 252712,
+      "package": "System.Collections.Immutable/10.0.14",
+      "license": "MIT",
+      "packageUrl": "https://api.nuget.org/v3-flatcontainer/system.collections.immutable/10.0.14/system.collections.immutable.10.0.14.nupkg",
+      "archiveSha512": "DKHARxWl5SpA4fBYs4yjXt8eKBVd+pzmAsp9ThdZCu/x+ppdCDv2NaPT7yapbAOSfDMb+OQteEucnM4+VwyD1g==",
+      "nugetContentHash": "7kqcjP+kmcr4zaPDi+VjaImd8ESFGGPYbr9wJo5ddRrtX9JQ9p2DJlUBBvdjJmeC0KBZxYi6L5UIKcXlaq/FDw==",
+      "asset": "lib/netstandard2.0/System.Collections.Immutable.dll",
+      "repository": "https://github.com/dotnet/dotnet",
+      "commit": "0427b9abbead3fa64c6655eb4290c537397131fa",
+      "licenseFile": "ThirdParty~/Mcp/System.Collections.Immutable-10.0.14/LICENSE.txt",
+      "licenseSource": "https://raw.githubusercontent.com/dotnet/dotnet/0427b9abbead3fa64c6655eb4290c537397131fa/LICENSE.TXT",
+      "licenseSha256": "ae48df11a335dc1a615f4f938b69cba73bcf4485c4f97af49b38efb0f216353b",
+      "notices": [
+        {
+          "file": "ThirdParty~/Mcp/System.Collections.Immutable-10.0.14/THIRD-PARTY-NOTICES.TXT",
+          "sha256": "6d15e10a101c6bfff2ab4429ed061bf76c456fc4b23ad6b03e0d0f8377148a21"
+        }
+      ]
+    },
+    {
+      "file": "Editor/Plugins/Mcp/System.Diagnostics.DiagnosticSource.dll",
+      "sha256": "e4c49a62e2988d3495755065fea15c69323e7f6183b5016051e974d073969abf",
+      "bytes": 209704,
+      "package": "System.Diagnostics.DiagnosticSource/10.0.14",
+      "license": "MIT",
+      "packageUrl": "https://api.nuget.org/v3-flatcontainer/system.diagnostics.diagnosticsource/10.0.14/system.diagnostics.diagnosticsource.10.0.14.nupkg",
+      "archiveSha512": "aaw1WMdhVPk/IIG3l8N/RPabEpJJMYFprsrwkqUB8OnpTb1cbD/xO94/BvShGEu5vahnt1JMWKfGzzPMXNQAzg==",
+      "nugetContentHash": "9rC+iZCotdVntRirhuf+pjW1kmeJCsdLIkSBuLdYGX8PY483gnQXbLa4BG6PVilhPD52uv0RycuwkuOJFyw0tw==",
+      "asset": "lib/netstandard2.0/System.Diagnostics.DiagnosticSource.dll",
+      "repository": "https://github.com/dotnet/dotnet",
+      "commit": "0427b9abbead3fa64c6655eb4290c537397131fa",
+      "licenseFile": "ThirdParty~/Mcp/System.Diagnostics.DiagnosticSource-10.0.14/LICENSE.txt",
+      "licenseSource": "https://raw.githubusercontent.com/dotnet/dotnet/0427b9abbead3fa64c6655eb4290c537397131fa/LICENSE.TXT",
+      "licenseSha256": "ae48df11a335dc1a615f4f938b69cba73bcf4485c4f97af49b38efb0f216353b",
+      "notices": [
+        {
+          "file": "ThirdParty~/Mcp/System.Diagnostics.DiagnosticSource-10.0.14/THIRD-PARTY-NOTICES.TXT",
+          "sha256": "6d15e10a101c6bfff2ab4429ed061bf76c456fc4b23ad6b03e0d0f8377148a21"
+        }
+      ]
+    },
+    {
+      "file": "Editor/Plugins/Mcp/System.IO.Pipelines.dll",
+      "sha256": "9f5514995fc52aad781a2f7fc8ef999ecc78e8ccacaa15a6491d550de7f55bcf",
+      "bytes": 85288,
+      "package": "System.IO.Pipelines/10.0.14",
+      "license": "MIT",
+      "packageUrl": "https://api.nuget.org/v3-flatcontainer/system.io.pipelines/10.0.14/system.io.pipelines.10.0.14.nupkg",
+      "archiveSha512": "fPZZ4zqCS6QooHASZmX+3OjJuX5yWbympp5s8kxvny+cNFOxtOhGjzndxjYPnAXBSHmcwD1sNPVEOsRkApEqUg==",
+      "nugetContentHash": "pLVClkIC4XfXhcOQXNtNDJl5LYJOS4XAQAdzbqF8rj6sk2zdXO/5uikBsZqgqnAAb07z9Fmtu0sMj3TwEiBtIw==",
+      "asset": "lib/netstandard2.0/System.IO.Pipelines.dll",
+      "repository": "https://github.com/dotnet/dotnet",
+      "commit": "0427b9abbead3fa64c6655eb4290c537397131fa",
+      "licenseFile": "ThirdParty~/Mcp/System.IO.Pipelines-10.0.14/LICENSE.txt",
+      "licenseSource": "https://raw.githubusercontent.com/dotnet/dotnet/0427b9abbead3fa64c6655eb4290c537397131fa/LICENSE.TXT",
+      "licenseSha256": "ae48df11a335dc1a615f4f938b69cba73bcf4485c4f97af49b38efb0f216353b",
+      "notices": [
+        {
+          "file": "ThirdParty~/Mcp/System.IO.Pipelines-10.0.14/THIRD-PARTY-NOTICES.TXT",
+          "sha256": "6d15e10a101c6bfff2ab4429ed061bf76c456fc4b23ad6b03e0d0f8377148a21"
+        }
+      ]
+    },
+    {
+      "file": "Editor/Plugins/Mcp/System.Memory.dll",
+      "sha256": "9052f3b6f64b7b70e54fa417e46027de1320de0713881fccbcb427ecedda287a",
+      "bytes": 145176,
+      "package": "System.Memory/4.6.3",
+      "license": "MIT",
+      "packageUrl": "https://api.nuget.org/v3-flatcontainer/system.memory/4.6.3/system.memory.4.6.3.nupkg",
+      "archiveSha512": "NXcNYlWoXe5cz9sb8Huo6x2dCZVYkhwKtgE00n/MoI8V4ZI/7/t+EI5bOhQFlZfFjjqM8+U6prjU/aARt7H/tA==",
+      "nugetContentHash": "qdcDOgnFZY40+Q9876JUHnlHu7bosOHX8XISRoH94fwk6hgaeQGSgfZd8srWRZNt5bV9ZW2TljcegDNxsf+96A==",
+      "asset": "lib/netstandard2.0/System.Memory.dll",
+      "repository": "https://github.com/dotnet/maintenance-packages",
+      "commit": "f62ca0009b038cab4725a720f386623a969d73ad",
+      "licenseFile": "ThirdParty~/Mcp/System.Memory-4.6.3/LICENSE.txt",
+      "licenseSource": "https://raw.githubusercontent.com/dotnet/maintenance-packages/f62ca0009b038cab4725a720f386623a969d73ad/LICENSE",
+      "licenseSha256": "cfc21f5e8bd655ae997eec916138b707b1d290b83272c02a95c9f821b8c87310",
+      "notices": []
+    },
+    {
+      "file": "Editor/Plugins/Mcp/System.Net.ServerSentEvents.dll",
+      "sha256": "edf96e9457e3d6e5e8ef9c537f66003d67838d3c704344630246ce4dc04a0426",
+      "bytes": 50984,
+      "package": "System.Net.ServerSentEvents/10.0.14",
+      "license": "MIT",
+      "packageUrl": "https://api.nuget.org/v3-flatcontainer/system.net.serversentevents/10.0.14/system.net.serversentevents.10.0.14.nupkg",
+      "archiveSha512": "kk5IC+WyS7tRLdK7fGzjgvvd++72nircXmAJLYDm/H/EgKzsp/9ZP2lqxbHswTK97MHXagWKJuI9g3WpR7C6FQ==",
+      "nugetContentHash": "PXOWnDxC7ZbrVZjRKij/lGi3LB6tlrT1D4Sr2poxONc2f35PiIneqSRCUREyWo+xONJIvdiHMmskKHldmBojgg==",
+      "asset": "lib/netstandard2.0/System.Net.ServerSentEvents.dll",
+      "repository": "https://github.com/dotnet/dotnet",
+      "commit": "0427b9abbead3fa64c6655eb4290c537397131fa",
+      "licenseFile": "ThirdParty~/Mcp/System.Net.ServerSentEvents-10.0.14/LICENSE.txt",
+      "licenseSource": "https://raw.githubusercontent.com/dotnet/dotnet/0427b9abbead3fa64c6655eb4290c537397131fa/LICENSE.TXT",
+      "licenseSha256": "ae48df11a335dc1a615f4f938b69cba73bcf4485c4f97af49b38efb0f216353b",
+      "notices": [
+        {
+          "file": "ThirdParty~/Mcp/System.Net.ServerSentEvents-10.0.14/THIRD-PARTY-NOTICES.TXT",
+          "sha256": "6d15e10a101c6bfff2ab4429ed061bf76c456fc4b23ad6b03e0d0f8377148a21"
+        }
+      ]
+    },
+    {
+      "file": "Editor/Plugins/Mcp/System.Numerics.Vectors.dll",
+      "sha256": "a87fc942c07846ca9b53119dc300a935d67f05578909987d19645f1d02764417",
+      "bytes": 159496,
+      "package": "System.Numerics.Vectors/4.6.1",
+      "license": "MIT",
+      "packageUrl": "https://api.nuget.org/v3-flatcontainer/system.numerics.vectors/4.6.1/system.numerics.vectors.4.6.1.nupkg",
+      "archiveSha512": "/rkvpUeUPlCY/2qYVQKiUsj5IKaXZcy2+SQAGAfemAdyEF5AgIgYOFNSTMWDXo09JWFX9HB+wV1yCyi2Mwi3TA==",
+      "nugetContentHash": "sQxefTnhagrhoq2ReR0D/6K0zJcr9Hrd6kikeXsA1I8kOCboTavcUC4r7TSfpKFeE163uMuxZcyfO1mGO3EN8Q==",
+      "asset": "lib/netstandard2.0/System.Numerics.Vectors.dll",
+      "repository": "https://github.com/dotnet/maintenance-packages",
+      "commit": "6b84308c9ad012f53240d72c1d716d7e42546483",
+      "licenseFile": "ThirdParty~/Mcp/System.Numerics.Vectors-4.6.1/LICENSE.txt",
+      "licenseSource": "https://raw.githubusercontent.com/dotnet/maintenance-packages/6b84308c9ad012f53240d72c1d716d7e42546483/LICENSE",
+      "licenseSha256": "cfc21f5e8bd655ae997eec916138b707b1d290b83272c02a95c9f821b8c87310",
+      "notices": []
+    },
+    {
+      "file": "Editor/Plugins/Mcp/System.Runtime.CompilerServices.Unsafe.dll",
+      "sha256": "fd67abc4c4af10affbcd42fd68a2a7bc361b26714afe6965d4d0d139459d8297",
+      "bytes": 19256,
+      "package": "System.Runtime.CompilerServices.Unsafe/6.1.2",
+      "license": "MIT",
+      "packageUrl": "https://api.nuget.org/v3-flatcontainer/system.runtime.compilerservices.unsafe/6.1.2/system.runtime.compilerservices.unsafe.6.1.2.nupkg",
+      "archiveSha512": "t2aXWJZBkAkRrTOnw31OBELKEVSDD5YvC3O5dXaHFsR66/nRTKm1y3Iq6NwFI5u5IlKrWYfdan66V+GKKkY8hQ==",
+      "nugetContentHash": "2hBr6zdbIBTDE3EhK7NSVNdX58uTK6iHW/P/Axmm9sl1xoGSLqDvMtpecn226TNwHByFokYwJmt/aQQNlO5CRw==",
+      "asset": "lib/netstandard2.0/System.Runtime.CompilerServices.Unsafe.dll",
+      "repository": "https://github.com/dotnet/maintenance-packages",
+      "commit": "f62ca0009b038cab4725a720f386623a969d73ad",
+      "licenseFile": "ThirdParty~/Mcp/System.Runtime.CompilerServices.Unsafe-6.1.2/LICENSE.txt",
+      "licenseSource": "https://raw.githubusercontent.com/dotnet/maintenance-packages/f62ca0009b038cab4725a720f386623a969d73ad/LICENSE",
+      "licenseSha256": "cfc21f5e8bd655ae997eec916138b707b1d290b83272c02a95c9f821b8c87310",
+      "notices": []
+    },
+    {
+      "file": "Editor/Plugins/Mcp/System.Text.Encodings.Web.dll",
+      "sha256": "6630388e3573f1d6500891723b30f21d8545e14370707b4d4328e6f61aaca233",
+      "bytes": 87336,
+      "package": "System.Text.Encodings.Web/10.0.14",
+      "license": "MIT",
+      "packageUrl": "https://api.nuget.org/v3-flatcontainer/system.text.encodings.web/10.0.14/system.text.encodings.web.10.0.14.nupkg",
+      "archiveSha512": "7LdqypuPAqa+7cIMd3syrpmlarX4foMfaFlUpvE2KtDWQhETrWj8D8N5D6FSHge8Q1FzP3poRX6hdjePeI/pcw==",
+      "nugetContentHash": "+aDpFLtsHyft9ZVx9pZQ9MILqwrr8LK1te1L39VMKQYhoYDbs+RUqBhCT3Zydb5ymi2Buo4Cn+3Wi208IxD6rw==",
+      "asset": "lib/netstandard2.0/System.Text.Encodings.Web.dll",
+      "repository": "https://github.com/dotnet/dotnet",
+      "commit": "0427b9abbead3fa64c6655eb4290c537397131fa",
+      "licenseFile": "ThirdParty~/Mcp/System.Text.Encodings.Web-10.0.14/LICENSE.txt",
+      "licenseSource": "https://raw.githubusercontent.com/dotnet/dotnet/0427b9abbead3fa64c6655eb4290c537397131fa/LICENSE.TXT",
+      "licenseSha256": "ae48df11a335dc1a615f4f938b69cba73bcf4485c4f97af49b38efb0f216353b",
+      "notices": [
+        {
+          "file": "ThirdParty~/Mcp/System.Text.Encodings.Web-10.0.14/THIRD-PARTY-NOTICES.TXT",
+          "sha256": "6d15e10a101c6bfff2ab4429ed061bf76c456fc4b23ad6b03e0d0f8377148a21"
+        }
+      ]
+    },
+    {
+      "file": "Editor/Plugins/Mcp/System.Text.Json.dll",
+      "sha256": "136262fc12b3473cf408a4f5a3e604c73019b8baa0d3593205a87df67c7c4228",
+      "bytes": 767784,
+      "package": "System.Text.Json/10.0.14",
+      "license": "MIT",
+      "packageUrl": "https://api.nuget.org/v3-flatcontainer/system.text.json/10.0.14/system.text.json.10.0.14.nupkg",
+      "archiveSha512": "swrFDRqf2gCM/hIHRjbMnbD5bYeh2s9esC6RSE9Qr8uAyLqPqNVcqTO1Tns4WEkMQ2r7Lyz22Idh8kV/oUOJHw==",
+      "nugetContentHash": "JSSLGJTJJDvS76VnLdY1X289rFcHuYApk7QGw0hCoP5wVR1mk7BvJbOYxQLXq4x1qK/Ml9OHa/AKaAbBVCfSSQ==",
+      "asset": "lib/netstandard2.0/System.Text.Json.dll",
+      "repository": "https://github.com/dotnet/dotnet",
+      "commit": "0427b9abbead3fa64c6655eb4290c537397131fa",
+      "licenseFile": "ThirdParty~/Mcp/System.Text.Json-10.0.14/LICENSE.txt",
+      "licenseSource": "https://raw.githubusercontent.com/dotnet/dotnet/0427b9abbead3fa64c6655eb4290c537397131fa/LICENSE.TXT",
+      "licenseSha256": "ae48df11a335dc1a615f4f938b69cba73bcf4485c4f97af49b38efb0f216353b",
+      "notices": [
+        {
+          "file": "ThirdParty~/Mcp/System.Text.Json-10.0.14/THIRD-PARTY-NOTICES.TXT",
+          "sha256": "6d15e10a101c6bfff2ab4429ed061bf76c456fc4b23ad6b03e0d0f8377148a21"
+        }
+      ]
+    },
+    {
+      "file": "Editor/Plugins/Mcp/System.Threading.Channels.dll",
+      "sha256": "82b695527d0283ee52fbb99aa6a942c2fb89e50a6d4a2e0249a1bd379b10a67f",
+      "bytes": 90408,
+      "package": "System.Threading.Channels/10.0.14",
+      "license": "MIT",
+      "packageUrl": "https://api.nuget.org/v3-flatcontainer/system.threading.channels/10.0.14/system.threading.channels.10.0.14.nupkg",
+      "archiveSha512": "Wn06c1tlU4HJS/u37ALu8gbtWd9x7wfY0MGcmzpUeEPuwsBHfaUbN+Vspxf09RKgbqcwKd/UaQ+0sXoDFtndoQ==",
+      "nugetContentHash": "d/Hckg/bT/TfMrIZcAahs6sO8SsZt7ClwRi9MlAmEda0ks4CIFvDrO/dqOWzNZ3bxKN3TOxatTzTuRiNUeZjJA==",
+      "asset": "lib/netstandard2.0/System.Threading.Channels.dll",
+      "repository": "https://github.com/dotnet/dotnet",
+      "commit": "0427b9abbead3fa64c6655eb4290c537397131fa",
+      "licenseFile": "ThirdParty~/Mcp/System.Threading.Channels-10.0.14/LICENSE.txt",
+      "licenseSource": "https://raw.githubusercontent.com/dotnet/dotnet/0427b9abbead3fa64c6655eb4290c537397131fa/LICENSE.TXT",
+      "licenseSha256": "ae48df11a335dc1a615f4f938b69cba73bcf4485c4f97af49b38efb0f216353b",
+      "notices": [
+        {
+          "file": "ThirdParty~/Mcp/System.Threading.Channels-10.0.14/THIRD-PARTY-NOTICES.TXT",
+          "sha256": "6d15e10a101c6bfff2ab4429ed061bf76c456fc4b23ad6b03e0d0f8377148a21"
+        }
+      ]
+    },
+    {
+      "file": "Editor/Plugins/Mcp/System.Threading.Tasks.Extensions.dll",
+      "sha256": "bb1655039bad6141a4739e39793e787545380f8cb59de6c431d1c92a67bd351b",
+      "bytes": 27936,
+      "package": "System.Threading.Tasks.Extensions/4.6.3",
+      "license": "MIT",
+      "packageUrl": "https://api.nuget.org/v3-flatcontainer/system.threading.tasks.extensions/4.6.3/system.threading.tasks.extensions.4.6.3.nupkg",
+      "archiveSha512": "zWRHXIBnbfzQE1SamNoW9X5NjEcW/JNAtvVxGKd3bcg71wQVmoI3pDq+WUa2A+temXSNCm7707hmAFwwcYlK0A==",
+      "nugetContentHash": "7sCiwilJLYbTZELaKnc7RecBBXWXA+xMLQWZKWawBxYjp6DBlSE3v9/UcvKBvr1vv2tTOhipiogM8rRmxlhrVA==",
+      "asset": "lib/netstandard2.0/System.Threading.Tasks.Extensions.dll",
+      "repository": "https://github.com/dotnet/maintenance-packages",
+      "commit": "f62ca0009b038cab4725a720f386623a969d73ad",
+      "licenseFile": "ThirdParty~/Mcp/System.Threading.Tasks.Extensions-4.6.3/LICENSE.txt",
+      "licenseSource": "https://raw.githubusercontent.com/dotnet/maintenance-packages/f62ca0009b038cab4725a720f386623a969d73ad/LICENSE",
+      "licenseSha256": "cfc21f5e8bd655ae997eec916138b707b1d290b83272c02a95c9f821b8c87310",
+      "notices": []
+    }
+  ]
+}

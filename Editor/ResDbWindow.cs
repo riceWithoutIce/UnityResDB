@@ -18,6 +18,11 @@ namespace RiceWithoutIce.ResDb
         private const string DiagnosticLogName = "diagnostics.log";
         private const string SearchControl = "ResDbSearch";
         private const string RelationFilterControl = "ResDbRelationFilter";
+        [SerializeField] private int selectedTab;
+        private int mcpPort;
+        private string mcpMessage;
+        private Vector2 mcpScroll;
+        private bool revealMcpToken;
         private static readonly string[] AllTypes = { "All types" };
 
         private enum RelationTab
@@ -134,9 +139,29 @@ namespace RiceWithoutIce.ResDb
             GetWindow<ResDbWindow>("ResDB");
         }
 
+        internal static void OpenMcp()
+        {
+            var window = GetWindow<ResDbWindow>("ResDB");
+            window.SelectTab(1);
+        }
+
+        private void SelectTab(int tab)
+        {
+            selectedTab = tab == 1 ? 1 : 0;
+            revealMcpToken = false;
+            Repaint();
+        }
+
+        private void OnInspectorUpdate()
+        {
+            if (selectedTab == 1) Repaint();
+        }
+
         private void OnEnable()
         {
             minSize = new Vector2(760f, 360f);
+            try { mcpPort = ResDbMcpProjectConnection.Port; }
+            catch (Exception ex) { mcpPort = 18766; mcpMessage = ex.Message; }
             ResDbService.Changed += OnServiceChanged;
             diagnostics.Start(Repaint);
             ReadWindowState();
@@ -791,6 +816,13 @@ namespace RiceWithoutIce.ResDb
                     GUIUtility.ExitGUI();
                 }
                 GUILayout.FlexibleSpace();
+                int tab = GUILayout.Toolbar(selectedTab, new[] { "Resources", "MCP" }, EditorStyles.toolbarButton, GUILayout.Width(180f));
+                if (tab != selectedTab) { SelectTab(tab); GUI.FocusControl(null); }
+            }
+            if (selectedTab == 1)
+            {
+                DrawMcp();
+                return;
             }
             DrawSearchBar();
             DrawIndexSummary();
@@ -824,6 +856,70 @@ namespace RiceWithoutIce.ResDb
                 action();
                 Repaint();
             }
+        }
+
+        private void DrawMcp()
+        {
+            mcpScroll = EditorGUILayout.BeginScrollView(mcpScroll);
+            try
+            {
+                GUILayout.Space(10f);
+                bool listening = ResDbMcpEditorService.Endpoint != null;
+                bool stopping = ResDbMcpEditorService.IsStopping;
+                bool initialized = false;
+                bool connectionReadable = true;
+                try { initialized = ResDbMcpProjectConnection.IsInitialized; }
+                catch (Exception ex) { connectionReadable = false; mcpMessage = ex.Message; }
+                EditorGUILayout.LabelField("MCP service", EditorStyles.boldLabel);
+                EditorGUILayout.LabelField("Status", listening ? "Listening on this computer" : stopping ? "Stopping" : "Stopped");
+                using (new EditorGUI.DisabledScope(listening || stopping || initialized || !connectionReadable))
+                    mcpPort = EditorGUILayout.IntField("Port", mcpPort);
+                using (new EditorGUI.DisabledScope(stopping))
+                {
+                    if (GUILayout.Button(listening ? "Stop" : "Start", GUILayout.Width(160f)))
+                    {
+                        revealMcpToken = false;
+                        if (listening) _ = ResDbMcpEditorService.Stop();
+                        else ResDbMcpEditorService.Start(mcpPort);
+                    }
+                }
+                if (listening)
+                {
+                    EditorGUILayout.TextField("Endpoint", ResDbMcpEditorService.Endpoint);
+                    EditorGUILayout.TextField("Service instance", ResDbMcpEditorService.InstanceId);
+                    EditorGUILayout.LabelField("Protocol sessions", ResDbMcpEditorService.SessionCount.ToString());
+                }
+                GUILayout.Space(12f);
+                EditorGUILayout.LabelField("Codex project connection", EditorStyles.boldLabel);
+                EditorGUILayout.LabelField("Initialization", initialized ? "Initialized for this project" : "Not initialized");
+                EditorGUILayout.TextField("Project configuration", ResDbMcpProjectConnection.ConfigPath);
+                using (new EditorGUI.DisabledScope(stopping || initialized || !connectionReadable))
+                    if (GUILayout.Button("Initialize Codex for this project", GUILayout.Width(250f)))
+                    {
+                        ResDbMcpProjectConnection.InitializeCodex(mcpPort);
+                        mcpMessage = "Project connection initialized. Open Codex in this Unity project and trust the project configuration. Start the service explicitly before connecting.";
+                    }
+                EditorGUILayout.HelpBox("Initialize once for this project. Starting the service is a separate action; reopening Unity leaves it stopped. Assembly reload restores a service started in this Editor. Closing this window does not stop it.", MessageType.Info);
+                GUILayout.Space(8f);
+                if (listening)
+                {
+                    revealMcpToken = EditorGUILayout.Toggle("Show access token", revealMcpToken);
+                    if (revealMcpToken) EditorGUILayout.TextField("Bearer token", ResDbMcpEditorService.AccessToken);
+                }
+                using (new EditorGUI.DisabledScope(listening || stopping))
+                    if (GUILayout.Button("Reset connection...", GUILayout.Width(180f)) &&
+                        EditorUtility.DisplayDialog("Reset ResDB MCP connection?", "Remove the managed project registration and revoke its credential. The index is kept. Initialize the connection again before using Codex.", "Reset connection", "Cancel"))
+                    {
+                        ResDbMcpProjectConnection.Reset();
+                        mcpPort = ResDbMcpProjectConnection.Port;
+                        mcpMessage = "Connection reset. Initialize again to reconnect.";
+                    }
+                if (initialized) EditorGUILayout.HelpBox("Stop and reset the connection before changing its port. Clients must reconnect after a service restart; the saved configuration and credential remain valid.", MessageType.None);
+            }
+            catch (Exception ex) { mcpMessage = ex.Message; }
+            finally { EditorGUILayout.EndScrollView(); }
+            if (!string.IsNullOrEmpty(ResDbMcpEditorService.Error)) EditorGUILayout.HelpBox(ResDbMcpEditorService.Error, MessageType.Warning);
+            if (!string.IsNullOrEmpty(mcpMessage)) EditorGUILayout.HelpBox(mcpMessage, MessageType.Info);
         }
 
         private void QueueAction(Action action)

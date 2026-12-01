@@ -36,6 +36,32 @@ namespace RiceWithoutIce.ResDb
         /// </summary>
         public string DatabasePath => databasePath;
 
+        /// <summary>A request owns this read-only connection and deferred read transaction.</summary>
+        internal static ResDbStore OpenReadSnapshot(string path, Func<string, bool, IResDbSqliteConnection> open)
+        {
+            if (!System.IO.File.Exists(path)) return null;
+            var snapshot = new ResDbStore(path, open);
+            try
+            {
+                snapshot.connection = open(path, true);
+                snapshot.connectionReadOnly = true;
+                snapshot.connection.Execute("PRAGMA query_only = ON");
+                snapshot.connection.Execute("BEGIN");
+                return snapshot;
+            }
+            catch { snapshot.Dispose(); throw; }
+        }
+
+        // Missing references are stored separately from resolved edges. Never invent asset rows.
+        internal int ReadUnresolvedCount(string guid, bool incoming)
+        {
+            if (!EnsureSchema(true)) return 0;
+            if (connection.ExecuteScalar<int>("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'unresolved_dependencies'") == 0)
+                throw new System.IO.InvalidDataException("The index has no unresolved-reference table.");
+            return connection.ExecuteScalar<int>("SELECT COUNT(*) FROM unresolved_dependencies WHERE " +
+                (incoming ? "target_guid" : "source_guid") + " = ?", guid);
+        }
+
         internal void SwitchDatabase(string path)
         {
             Dispose();
