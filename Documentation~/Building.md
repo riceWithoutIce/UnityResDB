@@ -55,4 +55,6 @@ MCP SDK 适配验证入口为 `pwsh -NoProfile -File ./Build~/TestMcpTools.ps1`�
 
 服务生命周期的隔离 Unity 验证入口为源码专用 `Build~/TestMcpService.py`，用 `--unity` 与 `--package` 指定 Editor 和 Temp~ 内完整 tarball；源码模式用 `--scanner-directory` 指定自包含扫描器，SDK 使用仓库随附文件。该入口不下载依赖、不切换现有工程包引用，以隐藏批处理 Editor 验证启停、重载、主线程快照、认证、正常退出和索引保留，详见源码中的 MCP 服务合同。
 
+2026-12-02 验证工具修正：Unity 2022.3.62f3 的进程级 GI 缓存参数使用 `-giCustomCacheLocation <本轮输出目录/GiCache>`；`GICacheFolder` 是偏好键，先前作为启动参数传入没有实现重定向。已在本轮隔离 Editor 启动及异常退出后重开中，分别读取实际 `Lightmapping.diskCachePath` 并核对日志确认其位于 Temp~，没有修改全局缓存偏好或清理共享缓存。既有 `TestMcpService.py` 的两处启动同步该参数并记录目录；入口仅做静态/帮助检查，没有重跑已收口的完整服务矩阵。该结论限定此 Editor 版本及 GI 缓存，不宣称 Unity 的全部用户级数据或自身许可网络均被隔离。
+
 MCP Editor 依赖固定为官方 Core SDK 2.4.0 的 .NET Standard 2.0 资产，19 个 DLL 位于 `Editor/Plugins/Mcp/`，仅启用 Windows Editor 并显式引用。`Build~/McpDependencies.json` 固定 DLL、归档 SHA-512、NuGet 内容哈希、上游提交、许可及声明身份；`McpDependencies.lock.json` 固定该目标的依赖闭包。第三方原文位于 `ThirdParty~/Mcp/`。正常源码/安装包使用已核对文件，不在使用时运行 NuGet 或联网恢复；打包检查逐文件核对哈希、程序集引用、导入元数据和许可。

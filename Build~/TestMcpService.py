@@ -122,13 +122,15 @@ def main():
         reservation.bind(("127.0.0.1", 0))
         port = reservation.getsockname()[1]
     env = dict(os.environ, RESDB_SERVICE_TEST_EVIDENCE=str(output), RESDB_SERVICE_TEST_PORT=str(port), TEMP=str(output), TMP=str(output))
+    gi_cache = output / "GiCache"
+    gi_cache.mkdir()
     if args.package: env["RESDB_SERVICE_FRESH"] = "1"
     process = subprocess.Popen([str(args.unity), "-batchmode", "-nographics", "-projectPath", str(project), "-logFile", str(output / "unity-editor.log"),
-                                "-executeMethod", "RiceWithoutIce.ResDb.McpServiceUnityTests.Entry"], env=env,
+                                "-giCustomCacheLocation", str(gi_cache), "-executeMethod", "RiceWithoutIce.ResDb.McpServiceUnityTests.Entry"], env=env,
                                creationflags=subprocess.CREATE_NO_WINDOW, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     envelopes, checks = [], []
     report = {"result": "FAIL", "scope": ("complete candidate tarball installed in fresh disposable Unity project; first index from synthetic Unity assets; not manual UI or actual AI client" if args.package else "production service sources in disposable Unity project; synthetic index; not installed package or actual AI client"),
-              "pid": process.pid, "dependency_hashes": dependencies}
+              "pid": process.pid, "dependency_hashes": dependencies, "gi_cache_directory": str(gi_cache)}
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     data = project / "Library/ricewithoutice/ResDB/Mcp"
     token = None
@@ -325,7 +327,7 @@ def main():
         env["RESDB_SERVICE_REOPEN"] = "1"
         env.pop("RESDB_SERVICE_FRESH", None)
         process = subprocess.Popen([str(args.unity), "-batchmode", "-nographics", "-projectPath", str(project), "-logFile", str(output / "unity-reopened.log"),
-                                    "-executeMethod", "RiceWithoutIce.ResDb.McpServiceUnityTests.Entry"], env=env,
+                                    "-giCustomCacheLocation", str(gi_cache), "-executeMethod", "RiceWithoutIce.ResDb.McpServiceUnityTests.Entry"], env=env,
                                    creationflags=subprocess.CREATE_NO_WINDOW, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         wait(output / "reopened.txt", 100)
         assert int((output / "reopened.txt").read_text()) == port
