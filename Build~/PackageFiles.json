@@ -130,6 +130,8 @@
     "Build~/TestMcpTools.ps1",
     "Build~/TestMcpHttp.py",
     "Build~/McpToolsTests.cs",
+    "Build~/McpConcurrencyFixture.cs",
+    "Build~/TestMcpConcurrency.py",
     "Build~/McpToolsTests.lock.json",
     "Build~/TestRequestScheduler.ps1",
     "Build~/RequestSchedulerTests.cs",

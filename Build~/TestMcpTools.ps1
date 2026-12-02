@@ -1,6 +1,6 @@
 #Requires -Version 7.0
 [CmdletBinding()]
-param([string]$OutputDirectory, [switch]$Http)
+param([string]$OutputDirectory, [switch]$Http, [switch]$Concurrency)
 
 $ErrorActionPreference = 'Stop'
 $resDbRoot = Split-Path -Parent $PSScriptRoot
@@ -13,7 +13,7 @@ if ((Test-Path -LiteralPath $OutputDirectory) -and @(Get-ChildItem -LiteralPath 
 New-Item -ItemType Directory -Path $OutputDirectory -Force | Out-Null
 Copy-Item -LiteralPath (Join-Path $resDbRoot 'Scanner~/global.json') -Destination (Join-Path $OutputDirectory 'global.json')
 foreach ($relative in @('Editor/ResDbReadOnlyQuery.cs', 'Editor/ResDbMcpTools.cs', 'Editor/ResDbMcpHttpServer.cs', 'Editor/ResDbRequestScheduler.cs', 'Editor/ResDbModels.cs', 'Editor/ResDbAssetPolicy.cs',
-    'Editor/Storage/ResDbStore.cs', 'Editor/Storage/ResDbNativeSqliteConnection.cs', 'Build~/McpToolsTests.cs')) {
+    'Editor/Storage/ResDbStore.cs', 'Editor/Storage/ResDbNativeSqliteConnection.cs', 'Build~/McpToolsTests.cs', 'Build~/McpConcurrencyFixture.cs')) {
     Copy-Item -LiteralPath (Join-Path $resDbRoot $relative) -Destination (Join-Path $OutputDirectory ([IO.Path]::GetFileName($relative)))
 }
 $project = @'
@@ -66,6 +66,12 @@ try {
                 (Join-Path $resDbRoot $settings.sqliteFile) $OutputDirectory 2>&1 |
                 Tee-Object -FilePath (Join-Path $OutputDirectory 'http-test.log') | ForEach-Object { Write-Host $_ }
             if ($LASTEXITCODE -ne 0) { throw 'MCP HTTP adapter regression failed.' }
+        }
+        if ($Concurrency) {
+            & py -3.13 -B (Join-Path $resDbRoot 'Build~/TestMcpConcurrency.py') (Join-Path $OutputDirectory 'runner/McpToolsTests.dll') `
+                (Join-Path $resDbRoot $settings.sqliteFile) (Join-Path $OutputDirectory 'concurrency') 2>&1 |
+                Tee-Object -FilePath (Join-Path $OutputDirectory 'concurrency-test.log') | ForEach-Object { Write-Host $_ }
+            if ($LASTEXITCODE -ne 0) { throw 'MCP concurrency fixture failed; see preserved evidence.' }
         }
     }
     finally { Pop-Location }

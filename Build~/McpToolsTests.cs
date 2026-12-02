@@ -30,6 +30,7 @@ internal static class McpToolsTests
         try
         {
             sqlite = Path.GetFullPath(args[0]); database = Path.Combine(Path.GetFullPath(args[1]), "fixture.sqlite");
+            if (args.Length > 3 && args[3] == "--concurrency") return McpConcurrencyFixture.Serve(int.Parse(args[2])).GetAwaiter().GetResult();
             if (args.Length > 2) return Serve(int.Parse(args[2])).GetAwaiter().GetResult();
             CreateDatabase(database);
             Test().GetAwaiter().GetResult();
