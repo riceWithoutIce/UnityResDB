@@ -2,18 +2,25 @@
 
 Unity Editor 资源索引与直接依赖查询工具。独立文件扫描器读取资源与 `.meta` 文件，查询使用工程本地 SQLite 索引。
 
-## 当前候选范围
+## 当前交付范围
 
 - Windows x64 Editor，Unity 2022.3；其他系统、架构和 Unity 版本尚未验收。
 - Editor 工具，不向游戏 Player 提供运行时功能。
 - 固定 SQLite 3.54.1；扫描器随包携带 .NET 10 运行时，用户无需安装 .NET、SQLite 插件或版本管理工具。
-- 当前已交付本地预览候选为 `0.1.0-preview.12`，不是正式发行。完整包在 Windows x64 / Unity Editor 2022.3.62f3 隔离工程通过安装、编译、首次建库和生命周期验证；实际 Codex 的项目初始化、双会话共享查询及启停/重开 Unity 后恢复已有小样本实测。`0.1.0-preview.10` 的人工建库、引用和增量结果单独保留，不代表任意工程均已通过。
+- 当前源码为 `0.1.0` 发布准备版，许可为 MIT，确定通过 GitHub Release 分发完整 `.tgz`；尚未实际发布。功能基线为已测 `0.1.0-preview.13`，本次只调整发布版本、许可和文档，运行逻辑与依赖不变。preview.13 的限定 Unity 安装、建库、查询、失败反馈及核心人工检查，以及 preview.12 的真实 Codex 结果，均保留原版本范围；本轮不冒充 0.1.0 已经重新执行 Unity 验收。详细证据与偏差见 [MCP 验收边界](Documentation~/Mcp.md#验收边界)。
+
+支持范围描述已验证的环境，不新增 Unity 发布版本、Git、提交号或工作区状态检测。其他环境没有兼容承诺；当前包只携带 Windows x64 运行文件，实际依赖加载、索引兼容或操作失败仍会明确报错。
 
 ## 安装与使用
 
-通过 Unity Package Manager 的 **Add package from tarball** 选择本地候选 `.tgz`。安装后从 `Tools > ResDB` 打开窗口。首次索引由用户点击 Build Index，已有索引时使用 Rebuild Index 显式重建；扫描期间可以继续查询最近成功提交的索引。
+1. 在 Unity Package Manager 选择 **Add package from tarball**，打开完整 ResDB `.tgz`，等待编译结束。Git 源码根目录和 GitHub 自动生成的源码 ZIP 不含已构建扫描器，不作为直接安装包。
+2. 从 `Tools > ResDB` 打开窗口，在 `Resources` 中点击 **Build Index** 建立首个索引。已有兼容索引可直接使用；不要因为更新发布版本就例行重建。
+3. 等待构建完成，输入资源名称或工程相对路径，点击 **Search**。只打开窗口不会自动提交一次搜索。
+4. 选择结果查看 **Direct Dependencies** / **Referenced By**。双击关系记录进入目标详情，点击 **Ping** 在 Unity Project 中定位。
 
-当前包身份为 `com.ricewithoutice.resdb`，作者为 `ricewithoutice`，当前已交付预览候选为 `0.1.0-preview.12`。从旧身份测试包切换时，先在 Package Manager 卸载旧包，再安装新候选，避免两套代码和相同 GUID 同时导入。旧数据目录保留，新身份不自动迁移或复用旧索引；安装后显式首次建库。SQLite 仅改专属文件名，原始依赖内容保持不变。
+扫描期间可以继续查询最近成功提交的索引。首次建库尚未完成时没有可查询数据。AI 接入另按下文初始化；不需要 AI 的用户可以只使用 Resources。
+
+当前包身份为 `com.ricewithoutice.resdb`，作者为 `ricewithoutice`。从旧身份测试包切换时，先在 Package Manager 卸载旧包，再安装新候选，避免两套代码和相同 GUID 同时导入。旧数据目录保留，新身份不自动迁移或复用旧索引；安装后显式首次建库。相同身份下普通发布版本更新不会自动迁移、删除索引或触发全量重建；实际结构或扫描规则不兼容时按提示处理。
 
 窗口顶部默认只显示 `ResDB · <version>`；点击标题可查看 Version、Author、Package，点击外部关闭。包信息来自当前安装根的 `package.json`，缺失时只降级显示，不阻断查询和建库。
 
@@ -21,14 +28,43 @@ Unity Editor 资源索引与直接依赖查询工具。独立文件扫描器读�
 
 搜索支持名称、路径、资源类别、依赖/引用数量及排序；资源详情展示直接依赖、直接引用者和 Ping。引用计数是文件级资源关系数，存在未解析或不支持解析的内容时不能当作完整语义引用结论。
 
-使用细节见 [Editor Window](Documentation~/EditorWindow.md)、[初始化](Documentation~/Initialization.md) 和 [SQLite](Documentation~/SQLite.md)。源码构建入口见 [构建说明](Documentation~/Building.md)。版本显示及管理约定见 [版本号管理合同](Documentation~/Versioning.md)。本候选的项目源码许可尚未确定，见 [许可状态](LICENSE.md)；随包第三方许可单独保留。
+使用细节见 [Editor Window](Documentation~/EditorWindow.md)、[初始化](Documentation~/Initialization.md) 和 [SQLite](Documentation~/SQLite.md)。源码构建入口见 [构建说明](Documentation~/Building.md)。版本显示及管理约定见 [版本号管理合同](Documentation~/Versioning.md)。项目自有源码采用 [MIT 许可](LICENSE.md)，随包第三方许可单独保留。
 
 Unity 内置引用的 Editor 核实、标记及样例统计范围见 [内置引用合同](Documentation~/BuiltinReferences.md)。
 
-## MCP 预览接入
+## MCP 接入
 
-`0.1.0-preview.12` 将 MCP 管理整合进 ResDB Window 的 `MCP` Tab，`Resources` Tab 保留现有资源查询。用户显式执行一次 Codex 项目初始化后，连接只注册在对应 Unity 工程 `.codex/config.toml`，不写全局配置；访问凭据以 DPAPI 当前用户加密保存在工程 Library，正常启停和重载不轮换，配置不含明文令牌。客户端需要支持项目配置及 `http_headers_helper`，并在该工程的 Codex 项目内信任配置。
+1. 切到 `MCP` Tab，选择本机可用端口，点击 **Initialize Codex for this project**。每个工程配置一次，正常启停不需要重复初始化。
+2. 点击 **Start**，确认状态为 **Listening on this computer**。初始化与启动分开；服务本身不要求先配置 Codex，也不会替你建库。
+3. 在以该 Unity 工程为根的 Codex 项目中信任项目配置。客户端需要支持项目 `.codex/config.toml` 和 `http_headers_helper`。
+4. 先让 AI 调用 `resdb_status` 核对工程、实例和索引状态，再执行资源查询。不使用服务时点击 **Stop**。
 
-服务仍需显式 Start，重新打开 Unity 默认关闭；初始化不等于自动启动。多个 AI 会话直接共享同一 Streamable HTTP URL，不启动每会话后端或转发进程；认证头读取命令执行完立即退出。服务实例仍随启动更新，客户端重连即可，不重复配置。详见 [MCP 接入说明](Documentation~/Mcp.md)。preview.12 的实际包隔离验证与真实 Codex 基本流程已通过；交付后补充了一次真实编译重载恢复、合成资源增量和分页视图变化，以及有界合成协议会话回收。另在 500 个临时资源上记录了六条正确的两调用 AI 任务、一次查询构造失败及耗时/返回量；目录清理触发既有重建边界后，经授权显式重建恢复。真实代表性工作流比较、长期资源趋势及实际客户端并发压力仍待验证；不据聊天数推断协议会话数，不宣称性能加速。
+连接只注册到当前工程，不写用户全局配置。凭据以 Windows 当前用户 DPAPI 加密保存在工程 Library，配置不含明文令牌；不要将访问令牌、认证头或凭据文件上传到版本库或问题报告。多个 AI 会话共享同一工程端点，服务只在目标 Unity 开启时工作。
 
-本源码文档已补充候选交付后的验收记录；已交付 preview.12 tarball 保持冻结，本轮文档收口不重打包或改写旧候选。
+重开 Unity 默认 Stopped，需要再次 Start；当前 Editor 内已启动的服务在程序集重载后恢复。关闭窗口不停止服务。正常启停保留连接配置和凭据，每次启动更新实例，客户端需要重新连接协议会话。详见 [MCP 接入说明](Documentation~/Mcp.md)。
+
+## 失败时怎么处理
+
+先查看窗口错误说明和 Unity Console，再按问题类型处理。保留现有工程数据；不要通过删除整个 Library 或重复 Reset 代替诊断。
+
+| 现象 | 处理方法 |
+| --- | --- |
+| 无索引、无法查询 | 首次显式 Build Index，等待成功；MCP Start 不会建库。 |
+| Rebuild needed / needs_rebuild | 旧结果可能仍可查；检查变化及诊断后显式 Rebuild Index，完成后再核对状态。当前目录移动/删除可能触发此边界。 |
+| scanner runtime 缺失 | 已有兼容索引仍可读，但无法更新。恢复完整包的匹配运行文件，再尝试 Build/Rebuild。 |
+| 初始化、SQLite 或数据库读取失败 | 保留/备份数据，按 Console 和窗口原因修复安装、权限或具体索引问题；修复后重新加载程序集或重开 Editor。不要更换工程侧 SQLite 充当回退。 |
+| 扫描失败或在结果生成前退出 | 使用 Reveal Diagnostic Log 或 Reveal Scanner Stderr 查看日志；会话位于 `Library/ricewithoutice/ResDB/BuildSessions/`。失败保留最近成功索引。 |
+| MCP Start 失败 | 按报告阶段检查配置、凭据、权限或端口占用。工具不自动换端口；确需换端口时先 Stop，再显式 Reset connection 并重新初始化。 |
+| 视图变更 invalid_view | 用返回的新视图从第一页重新查询；不要继续旧分页。 |
+| 缺失引用 missing_reference | 检查目标资源和未解析引用说明；不要把失败结果视为成功的空关系。 |
+| 同名托管程序集冲突 | 保留 Console 记录并报告冲突文件/版本；不要改写其他包或第三方 DLL 强行兼容。 |
+
+反馈问题时提供 ResDB/Unity 版本、复现操作、窗口错误和相关日志片段。资源路径与 GUID 按需脱敏；不发送访问令牌或整个工程配置。
+
+## 使用与交付边界
+
+查询反映已提交索引的文件级直接关系，不承诺完整 Unity 语义引用、传递依赖或全文件系统实时一致。尚未证明性能加速、大型工程吞吐、长期压力和任意第三方依赖组合；这些不作为额外的用户运行检测。
+
+项目自有源码采用 **MIT**，允许使用、修改和再分发等，需保留版权及许可声明，完整条款见 [MIT 许可](LICENSE.md)。第三方内容适用各自许可，见 [第三方声明](THIRD-PARTY-NOTICES.md)。首个正常发行版本确定为 `0.1.0`，渠道为 GitHub Release；实际下载附件以发布后的 Release 页面为准。
+
+已验证的 preview.12/preview.13 tarball 保持冻结，其文档及许可声明仍为各自构建时快照。0.1.0 在新目录独立构建并携带 MIT 正文，不将旧包改名冒充新版；本地构建不代表已上传或发布。

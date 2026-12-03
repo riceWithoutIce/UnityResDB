@@ -2,7 +2,7 @@
 
 ## 当前基线
 
-当前源码与新建验证候选为 `0.1.0-preview.13`，已完成限定后台冒烟及核心人工界面检查，执行偏差和未覆盖项见下文；此前已交付预览候选为冻结的 `0.1.0-preview.12`，包身份为 `com.ricewithoutice.resdb`。本仓库是 ResDB 通用源码的主开发目录，仓库根目录也是包源码根目录。支持范围为 Windows x64、Unity Editor 2022.3；其他 Editor 平台、架构和 Unity 版本尚未验收。不提供 Player 运行时功能。
+当前源码进入 `0.1.0` 正常发行准备，维护者已确定 MIT 与 GitHub Release 渠道，尚未远端发布。功能基线为已完成限定后台冒烟及核心人工检查的冻结 preview.13；此前 preview.12 同样冻结。执行偏差和未覆盖项继续保留，不将既有验证改写为 0.1.0 已重测。包身份为 `com.ricewithoutice.resdb`，本仓库为通用源码与包根目录。支持范围为 Windows x64、Unity Editor 2022.3；其他平台、架构和 Unity 版本尚未验收。不提供 Player 运行时功能。
 
 ## 已完成范围
 
@@ -95,7 +95,11 @@
 
 真实第三方包的其他组合、活动查询/扫描中断和更多界面交互仍按需单独验证；它们不由本次有限测试推定通过。MCP-01–06 和 A01–A12 的具体状态以合同矩阵为准；本轮不操作 GitHub 看板，也不将仓库记录冒充远端卡片状态。
 
-TODO：后续版本再讨论是否提供“跟随 Unity 启动”及默认值；本轮不实现。远程服务、HTTPS 证书体系、离线 AI 查询、其他平台和新资源语义不扩入本轮。自有源码保持 UNLICENSED。
+TODO：后续版本再讨论是否提供“跟随 Unity 启动”及默认值；本轮不实现。远程服务、HTTPS 证书体系、离线 AI 查询、其他平台和新资源语义不扩入本轮。自有源码许可已在下述发布准备阶段确定为 MIT。
+
+## 下一阶段：正常发布的交付整理
+
+2026-12-03：preview.13 修正及限定验收已提交并推送；本阶段整理 README 的安装/首次建库/查询/MCP 最短流程、失败恢复说明和已知限制，并新增仅随源码分发的[发布清单](Documentation~/ReleaseChecklist.md)。维护者已选择 MIT、0.1.0 与 GitHub Release 渠道；同步许可、版本合同及使用文档，在新 Temp~ 目录准备完整 tgz、校验值和发布说明。运行逻辑和依赖不变，保留已测快照与历史验收边界。本轮不改写冻结包、不创建 tag、不上传发布，不重跑 Unity/历史验收；提交、推送和远端发布另按授权执行。
 
 ## 候选与源码记录
 
@@ -115,5 +119,6 @@ preview.12 的已交付 tarball 固定保留；后补验收与本次文档收口
 - [问题记录](ISSUES.md)
 - [构建与打包](Documentation~/Building.md)
 - [版本合同](Documentation~/Versioning.md)
+- [正常发布清单（仅源码）](Documentation~/ReleaseChecklist.md)
 - [工程角色与脱敏](Documentation~/ProjectRolesAndSanitization.md)
 - [MCP v1 设计与验收合同（仅源码）](Documentation~/McpV1.md)

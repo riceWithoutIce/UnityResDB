@@ -141,6 +141,7 @@
     "Build~/ThirdParty/DotNet/10.0.15/THIRD-PARTY-NOTICES.TXT",
     "Build~/McpDependencies.json",
     "Build~/McpDependencies.lock.json",
-    "Documentation~/McpService.md"
+    "Documentation~/McpService.md",
+    "Documentation~/ReleaseChecklist.md"
   ]
 }
