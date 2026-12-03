@@ -57,16 +57,20 @@ namespace RiceWithoutIce.ResDb
             if (server != null) return true;
             if (shuttingDown || !stopping.IsCompleted) { Error = "Service is still stopping."; return false; }
             ResDbMcpHttpServer candidate = null;
+            string stage = "project connection preparation";
             try
             {
                 credential = ResDbMcpProjectConnection.Prepare(port);
                 data = ResDbMcpProjectConnection.DataDirectory;
+                stage = "project identity loading";
                 project = ReadProjectId();
                 instance = Guid.NewGuid().ToString("N");
+                stage = "MCP listener startup";
                 sqlite = Path.Combine(ResDbService.Paths.InstallRoot, "Editor", "Plugins", "Windows", "x64", ResDbNativeSqliteConnection.RequiredFileName);
                 candidate = new ResDbMcpHttpServer(port, credential, ResDbVersion.Details.Version, Dispatch);
                 candidate.Start();
                 // Write discovery only after listening. No credential is stored in discovery, URL or logs.
+                stage = "project discovery persistence";
                 ResDbMcpProjectConnection.SavePort(port);
                 File.WriteAllText(Path.Combine(data, "endpoint.json"), JsonUtility.ToJson(new Discovery {
                     endpoint = candidate.Endpoint, project_id = project, service_instance_id = instance, protocol = "2025-11-25"
@@ -74,7 +78,7 @@ namespace RiceWithoutIce.ResDb
                 server = candidate; SessionState.SetInt(PortKey, port); SessionState.SetBool(EnabledKey, true); Error = null;
                 return true;
             }
-            catch (Exception)
+            catch (Exception exception)
             {
                 if (candidate != null) stopping = candidate.StopAsync();
                 try
@@ -82,9 +86,41 @@ namespace RiceWithoutIce.ResDb
                     if (data != null) File.Delete(Path.Combine(data, "endpoint.json"));
                 }
                 catch { /* Failure remains visible through the startup error; stale discovery is never treated as online. */ }
-                credential = null; Error = "MCP startup failed. Check the port and project-local data permissions.";
+                credential = null;
+                Error = FormatStartupFailure(stage, exception);
+                Debug.LogError(Error);
                 SessionState.SetBool(EnabledKey, false); return false;
             }
+        }
+
+        private static string FormatStartupFailure(string stage, Exception exception)
+        {
+            // Only known product messages are safe to show; exception text may contain file contents or credentials.
+            string detail = "";
+            switch (exception.Message)
+            {
+                case "Invalid project-local MCP port. Restore the port file or reset the connection.":
+                case "The Codex connection uses different settings. Stop and reset the connection before changing its port.":
+                case "Invalid MCP credential. Reset the connection explicitly.":
+                case "Project credential could not be protected or decrypted. Reset the connection explicitly.":
+                case "The managed Codex section was changed. Review it before resetting or initializing.":
+                case "An existing ResDB entry or complex Codex configuration needs manual review; no configuration was changed.":
+                case "Project Codex configuration is too large to initialize safely.":
+                    detail = " " + exception.Message;
+                    break;
+            }
+            string recovery = exception is System.Net.Sockets.SocketException
+                ? "Stop the process using the port or reset the project connection before selecting another port"
+                : exception is UnauthorizedAccessException
+                    ? "Check project-local file permissions and retry Start"
+                    : exception is System.Security.Cryptography.CryptographicException
+                        ? "Reset and explicitly initialize the project connection for the current Windows user"
+                        : stage == "project identity loading"
+                            ? "Check project-id.txt in the project-local ResDB MCP data directory; preserve the existing data before repairing it"
+                            : stage == "MCP listener startup"
+                                ? "Check whether another listener is using the selected port and whether local listener permissions allow startup"
+                                : "Review the project-local Codex configuration, port and credential files before retrying Start";
+            return "MCP startup failed during " + stage + ": " + exception.GetType().Name + "." + detail + " " + recovery + ".";
         }
 
         internal static Task Stop()

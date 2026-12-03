@@ -1051,6 +1051,8 @@ namespace RiceWithoutIce.ResDb
                     }
                 }
             }
+            if (!ResDbService.ScannerAvailable)
+                EditorGUILayout.HelpBox("The scanner runtime is unavailable. Existing compatible index data remains readable, but cannot be updated. Restore the matching package runtime and retry Build/Rebuild.", MessageType.Warning);
         }
 
         private void DrawBuildProgress()
@@ -1686,6 +1688,18 @@ namespace RiceWithoutIce.ResDb
                         {
                             EditorGUIUtility.systemCopyBuffer = log;
                         }
+                        GUILayout.FlexibleSpace();
+                    }
+                }
+                string stderr = ResDbService.DiagnosticStderrPath;
+                if (!string.IsNullOrEmpty(stderr) && File.Exists(stderr))
+                {
+                    using (new EditorGUILayout.HorizontalScope())
+                    {
+                        if (GUILayout.Button("Reveal Scanner Stderr", EditorStyles.miniButton, GUILayout.Width(145f)))
+                            QueueAction(() => EditorUtility.RevealInFinder(stderr));
+                        if (GUILayout.Button(new GUIContent("Copy log path", stderr), EditorStyles.miniButton, GUILayout.Width(93f)))
+                            EditorGUIUtility.systemCopyBuffer = stderr;
                         GUILayout.FlexibleSpace();
                     }
                 }

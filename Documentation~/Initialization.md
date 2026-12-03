@@ -10,11 +10,11 @@
 
 ## 独立安装预检
 
-`ResDbStandaloneSetup` 检查匹配的扫描器和固定原生 SQLite 是否存在。SQLite 默认位置为安装根下 `Editor/Plugins/Windows/x64/ricewithoutice_resdb_sqlite3_3540100.dll`，构建身份见 [SQLite 支持](SQLite.md)。内存数据库探针验证加载与基本查询，不生成磁盘探针库。
+`ResDbStandaloneSetup` 检查固定原生 SQLite，并读取已有索引；扫描器缺失只标记构建/重建能力不可用，不阻断已有兼容索引的读取。SQLite 默认位置为安装根下 `Editor/Plugins/Windows/x64/ricewithoutice_resdb_sqlite3_3540100.dll`，构建身份见 [SQLite 支持](SQLite.md)。内存数据库探针验证加载与基本查询，不生成磁盘探针库。
 
 已有 `active-index.txt` 时，只接受不超过 4 KiB、指向同一索引目录内 `.sqlite` 文件的单个文件名；空指针、路径穿越或目标缺失均报错。没有活动指针时使用默认 `resdb.sqlite`，不会为初始化创建空索引。已有索引由 Store 读取元信息，读取失败则关闭连接。
 
-预检失败进入 `Failed`，通过 Bootstrap 和 Service 暴露错误，不自动重试、不替换已有索引、不回退到宿主 SQLite。修复安装后需要重新加载 Editor 程序集或重启 Editor。初始化预检不等同于扫描器可运行、完整索引校验或安装发行验收。
+SQLite、索引指针或数据库读取预检失败进入 `Failed`，通过 Bootstrap、Service、Console 和窗口 HelpBox 暴露错误，不自动重试、不替换已有索引、不回退到宿主 SQLite。先保留并备份已有工程数据，再修复具体安装或配置问题，之后重新加载 Editor 程序集或重启 Editor。扫描器缺失时已有索引仍可读；用户点击 Build/Rebuild 后该次操作失败并提示恢复匹配运行文件，保留最近成功索引。已创建的扫描会话另提供诊断文件位置。初始化预检不等同于扫描器可运行、完整索引校验或安装发行验收。
 
 ## 资源与包回调
 

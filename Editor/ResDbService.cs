@@ -26,6 +26,7 @@ namespace RiceWithoutIce.ResDb
         private static string sqliteLibrary;
         private static string staleMarker;
         private static string statusMessage;
+        private static bool scannerAvailable = true;
         private static bool needsRebuild;
         private static bool changedDuringScan;
         private static bool wasCurrentBeforeFullBuild;
@@ -56,6 +57,8 @@ namespace RiceWithoutIce.ResDb
         internal static ResDbScannerSession.MetaCacheStats LastMetaCache { get; private set; }
         internal static ResDbScannerSession.BodyScanStats LastBodyScan { get; private set; }
         public static string DiagnosticLogPath { get; private set; }
+        public static string DiagnosticStderrPath { get; private set; }
+        public static bool ScannerAvailable => scannerAvailable;
         public static int DiagnosticCount { get; private set; }
         public static string SessionDirectory { get; private set; }
         public static int IndexRevision { get; private set; }
@@ -100,12 +103,14 @@ namespace RiceWithoutIce.ResDb
             sessionsRoot = Paths.SessionsDirectory;
             staleMarker = Paths.StaleMarker;
             scannerExecutable = configuredScannerExecutable ?? Paths.ScannerExecutable;
+            scannerAvailable = File.Exists(scannerExecutable);
             sqliteLibrary = configuredSqliteLibrary;
             Error = null;
             statusMessage = null;
             lastProgress = null;
             SessionDirectory = null;
             DiagnosticLogPath = null;
+            DiagnosticStderrPath = null;
             DiagnosticCount = 0;
             lastElapsed = TimeSpan.Zero;
             lastPhaseTimings.Clear();
@@ -154,7 +159,9 @@ namespace RiceWithoutIce.ResDb
 
         internal static void ReportInitializationError(string message)
         {
-            Error = message;
+            Error = "ResDB initialization failed. Existing index and project data were kept. " +
+                "Preserve and back up existing project data before repairing the reported installation or configuration problem, then reload the Unity Editor. " + message;
+            Debug.LogError(Error);
             NotifyChanged();
         }
 
@@ -324,6 +331,7 @@ namespace RiceWithoutIce.ResDb
             lastProgress = null;
             SessionDirectory = null;
             DiagnosticLogPath = null;
+            DiagnosticStderrPath = null;
             DiagnosticCount = 0;
             lastElapsed = TimeSpan.Zero;
             lastPhaseTimings.Clear();
@@ -336,14 +344,16 @@ namespace RiceWithoutIce.ResDb
 
             try
             {
-                if (!File.Exists(scannerExecutable))
+                scannerAvailable = File.Exists(scannerExecutable);
+                if (!scannerAvailable)
                 {
-                    throw new FileNotFoundException("Build the ResDB scanner before rebuilding the index. Expected scanner at " + scannerExecutable);
+                    throw new FileNotFoundException("ResDB scanner runtime is missing. Existing index data was kept, but index updates are unavailable. Restore the matching package runtime and retry Build/Rebuild. Expected scanner at " + scannerExecutable);
                 }
 
                 string sessionId = DateTime.UtcNow.ToString("yyyyMMdd-HHmmss") + "-" + Guid.NewGuid().ToString("N");
                 SessionDirectory = Path.Combine(sessionsRoot, sessionId);
                 session = new ResDbScannerSession(projectRoot, SessionDirectory);
+                DiagnosticStderrPath = session.StderrPath;
                 if (incremental)
                 {
                     var changedPaths = new string[ChangedPaths.Count];
@@ -362,7 +372,7 @@ namespace RiceWithoutIce.ResDb
             }
             catch (Exception exception)
             {
-                RequestTermination(exception.Message);
+                RequestTermination(exception.Message + DiagnosticSuffix());
             }
 
             NotifyChanged();
@@ -621,25 +631,25 @@ namespace RiceWithoutIce.ResDb
 
                 if (session.IsIncremental && result?.Status == "RequiresRebuild")
                 {
-                    CloseSession("Needs Rebuild", result.Error);
+                    CloseSession("Needs Rebuild", result.Error + DiagnosticSuffix());
                     return;
                 }
 
                 if (session.ExitCode != 0 || result == null || result.Status != "Completed")
                 {
-                    CloseSession("Failed", result?.Error ?? "Scanner exited with code " + session.ExitCode + " without a completed result.");
+                    CloseSession("Failed", (result?.Error ?? "Scanner exited with code " + session.ExitCode + " without a completed result.") + DiagnosticSuffix());
                     return;
                 }
 
                 if (session.IsIncremental && (result.Mode != "Incremental" || result.ChangeSetVersion < 1))
                 {
-                    CloseSession("Needs Rebuild", "The installed scanner does not support the current incremental requests. Update the scanner before rebuilding the index.");
+                    CloseSession("Needs Rebuild", "The installed scanner does not support the current incremental requests. Update the scanner before rebuilding the index." + DiagnosticSuffix());
                     return;
                 }
 
                 if (result.PathConfigurationVersion != 1)
                 {
-                    CloseSession("Failed", "The installed scanner does not support explicit ResDB path configuration. Update the scanner before rebuilding the index.");
+                    CloseSession("Failed", "The installed scanner does not support explicit ResDB path configuration. Update the scanner before rebuilding the index." + DiagnosticSuffix());
                     return;
                 }
 
@@ -742,6 +752,12 @@ namespace RiceWithoutIce.ResDb
             }
         }
 
+        private static string DiagnosticSuffix()
+        {
+            return (session?.StderrCaptureError == null ? string.Empty : " " + session.StderrCaptureError) +
+                (string.IsNullOrEmpty(DiagnosticStderrPath) ? string.Empty : " See scanner diagnostics: " + DiagnosticStderrPath);
+        }
+
         private static void CloseSession(string status, string message)
         {
             EditorApplication.update -= PollSession;
@@ -749,6 +765,7 @@ namespace RiceWithoutIce.ResDb
             Error = message;
             if (session != null)
             {
+                if (session.StderrCaptureError != null) Debug.LogWarning(session.StderrCaptureError);
                 lastElapsed = session.Elapsed;
                 DiagnosticLogPath = File.Exists(session.DiagnosticsPath) ? session.DiagnosticsPath : null;
                 RecordEditorStatus(status, message);

@@ -4,6 +4,7 @@ using System.Globalization;
 using System.IO;
 using System.Collections.Generic;
 using System.Text;
+using System.Threading.Tasks;
 using UnityEngine;
 
 namespace RiceWithoutIce.ResDb
@@ -17,7 +18,14 @@ namespace RiceWithoutIce.ResDb
         private readonly string progressPath;
         private readonly string heartbeatPath;
         private readonly string resultPath;
+        private readonly string stderrPath;
         private Process process;
+        private FileStream stderrWriter;
+        private readonly object stderrGate = new object();
+        private int stderrBytes;
+        private bool stderrTruncated;
+        private Task stderrRead;
+        private const int MaxStderrBytes = 32768;
 
         public ResDbScannerSession(string projectRoot, string directory)
         {
@@ -27,16 +35,19 @@ namespace RiceWithoutIce.ResDb
             progressPath = Path.Combine(directory, "progress.json");
             heartbeatPath = Path.Combine(directory, "heartbeat.json");
             resultPath = Path.Combine(directory, "result.json");
+            stderrPath = Path.Combine(directory, "scanner-stderr.log");
         }
 
         public string DirectoryPath { get; }
         public string DatabasePath => Path.Combine(DirectoryPath, "index.sqlite");
         public string DiagnosticsPath => Path.Combine(DirectoryPath, "diagnostics.log");
+        public string StderrPath => stderrPath;
         public TimeSpan Elapsed => clock.Elapsed;
-        public bool HasExited => process == null || process.HasExited;
+        public bool HasExited => process == null || (process.HasExited && (stderrRead == null || stderrRead.IsCompleted));
         public int ExitCode => process.ExitCode;
         public bool CancellationRequested { get; private set; }
         public bool IsIncremental { get; private set; }
+        public string StderrCaptureError { get; private set; }
 
         public void Start(string scannerPath, string sqliteLibraryPath, string scope,
             string baselinePath = null, string[] changedPaths = null, AssetMove[] movedPaths = null,
@@ -44,6 +55,7 @@ namespace RiceWithoutIce.ResDb
         {
             IsIncremental = !string.IsNullOrEmpty(baselinePath);
             Directory.CreateDirectory(DirectoryPath);
+            stderrWriter = new FileStream(stderrPath, FileMode.Create, FileAccess.Write, FileShare.Read);
             WriteJson(requestPath, new Request
             {
                 projectRoot = projectRoot,
@@ -70,12 +82,14 @@ namespace RiceWithoutIce.ResDb
                 Arguments = managedAssembly ? "\"" + scannerPath + "\" " + arguments : arguments,
                 WorkingDirectory = DirectoryPath,
                 UseShellExecute = false,
+                RedirectStandardError = true,
                 CreateNoWindow = true
             });
             if (process == null)
             {
                 throw new InvalidOperationException("ResDB scanner process did not start.");
             }
+            stderrRead = CaptureStderr(process.StandardError.BaseStream);
 
             DateTime startedUtc;
             try
@@ -132,7 +146,7 @@ namespace RiceWithoutIce.ResDb
 
         public void Kill()
         {
-            if (HasExited)
+            if (process == null || process.HasExited)
             {
                 return;
             }
@@ -141,7 +155,7 @@ namespace RiceWithoutIce.ResDb
             {
                 process.Kill();
             }
-            catch (InvalidOperationException) when (HasExited)
+            catch (InvalidOperationException) when (process.HasExited)
             {
                 // The scanner exited before the kill request arrived.
             }
@@ -168,8 +182,58 @@ namespace RiceWithoutIce.ResDb
 
         public void Dispose()
         {
+            lock (stderrGate)
+            {
+                stderrWriter?.Dispose();
+                stderrWriter = null;
+            }
             process?.Dispose();
             process = null;
+        }
+
+        private async Task CaptureStderr(Stream reader)
+        {
+            // Read fixed-size chunks: even a child emitting one huge line stays bounded.
+            var buffer = new byte[4096];
+            try
+            {
+                int count;
+                while ((count = await reader.ReadAsync(buffer, 0, buffer.Length).ConfigureAwait(false)) > 0)
+                {
+                    lock (stderrGate)
+                    {
+                        if (stderrWriter == null || stderrTruncated) continue;
+                        int keep = Math.Min(count, MaxStderrBytes - stderrBytes);
+                        stderrWriter.Write(buffer, 0, keep);
+                        stderrBytes += keep;
+                        if (keep < count)
+                        {
+                            byte[] marker = Encoding.UTF8.GetBytes("\n[stderr truncated at " + MaxStderrBytes + " bytes]\n");
+                            stderrWriter.Write(marker, 0, marker.Length);
+                            stderrTruncated = true;
+                        }
+                        stderrWriter.Flush();
+                    }
+                }
+            }
+            catch (Exception exception)
+            {
+                // A logging failure must neither fault a background task nor stop draining the pipe.
+                StderrCaptureError = "Scanner stderr capture was incomplete (" + exception.GetType().Name + ").";
+                try
+                {
+                    while (await reader.ReadAsync(buffer, 0, buffer.Length).ConfigureAwait(false) > 0) { }
+                }
+                catch { /* The process or its output stream may already be disposed. */ }
+            }
+            finally
+            {
+                try { reader.Dispose(); }
+                catch (Exception exception)
+                {
+                    StderrCaptureError = "Scanner stderr stream cleanup was incomplete (" + exception.GetType().Name + ").";
+                }
+            }
         }
 
         public static void RecoverOrphans(string sessionsRoot, string projectRoot)

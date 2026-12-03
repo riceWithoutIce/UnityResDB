@@ -9,14 +9,14 @@ namespace RiceWithoutIce.ResDb
         public ResDbPaths Paths { get; }
         public string SqliteLibrary { get; }
         public ResDbStore Store { get; }
+        public bool ScannerAvailable { get; }
 
         public ResDbStandaloneSetup(ResDbPaths paths, string sqliteLibrary = null)
         {
             Paths = paths ?? throw new ArgumentNullException(nameof(paths));
             SqliteLibrary = sqliteLibrary ?? Path.Combine(paths.InstallRoot, "Editor", "Plugins", "Windows", "x64",
                 ResDbNativeSqliteConnection.RequiredFileName);
-            if (!File.Exists(paths.ScannerExecutable))
-                throw new FileNotFoundException("ResDB standalone scanner is missing. Install the matching runtime.", paths.ScannerExecutable);
+            ScannerAvailable = File.Exists(paths.ScannerExecutable);
             if (!File.Exists(SqliteLibrary))
                 throw new FileNotFoundException("ResDB pinned SQLite is missing. Host SQLite will not be used as a fallback.", SqliteLibrary);
             using (var probe = new ResDbNativeSqliteConnection(SqliteLibrary, ":memory:", false))
