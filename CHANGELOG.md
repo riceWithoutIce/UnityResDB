@@ -1,11 +1,11 @@
 # Changelog
 
-## 0.1.0（待发布）
+## 0.1.0
 
 - 首个正常发行版本，基于 preview.13 的资源索引、直接关系、Resources 窗口和本机项目级 MCP；首发范围为 Windows x64 / Unity Editor 2022.3，不提供 Player 功能。
 - 更新 README 的最短安装/查询/MCP 流程、失败处理及支持边界；窗口说明补齐既有人工结果和 stderr 入口。
 - 自有源码经维护者选择采用 MIT；LICENSE.md 写入标准正文，package.json 许可标识同步为 MIT，版权主体沿用 ricewithoutice。第三方许可原文不变，冻结候选保留原字节及构建时声明，新包携带更新许可。
-- 维护者已确定 0.1.0 与 GitHub Release 渠道；新增仅随源码分发的发布清单和发布说明。运行逻辑与依赖保持 preview.13 基线，复用其限定证据并保留执行偏差；本轮不声称重新运行 Unity 或已实际发布。
+- 已通过 [GitHub Release v0.1.0](https://github.com/riceWithoutIce/UnityResDB/releases/tag/v0.1.0) 发布完整 tgz 与 SHA-256 附件，访问权限沿用仓库设置；新增仅随源码分发的发布清单和发布说明。运行逻辑与依赖保持 preview.13 基线，复用其限定证据并保留执行偏差；本轮未重新运行 Unity。发布 tag 和包保持原样，源码后补记录不改写其快照。
 
 ## 0.1.0-preview.13（候选）
 

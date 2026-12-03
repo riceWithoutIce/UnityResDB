@@ -7,7 +7,7 @@ Unity Editor 资源索引与直接依赖查询工具。独立文件扫描器读�
 - Windows x64 Editor，Unity 2022.3；其他系统、架构和 Unity 版本尚未验收。
 - Editor 工具，不向游戏 Player 提供运行时功能。
 - 固定 SQLite 3.54.1；扫描器随包携带 .NET 10 运行时，用户无需安装 .NET、SQLite 插件或版本管理工具。
-- 当前源码为 `0.1.0` 发布准备版，许可为 MIT，确定通过 GitHub Release 分发完整 `.tgz`；尚未实际发布。功能基线为已测 `0.1.0-preview.13`，本次只调整发布版本、许可和文档，运行逻辑与依赖不变。preview.13 的限定 Unity 安装、建库、查询、失败反馈及核心人工检查，以及 preview.12 的真实 Codex 结果，均保留原版本范围；本轮不冒充 0.1.0 已经重新执行 Unity 验收。详细证据与偏差见 [MCP 验收边界](Documentation~/Mcp.md#验收边界)。
+- 当前正常发行版本为 `0.1.0`，许可为 MIT，已通过 [GitHub Release](https://github.com/riceWithoutIce/UnityResDB/releases/tag/v0.1.0) 分发完整 `.tgz`，访问权限沿用仓库设置。功能基线为已测 `0.1.0-preview.13`，本次只调整发布版本、许可和文档，运行逻辑与依赖不变。preview.13 的限定 Unity 安装、建库、查询、失败反馈及核心人工检查，以及 preview.12 的真实 Codex 结果，均保留原版本范围；本轮不冒充 0.1.0 已经重新执行 Unity 验收。详细证据与偏差见 [MCP 验收边界](Documentation~/Mcp.md#验收边界)。
 
 支持范围描述已验证的环境，不新增 Unity 发布版本、Git、提交号或工作区状态检测。其他环境没有兼容承诺；当前包只携带 Windows x64 运行文件，实际依赖加载、索引兼容或操作失败仍会明确报错。
 
@@ -65,6 +65,6 @@ Unity 内置引用的 Editor 核实、标记及样例统计范围见 [内置引�
 
 查询反映已提交索引的文件级直接关系，不承诺完整 Unity 语义引用、传递依赖或全文件系统实时一致。尚未证明性能加速、大型工程吞吐、长期压力和任意第三方依赖组合；这些不作为额外的用户运行检测。
 
-项目自有源码采用 **MIT**，允许使用、修改和再分发等，需保留版权及许可声明，完整条款见 [MIT 许可](LICENSE.md)。第三方内容适用各自许可，见 [第三方声明](THIRD-PARTY-NOTICES.md)。首个正常发行版本确定为 `0.1.0`，渠道为 GitHub Release；实际下载附件以发布后的 Release 页面为准。
+项目自有源码采用 **MIT**，允许使用、修改和再分发等，需保留版权及许可声明，完整条款见 [MIT 许可](LICENSE.md)。第三方内容适用各自许可，见 [第三方声明](THIRD-PARTY-NOTICES.md)。首个正常发行版本为 `0.1.0`；下载完整安装包与 SHA-256 附件见 [Release 页面](https://github.com/riceWithoutIce/UnityResDB/releases/tag/v0.1.0)。
 
-已验证的 preview.12/preview.13 tarball 保持冻结，其文档及许可声明仍为各自构建时快照。0.1.0 在新目录独立构建并携带 MIT 正文，不将旧包改名冒充新版；本地构建不代表已上传或发布。
+preview.12/preview.13 及已发布的 0.1.0 tarball 均保持冻结，其文档与许可声明为各自构建时快照。0.1.0 在新目录独立构建并携带 MIT 正文；发布后的源码状态补记不改写已发布 tag 或包内构建时文档。
