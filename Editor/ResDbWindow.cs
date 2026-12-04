@@ -16,12 +16,25 @@ namespace RiceWithoutIce.ResDb
         private const int MaxWindowStateBytes = 256 * 1024;
         private const int MaxDiagnosticSessionCandidates = 128;
         private const string DiagnosticLogName = "diagnostics.log";
+        private const string WindowIconFile = "Editor/ResDbIcon.png";
+        private const int WindowIconSize = 16;
+        private const int HeaderIconSize = 20;
         private const string SearchControl = "ResDbSearch";
         private const string RelationFilterControl = "ResDbRelationFilter";
-        [SerializeField] private int selectedTab;
+        private const int McpTab = 0;
+        private const int ResourcesTab = 1;
+        private const float NavigationHeight = 28f;
+        private const float ActionHeight = 23f;
+        private const float McpActionWidth = 132f;
+        private const int BodyGutter = 9;
+        private static readonly string[] WindowTabs = { "MCP", "Resources" };
+        [NonSerialized] private int selectedTab = McpTab;
         private int mcpPort;
         private string mcpMessage;
+        private MessageType mcpMessageType = MessageType.Info;
+        private bool mcpMessageUnderCodex;
         private Vector2 mcpScroll;
+        private bool showMcpAdvanced;
         private bool revealMcpToken;
         private static readonly string[] AllTypes = { "All types" };
 
@@ -105,11 +118,12 @@ namespace RiceWithoutIce.ResDb
         private int shownRevision = -1;
         private bool hasSearched;
         private bool narrowInspector;
-        private bool showIndexDetails;
+        private bool showResourcesDiagnostics;
+        private bool showMcpDiagnostics;
         private bool showBuildDetails;
         private bool refreshQueued;
         private Vector2 searchScroll;
-        private Vector2 indexDetailsScroll;
+        private Vector2 resourcesDiagnosticsScroll;
         private Vector2 breadcrumbScroll;
         private bool revealCurrentBreadcrumb;
         private ResDbIndexInfo indexInfo;
@@ -121,6 +135,16 @@ namespace RiceWithoutIce.ResDb
         private string observedDiagnosticLog;
         private GUIStyle rowNameStyle;
         private GUIStyle rowDirectoryStyle;
+        private GUIStyle sectionStyle;
+        private GUIStyle windowBandStyle;
+        private GUIStyle bodyInsetsStyle;
+        private GUIStyle navigationStyle;
+        private GUIStyle packageButtonStyle;
+        private Texture2D windowIcon;
+        private Texture2D headerIcon;
+        private bool? iconProSkin;
+        private GUIStyle sectionTitleStyle;
+        private GUIStyle mcpStatusStyle;
         private string keyboardTargetGuid;
         private bool keyboardTargetIsRelation;
         private ResDbSearchSort searchSort;
@@ -133,35 +157,40 @@ namespace RiceWithoutIce.ResDb
 
         private static string BuildSessionsPath => ResDbService.Paths.SessionsDirectory;
 
-        [MenuItem("Tools/ResDB")]
+        [MenuItem("Tools/Rice/ResDB")]
         private static void Open()
         {
-            GetWindow<ResDbWindow>("ResDB");
-        }
-
-        internal static void OpenMcp()
-        {
-            var window = GetWindow<ResDbWindow>("ResDB");
-            window.SelectTab(1);
+            var window = GetWindow<ResDbWindow>();
+            window.SelectTab(McpTab);
         }
 
         private void SelectTab(int tab)
         {
-            selectedTab = tab == 1 ? 1 : 0;
+            if (selectedTab != tab) mcpMessage = null;
+            selectedTab = tab == ResourcesTab ? ResourcesTab : McpTab;
             revealMcpToken = false;
             Repaint();
         }
 
         private void OnInspectorUpdate()
         {
-            if (selectedTab == 1) Repaint();
+            if (selectedTab == McpTab) Repaint();
         }
 
         private void OnEnable()
         {
+            RefreshWindowIcons();
+            selectedTab = McpTab;
+            showMcpAdvanced = false;
+            revealMcpToken = false;
             minSize = new Vector2(760f, 360f);
             try { mcpPort = ResDbMcpProjectConnection.Port; }
-            catch (Exception ex) { mcpPort = 18766; mcpMessage = ex.Message; }
+            catch (Exception ex)
+            {
+                mcpPort = 18766;
+                mcpMessage = ex.Message;
+                mcpMessageType = MessageType.Warning;
+            }
             ResDbService.Changed += OnServiceChanged;
             diagnostics.Start(Repaint);
             ReadWindowState();
@@ -171,11 +200,72 @@ namespace RiceWithoutIce.ResDb
 
         private void OnDisable()
         {
+            ReleaseWindowIcons();
             ResDbService.Changed -= OnServiceChanged;
             diagnostics.Dispose();
             EditorApplication.delayCall -= RefreshAfterServiceChange;
             refreshQueued = false;
             SaveWindowState();
+        }
+
+        private void RefreshWindowIcons()
+        {
+            bool proSkin = EditorGUIUtility.isProSkin;
+            if (iconProSkin == proSkin)
+                return;
+
+            ReleaseWindowIcons();
+            iconProSkin = proSkin;
+            titleContent = new GUIContent("ResDB");
+            Texture2D source = null;
+            try
+            {
+                string path = Path.Combine(ResDbPaths.Discover().InstallRoot, WindowIconFile);
+                source = new Texture2D(2, 2, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Clamp };
+                if (!ImageConversion.LoadImage(source, File.ReadAllBytes(path)))
+                    return;
+
+                byte gray = proSkin ? (byte)224 : (byte)46;
+                windowIcon = CreateWindowIcon(source, WindowIconSize, gray);
+                headerIcon = CreateWindowIcon(source, HeaderIconSize, gray);
+                titleContent = new GUIContent("ResDB", windowIcon);
+            }
+            catch (Exception exception) when (exception is IOException || exception is UnauthorizedAccessException ||
+                exception is InvalidOperationException)
+            {
+                Debug.LogWarning("ResDB could not load its window icon. " + exception.GetType().Name);
+            }
+            finally
+            {
+                if (source != null)
+                    DestroyImmediate(source);
+            }
+        }
+
+        private static Texture2D CreateWindowIcon(Texture2D source, int size, byte gray)
+        {
+            var pixels = new Color32[size * size];
+            for (int y = 0; y < size; y++)
+            {
+                for (int x = 0; x < size; x++)
+                {
+                    Color32 pixel = source.GetPixelBilinear((x + 0.5f) / size, (y + 0.5f) / size);
+                    pixels[y * size + x] = new Color32(gray, gray, gray, pixel.a);
+                }
+            }
+
+            var icon = new Texture2D(size, size, TextureFormat.RGBA32, false) { hideFlags = HideFlags.HideAndDontSave };
+            icon.SetPixels32(pixels);
+            icon.Apply(false, true);
+            return icon;
+        }
+
+        private void ReleaseWindowIcons()
+        {
+            if (windowIcon != null) DestroyImmediate(windowIcon);
+            if (headerIcon != null) DestroyImmediate(headerIcon);
+            windowIcon = headerIcon = null;
+            iconProSkin = null;
         }
 
         private void OnServiceChanged()
@@ -804,51 +894,20 @@ namespace RiceWithoutIce.ResDb
         private void OnGUI()
         {
             diagnostics.UpdatePreview();
-            EnsureRowStyles();
-            using (new EditorGUILayout.HorizontalScope(EditorStyles.toolbar))
-            {
-                Rect informationRect = GUILayoutUtility.GetRect(
-                    new GUIContent(ResDbVersion.DisplayLabel), EditorStyles.toolbarDropDown, GUILayout.ExpandWidth(false));
-                if (GUI.Button(informationRect, new GUIContent(ResDbVersion.DisplayLabel, "ResDB package information"),
-                    EditorStyles.toolbarDropDown))
-                {
-                    PopupWindow.Show(informationRect, new PackageInformationPopup());
-                    GUIUtility.ExitGUI();
-                }
-                GUILayout.FlexibleSpace();
-                int tab = GUILayout.Toolbar(selectedTab, new[] { "Resources", "MCP" }, EditorStyles.toolbarButton, GUILayout.Width(180f));
-                if (tab != selectedTab) { SelectTab(tab); GUI.FocusControl(null); }
-            }
-            if (selectedTab == 1)
+            EnsureWindowStyles();
+            DrawWindowHeader();
+            if (selectedTab == McpTab)
             {
                 DrawMcp();
-                return;
+                DrawMcpFooter();
             }
-            DrawSearchBar();
-            DrawIndexSummary();
-            if (ResDbService.IsBusy)
+            else
             {
-                DrawBuildProgress();
+                DrawResources();
+                DrawResourcesFooter();
             }
 
-            string error = string.IsNullOrEmpty(ResDbService.Error) ? queryError : ResDbService.Error;
-            if (!string.IsNullOrEmpty(error))
-            {
-                EditorGUILayout.HelpBox(error, MessageType.Error);
-            }
-
-            DrawWorkspace();
-            DrawIndexDetails();
-
-            Event current = Event.current;
-            if (current.type == EventType.KeyDown && current.keyCode == KeyCode.Escape &&
-                !EditorGUIUtility.editingTextField && history.Count > 0)
-            {
-                QueueAction(() => GoBack(false));
-                current.Use();
-            }
-
-            // Apply navigation after all controls for the current layout have been drawn.
+            // Apply navigation after the body and footer have finished drawing.
             Action action = pendingAction;
             pendingAction = null;
             if (action != null)
@@ -858,68 +917,291 @@ namespace RiceWithoutIce.ResDb
             }
         }
 
+        private void DrawWindowHeader()
+        {
+            RefreshWindowIcons();
+            using (var header = new EditorGUILayout.VerticalScope(windowBandStyle))
+            {
+                DrawWindowSurface(header.rect, band: true);
+                var information = new GUIContent(ResDbVersion.DisplayLabel, headerIcon, "ResDB package information");
+                Rect informationRect = GUILayoutUtility.GetRect(
+                    information, packageButtonStyle, GUILayout.Height(26f), GUILayout.ExpandWidth(false));
+                if (GUI.Button(informationRect, information, packageButtonStyle))
+                {
+                    PopupWindow.Show(informationRect, new PackageInformationPopup());
+                    GUIUtility.ExitGUI();
+                }
+                GUILayout.Space(4f);
+                Rect navigationRect = GUILayoutUtility.GetRect(0f, NavigationHeight, GUILayout.ExpandWidth(true));
+                int tab = GUI.Toolbar(navigationRect, selectedTab, WindowTabs, navigationStyle);
+                if (tab != selectedTab) QueueTabChange(tab);
+            }
+            DrawHorizontalDivider();
+        }
+
+        private void QueueTabChange(int tab)
+        {
+            QueueAction(() =>
+            {
+                SelectTab(tab);
+                GUI.FocusControl(null);
+            });
+        }
+
+        private void DrawResources()
+        {
+            using (new EditorGUILayout.VerticalScope(bodyInsetsStyle, GUILayout.ExpandHeight(true)))
+            {
+                using (var search = new EditorGUILayout.VerticalScope(windowBandStyle))
+                {
+                    DrawWindowSurface(search.rect);
+                    DrawSearchBar();
+                    GUILayout.Space(3f);
+                    DrawIndexSummary();
+                }
+                if (ResDbService.IsBusy)
+                {
+                    DrawBuildProgress();
+                }
+
+                string error = string.IsNullOrEmpty(ResDbService.Error) ? queryError : ResDbService.Error;
+                if (!string.IsNullOrEmpty(error))
+                {
+                    EditorGUILayout.HelpBox(error, MessageType.Error);
+                }
+
+                GUILayout.Space(6f);
+                DrawWorkspace();
+            }
+
+            Event current = Event.current;
+            if (current.type == EventType.KeyDown && current.keyCode == KeyCode.Escape &&
+                !EditorGUIUtility.editingTextField && history.Count > 0)
+            {
+                QueueAction(() => GoBack(false));
+                current.Use();
+            }
+        }
+
         private void DrawMcp()
         {
-            mcpScroll = EditorGUILayout.BeginScrollView(mcpScroll);
+            mcpScroll = EditorGUILayout.BeginScrollView(mcpScroll, GUILayout.MinHeight(0f), GUILayout.ExpandHeight(true));
             try
             {
-                GUILayout.Space(10f);
-                bool listening = ResDbMcpEditorService.Endpoint != null;
-                bool stopping = ResDbMcpEditorService.IsStopping;
-                bool initialized = false;
-                bool connectionReadable = true;
-                try { initialized = ResDbMcpProjectConnection.IsInitialized; }
-                catch (Exception ex) { connectionReadable = false; mcpMessage = ex.Message; }
-                EditorGUILayout.LabelField("MCP service", EditorStyles.boldLabel);
-                EditorGUILayout.LabelField("Status", listening ? "Listening on this computer" : stopping ? "Stopping" : "Stopped");
-                using (new EditorGUI.DisabledScope(listening || stopping || initialized || !connectionReadable))
-                    mcpPort = EditorGUILayout.IntField("Port", mcpPort);
+                using (new EditorGUILayout.VerticalScope(bodyInsetsStyle, GUILayout.ExpandWidth(true)))
+                    DrawMcpSections();
+            }
+            finally { EditorGUILayout.EndScrollView(); }
+        }
+
+        private void DrawMcpSections()
+        {
+            string endpoint = ResDbMcpEditorService.Endpoint;
+            bool listening = endpoint != null;
+            bool stopping = ResDbMcpEditorService.IsStopping;
+            bool initialized = false;
+            string connectionError = null;
+            try
+            {
+                initialized = ResDbMcpProjectConnection.IsInitialized;
+                if (initialized || listening)
+                {
+                    mcpPort = ResDbMcpProjectConnection.Port;
+                }
+            }
+            catch (Exception ex) { connectionError = ex.Message; }
+
+            var index = GetMcpIndexStatus();
+            using (var service = new EditorGUILayout.VerticalScope(windowBandStyle))
+            {
+                DrawWindowSurface(service.rect);
+                GUILayout.Label("MCP Service", sectionTitleStyle);
+                using (new EditorGUILayout.HorizontalScope())
+                {
+                    DrawMcpStatus(listening ? "Running on this computer" : stopping ? "Stopping…" : "Stopped", listening);
+                    using (new EditorGUI.DisabledScope(stopping || (!listening && (!initialized || connectionError != null))))
+                    {
+                        if (DrawWindowButton(listening ? "Stop service" : "Start service", McpActionWidth,
+                                !listening && initialized && connectionError == null && !stopping))
+                        {
+                            if (listening) RunMcpAction(() => { _ = ResDbMcpEditorService.Stop(); }, showUnderCodex: false);
+                            else StartMcpService();
+                        }
+                    }
+                }
+                string serviceError = ResDbMcpEditorService.Error;
+                if (!string.IsNullOrEmpty(serviceError))
+                    EditorGUILayout.HelpBox(serviceError, MessageType.Warning);
+                DrawMcpMessage(false);
+            }
+
+            GUILayout.Space(8f);
+            using (var codex = new EditorGUILayout.VerticalScope(windowBandStyle))
+            {
+                DrawWindowSurface(codex.rect);
+                GUILayout.Label("Codex", sectionTitleStyle);
+                using (new EditorGUILayout.HorizontalScope())
+                {
+                    DrawMcpStatus(connectionError != null ? "Check configuration" :
+                        initialized ? "Configured for this project" : "Not configured", initialized && connectionError == null);
+                    if (!initialized)
+                    {
+                        using (new EditorGUI.DisabledScope(stopping || connectionError != null))
+                            if (DrawWindowButton("Configure Codex", McpActionWidth, !stopping && connectionError == null))
+                                RunMcpAction(() => ResDbMcpProjectConnection.InitializeCodex(mcpPort));
+                    }
+                    else if (listening && index.Guidance == null &&
+                        DrawWindowButton("Copy test prompt", McpActionWidth))
+                    {
+                        RunMcpAction(() =>
+                        {
+                            EditorGUIUtility.systemCopyBuffer = "Use the ResDB MCP tool to check the resource index status for this Unity project.";
+                            mcpMessage = "Prompt copied. Paste it in Codex with this Unity project open.";
+                        });
+                    }
+                }
+
+                if (!initialized && connectionError == null)
+                    GUILayout.Label("Configure this project once to use ResDB in Codex.", EditorStyles.wordWrappedMiniLabel);
+                if (connectionError != null)
+                    EditorGUILayout.HelpBox(connectionError, MessageType.Warning);
+                DrawMcpMessage(true);
+                GUILayout.Space(3f);
+                showMcpAdvanced = EditorGUILayout.Foldout(showMcpAdvanced, "Connection settings", true);
+                if (showMcpAdvanced)
+                    DrawMcpAdvanced(initialized, endpoint, stopping, connectionError != null);
+                else
+                    revealMcpToken = false;
+            }
+
+            GUILayout.Space(8f);
+            using (var resources = new EditorGUILayout.VerticalScope(windowBandStyle))
+            {
+                DrawWindowSurface(resources.rect);
+                GUILayout.Label("Resource Index", sectionTitleStyle);
+                using (new EditorGUILayout.HorizontalScope())
+                {
+                    DrawMcpStatus(index.Guidance == null ? $"Ready  ·  {indexInfo.AssetCount:N0} assets" : index.Label,
+                        index.Guidance == null);
+                    if (DrawWindowButton("Open Resources", McpActionWidth,
+                            listening && initialized && connectionError == null && index.NeedsAttention))
+                    {
+                        QueueTabChange(ResourcesTab);
+                    }
+                }
+                if (index.Guidance != null)
+                    GUILayout.Label(index.Guidance, EditorStyles.wordWrappedMiniLabel);
+            }
+        }
+
+        private (string Label, string Guidance, bool NeedsAttention) GetMcpIndexStatus()
+        {
+            if (!ResDbService.IsConfigured)
+                return ("Unavailable", "Check Resources for index initialization details.", true);
+            if (ResDbService.IsBusy || ResDbService.IsIncrementalPending)
+                return ("Updating", "View progress in Resources.", false);
+            if (indexInfo == null && !string.IsNullOrEmpty(ResDbService.Error))
+                return ("Unavailable", "Review the index error in Resources.", true);
+            if (indexInfo == null)
+                return ("Not built", "Open Resources and choose Build Index.", true);
+            if (ResDbService.NeedsRebuild)
+                return ("Rebuild needed", "Resources can still query the previous index. Choose Rebuild Index to update it.", true);
+            if (!string.IsNullOrEmpty(ResDbService.Error))
+                return ("Check index", "Review the latest index error in Resources.", true);
+            return ("Ready", null, false);
+        }
+
+        private void DrawMcpStatus(string label, bool ready)
+        {
+            Rect row = EditorGUILayout.GetControlRect(false, ActionHeight, GUILayout.ExpandWidth(true));
+            Rect indicator = new Rect(row.x, row.y, 15f, row.height);
+            Color previous = GUI.contentColor;
+            try
+            {
+                if (ready)
+                    GUI.contentColor = EditorGUIUtility.isProSkin ? new Color(0.48f, 0.83f, 0.58f) : new Color(0.14f, 0.43f, 0.24f);
+                GUI.Label(indicator, ready ? "●" : "○", mcpStatusStyle);
+            }
+            finally { GUI.contentColor = previous; }
+            Rect text = new Rect(row.x + 18f, row.y, Mathf.Max(0f, row.width - 18f), row.height);
+            GUI.Label(text, new GUIContent(label, label), mcpStatusStyle);
+        }
+
+        private static bool DrawWindowButton(string label, float width, bool emphasized = false)
+        {
+            Color previous = GUI.backgroundColor;
+            try
+            {
+                if (emphasized)
+                    GUI.backgroundColor = EditorGUIUtility.isProSkin ? new Color(0.64f, 0.83f, 1f) : new Color(0.65f, 0.81f, 1f);
+                return GUILayout.Button(label, GUILayout.Width(width), GUILayout.Height(ActionHeight));
+            }
+            finally { GUI.backgroundColor = previous; }
+        }
+
+        private void StartMcpService()
+        {
+            RunMcpAction(() => { ResDbMcpEditorService.Start(mcpPort); }, showUnderCodex: false);
+        }
+
+        private void DrawMcpAdvanced(bool initialized, string endpoint, bool stopping, bool connectionError)
+        {
+            bool listening = endpoint != null;
+            using (new EditorGUI.DisabledScope(listening || stopping || initialized || connectionError))
+                mcpPort = EditorGUILayout.IntField("Port", mcpPort);
+            EditorGUILayout.TextField("Project configuration", ResDbMcpProjectConnection.ConfigPath);
+            if (listening)
+            {
+                EditorGUILayout.TextField("Endpoint", endpoint);
+                revealMcpToken = EditorGUILayout.Toggle("Show access token", revealMcpToken);
+                if (revealMcpToken)
+                    EditorGUILayout.TextField("Bearer token", ResDbMcpEditorService.AccessToken);
+            }
+            else if (!initialized)
+            {
                 using (new EditorGUI.DisabledScope(stopping))
+                    if (GUILayout.Button("Start service without Codex setup", GUILayout.ExpandWidth(false)))
+                        StartMcpService();
+            }
+
+            if (initialized)
+                GUILayout.Label("To change the port, stop the service, reset the connection, then configure Codex again.",
+                    EditorStyles.wordWrappedMiniLabel);
+
+            using (new EditorGUI.DisabledScope(listening || stopping))
+                if (GUILayout.Button("Reset connection...", GUILayout.ExpandWidth(false)) &&
+                    EditorUtility.DisplayDialog("Reset ResDB MCP connection?",
+                        "Remove the managed project registration and revoke its credential. The index is kept. Configure Codex again to reconnect.",
+                        "Reset connection", "Cancel"))
                 {
-                    if (GUILayout.Button(listening ? "Stop" : "Start", GUILayout.Width(160f)))
-                    {
-                        revealMcpToken = false;
-                        if (listening) _ = ResDbMcpEditorService.Stop();
-                        else ResDbMcpEditorService.Start(mcpPort);
-                    }
-                }
-                if (listening)
-                {
-                    EditorGUILayout.TextField("Endpoint", ResDbMcpEditorService.Endpoint);
-                    EditorGUILayout.TextField("Service instance", ResDbMcpEditorService.InstanceId);
-                    EditorGUILayout.LabelField("Protocol sessions", ResDbMcpEditorService.SessionCount.ToString());
-                }
-                GUILayout.Space(12f);
-                EditorGUILayout.LabelField("Codex project connection", EditorStyles.boldLabel);
-                EditorGUILayout.LabelField("Initialization", initialized ? "Initialized for this project" : "Not initialized");
-                EditorGUILayout.TextField("Project configuration", ResDbMcpProjectConnection.ConfigPath);
-                using (new EditorGUI.DisabledScope(stopping || initialized || !connectionReadable))
-                    if (GUILayout.Button("Initialize Codex for this project", GUILayout.Width(250f)))
-                    {
-                        ResDbMcpProjectConnection.InitializeCodex(mcpPort);
-                        mcpMessage = "Project connection initialized. Open Codex in this Unity project and trust the project configuration. Start the service explicitly before connecting.";
-                    }
-                EditorGUILayout.HelpBox("Initialize once for this project. Starting the service is a separate action; reopening Unity leaves it stopped. Assembly reload restores a service started in this Editor. Closing this window does not stop it.", MessageType.Info);
-                GUILayout.Space(8f);
-                if (listening)
-                {
-                    revealMcpToken = EditorGUILayout.Toggle("Show access token", revealMcpToken);
-                    if (revealMcpToken) EditorGUILayout.TextField("Bearer token", ResDbMcpEditorService.AccessToken);
-                }
-                using (new EditorGUI.DisabledScope(listening || stopping))
-                    if (GUILayout.Button("Reset connection...", GUILayout.Width(180f)) &&
-                        EditorUtility.DisplayDialog("Reset ResDB MCP connection?", "Remove the managed project registration and revoke its credential. The index is kept. Initialize the connection again before using Codex.", "Reset connection", "Cancel"))
+                    RunMcpAction(() =>
                     {
                         ResDbMcpProjectConnection.Reset();
                         mcpPort = ResDbMcpProjectConnection.Port;
-                        mcpMessage = "Connection reset. Initialize again to reconnect.";
-                    }
-                if (initialized) EditorGUILayout.HelpBox("Stop and reset the connection before changing its port. Clients must reconnect after a service restart; the saved configuration and credential remain valid.", MessageType.None);
+                        mcpMessage = "Connection reset.";
+                    });
+                }
+        }
+
+        private void DrawMcpMessage(bool underCodex)
+        {
+            if (mcpMessageUnderCodex == underCodex && !string.IsNullOrEmpty(mcpMessage))
+                EditorGUILayout.HelpBox(mcpMessage, mcpMessageType);
+        }
+
+        private void RunMcpAction(Action action, bool showUnderCodex = true)
+        {
+            revealMcpToken = false;
+            mcpMessage = null;
+            mcpMessageType = MessageType.Info;
+            mcpMessageUnderCodex = showUnderCodex;
+            try { action(); }
+            catch (Exception ex)
+            {
+                mcpMessage = ex.Message;
+                mcpMessageType = MessageType.Warning;
             }
-            catch (Exception ex) { mcpMessage = ex.Message; }
-            finally { EditorGUILayout.EndScrollView(); }
-            if (!string.IsNullOrEmpty(ResDbMcpEditorService.Error)) EditorGUILayout.HelpBox(ResDbMcpEditorService.Error, MessageType.Warning);
-            if (!string.IsNullOrEmpty(mcpMessage)) EditorGUILayout.HelpBox(mcpMessage, MessageType.Info);
+            Repaint();
         }
 
         private void QueueAction(Action action)
@@ -962,7 +1244,7 @@ namespace RiceWithoutIce.ResDb
 
         private void DrawSearchBar()
         {
-            using (new EditorGUILayout.HorizontalScope(EditorStyles.toolbar))
+            using (new EditorGUILayout.HorizontalScope())
             using (new EditorGUI.DisabledScope(indexInfo == null))
             {
                 Event current = Event.current;
@@ -971,7 +1253,7 @@ namespace RiceWithoutIce.ResDb
                 GUI.SetNextControlName(SearchControl);
                 searchText = EditorGUILayout.TextField(searchText, EditorStyles.toolbarSearchField, GUILayout.ExpandWidth(true));
                 searchType = DrawTypePopup(searchType);
-                if (GUILayout.Button("Search", EditorStyles.toolbarButton, GUILayout.Width(59f)) || submit)
+                if (DrawWindowButton("Search", 76f, indexInfo != null) || submit)
                 {
                     if (submit && current.type != EventType.Used)
                     {
@@ -1003,7 +1285,7 @@ namespace RiceWithoutIce.ResDb
 
         private void DrawIndexSummary()
         {
-            using (new EditorGUILayout.HorizontalScope(EditorStyles.toolbar))
+            using (new EditorGUILayout.HorizontalScope())
             {
                 string scope = ResDbService.Scope ?? "Assets";
                 string summary = indexInfo == null ? scope + " · No committed index" : $"{scope} · {indexInfo.AssetCount:N0} assets";
@@ -1032,8 +1314,7 @@ namespace RiceWithoutIce.ResDb
                 {
                     using (new EditorGUI.DisabledScope(ResDbService.IsCancelling))
                     {
-                        if (GUILayout.Button(ResDbService.IsCancelling ? "Cancelling…" : "Cancel",
-                                EditorStyles.toolbarButton, GUILayout.Width(84f)))
+                        if (DrawWindowButton(ResDbService.IsCancelling ? "Cancelling…" : "Cancel", 96f))
                         {
                             QueueAction(ResDbService.CancelBuild);
                         }
@@ -1043,8 +1324,9 @@ namespace RiceWithoutIce.ResDb
                 {
                     using (new EditorGUI.DisabledScope(!ResDbService.IsConfigured))
                     {
-                        if (GUILayout.Button(indexInfo == null ? "Build Index" : "Rebuild Index",
-                                EditorStyles.toolbarButton, GUILayout.Width(97f)))
+                        if (DrawWindowButton(indexInfo == null ? "Build Index" : "Rebuild Index", 104f,
+                                ResDbService.IsConfigured && (indexInfo == null ||
+                                    (ResDbService.NeedsRebuild && !ResDbService.IsIncrementalPending))))
                         {
                             QueueAction(ResDbService.StartBuild);
                         }
@@ -1057,7 +1339,7 @@ namespace RiceWithoutIce.ResDb
 
         private void DrawBuildProgress()
         {
-            using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
+            using (new EditorGUILayout.VerticalScope(sectionStyle))
             {
                 using (new EditorGUILayout.HorizontalScope())
                 {
@@ -1103,7 +1385,7 @@ namespace RiceWithoutIce.ResDb
         {
             using (new EditorGUILayout.HorizontalScope(GUILayout.ExpandHeight(true)))
             {
-                float available = Mathf.Max(0f, position.width - 12f);
+                float available = Mathf.Max(0f, position.width - 2f * BodyGutter - 12f);
                 float leftWidth = Mathf.Clamp(available * resultsWidthRatio, Mathf.Min(320f, available * 0.48f), Mathf.Max(0f, available - 330f));
                 using (new EditorGUILayout.VerticalScope(GUILayout.Width(leftWidth), GUILayout.ExpandHeight(true)))
                 {
@@ -1120,11 +1402,12 @@ namespace RiceWithoutIce.ResDb
 
         private void DrawResults()
         {
-            using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox, GUILayout.ExpandHeight(true)))
+            using (var results = new EditorGUILayout.VerticalScope(windowBandStyle, GUILayout.ExpandHeight(true)))
             {
+                DrawWindowSurface(results.rect);
                 using (new EditorGUILayout.HorizontalScope())
                 {
-                    GUILayout.Label("Search results", EditorStyles.boldLabel);
+                    GUILayout.Label("Search Results", sectionTitleStyle);
                     GUILayout.FlexibleSpace();
                     if (hasSearched)
                     {
@@ -1132,6 +1415,7 @@ namespace RiceWithoutIce.ResDb
                     }
                 }
 
+                GUILayout.Space(2f);
                 DrawSearchColumns();
                 searchScroll.x = 0f;
                 searchScroll = EditorGUILayout.BeginScrollView(searchScroll, GUIStyle.none, GUI.skin.verticalScrollbar,
@@ -1170,21 +1454,23 @@ namespace RiceWithoutIce.ResDb
 
         private void DrawInspector(bool narrow)
         {
-            using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox, GUILayout.ExpandHeight(true)))
+            using (var details = new EditorGUILayout.VerticalScope(windowBandStyle, GUILayout.ExpandHeight(true)))
             {
+                DrawWindowSurface(details.rect);
                 if (inspector == null)
                 {
-                    GUILayout.Label("Asset relations", EditorStyles.boldLabel);
+                    GUILayout.Label("Asset Relations", sectionTitleStyle);
                     GUILayout.Label("Choose a search result to inspect its relations.", EditorStyles.wordWrappedMiniLabel);
                     GUILayout.FlexibleSpace();
-                    DrawDiagnosticsPanel();
-                    return;
                 }
-
-                DrawAssetHeader(narrow);
-                DrawRelationFilters();
-                DrawRelationList(narrow);
-                DrawDiagnosticsPanel();
+                else
+                {
+                    DrawAssetHeader(narrow);
+                    GUILayout.Space(4f);
+                    DrawRelationFilters();
+                    DrawRelationList(narrow);
+                }
+                DrawResourcesDiagnostics();
             }
         }
 
@@ -1201,7 +1487,7 @@ namespace RiceWithoutIce.ResDb
                 }
 
                 string name = GetDisplayName(asset);
-                EditorGUILayout.LabelField(new GUIContent(name, asset.Path), rowNameStyle, GUILayout.ExpandWidth(true));
+                EditorGUILayout.LabelField(new GUIContent(name, asset.Path), sectionTitleStyle, GUILayout.ExpandWidth(true));
                 using (new EditorGUI.DisabledScope(string.IsNullOrEmpty(asset.Path)))
                 {
                     if (GUILayout.Button("Ping", EditorStyles.miniButton, GUILayout.Width(44f)))
@@ -1595,15 +1881,22 @@ namespace RiceWithoutIce.ResDb
 
         }
 
-        private void EnsureRowStyles()
+        private void EnsureWindowStyles()
         {
-            if (rowNameStyle != null)
+            if (sectionStyle != null)
             {
                 return;
             }
 
             rowNameStyle = new GUIStyle(EditorStyles.boldLabel) { clipping = TextClipping.Clip };
             rowDirectoryStyle = new GUIStyle(EditorStyles.miniLabel) { clipping = TextClipping.Clip };
+            sectionStyle = new GUIStyle(EditorStyles.helpBox) { padding = new RectOffset(8, 8, 6, 7) };
+            windowBandStyle = new GUIStyle { padding = new RectOffset(BodyGutter, BodyGutter, 6, 6) };
+            bodyInsetsStyle = new GUIStyle { padding = new RectOffset(BodyGutter, BodyGutter, 8, 8) };
+            navigationStyle = new GUIStyle(GUI.skin.button) { alignment = TextAnchor.MiddleCenter, fixedHeight = 0f, fontSize = 12 };
+            packageButtonStyle = new GUIStyle(EditorStyles.toolbarDropDown) { fixedHeight = 0f, imagePosition = ImagePosition.ImageLeft };
+            sectionTitleStyle = new GUIStyle(EditorStyles.boldLabel) { fontSize = 12, clipping = TextClipping.Clip };
+            mcpStatusStyle = new GUIStyle(EditorStyles.label) { alignment = TextAnchor.MiddleLeft, clipping = TextClipping.Clip };
         }
 
         private void DrawPager(int total, int page, Action<int> reload)
@@ -1631,86 +1924,168 @@ namespace RiceWithoutIce.ResDb
             }
         }
 
-        private void DrawIndexDetails()
+        private static void DrawHorizontalDivider()
         {
-            using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
+            Rect divider = GUILayoutUtility.GetRect(0f, 1f, GUILayout.ExpandWidth(true));
+            if (Event.current.type == EventType.Repaint)
             {
-                using (new EditorGUILayout.HorizontalScope())
-                {
-                    showIndexDetails = EditorGUILayout.Foldout(showIndexDetails, "Index details", true);
-                    GUILayout.FlexibleSpace();
-                    GUILayout.Label(diagnostics.SummaryText, EditorStyles.miniLabel);
-                }
-                if (!showIndexDetails)
-                {
-                    return;
-                }
-
-                indexDetailsScroll = EditorGUILayout.BeginScrollView(indexDetailsScroll, false, false,
-                    GUILayout.MaxHeight(Mathf.Max(64f, position.height * 0.31f)));
-                if (indexInfo != null)
-                {
-                    GUILayout.Label($"{indexInfo.AssetCount:N0} assets · {indexInfo.DependencyCount:N0} relations",
-                        EditorStyles.miniLabel);
-                    GUILayout.Label("Index updated (UTC) " + (indexInfo.UpdatedUtc ?? "Unknown"),
-                        EditorStyles.wordWrappedMiniLabel);
-                }
-
-                if (!ResDbService.IsBusy && ResDbService.Elapsed > TimeSpan.Zero)
-                {
-                    GUILayout.Label("Last run " + FormatElapsed(ResDbService.Elapsed), EditorStyles.miniLabel);
-                }
-
-                DrawPhaseTimings();
-                EditorGUILayout.EndScrollView();
+                Color color = EditorGUIUtility.isProSkin
+                    ? new Color(1f, 1f, 1f, 0.14f)
+                    : new Color(0f, 0f, 0f, 0.22f);
+                EditorGUI.DrawRect(divider, color);
             }
         }
 
-        /// <summary>
-        /// 绘制诊断样例及其固定日志操作入口。
-        /// </summary>
-        private void DrawDiagnosticsPanel()
+        private static void DrawWindowSurface(Rect rect, bool band = false)
         {
-            using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
+            if (Event.current.type != EventType.Repaint)
+                return;
+
+            Color tint = EditorGUIUtility.isProSkin
+                ? new Color(1f, 1f, 1f, band ? 0.035f : 0.065f)
+                : new Color(0f, 0f, 0f, band ? 0.05f : 0.075f);
+            EditorGUI.DrawRect(rect, tint);
+        }
+
+        private void DrawMcpFooter()
+        {
+            DrawHorizontalDivider();
+            using (var footer = new EditorGUILayout.VerticalScope(windowBandStyle))
             {
-                diagnostics.DrawSummary(Mathf.Clamp(position.height * 0.22f, 64f, 180f), GetInspectorContentWidth() - 12f);
-                string log = ResDbService.DiagnosticLogPath ?? diagnostics.LogPath;
-                if (!string.IsNullOrEmpty(log))
+                DrawWindowSurface(footer.rect, band: true);
+                using (new EditorGUILayout.HorizontalScope())
                 {
-                    // Log actions remain outside the diagnostic scroll region so they stay reachable.
-                    using (new EditorGUILayout.HorizontalScope())
-                    {
-                        if (GUILayout.Button("Reveal Diagnostic Log", EditorStyles.miniButton, GUILayout.Width(145f)))
-                        {
-                            QueueAction(() => EditorUtility.RevealInFinder(log));
-                        }
-                        if (GUILayout.Button(new GUIContent("Copy log path", log), EditorStyles.miniButton, GUILayout.Width(93f)))
-                        {
-                            EditorGUIUtility.systemCopyBuffer = log;
-                        }
-                        GUILayout.FlexibleSpace();
-                    }
+                    showMcpDiagnostics = EditorGUILayout.Foldout(showMcpDiagnostics, "MCP diagnostics", true);
+                    GUILayout.FlexibleSpace();
+                    if (GUILayout.Button("Unity Console", EditorStyles.miniButton, GUILayout.Width(98f)))
+                        QueueAction(() => EditorApplication.ExecuteMenuItem("Window/General/Console"));
                 }
-                string stderr = ResDbService.DiagnosticStderrPath;
-                if (!string.IsNullOrEmpty(stderr) && File.Exists(stderr))
+
+                if (!showMcpDiagnostics)
+                    return;
+
+                if (ResDbMcpEditorService.Endpoint == null)
+                    GUILayout.Label("No active service instance.", EditorStyles.miniLabel);
+                else
                 {
-                    using (new EditorGUILayout.HorizontalScope())
+                    EditorGUILayout.TextField("Service instance", ResDbMcpEditorService.InstanceId);
+                    EditorGUILayout.LabelField("Protocol sessions", ResDbMcpEditorService.SessionCount.ToString());
+                }
+            }
+        }
+
+        private void DrawResourcesFooter()
+        {
+            DrawHorizontalDivider();
+            using (var footer = new EditorGUILayout.VerticalScope(windowBandStyle))
+            {
+                DrawWindowSurface(footer.rect, band: true);
+                using (new EditorGUILayout.HorizontalScope())
+                {
+                    GUILayout.Label(indexInfo == null ? "No committed index" :
+                        $"{indexInfo.AssetCount:N0} assets  ·  {indexInfo.DependencyCount:N0} relations", EditorStyles.miniLabel);
+                    GUILayout.FlexibleSpace();
+                    Rect anchor = GUILayoutUtility.GetRect(new GUIContent("Index details"), EditorStyles.miniButton);
+                    if (GUI.Button(anchor, "Index details", EditorStyles.miniButton))
                     {
-                        if (GUILayout.Button("Reveal Scanner Stderr", EditorStyles.miniButton, GUILayout.Width(145f)))
-                            QueueAction(() => EditorUtility.RevealInFinder(stderr));
-                        if (GUILayout.Button(new GUIContent("Copy log path", stderr), EditorStyles.miniButton, GUILayout.Width(93f)))
-                            EditorGUIUtility.systemCopyBuffer = stderr;
-                        GUILayout.FlexibleSpace();
+                        PopupWindow.Show(anchor, new IndexDetailsPopup(this));
+                        GUIUtility.ExitGUI();
                     }
                 }
             }
+        }
+
+        private void DrawResourcesDiagnostics()
+        {
+            DrawHorizontalDivider();
+            string summary = diagnostics.SampleSummaryText;
+            string label = string.IsNullOrEmpty(summary) ? "Diagnostic samples" : "Diagnostic samples  ·  " + summary;
+            showResourcesDiagnostics = EditorGUILayout.Foldout(showResourcesDiagnostics,
+                new GUIContent(label, diagnostics.SummaryText), true);
+            if (!showResourcesDiagnostics)
+                return;
+
+            float height = Mathf.Clamp(position.height * 0.24f, 75f, 180f);
+            resourcesDiagnosticsScroll = EditorGUILayout.BeginScrollView(resourcesDiagnosticsScroll,
+                GUIStyle.none, GUI.skin.verticalScrollbar, GUILayout.MaxHeight(height), GUILayout.ExpandHeight(false));
+            try
+            {
+                DrawDiagnosticLogActions(ResDbService.DiagnosticLogPath ?? diagnostics.LogPath, "Reveal Diagnostic Log", "Copy log path");
+                string stderr = ResDbService.DiagnosticStderrPath;
+                if (!string.IsNullOrEmpty(stderr) && File.Exists(stderr))
+                    DrawDiagnosticLogActions(stderr, "Reveal Scanner Stderr", "Copy stderr path");
+                diagnostics.DrawSummary(GetInspectorContentWidth() - 20f, ref resourcesDiagnosticsScroll);
+            }
+            finally { EditorGUILayout.EndScrollView(); }
+        }
+
+        private void DrawDiagnosticLogActions(string path, string revealLabel, string copyLabel)
+        {
+            if (string.IsNullOrEmpty(path))
+                return;
+
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                if (GUILayout.Button(revealLabel, EditorStyles.miniButton, GUILayout.Width(140f)))
+                    QueueAction(() => EditorUtility.RevealInFinder(path));
+                if (GUILayout.Button(new GUIContent(copyLabel, path), EditorStyles.miniButton, GUILayout.Width(105f)))
+                    EditorGUIUtility.systemCopyBuffer = path;
+                GUILayout.FlexibleSpace();
+            }
+        }
+
+        private sealed class IndexDetailsPopup : PopupWindowContent
+        {
+            private readonly ResDbWindow window;
+            private Vector2 scroll;
+
+            public IndexDetailsPopup(ResDbWindow window)
+            {
+                this.window = window;
+            }
+
+            public override Vector2 GetWindowSize() => new Vector2(380f, 190f);
+
+            public override void OnGUI(Rect rect)
+            {
+                if (window == null)
+                    return;
+
+                using (new EditorGUILayout.VerticalScope(window.windowBandStyle))
+                {
+                    GUILayout.Label("Index details", EditorStyles.boldLabel);
+                    scroll = EditorGUILayout.BeginScrollView(scroll);
+                    window.DrawIndexDetails();
+                    EditorGUILayout.EndScrollView();
+                }
+            }
+        }
+
+        private void DrawIndexDetails()
+        {
+            if (indexInfo != null)
+            {
+                GUILayout.Label($"{indexInfo.AssetCount:N0} assets · {indexInfo.DependencyCount:N0} relations",
+                    EditorStyles.miniLabel);
+                GUILayout.Label("Index updated (UTC) " + (indexInfo.UpdatedUtc ?? "Unknown"),
+                    EditorStyles.wordWrappedMiniLabel);
+            }
+            else
+            {
+                GUILayout.Label("No committed index.", EditorStyles.miniLabel);
+            }
+
+            if (!ResDbService.IsBusy && ResDbService.Elapsed > TimeSpan.Zero)
+                GUILayout.Label("Last run " + FormatElapsed(ResDbService.Elapsed), EditorStyles.miniLabel);
+
+            DrawPhaseTimings();
         }
 
         private float GetInspectorContentWidth()
         {
-            float available = Mathf.Max(0f, position.width - 12f);
+            float available = Mathf.Max(0f, position.width - 2f * BodyGutter - 12f);
             float left = Mathf.Clamp(available * resultsWidthRatio, Mathf.Min(320f, available * 0.48f), Mathf.Max(0f, available - 330f));
-            return Mathf.Max(180f, available - left - 24f);
+            return Mathf.Max(180f, available - left - 30f);
         }
 
         private static void DrawPhaseTimings()

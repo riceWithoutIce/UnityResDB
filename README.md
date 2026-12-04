@@ -13,8 +13,10 @@ Unity Editor 资源索引与直接依赖查询工具。独立文件扫描器读�
 
 ## 安装与使用
 
+以下步骤对应当前候选包。使用 0.1.0 正式发行版时，从 `Tools > ResDB` 打开窗口。
+
 1. 在 Unity Package Manager 选择 **Add package from tarball**，打开完整 ResDB `.tgz`，等待编译结束。Git 源码根目录和 GitHub 自动生成的源码 ZIP 不含已构建扫描器，不作为直接安装包。
-2. 从 `Tools > ResDB` 打开窗口，在 `Resources` 中点击 **Build Index** 建立首个索引。已有兼容索引可直接使用；不要因为更新发布版本就例行重建。
+2. 从 `Tools > Rice > ResDB` 打开窗口，在 `Resources` 中点击 **Build Index** 建立首个索引。已有兼容索引可直接使用；不要因为更新发布版本就例行重建。
 3. 等待构建完成，输入资源名称或工程相对路径，点击 **Search**。只打开窗口不会自动提交一次搜索。
 4. 选择结果查看 **Direct Dependencies** / **Referenced By**。双击关系记录进入目标详情，点击 **Ping** 在 Unity Project 中定位。
 
@@ -34,10 +36,12 @@ Unity 内置引用的 Editor 核实、标记及样例统计范围见 [内置引�
 
 ## MCP 接入
 
-1. 切到 `MCP` Tab，选择本机可用端口，点击 **Initialize Codex for this project**。每个工程配置一次，正常启停不需要重复初始化。
-2. 点击 **Start**，确认状态为 **Listening on this computer**。初始化与启动分开；服务本身不要求先配置 Codex，也不会替你建库。
-3. 在以该 Unity 工程为根的 Codex 项目中信任项目配置。客户端需要支持项目 `.codex/config.toml` 和 `http_headers_helper`。
-4. 先让 AI 调用 `resdb_status` 核对工程、实例和索引状态，再执行资源查询。不使用服务时点击 **Stop**。
+以下按钮名称对应当前开发源码。0.1.0 安装包的入口见[首发版接入说明](https://github.com/riceWithoutIce/UnityResDB/blob/v0.1.0/Documentation~/Mcp.md)。
+
+1. 从 `Tools > Rice > ResDB` 打开窗口，默认进入 **MCP**。点击 **Configure Codex**，每个工程配置一次。
+2. 点击 **Start service**。若页面提示检查索引，点击 **Open Resources**，在 Resources 使用现有建库或重建入口。
+3. 索引就绪时在 Codex 区点击 **Copy test prompt**。在当前 Unity 工程的 Codex 会话中信任项目配置，再粘贴提示核对索引状态。
+4. 用完后可点击 **Stop service**。端口、连接配置和手动接入入口位于 Codex 区的 **Connection settings**。
 
 连接只注册到当前工程，不写用户全局配置。凭据以 Windows 当前用户 DPAPI 加密保存在工程 Library，配置不含明文令牌；不要将访问令牌、认证头或凭据文件上传到版本库或问题报告。多个 AI 会话共享同一工程端点，服务只在目标 Unity 开启时工作。
 

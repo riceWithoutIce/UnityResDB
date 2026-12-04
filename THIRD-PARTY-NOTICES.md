@@ -1,5 +1,9 @@
 # Third-party notices
 
+## Window icon
+
+ResDB 的窗口图标源图为维护者提供的 Streamline Ultimate 图标 **Greek God Head Wreath 2**。界面按主题调整其颜色。
+
 ## SQLite
 
 SQLite 3.54.1 Windows x64 官方二进制，以 ResDB 专属名称分发，内容不改写。SQLite 核心属于公共领域，详见 <https://www.sqlite.org/copyright.html>。

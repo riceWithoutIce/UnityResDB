@@ -1,5 +1,43 @@
 # Changelog
 
+## 0.1.1-preview.8（本机验收候选）
+
+- Unity 菜单入口统一到 `Tools > Rice > ResDB`。独立的 ResDB MCP 菜单移除，连接配置及服务启停从窗口的 MCP 页签操作。
+
+## 0.1.1-preview.7（本机验收候选）
+
+- Unity 窗口标签和 Header 的包信息入口显示月桂头像，分别使用 16 和 20 个界面单位，并适配浅色和深色主题。
+- Resources 的诊断样例及日志入口移回右侧关系列表下方。Footer 保持单行，显示索引摘要和 Index details 入口。
+
+## 0.1.1-preview.6（本机验收候选）
+
+- MCP 和 Resources 导航等分窗口可用宽度，页签高度为 28 个 Unity 界面单位。
+- MCP 三个功能块随窗口展开，与导航使用相同的左右边距。
+
+## 0.1.1-preview.5（本机验收候选）
+
+- Header 和 Footer 增加浅底色。MCP 的服务、Codex 和索引区使用独立底色并共用同一列，最大宽度 720。按配置、启动或索引状态高亮当前操作。
+- Resources 的搜索区、结果区和详情区使用独立底色，工作区随窗口宽度展开。
+
+## 0.1.1-preview.4（本机验收候选）
+
+- ResDB 窗口使用两行 Header、当前页 Body 和底部 Footer。版本信息与页签各占一行，MCP 和 Resources 的主要内容用留白和细分隔线分区。
+- MCP 的 Footer 提供服务实例、会话数和 Unity Console 入口。Resources 的 Footer 统一展示扫描诊断样例、索引详情和日志入口。
+
+## 0.1.1-preview.3（本机验收候选）
+
+- 按整窗草图统一 MCP 三个区域的状态行高度和操作按钮宽度，Codex 没有可执行操作时保持状态行高度。
+- Resources 收紧 Type、Deps 和 Refs 列，为资源名称留出更多空间。当前排序列保持选中标识，结果与详情之间的分隔线更容易辨认。
+
+## 0.1.1-preview.2（本机验收候选）
+
+- MCP 页签分为服务、Codex 和资源索引三个固定区，状态和操作对齐，错误显示在对应区。
+- Resources 统一搜索、结果和详情区的间距及按钮层级。诊断样例默认折叠，保留摘要和日志入口。
+
+## 0.1.1-preview.1（本机验收候选）
+
+- ResDB 窗口每次打开默认进入 MCP。MCP 页签引导用户依次配置 Codex、启动服务和检查索引，端口、手动连接凭据和重置入口归入 Advanced settings。
+
 ## 0.1.0
 
 - 首个正常发行版本，基于 preview.13 的资源索引、直接关系、Resources 窗口和本机项目级 MCP；首发范围为 Windows x64 / Unity Editor 2022.3，不提供 Player 功能。

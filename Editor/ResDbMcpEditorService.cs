@@ -44,13 +44,6 @@ namespace RiceWithoutIce.ResDb
             if (SessionState.GetBool(EnabledKey, false)) Start(SessionState.GetInt(PortKey, 18766));
         }
 
-        [MenuItem("Tools/ResDB MCP/Start")]
-        private static void StartMenu() { Start(ResDbMcpProjectConnection.Port); }
-        [MenuItem("Tools/ResDB MCP/Stop")]
-        private static void StopMenu() { Stop(); }
-        [MenuItem("Tools/ResDB MCP/Connection")]
-        private static void ConnectionMenu() { ResDbWindow.OpenMcp(); }
-
         // Editor-thread-only API. No automatic index build, package switch or client config edit.
         internal static bool Start(int port)
         {

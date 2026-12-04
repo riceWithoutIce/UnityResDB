@@ -8,6 +8,7 @@
 
 ## 首发后任务进度
 
+- 全窗口 UI 优化覆盖 MCP 的固定操作区、Resources 的搜索和详情层级，以及诊断样例的默认展示方式。候选版进入本机视觉验收后按实测反馈收敛。[#27](https://github.com/riceWithoutIce/UnityResDB/issues/27)
 - 独立包源码、脱敏回归、固定依赖来源复核、候选交付及命名统一已完成。[#20–#23、#26](https://github.com/users/riceWithoutIce/projects/9)
 - 干净工程在 preview.9 的安装、首次建库、查询及修改、移动、删除增量已获人工确认。该轮缺少同批普通文件夹导入与资源移动、安装目录写入检查的直接证据，任务保留 In review。RESDB-001 的历史专项回归另见 [#24](https://github.com/riceWithoutIce/UnityResDB/issues/24) 和[问题记录](ISSUES.md#resdb-001普通文件夹导入通知)。
 - MCP 多会话设计已收口，服务随 0.1.0 交付。生产服务并发、取消、长期资源回收及 A12 性能验证已列入看板 Backlog。[#25](https://github.com/riceWithoutIce/UnityResDB/issues/25) · [Project #9](https://github.com/users/riceWithoutIce/projects/9) · [MCP v1 验收矩阵](Documentation~/McpV1.md#验收场景)

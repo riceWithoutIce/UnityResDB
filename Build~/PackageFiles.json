@@ -16,6 +16,7 @@
     "Editor/ResDbBootstrap.cs",
     "Editor/ResDbBuiltinResolver.cs",
     "Editor/ResDbDiagnosticsView.cs",
+    "Editor/ResDbIcon.png",
     "Editor/ResDbInitialization.cs",
     "Editor/ResDbModels.cs",
     "Editor/ResDbPaths.cs",

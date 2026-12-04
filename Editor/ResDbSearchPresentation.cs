@@ -10,8 +10,8 @@ namespace RiceWithoutIce.ResDb
 
         private static void GetSearchColumns(Rect row, out Rect name, out Rect type, out Rect deps, out Rect refs)
         {
-            const float numberWidth = 60f;
-            const float typeWidth = 54f;
+            const float numberWidth = 46f;
+            const float typeWidth = 47f;
             float right = row.xMax - 7f;
             refs = new Rect(right - numberWidth, row.y, numberWidth, row.height);
             deps = new Rect(refs.x - numberWidth - 3f, row.y, numberWidth, row.height);
@@ -34,8 +34,9 @@ namespace RiceWithoutIce.ResDb
 
         private void DrawSearchColumn(Rect rect, string label, ResDbSearchSort sort, string tooltip)
         {
-            string arrow = searchSort == sort ? (searchDescending ? " ↓" : " ↑") : string.Empty;
-            if (GUI.Button(rect, new GUIContent(label + arrow, tooltip), EditorStyles.toolbarButton))
+            bool selected = searchSort == sort;
+            string arrow = selected ? (searchDescending ? " ↓" : " ↑") : string.Empty;
+            if (GUI.Toggle(rect, selected, new GUIContent(label + arrow, tooltip), EditorStyles.toolbarButton) != selected)
                 QueueAction(() => SetSearchSort(sort));
         }
 
@@ -71,6 +72,11 @@ namespace RiceWithoutIce.ResDb
         private void DrawResultsSplitter(float available, float leftWidth)
         {
             Rect rect = GUILayoutUtility.GetRect(5f, 5f, GUILayout.ExpandHeight(true));
+            if (Event.current.type == EventType.Repaint)
+            {
+                Color divider = EditorGUIUtility.isProSkin ? new Color(1f, 1f, 1f, 0.12f) : new Color(0f, 0f, 0f, 0.18f);
+                EditorGUI.DrawRect(new Rect(rect.center.x, rect.y + 4f, 1f, Mathf.Max(0f, rect.height - 8f)), divider);
+            }
             EditorGUIUtility.AddCursorRect(rect, MouseCursor.ResizeHorizontal);
             int control = GUIUtility.GetControlID(FocusType.Passive, rect);
             Event current = Event.current;

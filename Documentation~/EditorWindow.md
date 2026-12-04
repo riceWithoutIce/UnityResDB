@@ -1,20 +1,20 @@
 # ResDB Editor Window 使用说明
 
-本文描述 0.1.0 的查询窗口。限定安装、后台运行及核心人工界面检查在 preview.13 上完成，具体范围见 [MCP 验收边界](Mcp.md#验收边界)。
+本文描述当前开发源码的 ResDB 窗口。0.1.0 首发沿用 preview.13 的运行基线，验收证据见 [MCP 验收边界](Mcp.md#验收边界)。
 
 ## 打开与布局
 
-窗口顶部常驻显示 `ResDB · <version>`，版本只来自当前安装根的 `package.json`；版本信息不可读取时显示“版本未知”，不阻断任何功能。版本在首次显示时缓存至程序集重载，不逐帧读取。普通发布版本更新不要求重建已有兼容索引，完整约定见 [版本号管理合同](Versioning.md)。
+Unity 窗口标签左侧显示 ResDB 图标，Header 第一行以稍大的图标搭配 `ResDB · <version>`。图标随 Unity 浅色和深色主题切换。版本来自当前安装根的 `package.json`，信息不可读取时显示“版本未知”。版本在首次显示时缓存至程序集重载。完整约定见 [版本号管理合同](Versioning.md)。
 
 点击顶部标题打开紧凑的信息浮层，显示 Version、Author、Package；作者和包名读取同一包清单的 `author.name` 与 `name`，缺失时显示 Unknown。默认不展开，不增加常驻署名；点击外部按 Unity 标准浮层行为关闭。信息不包含本机路径、索引状态或额外操作按钮，不改变资源查询布局。新身份为 `com.ricewithoutice.resdb`，作者为 `ricewithoutice`。
 
-通过 Unity 菜单 `Tools > ResDB` 打开统一窗口，顶部通过 `Resources` / `MCP` Tab 切换。Resources 保留搜索结果和详情布局；切换 Tab 保留查询和导航状态，不重建索引、不启停服务。`Tools > ResDB MCP > Connection` 也转向同一窗口的 MCP Tab，不另开窗口。
+通过 Unity 菜单 `Tools > Rice > ResDB` 打开窗口，默认选中 MCP。Header 第一行显示产品信息，第二行由 MCP 和 Resources 页签等分可用宽度。Body 显示当前页内容，Footer 提供当前页的补充信息。切换页签保留查询和导航状态。
 
-Resources 搜索结果固定在左侧，资源详情和关系固定在右侧，拖动中间分隔线可调整比例。两侧独立滚动，最小窗口宽度为 760；不会自动切换成上下排列或单页详情。
+Resources 的搜索区、左侧搜索结果和右侧资源详情各用独立底色。工作区随窗口宽度展开，拖动中间分隔线可调整左右比例。两侧独立滚动，最小窗口宽度为 760。
 
 顶部显示搜索输入、资源分类和 Search。其下的摘要行显示索引范围、资源数量、最近成功更新时间及构建操作。没有已提交索引时需要先 Build Index；已有索引时可以直接查询，无需为了窗口显示变化重新建库。
 
-MCP Tab 提供 Codex 项目级一次初始化、显式 Start/Stop、端点与实例信息及 Reset connection。初始化不启动服务，重新打开 Unity 默认停止；关闭窗口不停止已经启动的服务。正常重载和启停保留凭据，实例身份随启动更新。具体项目配置、端口与凭据约定见 [MCP 本机接入](Mcp.md)。preview.13 的核心人工检查已确认 Tab 和启停状态显示，不据此推定 Codex 初始化或所有按钮均已人工验证。
+MCP 页签的服务、Codex 和资源索引各用独立底色，三块随窗口展开，并与页签行使用相同的左右边距。各区的状态与操作同行，首次使用时依次突出配置 Codex、启动服务和需要处理的索引。**Open Resources** 切到 Resources 页签。Codex 区的 **Connection settings** 提供端口、端点、手动接入和重置入口。底部 **MCP diagnostics** 展开后显示运行中的服务实例和会话数，**Unity Console** 打开 Unity 的 Console 窗口。连接行为见 [MCP 本机接入](Mcp.md)。
 
 ## 搜索结果
 
@@ -59,10 +59,10 @@ Direct Dependencies 与 Referenced By 只展示一层直接关系，并显示未
 
 右侧 Direct Dependencies 和 Referenced By 的每条关系行在独立操作列显示 `Ping`。点击 `Ping` 只定位该资源，不改变当前导航资源；点击名称区域仍保持原有聚焦、双击或 Enter 进入关系资源的行为。路径为空时禁用 Ping；已索引路径的目标无法由 Unity 定位时显示失败提示，不更改当前导航。
 
-右侧关系列表下方的 `Diagnostic samples` 默认展开，底部 `Index details` 保留索引元信息和阶段统计。资源详情内的 `Selected asset diagnostics` 可单独展开查看当前资源的警告样例。通过类别下拉选择一个类别，显示次数与 `Warning`/`Info` 标识；每条样例将资源路径、消息和 `Copy path`、`Copy record` 分开排列，并按可用宽度测量长文本高度。样例区域独立滚动；类别选择、样例页码与日志操作位于滚动区外。滚动边界可以经过卡片，滚动后可查看完整内容，长文本同时保留完整悬浮提示。诊断样例仍是有界预览，不代表完整日志中的全部记录。
+右侧关系列表下方的 `Diagnostic samples` 默认折叠，显示需关注和待核实的样例数量。展开后在限高区域内滚动查看样例、定位日志及复制路径。资源详情内的 `Selected asset diagnostics` 可单独展开查看当前资源的警告样例。通过类别下拉选择一个类别，查看样例与 `Warning`/`Info` 标识。每条样例分开显示路径、消息和复制操作，长文本可悬停查看。完整记录见诊断日志。
 ## 构建状态与诊断
 
-只有构建运行中展开阶段进度，显示当前步骤并提供 Cancel。详细进度和底部 Index details 可展开查看。查询继续使用最近一次成功发布的索引；取消、失败或需要重建不会把在途候选库当成成功结果。
+构建运行时显示当前阶段并提供 Cancel。Footer 单行显示索引摘要，点击 `Index details` 可在浮层查看元信息和阶段统计。查询继续使用最近一次成功发布的索引。
 
 缺扫描器时显示能力警告：已有兼容索引可读，但不能更新；实际 Build/Rebuild 报错并保留旧数据。初始化失败在窗口和 Console 提供恢复说明，修复具体安装或配置问题后再重载 Editor。
 
