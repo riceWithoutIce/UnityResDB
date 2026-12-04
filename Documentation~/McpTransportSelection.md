@@ -24,7 +24,7 @@
 ## 固定的验证身份
 
 - Editor：Windows x64 / Unity 2022.3.62f3，实际 Editor 进程报告指针大小为 8 字节。验证工程使用默认 .NET Standard API 配置。
-- SDK：官方 NuGet `ModelContextProtocol.Core` **2.4.0**，选择 .NET Standard 2.0 运行资产。19 个 DLL 现已纳入源码白名单和候选包验证，逐文件身份见 `Build~/McpDependencies.json`；正式候选仍需完成包导入验收。
+- SDK 为官方 NuGet `ModelContextProtocol.Core` **2.4.0**，采用 .NET Standard 2.0 运行资产。19 个 DLL 自 preview.11 进入安装包，并通过对应候选的限定 Unity 导入验证。0.1.0 沿用固定依赖，逐文件身份见 `Build~/McpDependencies.json`。
 - 发布包声明的源码提交：`4cbf42ef107763f0bc75c358af8cb2dfe47a769a`；另查阅的 main 分支快照为 `90476daf1dea358e5d689293afafdbf94d306ed7`。
 - 协议：本轮显式使用 **2025-11-25** 的初始化与会话路径。所查 SDK 还包含更新的无初始化握手路径，不能据此声称本夹具支持新协议或所有客户端默认行为；最终兼容范围须由实际客户端验证。
 - 源码构建工具：SDK 10.0.300。独立命令行 Mono 来自同一 Editor 分发，但为 x86；其加载与网络结果单独记录，不作为 Editor x64 证据。
@@ -33,7 +33,7 @@
 
 依赖解析得到 21 个 NuGet 包，其中 19 个运行 DLL，总计 4,210,264 字节（约 4.0 MiB），包含 Core SDK、JSON、异步接口、Channels、Pipelines、日志抽象等。传递依赖已写入本地锁文件，并保存运行文件的逐文件哈希；`Build~/McpDependencies.json` 是源码分发中的固定身份清单。Unity 包候选将携带这些 DLL 的 Editor-only 导入副本，仍需检查与实际工程程序集的冲突。
 
-运行 DLL 对应的包元数据声明 MIT 或 Apache-2.0 许可，未发现缺失许可声明；这不替代正式分发前的许可正文、NOTICE、文件身份、依赖冲突与脱敏检查。项目自身仍为 UNLICENSED，不因引用 SDK 改变源码许可。
+运行 DLL 对应的包元数据声明 MIT 或 Apache-2.0 许可。0.1.0 随包提供第三方许可和声明，自有源码采用 MIT。依赖兼容的实测范围见下文，分发核对见[发布清单](ReleaseChecklist.md)。
 
 编译验证发现两点需要在实现中处理：
 

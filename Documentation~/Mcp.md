@@ -4,7 +4,7 @@
 
 ## 初始化与启动
 
-1. 安装完整 `.tgz` 候选，等待 Unity 编译完成；源码根目录没有自包含扫描器，不作为直接安装入口。
+1. 从发布页下载完整 `.tgz`，通过 Unity Package Manager 的 **Add package from tarball** 安装并等待编译完成。[GitHub Release](https://github.com/riceWithoutIce/UnityResDB/releases/tag/v0.1.0)
 2. 从 `Tools > ResDB` 打开统一窗口。`Resources` Tab 保留资源查询和显式 Build Index；MCP 本身不会自动建库、重建或修复索引。
 3. 切换到 `MCP` Tab，选择可用端口，点击 **Initialize Codex for this project**。这一步只为当前 Unity 工程建立一次本地连接配置，不启动服务。`Tools > ResDB MCP > Connection` 也进入同一个窗口的 MCP Tab。
 4. 显式点击 **Start**。默认端口为 18766，仅监听 `127.0.0.1`；占用、配置、凭据或项目本地数据失败时，窗口和 Unity Console 会说明失败阶段及处理建议，不自动切换工程或重置连接。初始化后固定所选端口；需要更换时先 Stop，再 Reset connection，然后重新初始化。
@@ -17,7 +17,7 @@
 
 当前只提供 Codex 的项目级初始化入口，不写用户级全局 MCP 配置，也不自动退回全局注册。其他客户端需要具有项目级 Streamable HTTP 配置能力并单独验收；可在服务运行时显式勾选 Show access token 后手工配置 `Authorization: Bearer <token>`，不要将令牌写入 URL、日志或版本库，不添加每会话 stdio 转发器。
 
-协议固定为 2025-11-25 初始化/会话路径；较新无握手协议、远程机器、浏览器 Origin 访问和旧 `/sse` 接口不在此候选范围。实际 Codex 的基本接入与恢复流程已有下述限定实测；其他客户端兼容性仍需单独验收，配置解析或离线夹具不能替代实际客户端结果。
+0.1.0 使用 2025-11-25 初始化/会话协议与本机 `/mcp` 端点。较新无握手协议、远程机器、浏览器 Origin 访问和旧 `/sse` 接口超出支持范围。实际 Codex 的基本接入与恢复流程见下述限定实测，其他客户端兼容性仍需单独验收。
 
 ## 项目配置与凭据
 
