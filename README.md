@@ -45,7 +45,7 @@ Unity 内置引用的 Editor 核实、标记及样例统计范围见 [内置引�
 
 连接只注册到当前工程，不写用户全局配置。凭据以 Windows 当前用户 DPAPI 加密保存在工程 Library，配置不含明文令牌；不要将访问令牌、认证头或凭据文件上传到版本库或问题报告。多个 AI 会话共享同一工程端点，服务只在目标 Unity 开启时工作。
 
-重开 Unity 默认 Stopped，需要再次 Start；当前 Editor 内已启动的服务在程序集重载后恢复。关闭窗口不停止服务。正常启停保留连接配置和凭据，每次启动更新实例，客户端需要重新连接协议会话。详见 [MCP 接入说明](Documentation~/Mcp.md)。
+首次配置后服务保持停止。第一次手动 Start 成功后，该工程会在后续打开交互式 Unity Editor 时自动启动服务。点击 **Stop service** 暂停本次 Editor 会话，关闭 **Start with Unity** 则从下次打开工程时生效。详见 [MCP 接入说明](Documentation~/Mcp.md)。
 
 ## 失败时怎么处理
 

@@ -20,6 +20,7 @@ namespace RiceWithoutIce.ResDb
         internal static string ConfigPath => Path.Combine(ProjectRoot, ".codex", "config.toml");
         private static string CredentialPath => Path.Combine(DataDirectory, "credential.bin");
         private static string PortPath => Path.Combine(DataDirectory, "port.txt");
+        private static string AutoStartPath => Path.Combine(DataDirectory, "autostart.txt");
         private static string HelperPath => Path.Combine(DataDirectory, "codex-headers.ps1");
 
         internal static int Port
@@ -43,16 +44,45 @@ namespace RiceWithoutIce.ResDb
             }
         }
 
-        internal static string Prepare(int port)
+        internal static bool? AutoStartPreference
+        {
+            get
+            {
+                if (!File.Exists(AutoStartPath)) return null;
+                const string invalid = "Invalid MCP automatic startup state. Reset the connection explicitly.";
+                if (new FileInfo(AutoStartPath).Length != 1) throw new InvalidDataException(invalid);
+                string value = File.ReadAllText(AutoStartPath);
+                if (value == "1") return true;
+                if (value == "0") return false;
+                throw new InvalidDataException(invalid);
+            }
+        }
+
+        internal static void SetAutoStartPreference(bool enabled)
+        {
+            AtomicWrite(AutoStartPath, enabled ? "1" : "0");
+        }
+
+        internal static int GetAutoStartPort()
+        {
+            if (!File.Exists(PortPath) || !IsInitialized)
+                throw new InvalidDataException("The configured MCP connection is incomplete. Check Connection settings before retrying.");
+            return Port;
+        }
+
+        internal static string Prepare(int port, bool allowCredentialCreation = true)
         {
             if (port < 1024 || port > 65535) throw new ArgumentOutOfRangeException(nameof(port));
             string config = ReadConfig();
             if (config.Contains(Begin) && (!ManagedRange(config, out int offset, out int length) ||
                 config.Substring(offset, length) != ConfigBlock(port)))
                 throw new InvalidOperationException("The Codex connection uses different settings. Stop and reset the connection before changing its port.");
-            Directory.CreateDirectory(DataDirectory);
-            // Protect the local files even in a project that has no root Library ignore rule or no Git installation.
-            AtomicWrite(Path.Combine(DataDirectory, ".gitignore"), "*\n!.gitignore\n");
+            if (allowCredentialCreation)
+            {
+                Directory.CreateDirectory(DataDirectory);
+                // Protect the local files even in a project that has no root Library ignore rule or no Git installation.
+                AtomicWrite(Path.Combine(DataDirectory, ".gitignore"), "*\n!.gitignore\n");
+            }
             if (File.Exists(CredentialPath))
             {
                 if (new FileInfo(CredentialPath).Length > 4096) throw new InvalidDataException("Invalid MCP credential. Reset the connection explicitly.");
@@ -65,6 +95,8 @@ namespace RiceWithoutIce.ResDb
                 }
                 finally { Array.Clear(clear, 0, clear.Length); }
             }
+            if (!allowCredentialCreation)
+                throw new InvalidDataException("The project MCP credential is missing. Reset the connection explicitly.");
             byte[] random = new byte[32];
             using (var rng = RandomNumberGenerator.Create()) rng.GetBytes(random);
             string created = BitConverter.ToString(random).Replace("-", "").ToLowerInvariant();
@@ -134,6 +166,7 @@ namespace RiceWithoutIce.ResDb
             }
             File.Delete(CredentialPath);
             File.Delete(HelperPath);
+            File.Delete(AutoStartPath);
             File.Delete(Path.Combine(DataDirectory, "endpoint.json"));
             // Explicit reset may repair a corrupt port using the verified registration, never during Start.
             if (registeredPort != 0) SavePort(registeredPort);

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.1-preview.9（本机验收候选）
+
+- 项目连接配置完成后，首次手动启动 MCP 成功即可启用 **Start with Unity**。后续打开同一 Unity 工程会自动启动服务，**Stop service** 暂停本次 Editor 会话。[#28](https://github.com/riceWithoutIce/UnityResDB/issues/28)
+
 ## 0.1.1-preview.8（本机验收候选）
 
 - Unity 菜单入口统一到 `Tools > Rice > ResDB`。独立的 ResDB MCP 菜单移除，连接配置及服务启停从窗口的 MCP 页签操作。
@@ -59,7 +63,7 @@
 - 将 MCP 管理并入 ResDB Window，通过 Resources/MCP Tab 切换；原 Connection 菜单转向同一窗口，切换保留资源查询状态，关闭窗口不停止服务。
 - 新增显式 Codex 项目级一次初始化，仅写所属工程 `.codex/config.toml`；保留其他配置，冲突明确拒绝，不写用户级全局配置。通过 Windows 自带 PowerShell 的短命认证头命令读取 DPAPI 凭据，不增加常驻或每会话转发进程，配置不含明文令牌。
 - 持久凭据与服务实例身份分离；正常停止、程序集重载和重开 Unity 保留凭据与端口，每次服务启动更新实例。提供停止后的显式连接重置与凭据撤销，保留工程身份和索引。
-- 当前开发版本仍需显式 Start/Stop，初始化不启动服务，重新打开 Unity 默认关闭；当前 Editor 内已显式启用的服务仍在程序集重载后恢复。跟随 Unity 启动保留为后续版本 TODO。
+- 当时的开发版本需要显式 Start/Stop。初始化后和重新打开 Unity 时默认关闭，当前 Editor 内已显式启用的服务在程序集重载后恢复。
 - 已交付本地预览候选，实际 tarball 在 Windows x64 / Unity Editor 2022.3.62f3 全新隔离工程通过 19 类检查、34 个 HTTP 信封及首次建库；29 项脱敏合成回归通过，不代表正式发行。
 - 交付后补充验收：统一窗口的项目初始化、双 Codex 会话共享查询、Stop/Start 与重开 Unity 后两个原会话的状态查询恢复通过。项目配置及加密凭据等持久连接文件哈希保持不变，实测索引为 3 个资源、2 条依赖；不外推为同时在途请求、长期回收或性能结论。
 - 真实客户端的编译重载恢复、资源增量和分页视图变化、长期使用及压力验证仍待执行。当前源码文档记录交付后结果，已交付 tarball 冻结，本轮收口不改写候选。

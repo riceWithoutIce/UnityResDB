@@ -13,6 +13,7 @@ namespace RiceWithoutIce.ResDb
     {
         private const string EnabledKey = "ResDb.Mcp.Enabled";
         private const string PortKey = "ResDb.Mcp.Port";
+        private const string AutoStartCheckedKey = "ResDb.Mcp.AutoStartChecked";
         private static readonly object gate = new object();
         private static readonly Queue<Capture> captures = new Queue<Capture>();
         private sealed class Capture
@@ -41,20 +42,47 @@ namespace RiceWithoutIce.ResDb
 
         private static void Restore()
         {
-            if (SessionState.GetBool(EnabledKey, false)) Start(SessionState.GetInt(PortKey, 18766));
+            if (SessionState.GetBool(EnabledKey, false))
+            {
+                StartCore(SessionState.GetInt(PortKey, 18766), manual: false);
+                return;
+            }
+
+            RestoreProjectAutoStart(Application.isBatchMode);
+        }
+
+        private static void RestoreProjectAutoStart(bool isBatchMode)
+        {
+            if (isBatchMode || SessionState.GetBool(AutoStartCheckedKey, false)) return;
+            SessionState.SetBool(AutoStartCheckedKey, true);
+
+            try
+            {
+                if (ResDbMcpProjectConnection.AutoStartPreference != true) return;
+                StartCore(ResDbMcpProjectConnection.GetAutoStartPort(), manual: false);
+            }
+            catch (Exception exception)
+            {
+                ReportStartupFailure("automatic startup configuration", exception);
+            }
         }
 
         // Editor-thread-only API. No automatic index build, package switch or client config edit.
-        internal static bool Start(int port)
+        internal static bool Start(int port) => StartCore(port, manual: true);
+
+        private static bool StartCore(int port, bool manual)
         {
             if (server != null) return true;
             if (shuttingDown || !stopping.IsCompleted) { Error = "Service is still stopping."; return false; }
+            SessionState.SetBool(AutoStartCheckedKey, true);
             ResDbMcpHttpServer candidate = null;
             string stage = "project connection preparation";
             try
             {
-                credential = ResDbMcpProjectConnection.Prepare(port);
                 data = ResDbMcpProjectConnection.DataDirectory;
+                bool enableAutoStart = manual && ResDbMcpProjectConnection.IsInitialized &&
+                    ResDbMcpProjectConnection.AutoStartPreference == null;
+                credential = ResDbMcpProjectConnection.Prepare(port, allowCredentialCreation: manual);
                 stage = "project identity loading";
                 project = ReadProjectId();
                 instance = Guid.NewGuid().ToString("N");
@@ -64,26 +92,37 @@ namespace RiceWithoutIce.ResDb
                 candidate.Start();
                 // Write discovery only after listening. No credential is stored in discovery, URL or logs.
                 stage = "project discovery persistence";
-                ResDbMcpProjectConnection.SavePort(port);
+                if (manual) ResDbMcpProjectConnection.SavePort(port);
                 File.WriteAllText(Path.Combine(data, "endpoint.json"), JsonUtility.ToJson(new Discovery {
                     endpoint = candidate.Endpoint, project_id = project, service_instance_id = instance, protocol = "2025-11-25"
                 }, true));
-                server = candidate; SessionState.SetInt(PortKey, port); SessionState.SetBool(EnabledKey, true); Error = null;
+                if (enableAutoStart)
+                {
+                    stage = "automatic startup preference persistence";
+                    ResDbMcpProjectConnection.SetAutoStartPreference(true);
+                }
+                server = candidate;
+                SessionState.SetInt(PortKey, port);
+                SessionState.SetBool(EnabledKey, true);
+                Error = null;
                 return true;
             }
             catch (Exception exception)
             {
                 if (candidate != null) stopping = candidate.StopAsync();
-                try
-                {
-                    if (data != null) File.Delete(Path.Combine(data, "endpoint.json"));
-                }
-                catch { /* Failure remains visible through the startup error; stale discovery is never treated as online. */ }
                 credential = null;
-                Error = FormatStartupFailure(stage, exception);
-                Debug.LogError(Error);
-                SessionState.SetBool(EnabledKey, false); return false;
+                SessionState.SetBool(EnabledKey, false);
+                ReportStartupFailure(stage, exception);
+                return false;
             }
+        }
+
+        private static void ReportStartupFailure(string stage, Exception exception)
+        {
+            try { File.Delete(Path.Combine(ResDbMcpProjectConnection.DataDirectory, "endpoint.json")); }
+            catch { /* Failure remains visible through the startup error; stale discovery is never treated as online. */ }
+            Error = FormatStartupFailure(stage, exception);
+            Debug.LogError(Error);
         }
 
         private static string FormatStartupFailure(string stage, Exception exception)
@@ -93,6 +132,9 @@ namespace RiceWithoutIce.ResDb
             switch (exception.Message)
             {
                 case "Invalid project-local MCP port. Restore the port file or reset the connection.":
+                case "Invalid MCP automatic startup state. Reset the connection explicitly.":
+                case "The configured MCP connection is incomplete. Check Connection settings before retrying.":
+                case "The project MCP credential is missing. Reset the connection explicitly.":
                 case "The Codex connection uses different settings. Stop and reset the connection before changing its port.":
                 case "Invalid MCP credential. Reset the connection explicitly.":
                 case "Project credential could not be protected or decrypted. Reset the connection explicitly.":
@@ -119,6 +161,7 @@ namespace RiceWithoutIce.ResDb
         internal static Task Stop()
         {
             SessionState.SetBool(EnabledKey, false);
+            SessionState.SetBool(AutoStartCheckedKey, true);
             return StopCore();
         }
 

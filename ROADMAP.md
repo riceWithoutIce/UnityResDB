@@ -4,7 +4,7 @@
 
 当前正常发行版本为 `0.1.0`，采用 MIT，已通过 [GitHub Release](https://github.com/riceWithoutIce/UnityResDB/releases/tag/v0.1.0) 发布；访问权限沿用现有私有仓库设置。功能基线为已完成限定后台冒烟及核心人工检查的冻结 preview.13；此前 preview.12 同样冻结。执行偏差和未覆盖项继续保留，不将既有验证改写为 0.1.0 已重测。包身份为 `com.ricewithoutice.resdb`，本仓库为通用源码与包根目录。支持范围为 Windows x64、Unity Editor 2022.3；其他平台、架构和 Unity 版本尚未验收。不提供 Player 运行时功能。
 
-首发后的待验证项以[问题记录](ISSUES.md#待验证事项)和 [MCP v1 验收矩阵](Documentation~/McpV1.md#验收场景)为准。A12 已覆盖受控与代表性任务的查询正确性，性能收益仍未验证。目录移动或删除继续沿用显式重建约定，跟随 Unity 启动仍待讨论。
+首发后的待验证项以[问题记录](ISSUES.md#待验证事项)和 [MCP v1 验收矩阵](Documentation~/McpV1.md#验收场景)为准。A12 已覆盖受控与代表性任务的查询正确性，性能收益仍未验证。目录移动或删除继续沿用显式重建约定。跟随 Unity 自动启动由 [#28](https://github.com/riceWithoutIce/UnityResDB/issues/28) 跟进。
 
 ## 首发后任务进度
 
@@ -12,6 +12,7 @@
 - 独立包源码、脱敏回归、固定依赖来源复核、候选交付及命名统一已完成。[#20–#23、#26](https://github.com/users/riceWithoutIce/projects/9)
 - 干净工程在 preview.9 的安装、首次建库、查询及修改、移动、删除增量已获人工确认。该轮缺少同批普通文件夹导入与资源移动、安装目录写入检查的直接证据，任务保留 In review。RESDB-001 的历史专项回归另见 [#24](https://github.com/riceWithoutIce/UnityResDB/issues/24) 和[问题记录](ISSUES.md#resdb-001普通文件夹导入通知)。
 - MCP 多会话设计已收口，服务随 0.1.0 交付。生产服务并发、取消、长期资源回收及 A12 性能验证已列入看板 Backlog。[#25](https://github.com/riceWithoutIce/UnityResDB/issues/25) · [Project #9](https://github.com/users/riceWithoutIce/projects/9) · [MCP v1 验收矩阵](Documentation~/McpV1.md#验收场景)
+- MCP 自动启动随 `0.1.1-preview.9` 本机候选进入验收。实际安装包通过隔离 Unity 的 20 项检查。交互式重开后，原生 Codex `resdb_status` 返回当前工程的可查询索引，包含 3 个资源、2 条直接依赖，更新空闲。开关视觉和点击交互见任务卡中的覆盖说明。[#28](https://github.com/riceWithoutIce/UnityResDB/issues/28)
 
 ## 已完成范围
 
@@ -45,7 +46,7 @@
 - 请求独立只读事务、视图校验、单 worker 会话轮转、队列/会话限额、显式取消、期限及空闲回收；明确暴露非法输入、缺失引用和索引异常。
 - Core SDK 2.4.0 的 19 个固定 Editor DLL、许可及白名单已纳入包；依赖版本与既有 Windows x64 支持边界不变。
 - 统一 ResDB Window 的 Resources/MCP Tab，显式 Codex 项目级一次初始化，不读写用户全局配置。DPAPI 持久凭据和端口跨正常生命周期保留，实例每次启动更新；停止后可显式 Reset。
-- 显式 Start/Stop；重开 Unity 默认停止，同一 Editor 中已显式开启的服务在程序集重载后恢复。初始化与服务启动是两项独立操作。
+- 首发候选采用显式 Start/Stop。初始化与服务启动独立，重开 Unity 默认停止，当前 Editor 内运行中的服务在程序集重载后恢复。
 
 ### 已取得的验证证据
 
@@ -104,7 +105,7 @@
 
 真实第三方包的其他组合、活动查询/扫描中断和更多界面交互仍按需单独验证。MCP-01–06 和 A01–A12 的具体覆盖以合同矩阵为准。
 
-TODO：后续版本再讨论是否提供“跟随 Unity 启动”及默认值；本轮不实现。远程服务、HTTPS 证书体系、离线 AI 查询、其他平台和新资源语义不扩入本轮。自有源码许可已在下述发布准备阶段确定为 MIT。
+远程服务、HTTPS 证书体系、离线 AI 查询、其他平台和新资源语义不扩入本轮。自有源码许可已在下述发布准备阶段确定为 MIT。
 
 ## 0.1.0 首次发布记录
 

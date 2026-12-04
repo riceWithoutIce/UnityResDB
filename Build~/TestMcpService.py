@@ -307,14 +307,18 @@ def main():
         (data / "port.txt").write_text("invalid")
         control("reset"); wait(output / "reset.txt", 20)
         assert not (data / "credential.bin").exists() and not (data / "codex-headers.ps1").exists()
+        assert not (data / "autostart.txt").exists()
         assert int((data / "port.txt").read_text()) == port
         assert config.read_text().strip() == unrelated_config.strip()
         control("initialize"); wait(output / "initialized.txt", 20)
         assert not (data / "endpoint.json").exists()
+        assert not (data / "autostart.txt").exists()
         token = helper_token()
         assert token != old_token
         (output / "restarted.txt").unlink()
         control("restart"); wait(output / "restarted.txt", 20)
+        previous_instance = (output / "restarted.txt").read_text()
+        assert (data / "autostart.txt").read_text() == "1"
         send(initialize, credential=old_token, expected=401)
         query(connect(), a)
         checks.append("explicit_reset_revokes_old_credential_preserves_other_config_and_index")
@@ -323,7 +327,7 @@ def main():
         assert not (data / "endpoint.json").exists() and helper_token() == token
         assert hashlib.sha256(index_file.read_bytes()).hexdigest() == before_hash
         checks.append("normal_editor_exit_cleans_discovery_preserves_index")
-        # A new Editor process must not inherit the previous process's enabled SessionState.
+        # A new Editor process must restore the project-level automatic startup marker.
         env["RESDB_SERVICE_REOPEN"] = "1"
         env.pop("RESDB_SERVICE_FRESH", None)
         process = subprocess.Popen([str(args.unity), "-batchmode", "-nographics", "-projectPath", str(project), "-logFile", str(output / "unity-reopened.log"),
@@ -331,17 +335,30 @@ def main():
                                    creationflags=subprocess.CREATE_NO_WINDOW, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         wait(output / "reopened.txt", 100)
         assert int((output / "reopened.txt").read_text()) == port
-        assert not (data / "endpoint.json").exists() and helper_token() == token
-        time.sleep(0.5)
-        with socket.socket() as check:
-            assert check.connect_ex(("127.0.0.1", port)) != 0
-        (output / "restarted.txt").unlink()
-        control("restart"); wait(output / "restarted.txt", 20)
+        assert json.loads((data / "endpoint.json").read_text())["service_instance_id"] != previous_instance
         query(connect(), b)
         assert helper_token() == token
+        checks.append("new_editor_honors_project_automatic_start_and_persists_port_credential")
+
+        control("disable-autostart"); wait(output / "autostart-disabled.txt", 20)
+        (output / "stopped.txt").unlink()
+        control("stop"); wait(output / "stopped.txt", 20)
+        (output / "restarted.txt").unlink()
+        control("restart"); wait(output / "restarted.txt", 20)
+        assert (data / "autostart.txt").read_text() == "0"
         control("quit"); process.wait(timeout=30)
         assert process.returncode == 0 and hashlib.sha256(index_file.read_bytes()).hexdigest() == before_hash
-        checks.append("new_editor_defaults_stopped_persists_port_credential_and_explicit_start_works")
+
+        env["RESDB_SERVICE_REOPEN"] = "0"
+        (output / "reopened.txt").unlink()
+        process = subprocess.Popen([str(args.unity), "-batchmode", "-nographics", "-projectPath", str(project), "-logFile", str(output / "unity-autostart-disabled.log"),
+                                    "-giCustomCacheLocation", str(gi_cache), "-executeMethod", "RiceWithoutIce.ResDb.McpServiceUnityTests.Entry"], env=env,
+                                   creationflags=subprocess.CREATE_NO_WINDOW, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        wait(output / "reopened.txt", 100)
+        assert not (data / "endpoint.json").exists()
+        control("quit"); process.wait(timeout=30)
+        assert process.returncode == 0
+        checks.append("manual_start_respects_disabled_automatic_start_on_next_editor_process")
         user_config_after = hashlib.sha256(user_config.read_bytes()).hexdigest() if user_config.exists() else None
         assert user_config_before == user_config_after
         checks.append("user_codex_configuration_hash_unchanged")

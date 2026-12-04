@@ -1000,7 +1000,9 @@ namespace RiceWithoutIce.ResDb
             bool listening = endpoint != null;
             bool stopping = ResDbMcpEditorService.IsStopping;
             bool initialized = false;
+            bool? autoStartPreference = null;
             string connectionError = null;
+            string autoStartError = null;
             try
             {
                 initialized = ResDbMcpProjectConnection.IsInitialized;
@@ -1010,6 +1012,11 @@ namespace RiceWithoutIce.ResDb
                 }
             }
             catch (Exception ex) { connectionError = ex.Message; }
+            if (initialized && connectionError == null)
+            {
+                try { autoStartPreference = ResDbMcpProjectConnection.AutoStartPreference; }
+                catch (Exception) { autoStartError = "Unable to read the startup preference. Check the local MCP files or reset the connection."; }
+            }
 
             var index = GetMcpIndexStatus();
             using (var service = new EditorGUILayout.VerticalScope(windowBandStyle))
@@ -1032,6 +1039,16 @@ namespace RiceWithoutIce.ResDb
                 string serviceError = ResDbMcpEditorService.Error;
                 if (!string.IsNullOrEmpty(serviceError))
                     EditorGUILayout.HelpBox(serviceError, MessageType.Warning);
+                if (autoStartError != null)
+                    EditorGUILayout.HelpBox(autoStartError, MessageType.Warning);
+                if (autoStartPreference.HasValue)
+                {
+                    bool enabled = EditorGUILayout.ToggleLeft(
+                        new GUIContent("Start with Unity", "Applies the next time you open this Unity project."),
+                        autoStartPreference.Value);
+                    if (enabled != autoStartPreference.Value)
+                        RunMcpAction(() => ResDbMcpProjectConnection.SetAutoStartPreference(enabled), showUnderCodex: false);
+                }
                 DrawMcpMessage(false);
             }
 

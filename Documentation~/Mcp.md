@@ -12,7 +12,7 @@
 
 使用 v0.1.0 安装包时，从 `Tools > ResDB` 打开窗口，配置和启动入口分别显示为 **Initialize Codex for this project** 和 **Start**。
 
-**一次初始化与启动服务分别操作。** 开发版本重新打开 Unity 后默认 Stopped，需要显式 Start；当前 Editor 内已经显式启动的服务会在程序集重载后恢复。关闭窗口或切换 Tab 不停止服务，也不触发索引重建。
+**一次初始化与启动服务分别操作。** 首次配置后服务保持 Stopped。第一次手动 Start 成功后，该工程启用 **Start with Unity**。后续打开交互式 Unity Editor 会自动启动服务，无需打开 ResDB 窗口。当前 Editor 内点击 Stop 后，程序集重载期间保持停止。关闭 **Start with Unity** 从下次打开工程时生效。
 
 扫描器运行文件缺失不影响已有兼容索引的查询，但索引无法继续更新；点击 Build/Rebuild 时会明确提示需要恢复匹配运行文件，保留最近成功索引。已创建会话的启动异常记录在 `editor-result.json`，早期 stderr 保存在对应 `BuildSessions/<session>/scanner-stderr.log`（最多 32 KiB 原始输出，超出后附截断标记并继续消费管道）；窗口诊断入口可定位该 stderr 文件。扫描器正常写出的 `diagnostics.log` 仍用于资源诊断。
 
@@ -51,7 +51,7 @@
 
 每工程一个查询 worker，协议会话上限 16，全局等待队列 32、每会话 4。请求自入队起 10 秒期限；空闲会话 5 分钟后回收。超载、超时和取消明确返回，客户端应避免紧密自动重试。协议会话不一定等于 AI 聊天，复用同一协议会话的客户端共享该会话配额。
 
-使用 Stop 显式停止；服务不依赖 ResDB 窗口保持打开。Unity 关闭后不可查询，不承诺关闭后的数据时效性。是否提供跟随 Unity 启动的选项保留为后续版本 TODO，本版本不实现。
+服务只在目标 Unity 工程开启时可查询。**Reset connection** 会清除自动启动选择，重新配置并手动 Start 成功后再次启用。
 
 ## 验收边界
 

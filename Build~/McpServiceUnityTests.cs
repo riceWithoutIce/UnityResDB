@@ -36,10 +36,23 @@ namespace RiceWithoutIce.ResDb
         {
             try
             {
-                if (Environment.GetEnvironmentVariable("RESDB_SERVICE_REOPEN") == "1")
+                string reopenPreference = Environment.GetEnvironmentVariable("RESDB_SERVICE_REOPEN");
+                if (reopenPreference != null)
                 {
-                    if (Endpoint != null || !(bool)Read(Connection, "IsInitialized")) throw new Exception("Reopened Editor must stay stopped with initialization retained");
-                    File.WriteAllText(Path.Combine(Evidence, "reopened.txt"), ((int)Read(Connection, "Port")).ToString());
+                    if (!(bool)Read(Connection, "IsInitialized")) throw new Exception("Reopened Editor lost initialization");
+                    // Let the real callback skip automatic startup in batch mode, then exercise the interactive path.
+                    EditorApplication.delayCall += () =>
+                    {
+                        try
+                        {
+                            if (!Application.isBatchMode || Endpoint != null) throw new Exception("Batch startup must leave the service stopped");
+                            Call(Service, "RestoreProjectAutoStart", false);
+                            if ((Endpoint != null) != (reopenPreference == "1"))
+                                throw new Exception("Reopened Editor did not honor the project startup preference");
+                            File.WriteAllText(Path.Combine(Evidence, "reopened.txt"), ((int)Read(Connection, "Port")).ToString());
+                        }
+                        catch (Exception ex) { Fail(ex); }
+                    };
                     return;
                 }
                 if (generation == 1 && Environment.GetEnvironmentVariable("RESDB_SERVICE_FRESH") == "1")
@@ -54,8 +67,12 @@ namespace RiceWithoutIce.ResDb
                 {
                     CheckInitialization();
                     if (Endpoint != null) throw new Exception("Initialization started the service");
+                    if (Read(Connection, "AutoStartPreference") != null) throw new Exception("Initialization saved an automatic startup preference");
+                    Call(Service, "RestoreProjectAutoStart", false);
+                    if (Endpoint != null) throw new Exception("Project restored before a successful manual start");
                     if (!(bool)Call(Service, "Start", int.Parse(Environment.GetEnvironmentVariable("RESDB_SERVICE_TEST_PORT"))))
                         throw new InvalidOperationException((string)Read(Service, "Error"));
+                    if (!Equals(Read(Connection, "AutoStartPreference"), true)) throw new Exception("Manual start did not enable project automatic startup");
                     CheckTabs();
                 }
                 else if (generation > 2)
@@ -64,8 +81,13 @@ namespace RiceWithoutIce.ResDb
                     _ = Endpoint;
                     EditorApplication.delayCall += () =>
                     {
-                        if (Endpoint != null) Fail(new Exception("Explicitly stopped service resumed on reload"));
-                        else File.WriteAllText(Path.Combine(Evidence, "stopped-reload.txt"), "completed");
+                        try
+                        {
+                            Call(Service, "RestoreProjectAutoStart", false);
+                            if (Endpoint != null) throw new Exception("Explicitly stopped service resumed on reload");
+                            File.WriteAllText(Path.Combine(Evidence, "stopped-reload.txt"), "completed");
+                        }
+                        catch (Exception ex) { Fail(ex); }
                     };
                 }
             }
@@ -118,6 +140,12 @@ namespace RiceWithoutIce.ResDb
                     File.WriteAllText(Path.Combine(Evidence, "initialized.txt"), "completed");
                 }
                 else if (action == "build") { Call(Database, "StartBuild"); building = true; }
+                else if (action == "disable-autostart")
+                {
+                    Call(Connection, "SetAutoStartPreference", false);
+                    if (Endpoint == null) throw new Exception("Changing the preference stopped the current service");
+                    File.WriteAllText(Path.Combine(Evidence, "autostart-disabled.txt"), "completed");
+                }
                 else if (action == "restart")
                 {
                     if (!(bool)Call(Service, "Start", int.Parse(Environment.GetEnvironmentVariable("RESDB_SERVICE_TEST_PORT")))) throw new Exception((string)Read(Service, "Error"));
