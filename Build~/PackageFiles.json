@@ -20,6 +20,7 @@
     "Editor/ResDbInitialization.cs",
     "Editor/ResDbModels.cs",
     "Editor/ResDbPaths.cs",
+    "Editor/ResDbProjectListSettings.cs",
     "Editor/ResDbReadOnlyQuery.cs",
     "Editor/ResDbSearchPresentation.cs",
     "Editor/ResDbService.cs",

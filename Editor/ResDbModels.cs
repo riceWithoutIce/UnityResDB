@@ -17,7 +17,7 @@ namespace RiceWithoutIce.ResDb
         public string Name { get; set; }
         public string Type { get; set; }
         public int InScope { get; set; }
-        // Populated by SearchWithCounts; other asset lookups do not compute these values.
+        // Populated by search and Project list queries that request relation counts.
         public int DirectDependencyCount { get; set; }
         public int ReferencedByCount { get; set; }
     }

@@ -25,6 +25,9 @@ namespace RiceWithoutIce.ResDb
         internal const int ScannerSchemaVersion = 2;
         private const int ScanPolicyVersion = ResDbAssetPolicy.Version;
         private const int LegacySchemaVersion = 1;
+        private const string RelationCountColumns =
+            ", (SELECT COUNT(*) FROM dependencies d WHERE d.source_guid = assets.guid) AS DirectDependencyCount" +
+            ", (SELECT COUNT(*) FROM dependencies d WHERE d.target_guid = assets.guid) AS ReferencedByCount";
         private string databasePath;
         private readonly Func<string, bool, IResDbSqliteConnection> openConnection;
         private IResDbSqliteConnection connection;
@@ -181,6 +184,24 @@ namespace RiceWithoutIce.ResDb
             return rows.Count == 0 ? null : ToAsset(rows[0]);
         }
 
+        internal IReadOnlyList<ResDbAsset> GetProjectListCounts(IReadOnlyList<string> guids)
+        {
+            if (guids.Count == 0 || !EnsureSchema(true))
+                return Array.Empty<ResDbAsset>();
+
+            var parameters = new string[guids.Count];
+            var arguments = new object[guids.Count];
+            for (int i = 0; i < guids.Count; i++)
+            {
+                parameters[i] = "?";
+                arguments[i] = guids[i];
+            }
+
+            return ToAssets(connection.Query<AssetRow>(
+                "SELECT guid AS Guid, path AS Path, name AS Name, type AS Type, in_scope AS InScope" +
+                RelationCountColumns + " FROM assets WHERE guid IN (" + string.Join(", ", parameters) + ")", arguments));
+        }
+
         /// <summary>
         /// 读取路径及其所有子路径，用于移动和删除前的缓存定位。
         /// </summary>
@@ -266,10 +287,7 @@ namespace RiceWithoutIce.ResDb
             total = connection.ExecuteScalar<int>("SELECT COUNT(*) FROM assets WHERE " + where, arguments.ToArray());
             arguments.Add(limit);
             arguments.Add(offset);
-            string columns = includeCounts
-                ? ", (SELECT COUNT(*) FROM dependencies d WHERE d.source_guid = assets.guid) AS DirectDependencyCount" +
-                  ", (SELECT COUNT(*) FROM dependencies d WHERE d.target_guid = assets.guid) AS ReferencedByCount "
-                : " ";
+            string columns = includeCounts ? RelationCountColumns : string.Empty;
             string order = "path, guid";
             if (includeCounts)
             {
@@ -286,7 +304,7 @@ namespace RiceWithoutIce.ResDb
             }
             List<AssetRow> rows = connection.Query<AssetRow>(
                 "SELECT guid AS Guid, path AS Path, name AS Name, type AS Type, in_scope AS InScope" + columns +
-                "FROM assets WHERE " + where + " ORDER BY " + order + " LIMIT ? OFFSET ?",
+                " FROM assets WHERE " + where + " ORDER BY " + order + " LIMIT ? OFFSET ?",
                 arguments.ToArray());
             return ToAssets(rows);
         }

@@ -43,6 +43,7 @@ namespace RiceWithoutIce.ResDb
 
         public static string Scope => scope;
         public static bool IsConfigured => store != null;
+        internal static bool HasCommittedIndex => store != null && hasCommittedIndex;
         public static bool IsBusy => session != null;
         public static bool IsCancelling => session?.CancellationRequested == true || forceTerminationRequested;
         public static bool NeedsRebuild => needsRebuild;
@@ -173,6 +174,7 @@ namespace RiceWithoutIce.ResDb
             store = null;
             ConfigurationOwner = null;
             ClearPendingChanges();
+            NotifyChanged();
         }
 
         internal static void NotifyObservationGap()

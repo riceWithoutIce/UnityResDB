@@ -1,5 +1,13 @@
 # Changelog
 
+## 未发布
+
+- Project 列表在资源图标前显示彩色圆点和左对齐的白色计数。单击圆点或数字可打开对应的关系详情。
+- 新增 Settings 页，可按工程选择 Off、Refs 或 Deps，默认显示 Refs。Refs 与 Deps 共用可调透明度的圆点渐变端点，Settings 提供实时预览。
+- Resources 顶部控件按实际绘制区域对齐，Search Results 使用 `▲` / `▼` 指示排序方向。
+- Search Results 列头与数据行共用列边界，Type 左对齐，Deps 和 Refs 右对齐。
+- 修复 Unity 保留旧窗口状态时，Resources 绘制搜索排序列头触发的空引用。
+
 ## 0.1.1-preview.9（本机验收候选）
 
 - 项目连接配置完成后，首次手动启动 MCP 成功即可启用 **Start with Unity**。后续打开同一 Unity 工程会自动启动服务，**Stop service** 暂停本次 Editor 会话。[#28](https://github.com/riceWithoutIce/UnityResDB/issues/28)

@@ -73,6 +73,11 @@ internal static class ReadOnlyQueryTests
         Check(Query().Execute(Search(int.MaxValue, page.Status.ViewId)).Assets.Count == 0, "large_offset_no_overflow");
         using (var baseline = new ResDbStore(database, Open))
         {
+            var list = baseline.GetProjectListCounts(new[] { A, B, Unknown }).ToDictionary(asset => asset.Guid);
+            Check(list.Count == 2 && !list.ContainsKey(Unknown), "project_list_omits_unindexed_guid");
+            Check(list[A].DirectDependencyCount == 2 && list[A].ReferencedByCount == 0 &&
+                list[B].DirectDependencyCount == 0 && list[B].ReferencedByCount == 1,
+                "project_list_returns_direct_counts_including_zero");
             foreach (ResDbSearchSort sort in Enum.GetValues(typeof(ResDbSearchSort)))
             foreach (bool descending in new[] { false, true })
             {

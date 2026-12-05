@@ -23,17 +23,38 @@ namespace RiceWithoutIce.ResDb
         private const string RelationFilterControl = "ResDbRelationFilter";
         private const int McpTab = 0;
         private const int ResourcesTab = 1;
+        private const int SettingsTab = 2;
         private const float NavigationHeight = 28f;
         private const float ActionHeight = 23f;
+        private const float AssetRowHeight = 37f;
+        private const float AssetRowSpacing = 2f;
+        private const float SearchTypeWidth = 165f;
+        private const float SearchActionWidth = 104f;
+        private const float SearchControlGap = 5f;
+        private const float SettingsColumnGap = 16f;
         private const float McpActionWidth = 132f;
         private const int BodyGutter = 9;
-        private static readonly string[] WindowTabs = { "MCP", "Resources" };
+        private static readonly string[] WindowTabs = { "MCP", "Resources", "Settings" };
+        private static readonly string[] ProjectListModes = { "Off", "Refs", "Deps" };
+        private static readonly GUIContent ProjectListLowColorLabel = new GUIContent("0 color");
+        private static readonly GUIContent ProjectListHighColorLabel = new GUIContent("99+ color");
+        private static readonly (string Name, int Refs, int Deps)[] ProjectListPreview =
+        {
+            ("Preview", 0, 4),
+            ("Sprite", 1, 3),
+            ("Particle", 3, 0),
+            ("UIEffect", 11, 1),
+            ("Outline", 50, 16),
+            ("VFX", 62, 8),
+            ("Toon", 124, 3)
+        };
         [NonSerialized] private int selectedTab = McpTab;
         private int mcpPort;
         private string mcpMessage;
         private MessageType mcpMessageType = MessageType.Info;
         private bool mcpMessageUnderCodex;
         private Vector2 mcpScroll;
+        private Vector2 settingsScroll;
         private bool showMcpAdvanced;
         private bool revealMcpToken;
         private static readonly string[] AllTypes = { "All types" };
@@ -133,18 +154,20 @@ namespace RiceWithoutIce.ResDb
         private SavedWindowState savedWindowState;
         private string diagnosticsSession;
         private string observedDiagnosticLog;
-        private GUIStyle rowNameStyle;
-        private GUIStyle rowDirectoryStyle;
-        private GUIStyle sectionStyle;
-        private GUIStyle windowBandStyle;
-        private GUIStyle bodyInsetsStyle;
-        private GUIStyle navigationStyle;
-        private GUIStyle packageButtonStyle;
+        [NonSerialized] private GUIStyle rowNameStyle;
+        [NonSerialized] private GUIStyle rowDirectoryStyle;
+        [NonSerialized] private GUIStyle sectionStyle;
+        [NonSerialized] private GUIStyle windowBandStyle;
+        [NonSerialized] private GUIStyle bodyInsetsStyle;
+        [NonSerialized] private GUIStyle navigationStyle;
+        [NonSerialized] private GUIStyle packageButtonStyle;
         private Texture2D windowIcon;
         private Texture2D headerIcon;
         private bool? iconProSkin;
-        private GUIStyle sectionTitleStyle;
-        private GUIStyle mcpStatusStyle;
+        [NonSerialized] private GUIStyle sectionTitleStyle;
+        [NonSerialized] private GUIStyle mcpStatusStyle;
+        [NonSerialized] private GUIStyle searchInputStyle;
+        [NonSerialized] private GUIStyle searchButtonStyle;
         private string keyboardTargetGuid;
         private bool keyboardTargetIsRelation;
         private ResDbSearchSort searchSort;
@@ -164,10 +187,21 @@ namespace RiceWithoutIce.ResDb
             window.SelectTab(McpTab);
         }
 
+        internal static void OpenProjectAsset(string guid, bool incoming)
+        {
+            ResDbAsset asset = ResDbService.FindByGuid(guid);
+            if (asset == null) return;
+
+            var window = GetWindow<ResDbWindow>();
+            window.SelectTab(ResourcesTab);
+            window.OpenSearchResult(asset, incoming ? RelationTab.ReferencedBy : RelationTab.DirectDependencies);
+            window.Focus();
+        }
+
         private void SelectTab(int tab)
         {
             if (selectedTab != tab) mcpMessage = null;
-            selectedTab = tab == ResourcesTab ? ResourcesTab : McpTab;
+            selectedTab = tab >= 0 && tab < WindowTabs.Length ? tab : McpTab;
             revealMcpToken = false;
             Repaint();
         }
@@ -723,13 +757,14 @@ namespace RiceWithoutIce.ResDb
             }
         }
 
-        private void OpenSearchResult(ResDbAsset asset)
+        private void OpenSearchResult(ResDbAsset asset, RelationTab? relation = null)
         {
-            if (history.Count > 0 || !string.Equals(inspector?.Asset.Guid, asset.Guid, StringComparison.OrdinalIgnoreCase))
+            if (relation.HasValue || history.Count > 0 ||
+                !string.Equals(inspector?.Asset.Guid, asset.Guid, StringComparison.OrdinalIgnoreCase))
             {
                 history.Clear();
                 breadcrumbScroll = Vector2.zero;
-                inspector = new InspectorState(asset);
+                inspector = new InspectorState(asset) { Tab = relation ?? RelationTab.DirectDependencies };
                 actionMessage = null;
                 LoadInspector();
             }
@@ -901,10 +936,14 @@ namespace RiceWithoutIce.ResDb
                 DrawMcp();
                 DrawMcpFooter();
             }
-            else
+            else if (selectedTab == ResourcesTab)
             {
                 DrawResources();
                 DrawResourcesFooter();
+            }
+            else if (selectedTab == SettingsTab)
+            {
+                DrawSettings();
             }
 
             // Apply navigation after the body and footer have finished drawing.
@@ -980,6 +1019,110 @@ namespace RiceWithoutIce.ResDb
             {
                 QueueAction(() => GoBack(false));
                 current.Use();
+            }
+        }
+
+        private void DrawSettings()
+        {
+            using (var scroll = new EditorGUILayout.ScrollViewScope(settingsScroll))
+            {
+                settingsScroll = scroll.scrollPosition;
+                using (new EditorGUILayout.VerticalScope(bodyInsetsStyle))
+                using (var settings = new EditorGUILayout.VerticalScope(windowBandStyle))
+                {
+                    DrawWindowSurface(settings.rect);
+                    bool wide = position.width >= 520f;
+                    if (wide) EditorGUILayout.BeginHorizontal();
+                    try
+                    {
+                        float available = position.width - BodyGutter * 4f - GUI.skin.verticalScrollbar.fixedWidth;
+                        float columnWidth = (available - SettingsColumnGap) * 0.5f;
+                        GUILayoutOption column = wide ? GUILayout.Width(columnWidth) : GUILayout.ExpandWidth(true);
+                        using (new EditorGUILayout.VerticalScope(column))
+                            DrawProjectListControls();
+                        if (wide)
+                        {
+                            Rect divider = GUILayoutUtility.GetRect(SettingsColumnGap, 0f, GUILayout.ExpandHeight(true));
+                            if (Event.current.type == EventType.Repaint)
+                            {
+                                Color tint = EditorGUIUtility.isProSkin
+                                    ? new Color(1f, 1f, 1f, 0.12f)
+                                    : new Color(0f, 0f, 0f, 0.16f);
+                                EditorGUI.DrawRect(new Rect(divider.center.x, divider.y, 1f, divider.height), tint);
+                            }
+                        }
+                        else GUILayout.Space(12f);
+                        using (new EditorGUILayout.VerticalScope(column))
+                            DrawProjectListPreview();
+                    }
+                    finally
+                    {
+                        if (wide) EditorGUILayout.EndHorizontal();
+                    }
+                }
+            }
+        }
+
+        private void DrawProjectListControls()
+        {
+            GUILayout.Label("Project List", sectionTitleStyle);
+            float previousLabelWidth = EditorGUIUtility.labelWidth;
+            try
+            {
+                EditorGUIUtility.labelWidth = 76f;
+                var mode = (ResDbProjectCountMode)EditorGUILayout.Popup("Display",
+                    (int)ResDbProjectListSettings.Mode, ProjectListModes, GUILayout.ExpandWidth(true));
+                if (mode != ResDbProjectListSettings.Mode)
+                    ResDbProjectListSettings.SetMode(mode);
+
+                Color low = EditorGUILayout.ColorField(ProjectListLowColorLabel,
+                    ResDbProjectListSettings.LowColor, true, true, false, GUILayout.ExpandWidth(true));
+                Color high = EditorGUILayout.ColorField(ProjectListHighColorLabel,
+                    ResDbProjectListSettings.HighColor, true, true, false, GUILayout.ExpandWidth(true));
+                ResDbProjectListSettings.SetColors(low, high);
+            }
+            finally
+            {
+                EditorGUIUtility.labelWidth = previousLabelWidth;
+            }
+            GUILayout.Space(3f);
+            GUILayout.Label("Refs and Deps share these colors.", EditorStyles.miniLabel);
+            GUILayout.Space(5f);
+            if (GUILayout.Button("Reset Colors", GUILayout.ExpandWidth(false)))
+                ResDbProjectListSettings.ResetColors();
+        }
+
+        private void DrawProjectListPreview()
+        {
+            const float rowHeight = 16f;
+            GUILayout.Label("Project Preview", sectionTitleStyle);
+            Rect preview = GUILayoutUtility.GetRect(0f, 24f + ProjectListPreview.Length * rowHeight,
+                GUILayout.ExpandWidth(true));
+            if (Event.current.type != EventType.Repaint) return;
+
+            EditorGUI.DrawRect(preview, EditorGUIUtility.isProSkin ? new Color32(51, 51, 51, 255)
+                : new Color32(209, 209, 209, 255));
+            GUI.Label(new Rect(preview.x + 6f, preview.y + 2f, preview.width - 12f, rowHeight),
+                "Assets › Shaders", EditorStyles.miniLabel);
+            var mode = ResDbProjectListSettings.Mode;
+            bool incoming = mode == ResDbProjectCountMode.Refs;
+            bool showCount = mode != ResDbProjectCountMode.Off;
+            Texture shaderIcon = AssetPreview.GetMiniTypeThumbnail(typeof(Shader));
+            var row = new Rect(preview.x + 6f, preview.y + 18f, preview.width - 12f, rowHeight);
+            foreach (var sample in ProjectListPreview)
+            {
+                Rect label = row;
+                if (showCount)
+                {
+                    Rect countRect = ResDbProjectCountIndicator.GetRect(row);
+                    ResDbProjectCountIndicator.Draw(countRect, incoming ? sample.Refs : sample.Deps, incoming);
+                    label.xMin = countRect.xMax + ResDbProjectCountIndicator.SpaceBeforeIcon;
+                }
+                if (shaderIcon != null)
+                    GUI.DrawTexture(new Rect(label.x, label.y, rowHeight, rowHeight), shaderIcon, ScaleMode.ScaleToFit);
+                label.xMin += rowHeight + 2f;
+                GUI.Label(label, sample.Name, EditorStyles.label);
+                row.y += rowHeight;
             }
         }
 
@@ -1261,16 +1404,22 @@ namespace RiceWithoutIce.ResDb
 
         private void DrawSearchBar()
         {
-            using (new EditorGUILayout.HorizontalScope())
+            Rect row = GUILayoutUtility.GetRect(0f, ActionHeight, GUILayout.ExpandWidth(true));
+            var button = new Rect(row.xMax - SearchActionWidth, row.y, SearchActionWidth, row.height);
+            var type = new Rect(button.x - SearchControlGap - SearchTypeWidth, row.y, SearchTypeWidth, row.height);
+            var input = new Rect(row.x, row.y, Mathf.Max(0f, type.x - SearchControlGap - row.x), row.height);
             using (new EditorGUI.DisabledScope(indexInfo == null))
             {
                 Event current = Event.current;
                 bool submit = current.type == EventType.KeyDown && IsEnter(current.keyCode) &&
                     GUI.GetNameOfFocusedControl() == SearchControl;
+                DrawSearchControlBackground(input, true, GUI.GetNameOfFocusedControl() == SearchControl);
                 GUI.SetNextControlName(SearchControl);
-                searchText = EditorGUILayout.TextField(searchText, EditorStyles.toolbarSearchField, GUILayout.ExpandWidth(true));
-                searchType = DrawTypePopup(searchType);
-                if (DrawWindowButton("Search", 76f, indexInfo != null) || submit)
+                searchText = EditorGUI.TextField(input, searchText, searchInputStyle);
+                DrawSearchControlBackground(type);
+                searchType = DrawTypePopup(type, searchType, searchInputStyle);
+                GUI.Label(new Rect(type.xMax - 17f, type.y, 15f, type.height), "▾", searchButtonStyle);
+                if (DrawSearchAction(button, "Search", indexInfo != null) || submit)
                 {
                     if (submit && current.type != EventType.Used)
                     {
@@ -1282,7 +1431,7 @@ namespace RiceWithoutIce.ResDb
             }
         }
 
-        private string DrawTypePopup(string currentType)
+        private string DrawTypePopup(Rect rect, string currentType, GUIStyle style)
         {
             currentType = ResDbTypeFilter.Normalize(currentType);
             int current = Array.IndexOf(typeFilterKeys, currentType);
@@ -1292,17 +1441,18 @@ namespace RiceWithoutIce.ResDb
                 var options = new string[typeOptions.Length + 1];
                 Array.Copy(typeOptions, options, typeOptions.Length);
                 options[options.Length - 1] = "Other/" + currentType.Substring("other:".Length) + " (not indexed)";
-                int chosen = EditorGUILayout.Popup(options.Length - 1, options, GUILayout.Width(165f));
+                int chosen = EditorGUI.Popup(rect, options.Length - 1, options, style);
                 return chosen == options.Length - 1 ? currentType : typeFilterKeys[chosen];
             }
 
-            int chosenIndex = EditorGUILayout.Popup(current, typeOptions, GUILayout.Width(165f));
+            int chosenIndex = EditorGUI.Popup(rect, current, typeOptions, style);
             return typeFilterKeys[chosenIndex];
         }
 
         private void DrawIndexSummary()
         {
-            using (new EditorGUILayout.HorizontalScope())
+            Rect row = GUILayoutUtility.GetRect(0f, ActionHeight, GUILayout.ExpandWidth(true));
+            var button = new Rect(row.xMax - SearchActionWidth, row.y, SearchActionWidth, row.height);
             {
                 string scope = ResDbService.Scope ?? "Assets";
                 string summary = indexInfo == null ? scope + " · No committed index" : $"{scope} · {indexInfo.AssetCount:N0} assets";
@@ -1326,12 +1476,13 @@ namespace RiceWithoutIce.ResDb
                     summary += " · " + status + elapsed;
                 }
 
-                EditorGUILayout.LabelField(new GUIContent(summary, summary), rowDirectoryStyle, GUILayout.ExpandWidth(true));
+                DrawEllipsizedLabel(new Rect(row.x + 6f, row.y, Mathf.Max(0f, button.x - SearchControlGap - row.x - 6f),
+                    row.height), summary, summary, rowDirectoryStyle);
                 if (ResDbService.IsBusy)
                 {
                     using (new EditorGUI.DisabledScope(ResDbService.IsCancelling))
                     {
-                        if (DrawWindowButton(ResDbService.IsCancelling ? "Cancelling…" : "Cancel", 96f))
+                        if (DrawSearchAction(button, ResDbService.IsCancelling ? "Cancelling…" : "Cancel"))
                         {
                             QueueAction(ResDbService.CancelBuild);
                         }
@@ -1341,7 +1492,7 @@ namespace RiceWithoutIce.ResDb
                 {
                     using (new EditorGUI.DisabledScope(!ResDbService.IsConfigured))
                     {
-                        if (DrawWindowButton(indexInfo == null ? "Build Index" : "Rebuild Index", 104f,
+                        if (DrawSearchAction(button, indexInfo == null ? "Build Index" : "Rebuild Index",
                                 ResDbService.IsConfigured && (indexInfo == null ||
                                     (ResDbService.NeedsRebuild && !ResDbService.IsIncrementalPending))))
                         {
@@ -1352,6 +1503,31 @@ namespace RiceWithoutIce.ResDb
             }
             if (!ResDbService.ScannerAvailable)
                 EditorGUILayout.HelpBox("The scanner runtime is unavailable. Existing compatible index data remains readable, but cannot be updated. Restore the matching package runtime and retry Build/Rebuild.", MessageType.Warning);
+        }
+
+        private bool DrawSearchAction(Rect rect, string label, bool emphasized = false)
+        {
+            DrawSearchControlBackground(rect, emphasized: emphasized);
+            return GUI.Button(rect, label, searchButtonStyle);
+        }
+
+        private static void DrawSearchControlBackground(Rect rect, bool input = false,
+            bool focused = false, bool emphasized = false)
+        {
+            if (Event.current.type != EventType.Repaint || rect.width < 2f) return;
+            bool dark = EditorGUIUtility.isProSkin;
+            bool hover = GUI.enabled && rect.Contains(Event.current.mousePosition);
+            Color border = focused ? new Color32(85, 137, 185, 255)
+                : dark ? new Color32(40, 40, 40, 255) : new Color32(150, 150, 150, 255);
+            Color fill = emphasized && GUI.enabled
+                ? (dark ? new Color32(56, 84, 109, 255) : new Color32(174, 206, 234, 255))
+                : dark ? new Color32(57, 57, 57, 255) : new Color32(214, 214, 214, 255);
+            if (input)
+                fill = dark ? new Color32(42, 42, 42, 255) : new Color32(239, 239, 239, 255);
+            else if (hover)
+                fill = Color.Lerp(fill, Color.white, 0.10f);
+            EditorGUI.DrawRect(rect, border);
+            EditorGUI.DrawRect(new Rect(rect.x + 1f, rect.y + 1f, rect.width - 2f, rect.height - 2f), fill);
         }
 
         private void DrawBuildProgress()
@@ -1433,28 +1609,7 @@ namespace RiceWithoutIce.ResDb
                 }
 
                 GUILayout.Space(2f);
-                DrawSearchColumns();
-                searchScroll.x = 0f;
-                searchScroll = EditorGUILayout.BeginScrollView(searchScroll, GUIStyle.none, GUI.skin.verticalScrollbar,
-                    GUILayout.MinHeight(0f), GUILayout.ExpandHeight(true));
-                if (searchResults.Count == 0)
-                {
-                    string message = indexInfo == null ? "Build the index to search." :
-                        hasSearched ? "No matching resources." : "Search by asset name or path.";
-                    GUILayout.Label(message, EditorStyles.wordWrappedMiniLabel);
-                }
-
-                for (int index = 0; index < searchResults.Count; index++)
-                {
-                    ResDbAsset asset = searchResults[index];
-                    bool selected = string.Equals(searchSelectedGuid, asset.Guid, StringComparison.OrdinalIgnoreCase);
-                    if (DrawAssetRow(asset, selected, true, searchResults, index, false))
-                    {
-                        QueueAction(() => OpenSearchResult(asset));
-                    }
-                }
-
-                EditorGUILayout.EndScrollView();
+                DrawSearchTable();
                 DrawQueryTiming(searchTotal, "results", searchQueryMilliseconds, searchResults.Count,
                     "Search count, dependency/reference counts, sorting, page read and data conversion. Excludes rendering and the separate asset-relation query.");
                 if (searchTotal > PageSize)
@@ -1646,7 +1801,9 @@ namespace RiceWithoutIce.ResDb
             {
                 GUI.SetNextControlName(RelationFilterControl);
                 string filter = EditorGUILayout.TextField(inspector.Filter, EditorStyles.toolbarSearchField, GUILayout.ExpandWidth(true));
-                string type = DrawTypePopup(inspector.Type);
+                Rect typeRect = EditorGUILayout.GetControlRect(false, EditorGUIUtility.singleLineHeight,
+                    GUILayout.Width(SearchTypeWidth));
+                string type = DrawTypePopup(typeRect, inspector.Type, EditorStyles.popup);
                 if (filter != inspector.Filter || type != inspector.Type)
                 {
                     QueueAction(() =>
@@ -1681,7 +1838,8 @@ namespace RiceWithoutIce.ResDb
                     focused = asset;
                 }
 
-                if (DrawAssetRow(asset, selected, narrow, relatedResults, index, true))
+                Rect row = GUILayoutUtility.GetRect(0f, AssetRowHeight, GUILayout.ExpandWidth(true));
+                if (DrawAssetRow(row, asset, selected, narrow, relatedResults, index, true))
                 {
                     QueueAction(() => OpenRelation(asset));
                 }
@@ -1721,9 +1879,9 @@ namespace RiceWithoutIce.ResDb
         }
 
         private bool DrawAssetRow(
-            ResDbAsset asset, bool selected, bool openOnSingleClick, IReadOnlyList<ResDbAsset> list, int index, bool relation)
+            Rect row, ResDbAsset asset, bool selected, bool openOnSingleClick,
+            IReadOnlyList<ResDbAsset> list, int index, bool relation)
         {
-            Rect row = GUILayoutUtility.GetRect(0f, 37f, GUILayout.ExpandWidth(true));
             Rect pingRect = new Rect(row.xMax - 51f, row.y + 7f, 44f, 23f);
             int control = GUIUtility.GetControlID(FocusType.Keyboard, row);
             Event current = Event.current;
@@ -1773,7 +1931,7 @@ namespace RiceWithoutIce.ResDb
                         int next = Mathf.Clamp(index + step, 0, list.Count - 1);
                         if (next != index)
                         {
-                            MoveRowFocus(list[next].Guid, relation, row.y + (next - index) * (row.height + 2f));
+                            MoveRowFocus(list[next].Guid, relation, row.y + (next - index) * (row.height + AssetRowSpacing));
                         }
 
                         current.Use();
@@ -1854,7 +2012,8 @@ namespace RiceWithoutIce.ResDb
             }
 
             DrawEllipsizedLabel(nameRect, name, tooltip, rowNameStyle);
-            GUI.Label(typeRect, new GUIContent(asset.Type ?? "Unknown", asset.Type), rowDirectoryStyle);
+            GUI.Label(typeRect, new GUIContent(asset.Type ?? "Unknown", asset.Type),
+                searchRow ? searchTextStyle : rowDirectoryStyle);
             string directory = GetDirectory(path);
             DrawEllipsizedLabel(directoryRect, directory, path, rowDirectoryStyle);
         }
@@ -1900,7 +2059,8 @@ namespace RiceWithoutIce.ResDb
 
         private void EnsureWindowStyles()
         {
-            if (sectionStyle != null)
+            // A window restored from an older assembly may have only the old styles.
+            if (sectionStyle != null && searchSortStyle != null)
             {
                 return;
             }
@@ -1914,6 +2074,18 @@ namespace RiceWithoutIce.ResDb
             packageButtonStyle = new GUIStyle(EditorStyles.toolbarDropDown) { fixedHeight = 0f, imagePosition = ImagePosition.ImageLeft };
             sectionTitleStyle = new GUIStyle(EditorStyles.boldLabel) { fontSize = 12, clipping = TextClipping.Clip };
             mcpStatusStyle = new GUIStyle(EditorStyles.label) { alignment = TextAnchor.MiddleLeft, clipping = TextClipping.Clip };
+            searchInputStyle = new GUIStyle(EditorStyles.label)
+            {
+                alignment = TextAnchor.MiddleLeft,
+                clipping = TextClipping.Clip,
+                padding = new RectOffset(6, 18, 0, 0)
+            };
+            searchButtonStyle = new GUIStyle(searchInputStyle)
+            {
+                alignment = TextAnchor.MiddleCenter,
+                padding = new RectOffset(0, 0, 0, 0)
+            };
+            InitializeSearchStyles();
         }
 
         private void DrawPager(int total, int page, Action<int> reload)
