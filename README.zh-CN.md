@@ -25,11 +25,13 @@ ResDB 为 Unity 工程资源建立索引，并通过工程本地 SQLite 数据�
 
 ## 安装与使用
 
-1. 从[正式版 Release](https://github.com/riceWithoutIce/UnityResDB/releases/tag/v0.1.0)或正在测试的预览版下载完整 `.tgz` 包。
-2. 在 Unity Package Manager 中选择 **Add package from tarball**，打开 `.tgz` 文件。Git 仓库根目录和 GitHub 自动生成的源码 ZIP 不含已构建扫描器运行时，不能直接作为安装包。
-3. 正式版 `0.1.0` 从 **Tools > ResDB** 打开，预览版 `0.1.1-preview.11` 从 **Tools > Rice > ResDB** 打开。
-4. 在 **Resources** 中首次点击 **Build Index** 建立索引。更新包版本时，已有兼容索引可以继续使用，不需要例行重建。
-5. 输入资源名称或工程相对路径，点击 **Search**。选择结果查看 **Direct Dependencies** 和 **Referenced By**，再使用 **Ping** 在 Unity Project 窗口中定位资源。[窗口操作说明](Documentation~/EditorWindow.md)
+- **推荐安装 · `0.1.1-preview.11`（预览版）** 增加了 Project 窗口引用计数、MCP 随 Unity 启动和端口冲突恢复。[下载 .tgz](https://github.com/riceWithoutIce/UnityResDB/releases/download/v0.1.1-preview.11/com.ricewithoutice.resdb-0.1.1-preview.11.tgz)
+- **稳定版 · `0.1.0`** [下载 .tgz](https://github.com/riceWithoutIce/UnityResDB/releases/download/v0.1.0/com.ricewithoutice.resdb-0.1.0.tgz)
+
+1. 在 Unity Package Manager 中选择 **Add package from tarball**，打开下载的 `.tgz` 文件。安装包已包含构建好的扫描器运行时。
+2. 预览版 `0.1.1-preview.11` 从 **Tools > Rice > ResDB** 打开，稳定版 `0.1.0` 从 **Tools > ResDB** 打开。
+3. 在 **Resources** 中首次点击 **Build Index** 建立索引。更新包版本时，已有兼容索引可以继续使用，不需要例行重建。
+4. 输入资源名称或工程相对路径，点击 **Search**。选择结果查看 **Direct Dependencies** 和 **Referenced By**，再使用 **Ping** 在 Unity Project 窗口中定位资源。[窗口操作说明](Documentation~/EditorWindow.md)
 
 索引范围是工程的 `Assets/` 目录。包资源可以作为只读的跨目录依赖目标出现。索引、缓存、会话和窗口状态写入 `Library/ricewithoutice/ResDB/`，安装包目录不写入生成数据。
 

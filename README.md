@@ -25,11 +25,13 @@ The published package includes the Windows x64 scanner runtime, fixed SQLite dep
 
 ## Install and use ResDB
 
-1. Download the complete `.tgz` asset from the [stable release](https://github.com/riceWithoutIce/UnityResDB/releases/tag/v0.1.0) or the preview release you are testing.
-2. In Unity Package Manager, choose **Add package from tarball** and select the `.tgz` file. The Git repository and GitHub-generated source ZIP do not contain the built scanner runtime and are not direct installation packages.
-3. Open **Tools > ResDB** in the stable release (`0.1.0`) or **Tools > Rice > ResDB** in the preview (`0.1.1-preview.11`).
-4. In **Resources**, click **Build Index** for the first index. An existing compatible index can be used without a routine rebuild after a package version update.
-5. Enter an asset name or project-relative path and click **Search**. Select a result to view **Direct Dependencies** and **Referenced By**, then use **Ping** to locate the asset in the Unity Project window. [Editor window guide (Chinese)](Documentation~/EditorWindow.md)
+- **Recommended · `0.1.1-preview.11` (preview)** adds Project window reference counts, MCP startup with Unity, and port conflict recovery. [Download .tgz](https://github.com/riceWithoutIce/UnityResDB/releases/download/v0.1.1-preview.11/com.ricewithoutice.resdb-0.1.1-preview.11.tgz)
+- **Stable · `0.1.0`** [Download .tgz](https://github.com/riceWithoutIce/UnityResDB/releases/download/v0.1.0/com.ricewithoutice.resdb-0.1.0.tgz)
+
+1. In Unity Package Manager, choose **Add package from tarball** and select the downloaded `.tgz` file. The tarball includes the built scanner runtime.
+2. Open **Tools > Rice > ResDB** in the preview (`0.1.1-preview.11`) or **Tools > ResDB** in the stable release (`0.1.0`).
+3. In **Resources**, click **Build Index** for the first index. An existing compatible index can be used without a routine rebuild after a package version update.
+4. Enter an asset name or project-relative path and click **Search**. Select a result to view **Direct Dependencies** and **Referenced By**, then use **Ping** to locate the asset in the Unity Project window. [Editor window guide (Chinese)](Documentation~/EditorWindow.md)
 
 The indexed source is the project `Assets/` directory. Package assets can appear as read-only cross-directory dependency targets. Indexes, caches, sessions, and window state are stored in `Library/ricewithoutice/ResDB/`, while generated data is kept out of the installed package directory.
 
