@@ -100,6 +100,7 @@
   ],
   "sourceOnlyFiles": [
     ".gitignore",
+    "README.zh-CN.md",
     "ROADMAP.md",
     "ISSUES.md",
     "AGENTS.md",
