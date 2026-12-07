@@ -21,17 +21,29 @@ ResDB 为 Unity 工程资源建立索引，并通过工程本地 SQLite 数据�
 - 包身份：`com.ricewithoutice.resdb`。
 - 许可：[MIT](LICENSE.md)。第三方组件继续遵循各自许可，见 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)。
 
-已发布的安装包包含 Windows x64 扫描器运行时、固定 SQLite 依赖以及 Unity 包所需文件。安装用户不需要另行安装 .NET、SQLite、Python 或 Git。其他操作系统、架构、Unity 版本和任意依赖组合不属于当前支持合同。
+已发布的安装包包含 Windows x64 扫描器运行时、固定 SQLite 依赖以及 Unity 包所需文件。运行时无需另行安装 .NET、SQLite 或 Python。其他操作系统、架构、Unity 版本和任意依赖组合不属于当前支持合同。
 
 ## 安装与使用
 
-- **推荐安装 · `0.1.1-preview.11`（预览版）** 增加了 Project 窗口引用计数、MCP 随 Unity 启动和端口冲突恢复。[下载 .tgz](https://github.com/riceWithoutIce/UnityResDB/releases/download/v0.1.1-preview.11/com.ricewithoutice.resdb-0.1.1-preview.11.tgz)
-- **稳定版 · `0.1.0`** [下载 .tgz](https://github.com/riceWithoutIce/UnityResDB/releases/download/v0.1.0/com.ricewithoutice.resdb-0.1.0.tgz)
+在 Unity Package Manager 中选择 **Add package from git URL**，粘贴对应版本的 URL，点击 **Add**。请先安装 Git，并确保 Unity 能找到 Git。
 
-1. 在 Unity Package Manager 中选择 **Add package from tarball**，打开下载的 `.tgz` 文件。安装包已包含构建好的扫描器运行时。
-2. 预览版 `0.1.1-preview.11` 从 **Tools > Rice > ResDB** 打开，稳定版 `0.1.0` 从 **Tools > ResDB** 打开。
-3. 在 **Resources** 中首次点击 **Build Index** 建立索引。更新包版本时，已有兼容索引可以继续使用，不需要例行重建。
-4. 输入资源名称或工程相对路径，点击 **Search**。选择结果查看 **Direct Dependencies** 和 **Referenced By**，再使用 **Ping** 在 Unity Project 窗口中定位资源。[窗口操作说明](Documentation~/EditorWindow.md)
+**推荐安装 · `0.1.1-preview.11`（预览版）** 增加了 Project 窗口引用计数、MCP 随 Unity 启动和端口冲突恢复。
+
+```text
+https://github.com/riceWithoutIce/UnityResDB.git#upm-v0.1.1-preview.11
+```
+
+**稳定版 · `0.1.0`**
+
+```text
+https://github.com/riceWithoutIce/UnityResDB.git#upm-v0.1.0
+```
+
+也可以下载完整安装包，在 Unity 中选择 **Add package from tarball** 安装。[预览版 .tgz](https://github.com/riceWithoutIce/UnityResDB/releases/download/v0.1.1-preview.11/com.ricewithoutice.resdb-0.1.1-preview.11.tgz) · [稳定版 .tgz](https://github.com/riceWithoutIce/UnityResDB/releases/download/v0.1.0/com.ricewithoutice.resdb-0.1.0.tgz)
+
+1. 预览版 `0.1.1-preview.11` 从 **Tools > Rice > ResDB** 打开，稳定版 `0.1.0` 从 **Tools > ResDB** 打开。
+2. 在 **Resources** 中首次点击 **Build Index** 建立索引。更新包版本时，已有兼容索引可以继续使用，不需要例行重建。
+3. 输入资源名称或工程相对路径，点击 **Search**。选择结果查看 **Direct Dependencies** 和 **Referenced By**，再使用 **Ping** 在 Unity Project 窗口中定位资源。[窗口操作说明](Documentation~/EditorWindow.md)
 
 索引范围是工程的 `Assets/` 目录。包资源可以作为只读的跨目录依赖目标出现。索引、缓存、会话和窗口状态写入 `Library/ricewithoutice/ResDB/`，安装包目录不写入生成数据。
 

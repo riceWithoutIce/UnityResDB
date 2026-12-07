@@ -21,17 +21,29 @@ ResDB indexes Unity project assets and exposes direct dependency and reference q
 - Package identity: `com.ricewithoutice.resdb`.
 - License: [MIT](LICENSE.md). Third-party components retain their own licenses in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
 
-The published package includes the Windows x64 scanner runtime, fixed SQLite dependencies, and the files required by the Unity package. You do not need to install .NET, SQLite, Python, or Git to use the published package. Other operating systems, architectures, Unity versions, and arbitrary dependency combinations are outside the current support contract.
+The published package includes the Windows x64 scanner runtime, fixed SQLite dependencies, and the files required by the Unity package. It runs without a separate installation of .NET, SQLite, or Python. Other operating systems, architectures, Unity versions, and arbitrary dependency combinations are outside the current support contract.
 
 ## Install and use ResDB
 
-- **Recommended · `0.1.1-preview.11` (preview)** adds Project window reference counts, MCP startup with Unity, and port conflict recovery. [Download .tgz](https://github.com/riceWithoutIce/UnityResDB/releases/download/v0.1.1-preview.11/com.ricewithoutice.resdb-0.1.1-preview.11.tgz)
-- **Stable · `0.1.0`** [Download .tgz](https://github.com/riceWithoutIce/UnityResDB/releases/download/v0.1.0/com.ricewithoutice.resdb-0.1.0.tgz)
+In Unity Package Manager, choose **Add package from git URL**, paste the URL for your version, and click **Add**. Git must be installed and available to Unity.
 
-1. In Unity Package Manager, choose **Add package from tarball** and select the downloaded `.tgz` file. The tarball includes the built scanner runtime.
-2. Open **Tools > Rice > ResDB** in the preview (`0.1.1-preview.11`) or **Tools > ResDB** in the stable release (`0.1.0`).
-3. In **Resources**, click **Build Index** for the first index. An existing compatible index can be used without a routine rebuild after a package version update.
-4. Enter an asset name or project-relative path and click **Search**. Select a result to view **Direct Dependencies** and **Referenced By**, then use **Ping** to locate the asset in the Unity Project window. [Editor window guide (Chinese)](Documentation~/EditorWindow.md)
+**Recommended · `0.1.1-preview.11` (preview)** adds Project window reference counts, MCP startup with Unity, and port conflict recovery.
+
+```text
+https://github.com/riceWithoutIce/UnityResDB.git#upm-v0.1.1-preview.11
+```
+
+**Stable · `0.1.0`**
+
+```text
+https://github.com/riceWithoutIce/UnityResDB.git#upm-v0.1.0
+```
+
+You can also download the full package and select it using **Add package from tarball**. [Preview .tgz](https://github.com/riceWithoutIce/UnityResDB/releases/download/v0.1.1-preview.11/com.ricewithoutice.resdb-0.1.1-preview.11.tgz) · [Stable .tgz](https://github.com/riceWithoutIce/UnityResDB/releases/download/v0.1.0/com.ricewithoutice.resdb-0.1.0.tgz)
+
+1. Open **Tools > Rice > ResDB** in the preview (`0.1.1-preview.11`) or **Tools > ResDB** in the stable release (`0.1.0`).
+2. In **Resources**, click **Build Index** for the first index. An existing compatible index can be used without a routine rebuild after a package version update.
+3. Enter an asset name or project-relative path and click **Search**. Select a result to view **Direct Dependencies** and **Referenced By**, then use **Ping** to locate the asset in the Unity Project window. [Editor window guide (Chinese)](Documentation~/EditorWindow.md)
 
 The indexed source is the project `Assets/` directory. Package assets can appear as read-only cross-directory dependency targets. Indexes, caches, sessions, and window state are stored in `Library/ricewithoutice/ResDB/`, while generated data is kept out of the installed package directory.
 
