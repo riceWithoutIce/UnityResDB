@@ -18,6 +18,7 @@ def run(scanner, root):
     source_guid = "11111111111111111111111111111111"
     target_guid = "22222222222222222222222222222222"
     missing_guid = "33333333333333333333333333333333"
+    plugin_guid = "44444444444444444444444444444444"
     near_builtin = "0000000000000000d000000000000000"
     builtins = ["0000000000000000e000000000000000", "0000000000000000f000000000000000"]
 
@@ -29,6 +30,16 @@ def run(scanner, root):
 
     asset("Source.mat", source_guid, [*builtins, builtins[1].upper(), target_guid, missing_guid, near_builtin, "invalid-guid"])
     asset("Target.mat", target_guid)
+    (assets / "Missing.mat").write_bytes((assets / "Target.mat").read_bytes())
+    bundle = assets / "Synthetic.xcframework"
+    for name in ["Info.plist", "ios-arm64/libsample.a", "ios-arm64-simulator/libsample.a"]:
+        member = bundle / name
+        member.parent.mkdir(parents=True, exist_ok=True)
+        member.write_bytes(b"synthetic plugin content")
+    (assets / "Synthetic.xcframework.meta").write_text(
+        "fileFormatVersion: 2\nguid: 55555555555555555555555555555555\nPluginImporter:\n", encoding="utf-8")
+    (assets / "Standalone.a").write_bytes(b"synthetic plugin content")
+    (assets / "Standalone.a.meta").write_text(f"fileFormatVersion: 2\nguid: {plugin_guid}\n", encoding="utf-8")
     for i, ext in enumerate([".lua", ".cs", ".js", ".boo", ".dll", ".asmdef", ".asmref", ".rsp", ".hlsl", ".cginc"]):
         asset("Excluded" + ext.upper(), f"{i + 100:032x}", [missing_guid])
 
@@ -64,12 +75,13 @@ def run(scanner, root):
 
     full, log = scan("full")
     data = rows(full)
-    assert len(data["assets"]) == 2
+    assert {row[0] for row in data["assets"]} == {source_guid, target_guid, plugin_guid}
     assert len(data["dependencies"]) == 1
     assert {x[1] for x in data["unresolved_dependencies"]} == {missing_guid, near_builtin}
     assert data["scan_policy"] == [(1, 2)]
     assert "BUILTIN_GUID\t3" in log
     assert "INVALID_REFERENCE_GUID\t1" in log
+    assert "MISSING_META" not in log
     assert all(not line.startswith("UNRESOLVED_REFERENCE\tAssets") or all(guid not in line.lower() for guid in builtins)
                for line in log.splitlines())
 
@@ -79,6 +91,23 @@ def run(scanner, root):
     rebuilt, _ = scan("rebuilt")
     assert rows(incremental) == rows(rebuilt), "Full/incremental row mismatch"
     assert "BUILTIN_GUID\t2" in incremental_log and "INVALID_REFERENCE_GUID\t1" in incremental_log
+
+    # A file gains its own GUID and resolves the existing reference on import.
+    restored_meta = assets / "Missing.mat.meta"
+    restored_meta.write_text(f"fileFormatVersion: 2\nguid: {missing_guid}\n", encoding="utf-8")
+    imported, _ = scan("imported", incremental["sqlitePath"], ["Assets/Samples/Missing.mat"])
+    rebuilt_with_import, _ = scan("rebuilt-with-import")
+    imported_data = rows(imported)
+    assert imported_data == rows(rebuilt_with_import)
+    assert {row[0] for row in imported_data["assets"]} == {source_guid, target_guid, missing_guid, plugin_guid}
+    assert {row[1] for row in imported_data["dependencies"]} == {target_guid, missing_guid}
+
+    restored_meta.unlink()
+    scan("lost-meta", imported["sqlitePath"], ["Assets/Samples/Missing.mat"], "RequiresRebuild")
+    rebuilt_after_loss, loss_log = scan("rebuilt-after-loss")
+    assert rows(rebuilt_after_loss) == rows(rebuilt)
+    assert "MISSING_META" not in loss_log
+    assert f"UNRESOLVED_REFERENCE\tAssets/Samples/Source.mat\tGUID {missing_guid}" in loss_log
 
     # Old policy remains readable, but must not be silently mixed with new parsing semantics.
     old = project / "LocalData/old-policy.sqlite"
@@ -90,6 +119,8 @@ def run(scanner, root):
     assert "scanning rules" in rejected["error"]
     return dict(passed=True, exactBuiltinGuids=True, uppercaseBuiltin=True, nearMissRetained=True,
                 invalidGuidRetained=True, excludedCodeTypes=10, fullIncrementalRowParity=True,
+                filesWithoutMetaSkipped=True, standalonePluginIndexed=True, fileIndexedAfterImport=True,
+                indexedFileLosingMetaRequiresRebuild=True,
                 integrityAndForeignKeys=True, oldPolicyRequiresRebuild=True)
 
 

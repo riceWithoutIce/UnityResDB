@@ -238,14 +238,6 @@ internal sealed partial class ScannerSession : IDisposable
             Stopwatch metaClock = Stopwatch.StartNew();
             metaCache = MetaGuidCache.Load(request.MetaCacheDirectory!, request.UseMetaCache);
             BuildMetaIndex(metaFiles, metaCache);
-            foreach (string path in EnumerateFiles(scopedRoot))
-            {
-                CheckCancellation();
-                if (IsIndexableAsset(path) && !File.Exists(path + ".meta"))
-                {
-                    AddDiagnostic("MISSING_META", ToLogicalPath(path), "Resource has no .meta file.");
-                }
-            }
             metaClock.Stop();
             phaseTimings.Add(new ScanTiming("ReadMeta", metaClock.ElapsedMilliseconds, metaFiles.Count));
 
@@ -635,12 +627,6 @@ internal sealed partial class ScannerSession : IDisposable
 
     private bool IsToolPath(string path) => request.IsExcluded(path);
 
-    private string ToLogicalPath(string absolutePath)
-    {
-        string relative = Path.GetRelativePath(request.ProjectRoot!, absolutePath).Replace('\\', '/');
-        return BuildRequest.NormalizeLogicalPath(relative);
-    }
-
     private static string ReadGuid(string path)
     {
         foreach (string line in File.ReadLines(path))
@@ -659,32 +645,6 @@ internal sealed partial class ScannerSession : IDisposable
     {
         string extension = Path.GetExtension(path).TrimStart('.');
         return string.IsNullOrWhiteSpace(extension) ? "Unknown" : extension.ToLowerInvariant();
-    }
-
-    private IEnumerable<string> EnumerateFiles(string root)
-    {
-        if (IsToolPath(request.Scope!))
-        {
-            yield break;
-        }
-        Stack<string> pending = new();
-        pending.Push(root);
-        EnumerationOptions options = new() { AttributesToSkip = FileAttributes.ReparsePoint, IgnoreInaccessible = true };
-        while (pending.TryPop(out string? directory))
-        {
-            foreach (string file in Directory.EnumerateFiles(directory, "*", options))
-            {
-                yield return file;
-            }
-
-            foreach (string child in Directory.EnumerateDirectories(directory, "*", options))
-            {
-                if (!IsIgnoredName(Path.GetFileName(child)) && !IsToolPath(ToLogicalPath(child)))
-                {
-                    pending.Push(child);
-                }
-            }
-        }
     }
 
     private static bool IsIndexableAsset(string path)
