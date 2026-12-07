@@ -13,6 +13,7 @@ namespace RiceWithoutIce.ResDb
     {
         private const string EnabledKey = "ResDb.Mcp.Enabled";
         private const string PortKey = "ResDb.Mcp.Port";
+        private const string AutoStartCheckedKey = "ResDb.Mcp.AutoStartChecked";
         private static readonly object gate = new object();
         private static readonly Queue<Capture> captures = new Queue<Capture>();
         private sealed class Capture
@@ -27,6 +28,8 @@ namespace RiceWithoutIce.ResDb
         internal static string Endpoint => server?.Endpoint;
         internal static string InstanceId => instance;
         internal static string Error { get; private set; }
+        internal static string PortChangeNotice { get; private set; }
+        internal static bool PortConflict { get; private set; }
         internal static int SessionCount => server?.SessionCount ?? 0;
         internal static bool IsStopping => !stopping.IsCompleted;
         internal static string AccessToken => credential;
@@ -41,56 +44,161 @@ namespace RiceWithoutIce.ResDb
 
         private static void Restore()
         {
-            if (SessionState.GetBool(EnabledKey, false)) Start(SessionState.GetInt(PortKey, 18766));
+            if (SessionState.GetBool(EnabledKey, false))
+            {
+                StartCore(SessionState.GetInt(PortKey, ResDbMcpProjectConnection.DefaultPort), manual: false);
+                return;
+            }
+
+            RestoreProjectAutoStart(Application.isBatchMode);
         }
 
-        [MenuItem("Tools/ResDB MCP/Start")]
-        private static void StartMenu() { Start(ResDbMcpProjectConnection.Port); }
-        [MenuItem("Tools/ResDB MCP/Stop")]
-        private static void StopMenu() { Stop(); }
-        [MenuItem("Tools/ResDB MCP/Connection")]
-        private static void ConnectionMenu() { ResDbWindow.OpenMcp(); }
+        private static void RestoreProjectAutoStart(bool isBatchMode)
+        {
+            if (isBatchMode || SessionState.GetBool(AutoStartCheckedKey, false)) return;
+            SessionState.SetBool(AutoStartCheckedKey, true);
 
-        // Editor-thread-only API. No automatic index build, package switch or client config edit.
-        internal static bool Start(int port)
+            try
+            {
+                ResDbMcpProjectConnection.RecoverPortChange();
+                if (ResDbMcpProjectConnection.AutoStartPreference != true) return;
+                StartCore(ResDbMcpProjectConnection.GetAutoStartPort(), manual: false);
+            }
+            catch (Exception exception)
+            {
+                ReportStartupFailure("automatic startup configuration", exception);
+            }
+        }
+
+        // Editor-thread-only API.
+        internal static bool Start(int port) => StartCore(port, manual: true);
+        internal static bool ChangePortAndStart() => StartCore(0, manual: true, changeFixedPort: true);
+
+        private static bool StartCore(int port, bool manual, bool changeFixedPort = false)
         {
             if (server != null) return true;
             if (shuttingDown || !stopping.IsCompleted) { Error = "Service is still stopping."; return false; }
+            SessionState.SetBool(AutoStartCheckedKey, true);
+            PortConflict = false;
+            PortChangeNotice = null;
             ResDbMcpHttpServer candidate = null;
             string stage = "project connection preparation";
+            bool wroteAutoStart = false;
+            bool clearedPendingPort = false;
             try
             {
-                credential = ResDbMcpProjectConnection.Prepare(port);
                 data = ResDbMcpProjectConnection.DataDirectory;
+                bool recovered = ResDbMcpProjectConnection.RecoverPortChange();
+                if (changeFixedPort || recovered) port = ResDbMcpProjectConnection.Port;
+                bool configured = manual && ResDbMcpProjectConnection.IsInitialized && port == ResDbMcpProjectConnection.Port;
+                if (changeFixedPort && !configured)
+                    throw new InvalidOperationException("The configured MCP connection is incomplete. Check Connection settings before retrying.");
+                bool pendingPort = configured && ResDbMcpProjectConnection.HasPendingPort;
+                bool enableAutoStart = configured && !changeFixedPort &&
+                    ResDbMcpProjectConnection.AutoStartPreference == null;
+                credential = ResDbMcpProjectConnection.Prepare(port, allowCredentialCreation: manual && !changeFixedPort);
                 stage = "project identity loading";
                 project = ReadProjectId();
                 instance = Guid.NewGuid().ToString("N");
                 stage = "MCP listener startup";
                 sqlite = Path.Combine(ResDbService.Paths.InstallRoot, "Editor", "Plugins", "Windows", "x64", ResDbNativeSqliteConnection.RequiredFileName);
-                candidate = new ResDbMcpHttpServer(port, credential, ResDbVersion.Details.Version, Dispatch);
-                candidate.Start();
-                // Write discovery only after listening. No credential is stored in discovery, URL or logs.
+                int boundPort = port;
+                if (!changeFixedPort) candidate = TryStartListener(port);
+                if (candidate == null)
+                {
+                    PortConflict = true;
+                    if (!pendingPort && !changeFixedPort)
+                        throw new InvalidOperationException("The saved MCP port is in use.");
+                    foreach (int alternative in ResDbMcpProjectConnection.CandidatePorts(port))
+                    {
+                        candidate = TryStartListener(alternative);
+                        if (candidate == null) continue;
+                        boundPort = alternative;
+                        break;
+                    }
+                    if (candidate == null)
+                        throw new InvalidOperationException("No available MCP port was found. Free a local port and try again.");
+                }
+
                 stage = "project discovery persistence";
-                ResDbMcpProjectConnection.SavePort(port);
-                File.WriteAllText(Path.Combine(data, "endpoint.json"), JsonUtility.ToJson(new Discovery {
-                    endpoint = candidate.Endpoint, project_id = project, service_instance_id = instance, protocol = "2025-11-25"
-                }, true));
-                server = candidate; SessionState.SetInt(PortKey, port); SessionState.SetBool(EnabledKey, true); Error = null;
+                void Publish()
+                {
+                    if (enableAutoStart)
+                    {
+                        ResDbMcpProjectConnection.SetAutoStartPreference(true);
+                        wroteAutoStart = true;
+                    }
+                    if (pendingPort)
+                    {
+                        ResDbMcpProjectConnection.SetPortPending(false);
+                        clearedPendingPort = true;
+                    }
+                    // Discovery is published only after the bound port and project files agree.
+                    File.WriteAllText(Path.Combine(data, "endpoint.json"), JsonUtility.ToJson(new Discovery {
+                        endpoint = candidate.Endpoint, project_id = project, service_instance_id = instance, protocol = "2025-11-25"
+                    }, true));
+                }
+
+                if (boundPort != port)
+                {
+                    stage = "project port change";
+                    ResDbMcpProjectConnection.CommitPortChange(port, boundPort, Publish);
+                    PortChangeNotice = $"MCP now uses port {boundPort}. Reload the project MCP connection in any open Codex session to use the new address.";
+                }
+                else
+                {
+                    if (manual) ResDbMcpProjectConnection.SavePort(port);
+                    Publish();
+                }
+
+                server = candidate;
+                SessionState.SetInt(PortKey, boundPort);
+                SessionState.SetBool(EnabledKey, true);
+                PortConflict = false;
+                Error = null;
                 return true;
             }
             catch (Exception exception)
             {
                 if (candidate != null) stopping = candidate.StopAsync();
+                credential = null;
+                SessionState.SetBool(EnabledKey, false);
                 try
                 {
-                    if (data != null) File.Delete(Path.Combine(data, "endpoint.json"));
+                    if (clearedPendingPort) ResDbMcpProjectConnection.SetPortPending(true);
+                    if (wroteAutoStart) ResDbMcpProjectConnection.ClearAutoStartPreference();
                 }
-                catch { /* Failure remains visible through the startup error; stale discovery is never treated as online. */ }
-                credential = null;
-                Error = FormatStartupFailure(stage, exception);
-                Debug.LogError(Error);
-                SessionState.SetBool(EnabledKey, false); return false;
+                catch (Exception cleanup) when (cleanup is IOException || cleanup is UnauthorizedAccessException)
+                {
+                    exception = new IOException(ResDbMcpProjectConnection.PortChangeRecoveryError, cleanup);
+                }
+                ReportStartupFailure(stage, exception);
+                return false;
             }
+        }
+
+        private static ResDbMcpHttpServer TryStartListener(int port)
+        {
+            var listener = new ResDbMcpHttpServer(port, credential, ResDbVersion.Details.Version, Dispatch);
+            try
+            {
+                listener.Start();
+                return listener;
+            }
+            catch (Exception exception)
+            {
+                _ = listener.StopAsync();
+                if (ResDbMcpProjectConnection.IsPortInUse(exception, port)) return null;
+                throw;
+            }
+        }
+
+        private static void ReportStartupFailure(string stage, Exception exception)
+        {
+            try { File.Delete(Path.Combine(ResDbMcpProjectConnection.DataDirectory, "endpoint.json")); }
+            catch { /* Failure remains visible through the startup error; stale discovery is never treated as online. */ }
+            Error = FormatStartupFailure(stage, exception);
+            Debug.LogError(Error);
         }
 
         private static string FormatStartupFailure(string stage, Exception exception)
@@ -100,17 +208,24 @@ namespace RiceWithoutIce.ResDb
             switch (exception.Message)
             {
                 case "Invalid project-local MCP port. Restore the port file or reset the connection.":
+                case "Invalid MCP automatic startup state. Reset the connection explicitly.":
+                case "The configured MCP connection is incomplete. Check Connection settings before retrying.":
+                case "The project MCP credential is missing. Reset the connection explicitly.":
                 case "The Codex connection uses different settings. Stop and reset the connection before changing its port.":
                 case "Invalid MCP credential. Reset the connection explicitly.":
                 case "Project credential could not be protected or decrypted. Reset the connection explicitly.":
                 case "The managed Codex section was changed. Review it before resetting or initializing.":
                 case "An existing ResDB entry or complex Codex configuration needs manual review; no configuration was changed.":
                 case "Project Codex configuration is too large to initialize safely.":
+                case "The managed Codex section was changed. Review it before changing its port.":
+                case "The saved MCP port is in use.":
+                case "No available MCP port was found. Free a local port and try again.":
+                case ResDbMcpProjectConnection.PortChangeRecoveryError:
                     detail = " " + exception.Message;
                     break;
             }
             string recovery = exception is System.Net.Sockets.SocketException
-                ? "Stop the process using the port or reset the project connection before selecting another port"
+                ? "Check local listener permissions and retry Start"
                 : exception is UnauthorizedAccessException
                     ? "Check project-local file permissions and retry Start"
                     : exception is System.Security.Cryptography.CryptographicException
@@ -126,6 +241,7 @@ namespace RiceWithoutIce.ResDb
         internal static Task Stop()
         {
             SessionState.SetBool(EnabledKey, false);
+            SessionState.SetBool(AutoStartCheckedKey, true);
             return StopCore();
         }
 

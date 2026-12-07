@@ -7,7 +7,7 @@
   "targets": {
     ".NETCoreApp,Version=v10.0": {},
     ".NETCoreApp,Version=v10.0/win-x64": {
-      "ResDb.Scanner/0.1.0": {
+      "ResDb.Scanner/0.1.1-preview.11": {
         "dependencies": {
           "runtimepack.Microsoft.NETCore.App.Runtime.win-x64": "10.0.15"
         },
@@ -757,7 +757,7 @@
     }
   },
   "libraries": {
-    "ResDb.Scanner/0.1.0": {
+    "ResDb.Scanner/0.1.1-preview.11": {
       "type": "project",
       "serviceable": false,
       "sha512": ""

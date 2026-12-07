@@ -1,11 +1,66 @@
 # Changelog
 
-## 0.1.0（待发布）
+## 0.1.1-preview.11（预览版）
+
+- 全量扫描静默跳过没有同名 `.meta` 的文件，移除 `MISSING_META` 诊断及专用于该诊断的遍历。无法解析的引用仍在引用源上报告。
+
+## 0.1.1-preview.10（本机验收候选）
+
+- ResDB MCP 按 Unity 工程自动分配端口。首次启动遇到冲突时自动避让，已固定的端口冲突可在 MCP 页一键换端口并启动。
+- Project 列表在资源图标前显示彩色圆点和左对齐的白色计数。单击圆点或数字可打开对应的关系详情。
+- 新增 Settings 页，可按工程选择 Off、Refs 或 Deps，默认显示 Refs。Refs 与 Deps 共用可调透明度的圆点渐变端点，Settings 提供实时预览。
+- Resources 顶部控件按实际绘制区域对齐，Search Results 使用 `▲` / `▼` 指示排序方向。
+- Search Results 列头与数据行共用列边界，Type 左对齐，Deps 和 Refs 右对齐。
+- 修复 Unity 保留旧窗口状态时，Resources 绘制搜索排序列头触发的空引用。
+
+## 0.1.1-preview.9（本机验收候选）
+
+- 项目连接配置完成后，首次手动启动 MCP 成功即可启用 **Start with Unity**。后续打开同一 Unity 工程会自动启动服务，**Stop service** 暂停本次 Editor 会话。[#28](https://github.com/riceWithoutIce/UnityResDB/issues/28)
+
+## 0.1.1-preview.8（本机验收候选）
+
+- Unity 菜单入口统一到 `Tools > Rice > ResDB`。独立的 ResDB MCP 菜单移除，连接配置及服务启停从窗口的 MCP 页签操作。
+
+## 0.1.1-preview.7（本机验收候选）
+
+- Unity 窗口标签和 Header 的包信息入口显示月桂头像，分别使用 16 和 20 个界面单位，并适配浅色和深色主题。
+- Resources 的诊断样例及日志入口移回右侧关系列表下方。Footer 保持单行，显示索引摘要和 Index details 入口。
+
+## 0.1.1-preview.6（本机验收候选）
+
+- MCP 和 Resources 导航等分窗口可用宽度，页签高度为 28 个 Unity 界面单位。
+- MCP 三个功能块随窗口展开，与导航使用相同的左右边距。
+
+## 0.1.1-preview.5（本机验收候选）
+
+- Header 和 Footer 增加浅底色。MCP 的服务、Codex 和索引区使用独立底色并共用同一列，最大宽度 720。按配置、启动或索引状态高亮当前操作。
+- Resources 的搜索区、结果区和详情区使用独立底色，工作区随窗口宽度展开。
+
+## 0.1.1-preview.4（本机验收候选）
+
+- ResDB 窗口使用两行 Header、当前页 Body 和底部 Footer。版本信息与页签各占一行，MCP 和 Resources 的主要内容用留白和细分隔线分区。
+- MCP 的 Footer 提供服务实例、会话数和 Unity Console 入口。Resources 的 Footer 统一展示扫描诊断样例、索引详情和日志入口。
+
+## 0.1.1-preview.3（本机验收候选）
+
+- 按整窗草图统一 MCP 三个区域的状态行高度和操作按钮宽度，Codex 没有可执行操作时保持状态行高度。
+- Resources 收紧 Type、Deps 和 Refs 列，为资源名称留出更多空间。当前排序列保持选中标识，结果与详情之间的分隔线更容易辨认。
+
+## 0.1.1-preview.2（本机验收候选）
+
+- MCP 页签分为服务、Codex 和资源索引三个固定区，状态和操作对齐，错误显示在对应区。
+- Resources 统一搜索、结果和详情区的间距及按钮层级。诊断样例默认折叠，保留摘要和日志入口。
+
+## 0.1.1-preview.1（本机验收候选）
+
+- ResDB 窗口每次打开默认进入 MCP。MCP 页签引导用户依次配置 Codex、启动服务和检查索引，端口、手动连接凭据和重置入口归入 Advanced settings。
+
+## 0.1.0
 
 - 首个正常发行版本，基于 preview.13 的资源索引、直接关系、Resources 窗口和本机项目级 MCP；首发范围为 Windows x64 / Unity Editor 2022.3，不提供 Player 功能。
 - 更新 README 的最短安装/查询/MCP 流程、失败处理及支持边界；窗口说明补齐既有人工结果和 stderr 入口。
 - 自有源码经维护者选择采用 MIT；LICENSE.md 写入标准正文，package.json 许可标识同步为 MIT，版权主体沿用 ricewithoutice。第三方许可原文不变，冻结候选保留原字节及构建时声明，新包携带更新许可。
-- 维护者已确定 0.1.0 与 GitHub Release 渠道；新增仅随源码分发的发布清单和发布说明。运行逻辑与依赖保持 preview.13 基线，复用其限定证据并保留执行偏差；本轮不声称重新运行 Unity 或已实际发布。
+- 已通过 [GitHub Release v0.1.0](https://github.com/riceWithoutIce/UnityResDB/releases/tag/v0.1.0) 发布完整 tgz 与 SHA-256 附件，访问权限沿用仓库设置；新增仅随源码分发的发布清单和发布说明。运行逻辑与依赖保持 preview.13 基线，复用其限定证据并保留执行偏差；本轮未重新运行 Unity。发布 tag 和包保持原样，源码后补记录不改写其快照。
 
 ## 0.1.0-preview.13（候选）
 
@@ -21,7 +76,7 @@
 - 将 MCP 管理并入 ResDB Window，通过 Resources/MCP Tab 切换；原 Connection 菜单转向同一窗口，切换保留资源查询状态，关闭窗口不停止服务。
 - 新增显式 Codex 项目级一次初始化，仅写所属工程 `.codex/config.toml`；保留其他配置，冲突明确拒绝，不写用户级全局配置。通过 Windows 自带 PowerShell 的短命认证头命令读取 DPAPI 凭据，不增加常驻或每会话转发进程，配置不含明文令牌。
 - 持久凭据与服务实例身份分离；正常停止、程序集重载和重开 Unity 保留凭据与端口，每次服务启动更新实例。提供停止后的显式连接重置与凭据撤销，保留工程身份和索引。
-- 当前开发版本仍需显式 Start/Stop，初始化不启动服务，重新打开 Unity 默认关闭；当前 Editor 内已显式启用的服务仍在程序集重载后恢复。跟随 Unity 启动保留为后续版本 TODO。
+- 当时的开发版本需要显式 Start/Stop。初始化后和重新打开 Unity 时默认关闭，当前 Editor 内已显式启用的服务在程序集重载后恢复。
 - 已交付本地预览候选，实际 tarball 在 Windows x64 / Unity Editor 2022.3.62f3 全新隔离工程通过 19 类检查、34 个 HTTP 信封及首次建库；29 项脱敏合成回归通过，不代表正式发行。
 - 交付后补充验收：统一窗口的项目初始化、双 Codex 会话共享查询、Stop/Start 与重开 Unity 后两个原会话的状态查询恢复通过。项目配置及加密凭据等持久连接文件哈希保持不变，实测索引为 3 个资源、2 条依赖；不外推为同时在途请求、长期回收或性能结论。
 - 真实客户端的编译重载恢复、资源增量和分页视图变化、长期使用及压力验证仍待执行。当前源码文档记录交付后结果，已交付 tarball 冻结，本轮收口不改写候选。

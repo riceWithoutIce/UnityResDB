@@ -4,7 +4,7 @@
   "runtimeIdentifier": "win-x64",
   "runtimeVersion": "10.0.15",
   "selfContained": true,
-  "version": "0.1.0",
+  "version": "0.1.1-preview.11",
   "files": [
     {
       "path": "clretwrc.dll",
@@ -118,18 +118,18 @@
     },
     {
       "path": "ResDb.Scanner.deps.json",
-      "size": 28109,
-      "sha256": "F6D658B831C95606D81547FA38F80E25FD4D1C23852BBCA257D57ABCC5C4DD62"
+      "size": 28131,
+      "sha256": "C67B262A902CBE40D611DEE8DFD3F9DB9991374EDF302DB687C1B714967B1776"
     },
     {
       "path": "ResDb.Scanner.dll",
-      "size": 107008,
-      "sha256": "A1A6283A36A617FDF02324E877D7E34AB4A454E2795E8BE02069AA41CFEDEABD"
+      "size": 105472,
+      "sha256": "BC9BC89097B3AFE57FA83402E71A986272ED9520A15FD59E7701A29D49F10D43"
     },
     {
       "path": "ResDb.Scanner.exe",
       "size": 162304,
-      "sha256": "A70981173FABC624BD6E1AD60011AC1CC13D149B5B57BD8DAE4048E5AF0EF65C"
+      "sha256": "B9377E7ECDB798F7AFC6F3B45471CE7A5774FB99B81371739E0691EBC24A10DF"
     },
     {
       "path": "ResDb.Scanner.runtimeconfig.json",

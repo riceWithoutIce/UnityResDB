@@ -4,20 +4,21 @@
 
 ## 初始化与启动
 
-1. 安装完整 `.tgz` 候选，等待 Unity 编译完成；源码根目录没有自包含扫描器，不作为直接安装入口。
-2. 从 `Tools > ResDB` 打开统一窗口。`Resources` Tab 保留资源查询和显式 Build Index；MCP 本身不会自动建库、重建或修复索引。
-3. 切换到 `MCP` Tab，选择可用端口，点击 **Initialize Codex for this project**。这一步只为当前 Unity 工程建立一次本地连接配置，不启动服务。`Tools > ResDB MCP > Connection` 也进入同一个窗口的 MCP Tab。
-4. 显式点击 **Start**。默认端口为 18766，仅监听 `127.0.0.1`；占用、配置、凭据或项目本地数据失败时，窗口和 Unity Console 会说明失败阶段及处理建议，不自动切换工程或重置连接。初始化后固定所选端口；需要更换时先 Stop，再 Reset connection，然后重新初始化。
-5. 在以该 Unity 工程为根目录的本机 Codex 项目中打开会话，并按客户端要求信任项目配置。客户端需要支持项目 `.codex/config.toml` 和 `http_headers_helper`。新会话复用同一配置，正常启停、程序集重载和重新打开 Unity 不要求再次初始化。
-6. 客户端连接后先调用 `resdb_status`，核对工程/服务身份及索引状态，再执行查询。服务重新启动会产生新实例和新协议会话；客户端需要重新连接，但保存的连接配置与访问凭据仍然有效。
+1. 从发布页下载完整 `.tgz`，通过 Unity Package Manager 的 **Add package from tarball** 安装并等待编译完成。[GitHub Release](https://github.com/riceWithoutIce/UnityResDB/releases/tag/v0.1.0)
+2. 从 `Tools > Rice > ResDB` 打开窗口，默认进入 MCP。在 Codex 区点击 **Configure Codex**，为当前工程配置本地连接并自动选择端口。
+3. 点击 **Start service**。ResDB 仅监听 `127.0.0.1`，首次启动时会自动避让被占用的候选端口。后续遇到固定端口冲突，可点击 **Change port and start**。成功后在已打开的 Codex 会话中重新加载该工程的 MCP 连接。
+4. 若索引区提示处理索引，点击 **Open Resources**，在 Resources 中建库、重建或查看诊断。索引就绪时，在 Codex 区点击 **Copy test prompt**。
+5. 在以该 Unity 工程为根目录的本机 Codex 项目中打开会话，信任项目配置并粘贴试用提示。客户端需要支持项目 `.codex/config.toml` 和 `http_headers_helper`。调用 `resdb_status` 可以核对工程、服务实例及索引状态。
 
-**一次初始化与启动服务分别操作。** 开发版本重新打开 Unity 后默认 Stopped，需要显式 Start；当前 Editor 内已经显式启动的服务会在程序集重载后恢复。关闭窗口或切换 Tab 不停止服务，也不触发索引重建。
+使用 v0.1.0 安装包时，从 `Tools > ResDB` 打开窗口，配置和启动入口分别显示为 **Initialize Codex for this project** 和 **Start**。旧版本默认端口为 18766，换端口需重置连接并重新配置。
+
+**一次初始化与启动服务分别操作。** 首次配置后服务保持 Stopped。第一次手动 Start 成功后，该工程启用 **Start with Unity**。后续打开交互式 Unity Editor 会自动启动服务，无需打开 ResDB 窗口。当前 Editor 内点击 Stop 后，程序集重载期间保持停止。关闭 **Start with Unity** 从下次打开工程时生效。
 
 扫描器运行文件缺失不影响已有兼容索引的查询，但索引无法继续更新；点击 Build/Rebuild 时会明确提示需要恢复匹配运行文件，保留最近成功索引。已创建会话的启动异常记录在 `editor-result.json`，早期 stderr 保存在对应 `BuildSessions/<session>/scanner-stderr.log`（最多 32 KiB 原始输出，超出后附截断标记并继续消费管道）；窗口诊断入口可定位该 stderr 文件。扫描器正常写出的 `diagnostics.log` 仍用于资源诊断。
 
-当前只提供 Codex 的项目级初始化入口，不写用户级全局 MCP 配置，也不自动退回全局注册。其他客户端需要具有项目级 Streamable HTTP 配置能力并单独验收；可在服务运行时显式勾选 Show access token 后手工配置 `Authorization: Bearer <token>`，不要将令牌写入 URL、日志或版本库，不添加每会话 stdio 转发器。
+当前提供 Codex 的项目级配置入口。其他支持项目级 Streamable HTTP 的客户端可在 **Connection settings** 使用 **Start service without Codex setup** 启动服务，再查看 Endpoint 和 Show access token，手工配置 `Authorization: Bearer <token>`。请避免将令牌写入 URL、日志或版本库。
 
-协议固定为 2025-11-25 初始化/会话路径；较新无握手协议、远程机器、浏览器 Origin 访问和旧 `/sse` 接口不在此候选范围。实际 Codex 的基本接入与恢复流程已有下述限定实测；其他客户端兼容性仍需单独验收，配置解析或离线夹具不能替代实际客户端结果。
+0.1.0 使用 2025-11-25 初始化/会话协议与本机 `/mcp` 端点。较新无握手协议、远程机器、浏览器 Origin 访问和旧 `/sse` 接口超出支持范围。实际 Codex 的基本接入与恢复流程见下述限定实测，其他客户端兼容性仍需单独验收。
 
 ## 项目配置与凭据
 
@@ -50,11 +51,11 @@
 
 每工程一个查询 worker，协议会话上限 16，全局等待队列 32、每会话 4。请求自入队起 10 秒期限；空闲会话 5 分钟后回收。超载、超时和取消明确返回，客户端应避免紧密自动重试。协议会话不一定等于 AI 聊天，复用同一协议会话的客户端共享该会话配额。
 
-使用 Stop 显式停止；服务不依赖 ResDB 窗口保持打开。Unity 关闭后不可查询，不承诺关闭后的数据时效性。是否提供跟随 Unity 启动的选项保留为后续版本 TODO，本版本不实现。
+服务只在目标 Unity 工程开启时可查询。**Reset connection** 会清除自动启动选择，重新配置并手动 Start 成功后再次启用。
 
 ## 验收边界
 
-0.1.0 已确定为首个正常发行版本，渠道为 GitHub Release，当前处于本地交付准备。运行实现和固定依赖沿用 preview.13，本轮调整发布版本、MIT 许可和使用文档；下述运行证据仍绑定原预览版本，不写成 0.1.0 已重跑 Unity 或已正式发布。
+0.1.0 已作为首个正常发行版本通过 [GitHub Release](https://github.com/riceWithoutIce/UnityResDB/releases/tag/v0.1.0) 发布，访问权限沿用仓库设置。运行实现和固定依赖沿用 preview.13，本轮调整发布版本、MIT 许可和使用文档；下述运行证据仍绑定原预览版本，不写成 0.1.0 已重跑 Unity。
 
 preview.13 候选包含扫描器缺失时保留兼容索引读取、启动分阶段错误说明及早期 stderr 诊断。完整 tarball 已在全新 Unity 2022.3.62f3 x64 工程完成一次限定后台冒烟：首次建库、资源和直接关系、一个合成协议会话的 status/search，以及上述失败反馈入口检查。索引及连接数据保留，Editor 退出码 0、端口关闭。启动许可和退出原生诊断另行保留，监控未在首次原生错误时停止属于执行偏差，不声称整份日志无错误；真实 AI 和历史矩阵未重跑。以下 preview.12 结果仍只代表原版本范围。
 
