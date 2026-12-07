@@ -41,4 +41,4 @@ DLL 内容来自官方二进制，仅以专属名称分发，不自行改写 SQL
 
 ## 最小使用方式
 
-由唯一初始化入口向 Store 提供连接工厂，并把同一固定原生 DLL 的明确路径传给扫描器。0.1.0 安装包随附固定的 `Editor/Plugins/Windows/x64/ricewithoutice_resdb_sqlite3_3540100.dll` 和 Windows x64 Editor 导入设置。库文件路径来自包安装位置，数据库路径来自工程数据目录。用户无需安装额外 SDK。当前适配不包含自动升级、外部扩展加载、JSON/FTS 配置、运行时 Player 支持或完整对象映射功能。
+由唯一初始化入口向 Store 提供连接工厂，并把同一固定原生 DLL 的明确路径传给扫描器。通用 Setup 默认使用安装根下 `Editor/Plugins/Windows/x64/ricewithoutice_resdb_sqlite3_3540100.dll`，正式发行仍需纳入已验收二进制及 Editor-only 导入设置。库文件路径来自包安装位置，数据库路径来自工程数据目录；不可让用户必须安装额外 SDK 才能运行正式工具。当前适配不包含自动升级、外部扩展加载、JSON/FTS 配置、运行时 Player 支持或完整对象映射功能。

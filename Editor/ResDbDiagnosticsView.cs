@@ -31,13 +31,20 @@ namespace RiceWithoutIce.ResDb
         private string error;
         private bool available;
         private long total;
+        /// <summary>
+        /// 控制诊断样例总面板是否展开。
+        /// </summary>
+        private bool expanded = true;
+        /// <summary>
+        /// 保存诊断样例滚动区域的位置。
+        /// </summary>
+        private Vector2 scroll;
         private int selectedCategory;
         private string[] categoryOptions = Array.Empty<string>();
         private GUIStyle pathStyle;
         private GUIStyle messageStyle;
 
         public string SummaryText => !available ? "Diagnostics unavailable" : total.ToString("N0") + " raw scan records (includes info)";
-        public string SampleSummaryText => available ? $"{warningSamples:N0} to review  ·  {pendingSamples:N0} pending" : null;
         public string LogPath => cachedPath;
 
         internal ResDbDiagnosticsView() : this(new ResDbBuiltinResolver()) { }
@@ -220,9 +227,11 @@ namespace RiceWithoutIce.ResDb
                 GUILayout.Label("Diagnostic samples from the latest scan; other occurrences may not be included.", EditorStyles.wordWrappedMiniLabel);
         }
 
-        public void DrawSummary(float width, ref Vector2 scrollPosition)
+        public void DrawSummary(float maximumHeight, float width)
         {
             UpdatePreview();
+            expanded = EditorGUILayout.Foldout(expanded, new GUIContent("Diagnostic samples"), true);
+            if (!expanded) return;
             if (!available)
             {
                 DrawWrappedText(error ?? "No diagnostic log is associated with this window session.", width, false);
@@ -230,13 +239,14 @@ namespace RiceWithoutIce.ResDb
             }
             if (previewCategories.Count == 0) { DrawWrappedText(SummaryText, width, false); return; }
 
+            // Category selection stays outside the record viewport, even after long messages are scrolled.
             using (new EditorGUILayout.HorizontalScope())
             {
                 int next = EditorGUILayout.Popup(selectedCategory, categoryOptions, GUILayout.MinWidth(0f), GUILayout.ExpandWidth(true));
                 if (next != selectedCategory)
                 {
                     selectedCategory = next;
-                    scrollPosition = Vector2.zero;
+                    scroll = Vector2.zero;
                 }
                 bool warning = previewCategories[selectedCategory].Code != ConfirmedBuiltinCode;
                 GUIContent icon = EditorGUIUtility.IconContent(warning ? "console.warnicon.sml" : "console.infoicon.sml");
@@ -252,10 +262,15 @@ namespace RiceWithoutIce.ResDb
             category.Page = Math.Min(category.Page, pages - 1);
             int start = category.Page * RecordsPerPage;
             int end = Math.Min(category.Records.Count, start + RecordsPerPage);
+            scroll.x = 0f;
+            scroll = EditorGUILayout.BeginScrollView(scroll, GUIStyle.none, GUI.skin.verticalScrollbar,
+                GUILayout.MinHeight(0f), GUILayout.MaxHeight(maximumHeight));
             if (category.Records.Count == 0)
-                DrawWrappedText("No samples were retained for this category. Open the diagnostic log for details.", width, false);
-            for (int index = start; index < end; index++) DrawRecord(category.Records[index], width);
+                DrawWrappedText("No samples were retained for this category. Open the diagnostic log for details.", width - 20f, false);
+            for (int index = start; index < end; index++) DrawRecord(category.Records[index], width - 20f);
+            EditorGUILayout.EndScrollView();
 
+            // Sample counts and paging remain accessible without scrolling through the records.
             GUILayout.Label($"Samples {((end == 0) ? 0 : start + 1)}–{end} / {category.Records.Count} retained preview", 
                 EditorStyles.wordWrappedMiniLabel, GUILayout.MinWidth(0f));
             if (pages > 1)
@@ -263,18 +278,10 @@ namespace RiceWithoutIce.ResDb
                 using (new EditorGUILayout.HorizontalScope())
                 {
                     using (new EditorGUI.DisabledScope(category.Page == 0))
-                        if (GUILayout.Button("‹ Prev", EditorStyles.miniButton, GUILayout.Width(55f)))
-                        {
-                            category.Page--;
-                            scrollPosition = Vector2.zero;
-                        }
+                        if (GUILayout.Button("‹ Prev", EditorStyles.miniButton, GUILayout.Width(55f))) { category.Page--; scroll = Vector2.zero; }
                     GUILayout.Label((category.Page + 1) + " / " + pages, EditorStyles.miniLabel);
                     using (new EditorGUI.DisabledScope(category.Page == pages - 1))
-                        if (GUILayout.Button("Next ›", EditorStyles.miniButton, GUILayout.Width(55f)))
-                        {
-                            category.Page++;
-                            scrollPosition = Vector2.zero;
-                        }
+                        if (GUILayout.Button("Next ›", EditorStyles.miniButton, GUILayout.Width(55f))) { category.Page++; scroll = Vector2.zero; }
                 }
             }
         }
@@ -346,6 +353,7 @@ namespace RiceWithoutIce.ResDb
             total = 0;
             categoryOptions = Array.Empty<string>();
             selectedCategory = 0;
+            scroll = Vector2.zero;
             previewCategories.Clear();
             warningPaths.Clear();
             previewDirty = true;
