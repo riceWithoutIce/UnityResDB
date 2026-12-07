@@ -13,6 +13,7 @@
 - 干净工程在 preview.9 的安装、首次建库、查询及修改、移动、删除增量已获人工确认。该轮缺少同批普通文件夹导入与资源移动、安装目录写入检查的直接证据，任务保留 In review。RESDB-001 的历史专项回归另见 [#24](https://github.com/riceWithoutIce/UnityResDB/issues/24) 和[问题记录](ISSUES.md#resdb-001普通文件夹导入通知)。
 - MCP 多会话设计已收口，服务随 0.1.0 交付。生产服务并发、取消、长期资源回收及 A12 性能验证已列入看板 Backlog。[#25](https://github.com/riceWithoutIce/UnityResDB/issues/25) · [Project #9](https://github.com/users/riceWithoutIce/projects/9) · [MCP v1 验收矩阵](Documentation~/McpV1.md#验收场景)
 - MCP 自动启动随 `0.1.1-preview.9` 本机候选进入验收。实际安装包通过隔离 Unity 的 20 项检查。交互式重开后，原生 Codex `resdb_status` 返回当前工程的可查询索引，包含 3 个资源、2 条直接依赖，更新空闲。开关视觉和点击交互见任务卡中的覆盖说明。[#28](https://github.com/riceWithoutIce/UnityResDB/issues/28)
+- MCP 多工程端口分配与冲突处理已随 `0.1.1-preview.10` 本机候选完成验收。隔离 UPM 安装通过 24 项检查，覆盖双 Editor 并行、换端口失败恢复及退出释放端口。人工确认两个本地 Editor 同时监听不同端口，换端口后的原生 Codex `resdb_status` 返回预期工程、`ready` 和 `can_query=true`。[#29](https://github.com/riceWithoutIce/UnityResDB/issues/29)
 
 ## 已完成范围
 

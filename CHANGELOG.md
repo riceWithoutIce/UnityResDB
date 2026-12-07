@@ -1,7 +1,8 @@
 # Changelog
 
-## 未发布
+## 0.1.1-preview.10（本机验收候选）
 
+- ResDB MCP 按 Unity 工程自动分配端口。首次启动遇到冲突时自动避让，已固定的端口冲突可在 MCP 页一键换端口并启动。
 - Project 列表在资源图标前显示彩色圆点和左对齐的白色计数。单击圆点或数字可打开对应的关系详情。
 - 新增 Settings 页，可按工程选择 Off、Refs 或 Deps，默认显示 Refs。Refs 与 Deps 共用可调透明度的圆点渐变端点，Settings 提供实时预览。
 - Resources 顶部控件按实际绘制区域对齐，Search Results 使用 `▲` / `▼` 指示排序方向。

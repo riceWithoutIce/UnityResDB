@@ -39,7 +39,6 @@ namespace RiceWithoutIce.ResDb
                 string reopenPreference = Environment.GetEnvironmentVariable("RESDB_SERVICE_REOPEN");
                 if (reopenPreference != null)
                 {
-                    if (!(bool)Read(Connection, "IsInitialized")) throw new Exception("Reopened Editor lost initialization");
                     // Let the real callback skip automatic startup in batch mode, then exercise the interactive path.
                     EditorApplication.delayCall += () =>
                     {
@@ -47,12 +46,18 @@ namespace RiceWithoutIce.ResDb
                         {
                             if (!Application.isBatchMode || Endpoint != null) throw new Exception("Batch startup must leave the service stopped");
                             Call(Service, "RestoreProjectAutoStart", false);
+                            if (!(bool)Read(Connection, "IsInitialized")) throw new Exception("Reopened Editor lost initialization");
                             if ((Endpoint != null) != (reopenPreference == "1"))
                                 throw new Exception("Reopened Editor did not honor the project startup preference");
                             File.WriteAllText(Path.Combine(Evidence, "reopened.txt"), ((int)Read(Connection, "Port")).ToString());
                         }
                         catch (Exception ex) { Fail(ex); }
                     };
+                    return;
+                }
+                if (Environment.GetEnvironmentVariable("RESDB_SERVICE_MULTI_PROJECT") == "1")
+                {
+                    File.WriteAllText(Path.Combine(Evidence, "editor-ready.txt"), "completed");
                     return;
                 }
                 if (generation == 1 && Environment.GetEnvironmentVariable("RESDB_SERVICE_FRESH") == "1")
@@ -120,7 +125,17 @@ namespace RiceWithoutIce.ResDb
                 }
                 string request = Path.Combine(Evidence, "control.txt");
                 if (!File.Exists(request)) return;
-                string action = File.ReadAllText(request).Trim(); File.Delete(request);
+                string action;
+                try
+                {
+                    action = File.ReadAllText(request).Trim();
+                    File.Delete(request);
+                }
+                catch (IOException exception) when ((exception.HResult & 0xffff) == 32)
+                {
+                    // The Windows rename can expose the file just before the sender releases its handle.
+                    return;
+                }
                 if (action == "reload")
                 {
                     File.WriteAllText("Assets/ReloadMarker.cs", "class ReloadMarker { const int Value = " + generation + "; }\n");
@@ -140,6 +155,28 @@ namespace RiceWithoutIce.ResDb
                     File.WriteAllText(Path.Combine(Evidence, "initialized.txt"), "completed");
                 }
                 else if (action == "build") { Call(Database, "StartBuild"); building = true; }
+                else if (action == "configure-auto")
+                {
+                    Call(Connection, "ConfigureCodex");
+                    if (Endpoint != null || !(bool)Read(Connection, "HasPendingPort"))
+                        throw new Exception("Automatic configuration must leave a provisional port and a stopped service");
+                    File.WriteAllText(Path.Combine(Evidence, "configured-auto.txt"), Read(Connection, "Port").ToString());
+                }
+                else if (action.StartsWith("set-test-port:"))
+                {
+                    int oldPort = (int)Read(Connection, "Port");
+                    int newPort = int.Parse(action.Substring("set-test-port:".Length));
+                    Call(Connection, "CommitPortChange", oldPort, newPort, (Action)(() => { }));
+                    File.WriteAllText(Path.Combine(Evidence, "test-port.txt"), newPort.ToString());
+                }
+                else if (action == "start-configured" || action == "change-port")
+                {
+                    bool started = action == "change-port" ? (bool)Call(Service, "ChangePortAndStart") :
+                        (bool)Call(Service, "Start", (int)Read(Connection, "Port"));
+                    string result = started ? Endpoint : (bool)Read(Service, "PortConflict") ? "conflict: " : "failed: ";
+                    if (!started) result += Read(Service, "Error");
+                    File.WriteAllText(Path.Combine(Evidence, "port-action.txt"), result);
+                }
                 else if (action == "disable-autostart")
                 {
                     Call(Connection, "SetAutoStartPreference", false);

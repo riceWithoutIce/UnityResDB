@@ -58,7 +58,7 @@ Unity 内置引用的 Editor 核实、标记及样例统计范围见 [内置引�
 | scanner runtime 缺失 | 已有兼容索引仍可读，但无法更新。恢复完整包的匹配运行文件，再尝试 Build/Rebuild。 |
 | 初始化、SQLite 或数据库读取失败 | 保留/备份数据，按 Console 和窗口原因修复安装、权限或具体索引问题；修复后重新加载程序集或重开 Editor。不要更换工程侧 SQLite 充当回退。 |
 | 扫描失败或在结果生成前退出 | 使用 Reveal Diagnostic Log 或 Reveal Scanner Stderr 查看日志；会话位于 `Library/ricewithoutice/ResDB/BuildSessions/`。失败保留最近成功索引。 |
-| MCP Start 失败 | 按报告阶段检查配置、凭据、权限或端口占用。工具不自动换端口；确需换端口时先 Stop，再显式 Reset connection 并重新初始化。 |
+| MCP Start 失败 | 首次启动会自动避让候选端口冲突。已固定的端口被占用时，使用 **Change port and start**。其他错误按窗口提示检查配置、凭据或权限。 |
 | 视图变更 invalid_view | 用返回的新视图从第一页重新查询；不要继续旧分页。 |
 | 缺失引用 missing_reference | 检查目标资源和未解析引用说明；不要把失败结果视为成功的空关系。 |
 | 同名托管程序集冲突 | 保留 Console 记录并报告冲突文件/版本；不要改写其他包或第三方 DLL 强行兼容。 |

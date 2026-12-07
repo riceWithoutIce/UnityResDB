@@ -151,11 +151,12 @@ def main():
         assert value.startswith("Bearer ")
         return value[7:]
 
-    def wait(path, timeout=100):
+    def wait(path, timeout=100, owner=None, evidence=output):
+        owner = process if owner is None else owner
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
-            if (output / "failure.txt").exists():
-                raise RuntimeError((output / "failure.txt").read_text(encoding="utf-8"))
+            if (evidence / "failure.txt").exists():
+                raise RuntimeError((evidence / "failure.txt").read_text(encoding="utf-8"))
             if path.exists():
                 try:
                     if path.stat().st_size == 0: time.sleep(0.05); continue
@@ -165,20 +166,20 @@ def main():
                     # Unity's fixture evidence writes are small but not atomic. Wait for a complete record.
                     time.sleep(0.05)
                     continue
-            if process.poll() is not None: raise RuntimeError(f"Owned Editor exited {process.returncode}")
+            if owner.poll() is not None: raise RuntimeError(f"Owned Editor exited {owner.returncode}")
             time.sleep(0.1)
         raise TimeoutError(path.name)
 
-    def control(action):
-        temporary = output / "control.tmp"
+    def control(action, evidence=output):
+        temporary = evidence / "control.tmp"
         temporary.write_text(action, encoding="utf-8")
-        temporary.replace(output / "control.txt")
+        temporary.replace(evidence / "control.txt")
 
-    def send(body, session=None, credential=None, expected=200, method="POST", origin=None):
+    def send(body, session=None, credential=None, expected=200, method="POST", origin=None, target_port=None):
         headers = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream", "Authorization": "Bearer " + (credential or token)}
         if session: headers.update({"Mcp-Session-Id": session, "MCP-Protocol-Version": "2025-11-25"})
         if origin: headers["Origin"] = origin
-        request = urllib.request.Request(f"http://127.0.0.1:{port}/mcp", data=json.dumps(body).encode() if body is not None else None, headers=headers, method=method)
+        request = urllib.request.Request(f"http://127.0.0.1:{target_port or port}/mcp", data=json.dumps(body).encode() if body is not None else None, headers=headers, method=method)
         try:
             with opener.open(request, timeout=18) as response:
                 status, raw, new_session = response.status, response.read().decode("utf-8"), response.headers.get("Mcp-Session-Id")
@@ -200,12 +201,12 @@ def main():
 
     initialize = {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": {"name": "service-test", "version": "0.0.0"}}}
 
-    def connect():
-        entry = send(initialize)
+    def connect(**route):
+        entry = send(initialize, **route)
         assert entry["message"]["result"]["protocolVersion"] == "2025-11-25"
         session = entry["new_session"]
-        send({"jsonrpc": "2.0", "method": "notifications/initialized"}, session, expected=202)
-        catalog = send({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}}, session)
+        send({"jsonrpc": "2.0", "method": "notifications/initialized"}, session, expected=202, **route)
+        catalog = send({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}}, session, **route)
         assert len(catalog["message"]["result"]["tools"]) == 4
         return session
 
@@ -214,6 +215,116 @@ def main():
         result = entry["message"]["result"]["structuredContent"]
         assert result["ok"] and result["assets"][0]["guid"] == guid, result
         assert result["status"]["service_instance_id"] == json.loads((data / "endpoint.json").read_text())["service_instance_id"]
+
+    def check_second_project():
+        evidence = output / "second-editor"
+        evidence.mkdir()
+        second_project = evidence / "project"
+        for name in ("Assets", "Packages", "ProjectSettings"):
+            shutil.copytree(project / name, second_project / name)
+        second_config = second_project / ".codex/config.toml"
+        second_config.parent.mkdir()
+        second_config.write_text(unrelated_config, encoding="utf-8")
+        second_data = second_project / data.relative_to(project)
+        second_env = dict(env, RESDB_SERVICE_TEST_EVIDENCE=str(evidence), RESDB_SERVICE_MULTI_PROJECT="1")
+        second_env.pop("RESDB_SERVICE_FRESH", None)
+
+        def launch(log):
+            return subprocess.Popen([str(args.unity), "-batchmode", "-nographics", "-projectPath", str(second_project),
+                                     "-logFile", str(evidence / log), "-giCustomCacheLocation", str(gi_cache),
+                                     "-executeMethod", "RiceWithoutIce.ResDb.McpServiceUnityTests.Entry"], env=second_env,
+                                    creationflags=subprocess.CREATE_NO_WINDOW, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+        other = launch("unity.log")
+
+        def run(action, receipt):
+            receipt = evidence / receipt
+            receipt.unlink(missing_ok=True)
+            control(action, evidence)
+            return wait(receipt, 30, other, evidence).read_text(encoding="utf-8")
+
+        def verify_addresses():
+            discovery = json.loads((second_data / "endpoint.json").read_text())
+            selected = int((second_data / "port.txt").read_text())
+            url = tomllib.loads(second_config.read_text(encoding="utf-8-sig"))["mcp_servers"]["resdb"]["url"]
+            assert selected != port and url == discovery["endpoint"] == f"http://127.0.0.1:{selected}/mcp"
+            return selected, discovery["project_id"]
+
+        def status(session, **route):
+            reply = send({"jsonrpc": "2.0", "id": 23, "method": "tools/call",
+                          "params": {"name": "resdb_status", "arguments": {}}}, session, **route)
+            return reply["message"]["result"]["structuredContent"]["status"]["project_id"]
+
+        try:
+            wait(evidence / "editor-ready.txt", owner=other, evidence=evidence)
+            first_session = connect()
+            first_id = status(first_session)
+            proposed = int(run("configure-auto", "configured-auto.txt"))
+            assert proposed != port and not (second_data / "endpoint.json").exists()
+            assert not (second_data / "autostart.txt").exists()
+            # Recreate the same candidate in both projects to make the config/start race deterministic.
+            run(f"set-test-port:{port}", "test-port.txt")
+            credential_file = second_data / "credential.bin"
+            encrypted = credential_file.read_bytes()
+            original = second_config.read_bytes()
+            discovery_path = second_data / "endpoint.json"
+            discovery_path.mkdir()
+            failure = run("start-configured", "port-action.txt")
+            assert "project port change" in failure, failure
+            discovery_path.rmdir()
+            assert second_config.read_bytes() == original and int((second_data / "port.txt").read_text()) == port
+            assert not (second_data / "port-change.txt").exists() and (second_data / "port.pending").exists()
+            assert not (second_data / "autostart.txt").exists() and credential_file.read_bytes() == encrypted
+            checks.append("first_port_change_failure_restores_config_and_pending_state")
+
+            started = run("start-configured", "port-action.txt")
+            assert started.startswith("http://127.0.0.1:"), started
+            second_port, second_id = verify_addresses()
+            assert first_id != second_id
+            second_token = decrypt(credential_file)
+            second_route = {"target_port": second_port, "credential": second_token}
+            assert status(connect(**second_route), **second_route) == second_id
+            assert (second_data / "autostart.txt").read_text() == "1" and not (second_data / "port.pending").exists()
+            checks.append("two_editors_first_start_avoids_candidate_collision_and_routes_by_project")
+
+            run("stop", "stopped.txt")
+            run(f"set-test-port:{port}", "test-port.txt")
+            original = second_config.read_bytes()
+            conflict = run("start-configured", "port-action.txt")
+            assert conflict.startswith("conflict:"), conflict
+            assert not discovery_path.exists() and second_config.read_bytes() == original
+            changed = run("change-port", "port-action.txt")
+            assert changed.startswith("http://127.0.0.1:"), changed
+            fixed_port, fixed_id = verify_addresses()
+            assert fixed_id == second_id and credential_file.read_bytes() == encrypted
+            assert (second_data / "autostart.txt").read_text() == "1"
+            assert tomllib.loads(second_config.read_text())["mcp_servers"]["synthetic_other"] == {"url": "http://127.0.0.1:1/mcp", "enabled": False}
+            control("quit", evidence)
+            assert other.wait(timeout=30) == 0 and not discovery_path.exists()
+            with socket.socket() as check:
+                assert check.connect_ex(("127.0.0.1", fixed_port)) != 0
+            assert status(first_session) == first_id
+            # Simulate an interrupted two-file update with the new URL already committed.
+            (second_data / "port-change.txt").write_text(f"{port} {fixed_port}")
+            (second_data / "port.txt").write_text(str(port))
+            second_env["RESDB_SERVICE_REOPEN"] = "1"
+            other = launch("unity-reopened.log")
+            reopened = wait(evidence / "reopened.txt", owner=other, evidence=evidence)
+            assert int(reopened.read_text()) == fixed_port and verify_addresses() == (fixed_port, second_id)
+            assert not (second_data / "port-change.txt").exists()
+            fixed_route = {"target_port": fixed_port, "credential": second_token}
+            assert status(connect(**fixed_route), **fixed_route) == second_id
+            control("quit", evidence)
+            assert other.wait(timeout=30) == 0 and status(first_session) == first_id
+            checks.append("fixed_collision_repair_keeps_identity_and_reopens_on_new_port")
+            checks.append("closing_second_editor_frees_its_port_and_first_editor_remains_online")
+        finally:
+            if other.poll() is None:
+                control("quit", evidence)
+                try: other.wait(timeout=15)
+                except subprocess.TimeoutExpired:
+                    other.terminate()
+                    other.wait(timeout=10)
 
     try:
         ready = json.loads(wait(output / "ready-1.json").read_text())
@@ -322,6 +433,7 @@ def main():
         send(initialize, credential=old_token, expected=401)
         query(connect(), a)
         checks.append("explicit_reset_revokes_old_credential_preserves_other_config_and_index")
+        check_second_project()
         control("quit"); process.wait(timeout=30)
         assert process.returncode == 0
         assert not (data / "endpoint.json").exists() and helper_token() == token

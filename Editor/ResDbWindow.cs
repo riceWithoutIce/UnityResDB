@@ -221,7 +221,7 @@ namespace RiceWithoutIce.ResDb
             try { mcpPort = ResDbMcpProjectConnection.Port; }
             catch (Exception ex)
             {
-                mcpPort = 18766;
+                mcpPort = ResDbMcpProjectConnection.DefaultPort;
                 mcpMessage = ex.Message;
                 mcpMessageType = MessageType.Warning;
             }
@@ -1182,6 +1182,17 @@ namespace RiceWithoutIce.ResDb
                 string serviceError = ResDbMcpEditorService.Error;
                 if (!string.IsNullOrEmpty(serviceError))
                     EditorGUILayout.HelpBox(serviceError, MessageType.Warning);
+                if (!listening && initialized && connectionError == null && ResDbMcpEditorService.PortConflict)
+                {
+                    using (new EditorGUI.DisabledScope(stopping))
+                    {
+                        if (GUILayout.Button("Change port and start", GUILayout.ExpandWidth(false)))
+                            RunMcpAction(() => ResDbMcpEditorService.ChangePortAndStart(), showUnderCodex: false);
+                    }
+                }
+                string portNotice = ResDbMcpEditorService.PortChangeNotice;
+                if (!string.IsNullOrEmpty(portNotice))
+                    EditorGUILayout.HelpBox(portNotice, MessageType.Info);
                 if (autoStartError != null)
                     EditorGUILayout.HelpBox(autoStartError, MessageType.Warning);
                 if (autoStartPreference.HasValue)
@@ -1208,7 +1219,7 @@ namespace RiceWithoutIce.ResDb
                     {
                         using (new EditorGUI.DisabledScope(stopping || connectionError != null))
                             if (DrawWindowButton("Configure Codex", McpActionWidth, !stopping && connectionError == null))
-                                RunMcpAction(() => ResDbMcpProjectConnection.InitializeCodex(mcpPort));
+                                RunMcpAction(ResDbMcpProjectConnection.ConfigureCodex);
                     }
                     else if (listening && index.Guidance == null &&
                         DrawWindowButton("Copy test prompt", McpActionWidth))
@@ -1307,8 +1318,13 @@ namespace RiceWithoutIce.ResDb
         private void DrawMcpAdvanced(bool initialized, string endpoint, bool stopping, bool connectionError)
         {
             bool listening = endpoint != null;
-            using (new EditorGUI.DisabledScope(listening || stopping || initialized || connectionError))
-                mcpPort = EditorGUILayout.IntField("Port", mcpPort);
+            if (listening || initialized)
+                EditorGUILayout.LabelField("Port", mcpPort.ToString());
+            else
+            {
+                using (new EditorGUI.DisabledScope(stopping || connectionError))
+                    mcpPort = EditorGUILayout.IntField("Standalone service port", mcpPort);
+            }
             EditorGUILayout.TextField("Project configuration", ResDbMcpProjectConnection.ConfigPath);
             if (listening)
             {
@@ -1323,10 +1339,6 @@ namespace RiceWithoutIce.ResDb
                     if (GUILayout.Button("Start service without Codex setup", GUILayout.ExpandWidth(false)))
                         StartMcpService();
             }
-
-            if (initialized)
-                GUILayout.Label("To change the port, stop the service, reset the connection, then configure Codex again.",
-                    EditorStyles.wordWrappedMiniLabel);
 
             using (new EditorGUI.DisabledScope(listening || stopping))
                 if (GUILayout.Button("Reset connection...", GUILayout.ExpandWidth(false)) &&

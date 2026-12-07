@@ -5,12 +5,12 @@
 ## 初始化与启动
 
 1. 从发布页下载完整 `.tgz`，通过 Unity Package Manager 的 **Add package from tarball** 安装并等待编译完成。[GitHub Release](https://github.com/riceWithoutIce/UnityResDB/releases/tag/v0.1.0)
-2. 从 `Tools > Rice > ResDB` 打开窗口，默认进入 MCP。在 Codex 区点击 **Configure Codex**，为当前 Unity 工程配置一次本地连接。首次配置前可展开 **Connection settings** 指定端口。
-3. 点击 **Start service**。默认端口为 18766，仅监听 `127.0.0.1`。启动失败时，窗口和 Unity Console 会说明失败阶段及处理建议。配置后如需更换端口，先停止服务，重置连接，选择端口，再配置 Codex。
+2. 从 `Tools > Rice > ResDB` 打开窗口，默认进入 MCP。在 Codex 区点击 **Configure Codex**，为当前工程配置本地连接并自动选择端口。
+3. 点击 **Start service**。ResDB 仅监听 `127.0.0.1`，首次启动时会自动避让被占用的候选端口。后续遇到固定端口冲突，可点击 **Change port and start**。成功后在已打开的 Codex 会话中重新加载该工程的 MCP 连接。
 4. 若索引区提示处理索引，点击 **Open Resources**，在 Resources 中建库、重建或查看诊断。索引就绪时，在 Codex 区点击 **Copy test prompt**。
 5. 在以该 Unity 工程为根目录的本机 Codex 项目中打开会话，信任项目配置并粘贴试用提示。客户端需要支持项目 `.codex/config.toml` 和 `http_headers_helper`。调用 `resdb_status` 可以核对工程、服务实例及索引状态。
 
-使用 v0.1.0 安装包时，从 `Tools > ResDB` 打开窗口，配置和启动入口分别显示为 **Initialize Codex for this project** 和 **Start**。
+使用 v0.1.0 安装包时，从 `Tools > ResDB` 打开窗口，配置和启动入口分别显示为 **Initialize Codex for this project** 和 **Start**。旧版本默认端口为 18766，换端口需重置连接并重新配置。
 
 **一次初始化与启动服务分别操作。** 首次配置后服务保持 Stopped。第一次手动 Start 成功后，该工程启用 **Start with Unity**。后续打开交互式 Unity Editor 会自动启动服务，无需打开 ResDB 窗口。当前 Editor 内点击 Stop 后，程序集重载期间保持停止。关闭 **Start with Unity** 从下次打开工程时生效。
 
